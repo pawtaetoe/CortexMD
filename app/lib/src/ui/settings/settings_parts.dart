@@ -354,6 +354,28 @@ mixin Loads<W extends StatefulWidget, T> on State<W> {
   }
 }
 
+// One command at a time: `busy` while `work` runs, `failure` set to what went wrong (led by
+// "Couldn’t `doing`." when given) and cleared by the next.
+mixin RunsBusy<W extends StatefulWidget> on State<W> {
+  var busy = false;
+  String? failure;
+
+  Future<void> runBusy(Future<void> Function() work, {String? doing}) async {
+    setState(() {
+      busy = true;
+      failure = null;
+    });
+    try {
+      await work();
+    } on Object catch (error) {
+      final words = failureWords(error);
+      if (mounted) setState(() => failure = doing == null ? words : 'Couldn’t $doing. $words');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+}
+
 // What went wrong, with Try again under it.
 class FailureRetry extends StatelessWidget {
   const FailureRetry(this.words, {super.key, required this.onRetry});

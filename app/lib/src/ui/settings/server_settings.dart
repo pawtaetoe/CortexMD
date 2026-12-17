@@ -30,10 +30,8 @@ class ServerSettings extends StatefulWidget {
   State<ServerSettings> createState() => _ServerSettingsState();
 }
 
-class _ServerSettingsState extends State<ServerSettings> {
+class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSettings> {
   ServerState? _state;
-  String? _failure;
-  var _busy = false;
   final _address = TextEditingController();
   // The address Continue checked, so the sign-in step shows for it; null on the address step.
   String? _target;
@@ -63,12 +61,12 @@ class _ServerSettingsState extends State<ServerSettings> {
   }
 
   Future<void> _read() async {
-    setState(() => _failure = null);
+    setState(() => failure = null);
     try {
       _show(await _backend.serverState());
     } on Object catch (error) {
       if (!mounted) return;
-      setState(() => _failure = 'Couldn’t read the server settings. ${failureWords(error)}');
+      setState(() => failure = 'Couldn’t read the server settings. ${failureWords(error)}');
     }
   }
 
@@ -82,20 +80,12 @@ class _ServerSettingsState extends State<ServerSettings> {
 
   // Runs a server command; the server side opening or closing redraws the sidebar.
   Future<void> _run(Future<ServerState?> Function() command, {String? done}) async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
+    await runBusy(() async {
       final state = await command();
       if (state != null) _show(state);
       await _workspace.refreshTrees();
       if (done != null) _workspace.notices.say(done);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   void _turn(bool on) => _run(
@@ -118,7 +108,7 @@ class _ServerSettingsState extends State<ServerSettings> {
       _workspace.offerJoin(_address.text.trim());
       _address.text = _state?.url ?? '';
     } on Object catch (error) {
-      setState(() => _failure = failureWords(error));
+      setState(() => failure = failureWords(error));
     }
   }
 
@@ -136,14 +126,10 @@ class _ServerSettingsState extends State<ServerSettings> {
   Future<void> _continue() async {
     final url = _address.text.trim();
     if (url.isEmpty) {
-      setState(() => _failure = 'Enter the server’s address first.');
+      setState(() => failure = 'Enter the server’s address first.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
+    await runBusy(() async {
       final needsAdmin = await _backend.serverNeedsAdmin(url);
       if (mounted) {
         setState(() {
@@ -151,11 +137,7 @@ class _ServerSettingsState extends State<ServerSettings> {
           _target = url;
         });
       }
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   Future<void> _signedIn(ServerState state) async {
@@ -206,7 +188,7 @@ class _ServerSettingsState extends State<ServerSettings> {
               'A CortexMD server keeps your pages on your other devices and lets you work on '
               'pages with others. Pages under This device never leave it.',
           children: [
-            if (state == null && _failure == null)
+            if (state == null && failure == null)
               Text(
                 'Reading…',
                 style: TextStyle(fontSize: Font.ui, color: palette.muted),
@@ -218,7 +200,7 @@ class _ServerSettingsState extends State<ServerSettings> {
                   detail: state.enabled
                       ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
                       : 'Off',
-                  child: AppSwitch(value: state.enabled, onChanged: _busy ? null : _turn),
+                  child: AppSwitch(value: state.enabled, onChanged: busy ? null : _turn),
                 ),
                 const SizedBox(height: Space.sm),
               ],
@@ -244,11 +226,11 @@ class _ServerSettingsState extends State<ServerSettings> {
                           ? LabelButton(
                               'Continue',
                               tone: ButtonTone.primary,
-                              busy: _busy,
+                              busy: busy,
                               onPressed: _continue,
                             )
                           : state.enabled
-                          ? LabelButton('Save', busy: _busy, onPressed: _saveAddress)
+                          ? LabelButton('Save', busy: busy, onPressed: _saveAddress)
                           : null;
                       if (button == null) return const SizedBox.shrink();
                       return Padding(
@@ -280,13 +262,13 @@ class _ServerSettingsState extends State<ServerSettings> {
                   alignment: Alignment.centerLeft,
                   child: LabelButton(
                     'Sign out…',
-                    busy: _busy,
+                    busy: busy,
                     onPressed: state.deviceId == null ? null : () => _signOut(state),
                   ),
                 ),
               ],
             ],
-            if (_failure != null) FailureLine(_failure!),
+            if (failure != null) FailureLine(failure!),
           ],
         ),
         if (signedIn && state.enabled) ...[

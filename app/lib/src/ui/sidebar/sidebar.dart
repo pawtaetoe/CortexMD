@@ -357,9 +357,6 @@ class _NoSpaces extends StatelessWidget {
   }
 }
 
-// A scroll that brings the open page's row into view, as long as the tab strip's.
-const _reveal = Duration(milliseconds: 180);
-
 // One section's rows; rebuilds when its own rows change, never for another section.
 class SideSection extends StatefulWidget {
   const SideSection({
@@ -425,7 +422,7 @@ class _SideSectionState extends State<SideSection> {
     final to = target.clamp(position.minScrollExtent, position.maxScrollExtent);
     Motion.reduced(context)
         ? position.jumpTo(to)
-        : position.animateTo(to, duration: _reveal, curve: Motion.curve);
+        : position.animateTo(to, duration: Motion.reveal, curve: Motion.curve);
   }
 
   @override

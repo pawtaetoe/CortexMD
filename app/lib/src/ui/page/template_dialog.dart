@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
@@ -79,11 +78,10 @@ class _TemplateDialogState extends State<TemplateDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
-          const SizedBox(height: Space.xs),
-          Text(
-            'The page’s title, today’s date and the time fill in where the template asks.',
-            style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+          PanelIntro(
+            heading,
+            words: 'The page’s title, today’s date and the time fill in where the template asks.',
+            onClose: () => Navigator.of(context).pop(),
           ),
           const SizedBox(height: Space.lg),
           SettingsField(
@@ -113,22 +111,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
             ),
           ),
           const SizedBox(height: Space.sm),
-          // Wraps under the failure's text when a large text size leaves no room side by side.
-          Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: Space.sm,
-            runSpacing: Space.sm,
-            children: [
-              LabelButton('Cancel', onPressed: () => Navigator.of(context).pop()),
-              LabelButton(
-                _busy ? 'Creating…' : 'Create page',
-                tone: ButtonTone.primary,
-                busy: _busy,
-                onPressed: _create,
-              ),
-            ],
-          ),
+          PanelFooter(action: _busy ? 'Creating…' : 'Create page', onAction: _create, busy: _busy),
         ],
       ),
     );

@@ -63,12 +63,12 @@ class _ShareDialogState extends State<ShareDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                PanelHeading('Share “$_title”', onClose: () => Navigator.of(context).pop()),
-                const SizedBox(height: Space.xs),
-                Text(
-                  'People you invite and link holders see this page and the pages under it, '
-                  'never the pages above.',
-                  style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+                PanelIntro(
+                  'Share “$_title”',
+                  words:
+                      'People you invite and link holders see this page and the pages under it, '
+                      'never the pages above.',
+                  onClose: () => Navigator.of(context).pop(),
                 ),
                 ValueListenableBuilder<String?>(
                   valueListenable: _share.failure,

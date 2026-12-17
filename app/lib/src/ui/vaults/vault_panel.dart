@@ -156,14 +156,11 @@ class _VaultPanelState extends State<VaultPanel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading(
+            PanelIntro(
               'Notes folders',
+              words:
+                  'Each notes folder holds a set of pages. Switching opens another in this window.',
               onClose: _busy ? () {} : () => Navigator.of(context).pop(),
-            ),
-            const SizedBox(height: Space.xs),
-            Text(
-              'Each notes folder holds a set of pages. Switching opens another in this window.',
-              style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
             ),
             const SizedBox(height: Space.md),
             Flexible(

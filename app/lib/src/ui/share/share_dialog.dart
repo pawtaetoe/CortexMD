@@ -16,7 +16,6 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/menu_button.dart';
-import '../kit/notice_layer.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
@@ -58,70 +57,59 @@ class _ShareDialogState extends State<ShareDialog> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
       },
-      // The window's notices sit under a dialog's backdrop, so it shows them itself for the
-      // Undo after removing someone.
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          PanelCard(
-            label: 'Share $_title',
-            width: 600,
-            child: FocusScope(
-              autofocus: true,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(Space.xl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    PanelIntro(
-                      'Share “$_title”',
-                      words:
-                          'People you invite and link holders see this page and the pages under it, '
-                          'never the pages above.',
-                      onClose: () => Navigator.of(context).pop(),
-                    ),
-                    ValueListenableBuilder<String?>(
-                      valueListenable: _share.failure,
-                      builder: (context, failure, _) =>
-                          failure == null ? const SizedBox.shrink() : FailureLine(failure),
-                    ),
-                    ValueListenableBuilder<String?>(
-                      valueListenable: _share.readFailure,
-                      builder: (context, failure, _) => failure == null
-                          ? _Body(
-                              share: _share,
-                              notices: widget.workspace.notices,
-                              // Every member of a calendar edits, as in TimeTree.
-                              level: widget.workspace.calendar.list.infoOf(widget.path) == null
-                                  ? 'view'
-                                  : 'edit',
-                            )
-                          : Padding(
-                              padding: const EdgeInsets.only(top: Space.lg),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Couldn’t read who has access. $failure',
-                                    style: TextStyle(fontSize: Font.ui, color: palette.error),
-                                  ),
-                                  const SizedBox(height: Space.sm),
-                                  LabelButton('Try again', onPressed: _share.load),
-                                ],
-                              ),
-                            ),
-                    ),
-                  ],
+      child: PanelCard(
+        label: 'Share $_title',
+        width: 600,
+        child: FocusScope(
+          autofocus: true,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(Space.xl),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PanelIntro(
+                  'Share “$_title”',
+                  words:
+                      'People you invite and link holders see this page and the pages under it, '
+                      'never the pages above.',
+                  onClose: () => Navigator.of(context).pop(),
                 ),
-              ),
+                ValueListenableBuilder<String?>(
+                  valueListenable: _share.failure,
+                  builder: (context, failure, _) =>
+                      failure == null ? const SizedBox.shrink() : FailureLine(failure),
+                ),
+                ValueListenableBuilder<String?>(
+                  valueListenable: _share.readFailure,
+                  builder: (context, failure, _) => failure == null
+                      ? _Body(
+                          share: _share,
+                          notices: widget.workspace.notices,
+                          // Every member of a calendar edits, as in TimeTree.
+                          level: widget.workspace.calendar.list.infoOf(widget.path) == null
+                              ? 'view'
+                              : 'edit',
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.only(top: Space.lg),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Couldn’t read who has access. $failure',
+                                style: TextStyle(fontSize: Font.ui, color: palette.error),
+                              ),
+                              const SizedBox(height: Space.sm),
+                              LabelButton('Try again', onPressed: _share.load),
+                            ],
+                          ),
+                        ),
+                ),
+              ],
             ),
           ),
-          NoticeLayer(
-            notices: widget.workspace.notices,
-            importing: widget.workspace.notionProgress,
-          ),
-        ],
+        ),
       ),
     );
   }

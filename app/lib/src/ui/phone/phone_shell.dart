@@ -17,7 +17,7 @@ import '../join_sheet.dart';
 import '../layout.dart';
 import '../kit/app_icon_button.dart';
 import '../kit/motion.dart';
-import '../kit/notice_layer.dart';
+import '../kit/notice_room.dart';
 import '../page/breadcrumbs.dart';
 import '../page/page_menu.dart';
 import '../palette/command_palette.dart';
@@ -151,9 +151,6 @@ class _PhoneShellState extends State<PhoneShell> {
                   fullScreen: true,
                 ),
               ),
-              Positioned.fill(
-                child: NoticeLayer(notices: workspace.notices, importing: workspace.notionProgress),
-              ),
               Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
             ],
           ),
@@ -166,8 +163,11 @@ class _PhoneShellState extends State<PhoneShell> {
             readOnly: workspace.vaultReadOnly,
           ),
         ),
-        bottomNavigationBar: _AboveKeyboard(
-          child: BottomNav(nav: _nav, onReselect: _reselected),
+        // The notices rise above the bar, as it keeps its room.
+        bottomNavigationBar: NoticeRoom(
+          child: _AboveKeyboard(
+            child: BottomNav(nav: _nav, onReselect: _reselected),
+          ),
         ),
       ),
     );

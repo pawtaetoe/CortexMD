@@ -9,6 +9,7 @@ import '../core/backend.dart';
 import '../state/appearance.dart';
 import '../state/updates.dart';
 import '../state/workspace.dart';
+import 'kit/app_progress.dart';
 import 'kit/motion.dart';
 import 'layout.dart';
 import 'kit/pressable.dart';
@@ -52,6 +53,41 @@ TimePickerThemeData _timePicker(Palette palette) => TimePickerThemeData(
   dayPeriodTextColor: _whenSelected(palette.onAccent, palette.text),
 );
 
+// A tooltip in the page's ink on the text colour, a hover's pause before it, and a long press
+// on a touch screen.
+TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
+  decoration: BoxDecoration(
+    color: palette.text,
+    borderRadius: BorderRadius.circular(Space.radiusSm),
+  ),
+  textStyle: TextStyle(fontFamily: Font.family, fontSize: Font.small, color: palette.page),
+  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+  margin: const EdgeInsets.all(Space.sm),
+  waitDuration: const Duration(milliseconds: 500),
+  triggerMode: TooltipTriggerMode.longPress,
+);
+
+// A text field with no look of its own: a hairline outline that turns to the focus colour,
+// the faint hint and the error ink. A field that sets its own border, or none, keeps it.
+InputDecorationTheme _field(Palette palette) {
+  OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(Space.radiusSm),
+    borderSide: BorderSide(color: colour, width: width),
+  );
+  return InputDecorationTheme(
+    isDense: true,
+    hintStyle: TextStyle(color: palette.faint),
+    errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
+    border: WidgetStateInputBorder.resolveWith(
+      (states) => states.contains(WidgetState.error)
+          ? outline(palette.error)
+          : states.contains(WidgetState.focused)
+          ? outline(palette.focus, 1.5)
+          : outline(palette.fieldLine),
+    ),
+  );
+}
+
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,
   fontFamily: Font.family,
@@ -66,6 +102,8 @@ ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
     cursorColor: palette.accent,
     selectionColor: palette.linkLine.withAlpha(140),
   ),
+  tooltipTheme: _tooltip(palette),
+  inputDecorationTheme: _field(palette),
   datePickerTheme: _datePicker(palette),
   timePickerTheme: _timePicker(palette),
 );
@@ -241,15 +279,12 @@ class _Spinner extends StatelessWidget {
   final Color colour;
 
   @override
-  Widget build(BuildContext context) {
-    final reduced = Motion.reduced(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Motion.view,
-      builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: CircularProgressIndicator(value: reduced ? 0.75 : null, strokeWidth: 2, color: colour),
-    );
-  }
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: Motion.view,
+    builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+    child: AppProgress.spinner(size: _spinner, color: colour),
+  );
 }
 
 class _Opening extends StatefulWidget {

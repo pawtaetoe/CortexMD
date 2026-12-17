@@ -1,6 +1,7 @@
 // Desktop updates: the quiet checks after launch and daily, the download and its "is ready"
 // notice with Restart to update and Later, copies told where to download instead, failures
 // silent unless asked for, and Settings → About's rows.
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/updates.dart';
@@ -84,7 +85,7 @@ void main() {
       final backend = await _pumpApp(tester, FakeBackend());
       expect(_updates(tester).automatic.value, isTrue);
       await _openAbout(tester);
-      await tester.tap(find.byType(Switch).last);
+      await tester.tap(find.byType(AppSwitch).last);
       await tester.pumpAndSettle();
       expect(backend.device.read('update-check'), isFalse);
       expect(_updates(tester).automatic.value, isFalse);

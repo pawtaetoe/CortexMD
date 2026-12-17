@@ -9,6 +9,7 @@ import '../../core/backend.dart';
 import '../../rust/api/agents.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
 import 'settings_parts.dart';
 
@@ -106,10 +107,9 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
           SettingsRow(
             label: 'Agent access',
             detail: _status(access),
-            child: Switch(
+            child: AppSwitch(
               value: access.enabled,
               onChanged: _busy ? null : (on) => _run(() => _backend.setAgentAccess(on)),
-              activeTrackColor: palette.accentFill,
             ),
           ),
           const SizedBox(height: Space.sm),

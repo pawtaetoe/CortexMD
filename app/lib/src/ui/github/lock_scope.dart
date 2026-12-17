@@ -8,6 +8,7 @@ import '../kit/menu_button.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
+import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
 import 'lock_parts.dart';
 
@@ -131,11 +132,7 @@ class LockedSwitch extends StatelessWidget {
     repo: repo,
     builder: (context, editable) => lockedTip(
       editable: editable,
-      child: Switch(
-        value: value,
-        activeTrackColor: Palette.of(context).accentFill,
-        onChanged: editable ? onChanged : null,
-      ),
+      child: AppSwitch(value: value, onChanged: editable ? onChanged : null),
     ),
   );
 }

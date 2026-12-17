@@ -2,6 +2,7 @@
 // Restore, New pull request and its banner, the pull request's tabs, Edit, Close or Reopen and
 // the Merge box. Offline their buttons are off with the reason, while comments still queue; a
 // 403 names the permission to add.
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
@@ -267,7 +268,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(_fields.at(0), 'Clear out old branches');
       await tester.enterText(_fields.at(1), 'Nothing uses it.');
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.byType(AppSwitch));
       await tester.pumpAndSettle();
       await tester.tap(_inPanel('Create pull request'));
       await tester.pumpAndSettle();
@@ -679,8 +680,8 @@ void main() {
 
     testWidgets('merge then delete the branch, with Restore at the head it had', (tester) async {
       final fake = await _openPull(tester);
-      await tester.ensureVisible(find.byType(Switch));
-      await tester.tap(find.byType(Switch));
+      await tester.ensureVisible(find.byType(AppSwitch));
+      await tester.tap(find.byType(AppSwitch));
       await tester.pumpAndSettle();
       await tester.tap(merge('Merge pull request'));
       await tester.pumpAndSettle();

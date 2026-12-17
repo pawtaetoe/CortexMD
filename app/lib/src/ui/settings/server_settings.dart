@@ -12,6 +12,7 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../kit/motion.dart';
+import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
 import 'account_sections.dart';
 import 'server_sign_in.dart';
@@ -214,11 +215,7 @@ class _ServerSettingsState extends State<ServerSettings> {
                   detail: state.enabled
                       ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
                       : 'Off',
-                  child: Switch(
-                    value: state.enabled,
-                    onChanged: _busy ? null : _turn,
-                    activeTrackColor: palette.accentFill,
-                  ),
+                  child: AppSwitch(value: state.enabled, onChanged: _busy ? null : _turn),
                 ),
                 const SizedBox(height: Space.sm),
               ],

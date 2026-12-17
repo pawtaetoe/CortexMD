@@ -12,6 +12,7 @@ import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
+import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
 import 'branch_actions.dart';
 import 'lock_parts.dart';
@@ -240,11 +241,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
               SettingsRow(
                 label: 'Draft',
                 detail: 'A draft can’t be merged until it is marked ready.',
-                child: Switch(
-                  value: _draft,
-                  activeTrackColor: Palette.of(context).accentFill,
-                  onChanged: (on) => setState(() => _draft = on),
-                ),
+                child: AppSwitch(value: _draft, onChanged: (on) => setState(() => _draft = on)),
               ),
             ],
             if (_failure != null) FailureLine(_failure!),

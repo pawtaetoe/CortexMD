@@ -2,6 +2,7 @@
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
+import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
@@ -383,7 +384,7 @@ void main() {
         of: find.descendant(of: card, matching: find.text('Agents can write')),
         matching: find.byType(Row),
       );
-      await tester.tap(find.descendant(of: row.first, matching: find.byType(Switch)));
+      await tester.tap(find.descendant(of: row.first, matching: find.byType(AppSwitch)));
       await tester.pumpAndSettle();
       expect(fake.github.agentRepos, ['octo/site']);
       expect(fake.github.repos, ['octo/notes', 'octo/site']);

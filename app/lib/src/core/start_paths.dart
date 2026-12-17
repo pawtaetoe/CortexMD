@@ -1,7 +1,7 @@
 // Where the app keeps things on this device (docs/03 §5): the app data and cache folders the
 // Tauri app used, so its settings, vault choice, device id and server copy carry over, and the
-// default vault, `<home>/CortexMD` on desktop and private to the app on mobile, so no storage
-// permission is needed.
+// default vault, `<home>/CortexMD` on desktop and the app's own on mobile, so no storage
+// permission is needed: private on Android, in Documents on iOS for the Files app.
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
@@ -66,11 +66,27 @@ Future<AppFolders> _platformFolders() async {
       AppFolders(data: support.path, cache: cache);
 }
 
+// The folder the default vault goes in on `os`: the home folder on desktop, the app's own
+// data folder on Android, and on iOS the app's Documents, which the Files app shows, while
+// the data folder (Library/Application Support) stays hidden.
+String vaultParent(String os, {required String data, String? home, String? documents}) =>
+    switch (os) {
+      'android' => data,
+      'ios' => documents ?? data,
+      _ => home ?? data,
+    };
+
 Future<StartPaths> platformStartPaths() async {
   final folders = await _platformFolders();
   final mobile = Platform.isAndroid || Platform.isIOS;
   final home = mobile ? null : Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
-  final parent = mobile ? folders.data : home ?? folders.data;
+  final documents = Platform.isIOS ? (await getApplicationDocumentsDirectory()).path : null;
+  final parent = vaultParent(
+    Platform.operatingSystem,
+    data: folders.data,
+    home: home,
+    documents: documents,
+  );
   return StartPaths(
     dataDir: folders.data,
     cacheDir: folders.cache,

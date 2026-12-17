@@ -49,8 +49,9 @@ const ADOPT_CHUNK: usize = 25;
 
 // Where the app keeps things on this device.
 // - `home`: the user's home folder, never itself a vault; None where there is none.
-// - `default_vault`: `<home>/CortexMD` on desktop; on mobile `<app data>/CortexMD`, private
-//   to the app, so no storage permission is needed (docs/03 §5).
+// - `default_vault`: `<home>/CortexMD` on desktop; the app's own on mobile, so no storage
+//   permission is needed (docs/03 §5): `<app data>/CortexMD` on Android, and
+//   `Documents/CortexMD` on iOS, where the Files app shows it.
 #[derive(Clone, Debug)]
 pub struct AppPaths {
     pub data_dir: PathBuf,

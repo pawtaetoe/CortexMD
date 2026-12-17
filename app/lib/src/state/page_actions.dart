@@ -2,9 +2,12 @@
 // a new tab, copy its path or its Markdown, ask an agent to review it, duplicate it, rename
 // it, add a sub-page, show its history, and move it to the Bin with Undo. Each saves what was
 // typed in the page first, so the files it reads or moves hold it.
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 
 import '../core/backend.dart';
+import '../rust/api/views.dart';
 import 'agent_review.dart';
 import 'page_paths.dart';
 import 'tabs_state.dart';
@@ -129,10 +132,21 @@ extension PageActions on Workspace {
     pages.rename(path);
   }
 
-  // A new Untitled page inside `parent`, which unfolds; opened to be named.
-  Future<void> newSubPage(String parent) async {
+  // A new Untitled page inside `parent`, which unfolds; opened to be named. It starts with
+  // `properties` (a board column's status).
+  Future<void> newSubPage(String parent, {Map<String, Object?> properties = const {}}) async {
     try {
       final path = await backend.createSubPage(parent);
+      if (properties.isNotEmpty) {
+        try {
+          await backend.editProperties(path, [
+            for (final MapEntry(:key, :value) in properties.entries)
+              PropertyEdit(key: key, valueJson: jsonEncode(value)),
+          ]);
+        } on Object catch (error) {
+          notices.error('Made the page, but couldn’t set its properties. ${failureWords(error)}');
+        }
+      }
       sidebar.unfold(parent);
       await refreshTrees();
       await openPage(path, 'Untitled');

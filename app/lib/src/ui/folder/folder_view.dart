@@ -24,6 +24,7 @@ import 'folder_board.dart';
 import 'folder_gallery.dart';
 import 'folder_list.dart';
 import 'folder_table.dart';
+import 'new_page_button.dart';
 import 'relation_picker.dart';
 import 'view_editors.dart';
 import 'view_tabs.dart';
@@ -148,7 +149,7 @@ class _Body extends StatelessWidget {
     listenable: folder.rows,
     select: (rows) => rows.isEmpty && folder.total == 0,
     builder: (context, none, _) => none
-        ? _Empty(workspace: workspace, path: path)
+        ? _Empty(workspace: workspace, path: path, links: links)
         : ValueSelector<SavedFolderView, PageMode>(
             listenable: folder.view,
             select: (view) => modeOf(view.layout),
@@ -162,18 +163,41 @@ class _Body extends StatelessWidget {
               child: KeyedSubtree(
                 key: ValueKey(layout),
                 child: switch (layout) {
+                  // Each of the board's columns has its own "New".
                   PageMode.kanban => FolderBoard(folder: folder, links: links),
-                  PageMode.gallery => FolderGallery(
-                    folder: folder,
+                  PageMode.gallery => _WithNew(
                     links: links,
-                    backend: workspace.backend,
+                    child: FolderGallery(folder: folder, links: links, backend: workspace.backend),
                   ),
-                  PageMode.list => FolderList(folder: folder, links: links),
-                  _ => FolderTable(folder: folder, links: links),
+                  PageMode.list => _WithNew(
+                    links: links,
+                    child: FolderList(folder: folder, links: links),
+                  ),
+                  _ => _WithNew(
+                    links: links,
+                    child: FolderTable(folder: folder, links: links),
+                  ),
                 },
               ),
             ),
           ),
+  );
+}
+
+// A view with "New" under it, fixed in place so it stays in reach however long the rows run.
+class _WithNew extends StatelessWidget {
+  const _WithNew({required this.links, required this.child});
+
+  final FolderLinks links;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(child: child),
+      NewPageButton(links: links),
+    ],
   );
 }
 
@@ -344,14 +368,16 @@ class _GroupBy extends StatelessWidget {
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty({required this.workspace, required this.path});
+  const _Empty({required this.workspace, required this.path, required this.links});
 
   final Workspace workspace;
   final String path;
+  final FolderLinks links;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final add = links.addPage;
     return Align(
       alignment: Alignment.topLeft,
       child: Column(
@@ -363,9 +389,17 @@ class _Empty extends StatelessWidget {
             style: TextStyle(fontSize: Font.ui, color: palette.muted),
           ),
           const SizedBox(height: Space.sm),
-          LabelButton(
-            'Show the document',
-            onPressed: () => workspace.views.set(path, PageMode.document),
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              if (add != null)
+                LabelButton('Add a page', tone: ButtonTone.primary, onPressed: () => add(const {})),
+              LabelButton(
+                'Show the document',
+                onPressed: () => workspace.views.set(path, PageMode.document),
+              ),
+            ],
           ),
         ],
       ),

@@ -626,6 +626,71 @@ void main() {
     expect([for (final view in views) view.layout], ['kanban', 'gallery']);
   });
 
+  testWidgets('a board column adds a page that starts with the column’s status', (tester) async {
+    final backend = await pumpShell(tester, backend: _projects());
+    await _showAs(tester, 'kanban');
+
+    await tester.tap(find.bySemanticsLabel('Add a page to Review'));
+    await tester.pumpAndSettle();
+
+    expect(backend.created, 1);
+    expect(backend.properties['Projects/Untitled 1.md'], {'status': 'review'});
+    // It opens to be named, as a sub-page made from the sidebar does.
+    expect(shellWorkspace(tester).tabs.currentPath.value, 'Projects/Untitled 1.md');
+  });
+
+  testWidgets('a board’s "No status" column adds a page with no status', (tester) async {
+    final backend = _projects()..properties['Projects/Editor spike.md']!.remove('status');
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'kanban');
+
+    final column = find.bySemanticsLabel('Add a page to No status');
+    await tester.dragUntilVisible(column, find.byType(FolderBoard), const Offset(-300, 0));
+    await tester.tap(column);
+    await tester.pumpAndSettle();
+
+    expect(backend.created, 1);
+    expect(backend.properties['Projects/Untitled 1.md'] ?? {}, isEmpty);
+  });
+
+  for (final view in ['table', 'list', 'gallery']) {
+    testWidgets('the $view has a New under it that adds a plain sub-page', (tester) async {
+      final backend = await pumpShell(tester, backend: _projects());
+      await _showAs(tester, view);
+
+      final add = find.bySemanticsLabel('Add a page');
+      expect(add, findsOneWidget);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+
+      expect(backend.created, 1);
+      expect(backend.propertyEdits, isEmpty);
+      expect(shellWorkspace(tester).tabs.currentPath.value, 'Projects/Untitled 1.md');
+    });
+  }
+
+  testWidgets('a folder with no sub-pages offers Add a page', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend());
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Page menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Show as table'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('No sub-pages yet. Their properties show here as rows and cards.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Add a page'));
+    await tester.pumpAndSettle();
+
+    expect(backend.created, 1);
+    expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal/Untitled 1.md');
+  });
+
   testWidgets('deleting a saved view says so with Undo, which puts it back in its place', (
     tester,
   ) async {

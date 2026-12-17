@@ -71,12 +71,13 @@ mixin _WorkspacePages on _WorkspaceCore {
   // The side New page uses: the first shown, Server while a server is open.
   String get defaultSide => sidebar.sections.value.firstOrNull?.id ?? 'local';
 
-  // A new Untitled page on `side`, opened.
+  // A new Untitled page on `side`, opened with the cursor in its title.
   Future<void> newPage([String? side]) async {
     try {
       final path = await backend.createPage(side ?? defaultSide);
       await refreshTrees();
       await openPage(path, 'Untitled');
+      pages.rename(path);
     } on Object catch (error) {
       notices.error('Couldn’t make a page. ${failureWords(error)}');
     }

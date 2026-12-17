@@ -93,9 +93,12 @@ class _TemplateDialogState extends State<TemplateDialog> {
             autofocus: true,
             onSubmitted: (_) => _create(),
           ),
-          // A fixed slot, so the buttons never move when a failure shows.
+          // A slot of two lines at the reader's text size, so the buttons never move when a
+          // failure shows.
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: BoxConstraints(
+              minHeight: Space.sm + MediaQuery.textScalerOf(context).scale(40),
+            ),
             child: Semantics(
               liveRegion: true,
               child: Padding(

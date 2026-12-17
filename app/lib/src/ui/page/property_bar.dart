@@ -291,9 +291,12 @@ class _PropertyRow extends StatelessWidget {
             children: [
               SizedBox(
                 width: _labelWidth,
-                // At least a field's height; a larger text size wraps the name to a second line.
+                // At least a field's height at the reader's text size; a larger one wraps the
+                // name to a second line.
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: _labelHeight),
+                  constraints: BoxConstraints(
+                    minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
+                  ),
                   child: Row(
                     children: [
                       Icon(offer.icon, size: 15, color: palette.muted),

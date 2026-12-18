@@ -4,13 +4,17 @@
 // menu's Properties and Add property open the same choices, pickers and fields here.
 // app-core edits the frontmatter and refuses a value of the wrong shape, which shows under
 // the field. A page whose frontmatter can't be read says so instead.
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
+import '../../core/backend.dart';
 import '../../editor/note_saver.dart';
 import '../../folder/property_types.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/saved_views.dart';
+import '../../rust/api/views.dart' show PropertyEdit;
 import '../../state/notices.dart';
 import '../../state/property_schema.dart';
 import '../kit/app_checkbox.dart';
@@ -292,11 +296,23 @@ class _PropertyBarState extends State<PropertyBar> {
     });
     if (!properties.containsKey(key)) return;
     final value = properties[key];
-    widget.saver.setProperty(key, null);
-    widget.notices?.say(
+    final saver = widget.saver;
+    final notices = widget.notices;
+    saver.setProperty(key, null);
+    notices?.say(
       'Removed ${propertyLabel(key)}.',
       actionLabel: 'Undo',
-      action: () async => mounted ? _set(key, value) : widget.saver.setProperty(key, value),
+      action: () async {
+        if (mounted) return _set(key, value);
+        // The page was left and its saver closed, so the value goes back to the file.
+        try {
+          await saver.backend.editProperties(saver.path, [
+            PropertyEdit(key: key, valueJson: jsonEncode(value)),
+          ]);
+        } on Object catch (error) {
+          notices.error('Couldn’t put ${propertyLabel(key)} back. ${failureWords(error)}');
+        }
+      },
     );
   }
 
@@ -452,7 +468,10 @@ class _PropertyBarState extends State<PropertyBar> {
         autofocus: fresh,
         focusNode: _typed.putIfAbsent(key, () => FocusNode(debugLabel: key)),
         onChanged: (value) => _set(key, value),
-        onInvalid: (problem) => setState(() => _problems[key] = problem),
+        onProblem: (problem) {
+          if (problem == null && !_problems.containsKey(key)) return;
+          setState(() => problem == null ? _problems.remove(key) : _problems[key] = problem);
+        },
       ),
     };
   }

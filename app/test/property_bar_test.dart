@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:cortexmd/src/core/pick_cover.dart';
+import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
 import 'package:cortexmd/src/ui/kit/app_time_picker.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
@@ -209,6 +210,35 @@ void main() {
     });
   });
 
+  group('typed fields', () {
+    testWidgets('a number problem clears once the saved value is typed back', (tester) async {
+      final problems = <String?>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: TypedField(
+              label: 'Effort',
+              value: '5',
+              type: PropertyType.number,
+              onChanged: (_) {},
+              onProblem: problems.add,
+            ),
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(problems.last, '“abc” isn’t a number.');
+
+      await tester.enterText(find.byType(TextField), '5');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(problems.last, isNull);
+    });
+  });
+
   group('adding and removing', () {
     testWidgets('Add a property, Date opens the date picker at once', (tester) async {
       final backend = await _openJournal(tester, {});
@@ -254,6 +284,26 @@ void main() {
       expect(_saved(backend)['date'], '2026-12-09');
       expect(find.widgetWithText(StatusChip, 'Review'), findsOneWidget);
       expect(find.text('Removed Status.'), findsNothing);
+    });
+
+    testWidgets('Undo after leaving the page still puts the value back in its file', (
+      tester,
+    ) async {
+      final backend = await _openJournal(tester, {'status': 'review'});
+      await _tap(tester, find.bySemanticsLabel('Remove Status'));
+      await _settle(tester);
+      expect(_saved(backend).containsKey('status'), isFalse);
+
+      await tester.tap(
+        find.descendant(of: find.byType(RowBody), matching: find.text('Reading list')),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('Undo'));
+      await _settle(tester);
+
+      final (path, edits) = backend.propertyEdits.single;
+      expect(path, 'Journal.md');
+      expect([for (final edit in edits) (edit.key, edit.valueJson)], [('status', '"review"')]);
     });
 
     testWidgets('removing a property still being filled in has nothing to undo', (tester) async {

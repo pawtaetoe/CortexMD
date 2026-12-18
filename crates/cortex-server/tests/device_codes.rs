@@ -157,6 +157,47 @@ async fn a_new_password_ends_open_codes() {
     );
 }
 
+#[tokio::test]
+async fn revoking_or_signing_out_a_device_ends_its_open_code() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let laptop = server.paired_token(ADMIN, "Laptop").await;
+    let code = code_of(&make_code(&server, &laptop).await);
+    server.directory.revoke_device("alice-laptop").unwrap();
+    assert_eq!(
+        redeem(&server, &code, "Phone").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Signing out is the device revoking itself.
+    let desk = server.paired_token(ADMIN, "Desk").await;
+    let code = code_of(&make_code(&server, &desk).await);
+    let signed_out = server
+        .call(
+            Method::DELETE,
+            "/api/v1/devices/alice-desk",
+            Some(&desk),
+            None,
+        )
+        .await;
+    assert_eq!(signed_out.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        redeem(&server, &code, "Phone").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn revoking_an_unknown_device_leaves_open_codes() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let laptop = server.paired_token(ADMIN, "Laptop").await;
+    let code = code_of(&make_code(&server, &laptop).await);
+    assert!(server.directory.revoke_device("alice-nothing").is_err());
+    assert_eq!(
+        redeem(&server, &code, "Phone").await.status(),
+        StatusCode::OK
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn of_two_redeems_at_once_only_one_signs_in() {
     let server = Arc::new(TestServer::start(&[], idle_worker()).await);

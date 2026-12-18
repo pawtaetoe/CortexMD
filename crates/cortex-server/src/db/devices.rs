@@ -104,14 +104,17 @@ pub fn all(conn: &Connection, of_user: Option<i64>) -> DbResult<Vec<DeviceRow>> 
         .collect()
 }
 
-// Whether a device by that id, of `user_id` if given, was live and is now revoked.
-pub fn revoke(conn: &Connection, device_id: &str, user_id: Option<i64>) -> DbResult<bool> {
-    let changed = conn.execute(
+// Revokes a live device by that id, of `user_id` if given; its user, or `None` if there was
+// no such live device.
+pub fn revoke(conn: &Connection, device_id: &str, user_id: Option<i64>) -> DbResult<Option<i64>> {
+    conn.query_row(
         "UPDATE devices SET revoked = 1
-        WHERE device_id = ?1 AND revoked = 0 AND (?2 IS NULL OR user_id = ?2)",
+        WHERE device_id = ?1 AND revoked = 0 AND (?2 IS NULL OR user_id = ?2)
+        RETURNING user_id",
         params![device_id, user_id],
-    )?;
-    Ok(changed == 1)
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 // Revokes every live device of `user_id`.

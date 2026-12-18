@@ -611,12 +611,14 @@ impl Directory {
         self.revoke_device_of(device_id, Some(user_id))
     }
 
+    // Also ends the user's open device code, which doesn't record its device.
     fn revoke_device_of(&self, device_id: &str, user_id: Option<i64>) -> DirectoryResult<()> {
-        if devices::revoke(self.db().conn(), device_id, user_id)? {
+        self.db().in_transaction(|tx| {
+            let owner = devices::revoke(tx, device_id, user_id)?
+                .ok_or_else(|| DirectoryError::UnknownDevice(device_id.to_owned()))?;
+            login_codes::delete_of_user(tx, owner, LoginKind::Device)?;
             Ok(())
-        } else {
-            Err(DirectoryError::UnknownDevice(device_id.to_owned()))
-        }
+        })
     }
 
     // Whether `device_id` is still paired; open event streams poll it.

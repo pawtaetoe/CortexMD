@@ -428,6 +428,23 @@ void main() {
       expect(calendar.cursor.value, tomorrow);
     });
 
+    testWidgets('a double-click on a day leaves focus in the dialog it opens', (tester) async {
+      await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      final at = tester.getCenter(cell(tomorrow));
+
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+
+      final title = find.descendant(
+        of: find.byType(PanelCard),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(title).focusNode.hasPrimaryFocus, isTrue);
+    });
+
     testWidgets('a double-click on an event opens it and does not make another', (tester) async {
       await pumpShell(tester, backend: _dated());
       await _openCalendar(tester);

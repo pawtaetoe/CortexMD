@@ -29,6 +29,31 @@ Future<(String, String)?> showNewEvent(
       _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide, into: into, time: time),
 );
 
+// New event, then says it was made, with a way to open it.
+Future<void> addEvent(
+  BuildContext context,
+  Workspace workspace, {
+  required String day,
+  String? into,
+  String? time,
+}) async {
+  final made = await showNewEvent(
+    context,
+    day: day,
+    calendar: workspace.calendar,
+    workspace: workspace,
+    into: into,
+    time: time,
+  );
+  if (made == null || !context.mounted) return;
+  final (path, title) = made;
+  workspace.notices.say(
+    'Made the event $title.',
+    actionLabel: 'Open',
+    action: () => workspace.openPage(path, title),
+  );
+}
+
 class _NewEvent extends StatefulWidget {
   const _NewEvent({
     required this.day,

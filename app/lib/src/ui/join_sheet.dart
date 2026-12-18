@@ -114,38 +114,66 @@ class _JoinSheetState extends State<JoinSheet> {
     super.dispose();
   }
 
-  // The server this device syncs with now, when it isn't the link's.
+  // The server this device syncs with now, when it is signed in there and it isn't the
+  // link's or, for a code, the typed one's.
   String? get _leaving {
     final current = _current;
     final url = current?.url;
-    final link = widget.link;
-    if (link == null || current == null || !current.signedIn || url == null) return null;
+    if (current == null || !current.signedIn || url == null) return null;
+    final target = widget.link?.host ?? _typedHost;
+    if (target == null) return null;
     final host = Uri.tryParse(url)?.host ?? url;
-    return host == link.host ? null : host;
+    return host == target ? null : host;
+  }
+
+  // Only a signed-in device can be warned, so only it rebuilds as the user types.
+  void _typed() {
+    if (_current?.signedIn ?? false) setState(() {});
+  }
+
+  String get _typedCode => _code.text.replaceAll(RegExp(r'\s'), '');
+
+  // The link the typed server and code make, or a link pasted as the code.
+  String _typedText() {
+    final code = _typedCode;
+    return code.startsWith('cortexmd://')
+        ? code
+        : Uri(
+            scheme: 'cortexmd',
+            host: 'join',
+            queryParameters: {'server': _server.text.trim(), 'code': code, 'device': '1'},
+          ).toString();
+  }
+
+  // What the typed server and code still lack, or null once both are there.
+  String? get _missing {
+    final code = _typedCode;
+    if (!code.startsWith('cortexmd://') && _server.text.trim().isEmpty) {
+      return 'Enter the server’s address first.';
+    }
+    return code.isEmpty ? 'Enter the code from your other device.' : null;
+  }
+
+  // The host the typed server and code sign in to; null while they don't read as a link.
+  String? get _typedHost {
+    if (_missing != null) return null;
+    try {
+      return widget.workspace.backend.people.readJoinLink(_typedText()).host;
+    } on Object {
+      return null;
+    }
   }
 
   // The device link the typed server and code make, or a device link pasted as the code;
   // null, with the failure shown, when they can't be used.
   JoinLink? _typedLink() {
-    final code = _code.text.replaceAll(RegExp(r'\s'), '');
-    final server = _server.text.trim();
-    if (!code.startsWith('cortexmd://') && server.isEmpty) {
-      setState(() => _failure = 'Enter the server’s address first.');
+    final missing = _missing;
+    if (missing != null) {
+      setState(() => _failure = missing);
       return null;
     }
-    if (code.isEmpty) {
-      setState(() => _failure = 'Enter the code from your other device.');
-      return null;
-    }
-    final text = code.startsWith('cortexmd://')
-        ? code
-        : Uri(
-            scheme: 'cortexmd',
-            host: 'join',
-            queryParameters: {'server': server, 'code': code, 'device': '1'},
-          ).toString();
     try {
-      final link = widget.workspace.backend.people.readJoinLink(text);
+      final link = widget.workspace.backend.people.readJoinLink(_typedText());
       if (link.device) return link;
       setState(
         () => _failure =
@@ -199,6 +227,7 @@ class _JoinSheetState extends State<JoinSheet> {
         about:
             'On a device that’s already signed in, open Settings → Server → Devices and choose '
             'Add a device. Enter the server address and code it shows.',
+        leaving: leaving,
         fields: [
           SettingsField(
             controller: _server,
@@ -207,6 +236,7 @@ class _JoinSheetState extends State<JoinSheet> {
             keyboardType: TextInputType.url,
             autofillHints: const [AutofillHints.url],
             autofocus: widget.server.isEmpty,
+            onChanged: (_) => _typed(),
             onSubmitted: (_) => _join(),
           ),
           const SizedBox(height: Space.md),
@@ -216,6 +246,7 @@ class _JoinSheetState extends State<JoinSheet> {
             hint: 'ABCDE-FGHJK',
             monospace: true,
             autofocus: widget.server.isNotEmpty,
+            onChanged: (_) => _typed(),
             onSubmitted: (_) => _join(),
           ),
         ],
@@ -227,9 +258,9 @@ class _JoinSheetState extends State<JoinSheet> {
       return _sheet(
         heading: 'Sign in to $host?',
         about:
-            'Your other device sent this link. This device signs in to your account on $host, '
-            'with no password to type, and your synced pages show in the sidebar. Pages under '
-            'This device stay here.',
+            'This link signs this device in to an account on $host, with no password to type, '
+            'and that account’s synced pages show in the sidebar. Pages under This device '
+            'stay here.',
         leaving: leaving,
         fields: const [],
         action: 'Sign in',

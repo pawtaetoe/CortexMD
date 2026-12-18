@@ -1,6 +1,7 @@
 // Add a device (docs/06 §3): the signed-in device's sheet with a link and a code, and the new
 // device signing in from that link or from the server and code typed, over fakes.
 import 'package:cortexmd/src/ui/join_sheet.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/add_device_sheet.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
@@ -106,6 +107,46 @@ void main() {
         find.text('Signed in to cortex.example.com. Your synced pages show in the sidebar.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a device link names only the server, not who sent it', (tester) async {
+      final fake = FakeBackend()..paired = false;
+      fake.people.joinLinkArrived(_deviceLink);
+      await pumpShell(tester, backend: fake);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('This link signs this device in to an account on'), findsOne);
+      expect(find.textContaining('other device'), findsNothing);
+    });
+
+    testWidgets('a code for another server warns that this one stops syncing', (tester) async {
+      final fake = FakeBackend(paired: true)..serverUrl = 'https://old.example.com';
+      await pumpShell(tester, backend: fake);
+      showPanel<void>(
+        tester.element(find.text('Settings')),
+        (context) => JoinSheet.code(workspace: shellWorkspace(tester)),
+      );
+      await tester.pumpAndSettle();
+      const warning =
+          'This device stops syncing with old.example.com. Its pages there stay on that server.';
+      expect(find.text(warning), findsNothing);
+
+      final panel = find.byType(JoinSheet);
+      await tester.enterText(
+        find.descendant(of: panel, matching: _field('Server address')),
+        _server,
+      );
+      await tester.enterText(find.descendant(of: panel, matching: _field('Code')), 'K7QDM-2XPWB');
+      await tester.pump();
+      expect(find.text(warning), findsOneWidget);
+
+      // The server it already syncs with gives no warning.
+      await tester.enterText(
+        find.descendant(of: panel, matching: _field('Server address')),
+        'https://old.example.com',
+      );
+      await tester.pump();
+      expect(find.text(warning), findsNothing);
     });
 
     testWidgets('a used device link says so and changes nothing', (tester) async {

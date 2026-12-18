@@ -500,7 +500,7 @@ abstract class _WorkspaceCore {
 
   // Made by `_WorkspacePages` and `_WorkspaceCommands`, which the constructor and the
   // conflicts list call before they are mixed in.
-  Future<void> openPage(String path, String title);
+  Future<bool> openPage(String path, String title);
 
   List<PaletteCommand> _commands();
 }

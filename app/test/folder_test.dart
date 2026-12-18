@@ -318,6 +318,89 @@ void main() {
     expect(find.text('Active'), findsOneWidget);
   });
 
+  testWidgets('table rows and list lines grow with twice the text size', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpShell(tester, backend: _projects());
+    final row = find.byKey(const ValueKey('Projects/Native app.md'));
+    // The 36 px line at the text size the app lets through.
+    double scaled() => MediaQuery.textScalerOf(tester.element(row)).scale(36);
+
+    await _showAs(tester, 'table');
+    expect(tester.takeException(), isNull);
+    expect(scaled(), greaterThan(36));
+    expect(tester.getSize(row).height, closeTo(scaled(), 0.01));
+    shellWorkspace(tester).views.set('Projects.md', PageMode.list);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(row).height, closeTo(scaled(), 0.01));
+  });
+
+  testWidgets('a read-only folder offers no property edits in the Table header', (tester) async {
+    final backend = _projects();
+    await pumpShell(tester, backend: backend);
+    backend.propertyDefs['Projects.md'] = [
+      const PropertyDefinition(name: 'priority', kind: 'number', choices: []),
+    ];
+    shellWorkspace(tester).vaultReadOnly.value = true;
+    await _showAs(tester, 'table');
+
+    expect(find.text('Priority'), findsOneWidget);
+    expect(find.bySemanticsLabel('Add a property'), findsNothing);
+    expect(find.bySemanticsLabel('More for the property Priority'), findsNothing);
+  });
+
+  testWidgets('Undo of a deleted view puts it back after the page has closed', (tester) async {
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        const SavedFolderView(name: 'All', layout: 'table', filters: [], sorts: []),
+        const SavedFolderView(name: 'Backlog', layout: 'list', filters: [], sorts: []),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    await tester.tap(find.bySemanticsLabel('More for the view Backlog'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+
+    await shellWorkspace(tester).openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    expect(find.byType(FolderView), findsNothing);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect([for (final view in backend.savedViews['Projects.md']!) view.name], ['All', 'Backlog']);
+  });
+
+  test('with no saved views, a renamed or deleted property follows into the view', () async {
+    final backend = FakeBackend()
+      ..properties['Projects/Native app.md'] = {'stage': 'Build'}
+      ..propertyDefs['Projects.md'] = [
+        const PropertyDefinition(name: 'stage', kind: 'select', choices: ['Build']),
+      ];
+    final folder = FolderState(backend, 'Projects.md', layout: PageMode.table);
+    addTearDown(folder.dispose);
+    await folder.load();
+    folder.change(
+      folder.view.value.copyWith(
+        filters: const [FolderViewFilter(property: 'stage', condition: 'is', value: 'Build')],
+        shown: () => ['stage'],
+      ),
+    );
+    await folder.query();
+    expect([for (final row in folder.rows.value) row.title], ['Native app']);
+
+    await folder.renameProperty('stage', 'Phase');
+    expect(folder.view.value.filters.single.property, 'Phase');
+    expect(folder.view.value.shown, ['Phase']);
+    expect([for (final row in folder.rows.value) row.title], ['Native app']);
+
+    await folder.deleteProperty('Phase');
+    expect(folder.view.value.filters, isEmpty);
+    expect(folder.view.value.shown, isEmpty);
+  });
+
   testWidgets('changing a filter redraws the view body, not the tabs or toolbar', (tester) async {
     await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'table');
@@ -465,12 +548,13 @@ void main() {
         .y;
     expect(slide('Projects/Editor spike.md'), 0);
 
-    // By name Editor spike is first; by priority Native app is. Each moved one 36 px row.
+    // By name Editor spike is first; by priority Native app is. Each moved one row, 48 px on
+    // touch.
     await tester.tap(find.text('Priority'));
     await tester.pump();
     await tester.pump();
-    expect(slide('Projects/Editor spike.md'), closeTo(-36, 0.01));
-    expect(slide('Projects/Native app.md'), closeTo(36, 0.01));
+    expect(slide('Projects/Editor spike.md'), closeTo(-48, 0.01));
+    expect(slide('Projects/Native app.md'), closeTo(48, 0.01));
 
     await tester.pumpAndSettle();
     expect(slide('Projects/Editor spike.md'), 0);

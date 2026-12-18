@@ -193,6 +193,23 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('shows in a dialog reopened since, as well as in the page', (tester) async {
+      final backend = await openWith(tester, alan);
+      await tester.tap(_inDialog(find.byIcon(Icons.close)).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Page menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share…'));
+      await tester.pumpAndSettle();
+      expect(_inDialog(find.text('Only you can open this page.')), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(backend.shares['server:Team notes.md']!.single.user, 'alan');
+      expect(_inDialog(find.text('Can edit')), findsOneWidget);
+      expect(_inDialog(find.text('Only you can open this page.')), findsNothing);
+    });
+
     testWidgets('names a person who has no name by their email', (tester) async {
       await openWith(
         tester,

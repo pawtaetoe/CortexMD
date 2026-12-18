@@ -576,7 +576,7 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "A page's saved folder views and the sub-pages one keeps. Lists every view (name, layout: table, kanban, gallery or list, filter, sort, show, group) from <page>.views.yaml beside the page, the sub-pages' own properties defined there (name, which is the frontmatter key; type: text, number, select, multi-select, date, checkbox or url; a select's choices), warnings for what in that file couldn't be read, and the pages the chosen view keeps in its order (path, title, rev_hash, properties, and relations: properties whose values are [[links]], with the pages they name). Read or edit the views file itself as plain YAML at views_file."
+        description = "A page's saved folder views and the sub-pages one keeps. Lists every view (name, layout: table, kanban, gallery, list or calendar, filter, sort, show, group: the property a kanban's columns or a list's sections go by, date: the date property a calendar places pages by) from <page>.views.yaml beside the page, the sub-pages' own properties defined there (name, which is the frontmatter key; type: text, number, select, multi-select, date, checkbox or url; a select's choices), warnings for what in that file couldn't be read, and the pages the chosen view keeps in its order (path, title, rev_hash, properties, and relations: properties whose values are [[links]], with the pages they name). Read or edit the views file itself as plain YAML at views_file. Renaming a property there renames only its definition: each sub-page keeps its value under the old key until its frontmatter is edited too."
     )]
     async fn kb_folder_view(
         &self,

@@ -53,6 +53,7 @@ class CalendarToolbar extends StatelessWidget {
             CalendarMode.agenda => '30 days',
           };
           final phone = isPhone(context);
+          final stacked = phone || room.maxWidth < _inlineWidth;
           final title = Expanded(
             child: Semantics(
               header: true,
@@ -95,13 +96,15 @@ class CalendarToolbar extends StatelessWidget {
             },
             chosen: mode,
             onChosen: calendar.setMode,
+            // Larger text makes the strip wider than a phone, so stacked it scrolls.
+            scrolls: stacked,
           );
           final newEvent = onNew == null
               ? null
               : LabelButton(newLabel, tone: ButtonTone.primary, onPressed: onNew);
           // A phone, or a window the list of calendars narrows, stacks the title and the new
           // button over the stepper and the views.
-          if (phone || room.maxWidth < _inlineWidth) {
+          if (stacked) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -115,8 +118,7 @@ class CalendarToolbar extends StatelessWidget {
                   children: [
                     Row(mainAxisSize: MainAxisSize.min, children: stepper),
                     if (onCalendars != null) LabelButton('Calendars', onPressed: onCalendars),
-                    // Larger text makes the strip wider than a phone, so it scrolls.
-                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: modes),
+                    modes,
                   ],
                 ),
               ],

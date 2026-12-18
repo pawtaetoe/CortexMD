@@ -339,13 +339,24 @@ class FolderState implements PropertyChanges {
   }
 
   // Puts a deleted view back where it was, and opens it; renamed if its name was taken since.
-  void restore(int at, SavedFolderView gone) {
+  // Once the page has closed, it goes into the file as the file is then; a refusal throws.
+  Future<void> restore(int at, SavedFolderView gone) async {
+    if (_disposed) return _restoreClosed(at, gone);
     final back = gone.copyWith(name: freeName(gone.name, names.value));
     _saved.insert(at.clamp(0, _saved.length), back);
     _listNames();
     _save();
     open.value = null;
     openView(at.clamp(0, _saved.length - 1));
+  }
+
+  Future<void> _restoreClosed(int at, SavedFolderView gone) async {
+    await _saving;
+    final set = await _backend.folderViews(path);
+    final views = [...set.views];
+    final back = gone.copyWith(name: freeName(gone.name, [for (final each in views) each.name]));
+    views.insert(at.clamp(0, views.length), back);
+    await _backend.saveFolderViews(path, views, rev: set.rev);
   }
 
   // Writes the saved views shortly, once for a run of changes.
@@ -427,16 +438,27 @@ class FolderState implements PropertyChanges {
       _changeProperties(() => schema.defineProperty(property));
 
   @override
+  String? propertyNameProblem(String name, Iterable<String> others) =>
+      schema.propertyNameProblem(name, others);
+
+  // The page's own view, with no saved one to change in the file, follows here.
+  @override
   Future<bool> renameProperty(String from, String to) => _changeProperties(() async {
     final done = await schema.renameProperty(from, to);
-    if (done) _seen.remove(from);
+    if (done) {
+      _seen.remove(from);
+      if (!_disposed && open.value == null) view.value = view.value.withRenamed(from, to.trim());
+    }
     return done;
   });
 
   @override
   Future<DeletedFolderProperty?> deleteProperty(String name) => _changeProperties(() async {
     final deleted = await schema.deleteProperty(name);
-    if (deleted != null) _seen.remove(name);
+    if (deleted != null) {
+      _seen.remove(name);
+      if (!_disposed && open.value == null) view.value = view.value.without(name);
+    }
     return deleted;
   });
 

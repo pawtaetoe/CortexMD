@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use app_core::vault_core::{
     Condition, PropertyDef, PropertyKind, SavedView, ViewFilter, ViewLayout, ViewSort,
+    property_name_problem as name_problem,
 };
 use app_core::view_commands::{
     DeletedEntry, RelatedEntry, RelationEntry, ViewEntry, ViewList, ViewRequest, ViewSet,
 };
+use flutter_rust_bridge::frb;
 
 use crate::api::app::{BridgeError, CortexApp};
 use crate::core_calls::{invalid, on_runtime};
@@ -28,8 +30,8 @@ pub struct FolderViewSort {
 }
 
 // A saved view: `layout` table, kanban, gallery, list or calendar; `shown` (the file's `show`)
-// None for the layout's default properties; `group` None for a kanban by status, a list without
-// sections, a calendar on the first date property.
+// None for the layout's default properties; `group` None for a kanban by status or a list
+// without sections; `date` None for a calendar on the first date property.
 pub struct SavedFolderView {
     pub name: String,
     pub layout: String,
@@ -37,6 +39,7 @@ pub struct SavedFolderView {
     pub sorts: Vec<FolderViewSort>,
     pub shown: Option<Vec<String>>,
     pub group: Option<String>,
+    pub date: Option<String>,
 }
 
 // A page's views, its sub-pages' own properties, what in their file couldn't be read, and the
@@ -56,10 +59,10 @@ pub struct PropertyDefinition {
     pub choices: Vec<String>,
 }
 
-// One sub-page's value of a deleted property, as JSON.
+// One sub-page's value of a deleted property, as YAML text.
 pub struct PropertyValueAt {
     pub path: String,
-    pub value_json: String,
+    pub value_yaml: String,
 }
 
 // What deleting a property took (its definition and place, the views as they were, and each
@@ -119,6 +122,7 @@ fn view_of(view: SavedView) -> SavedFolderView {
             .collect(),
         shown: view.show,
         group: view.group,
+        date: view.date,
     }
 }
 
@@ -157,6 +161,7 @@ fn saved_view(view: SavedFolderView) -> Result<SavedView, BridgeError> {
         sorts: sorts_of(view.sorts),
         show: view.shown,
         group: view.group,
+        date: view.date,
     })
 }
 
@@ -211,6 +216,20 @@ fn property_def(property: PropertyDefinition) -> Result<PropertyDef, BridgeError
         kind,
         choices: property.choices,
     })
+}
+
+// Why `name` can't name a page's own property beside the ones named `others`, or None when it
+// can: vault-core's rules, so the panel says what a save would.
+#[frb(sync)]
+pub fn property_name_problem(name: String, others: Vec<String>) -> Option<String> {
+    let others: Vec<PropertyDef> = others
+        .into_iter()
+        .map(|name| PropertyDef {
+            name,
+            ..PropertyDef::default()
+        })
+        .collect();
+    name_problem(&name, &others).map(str::to_owned)
 }
 
 fn row_of(entry: ViewEntry) -> ViewRow {
@@ -323,10 +342,7 @@ impl CortexApp {
                 values: deleted
                     .values
                     .into_iter()
-                    .map(|(path, value)| PropertyValueAt {
-                        path,
-                        value_json: value.to_string(),
-                    })
+                    .map(|(path, value_yaml)| PropertyValueAt { path, value_yaml })
                     .collect(),
             })
         })
@@ -343,12 +359,8 @@ impl CortexApp {
         let values = deleted
             .values
             .into_iter()
-            .map(|value| {
-                let json = serde_json::from_str(&value.value_json)
-                    .map_err(|_| invalid("That value can’t be written to a property."))?;
-                Ok((value.path, json))
-            })
-            .collect::<Result<_, BridgeError>>()?;
+            .map(|value| (value.path, value.value_yaml))
+            .collect();
         let deleted = DeletedEntry {
             property: property_def(deleted.property)?,
             at: deleted.at as usize,
@@ -421,6 +433,7 @@ mod tests {
             }],
             shown: Some(vec!["status".to_owned()]),
             group: None,
+            date: None,
         }
     }
 
@@ -476,17 +489,33 @@ mod tests {
     }
 
     #[test]
-    fn a_calendar_view_keeps_its_date_property_in_group() {
+    fn a_calendar_view_keeps_its_date_property_beside_the_grouping() {
         let calendar = SavedFolderView {
             layout: "calendar".to_owned(),
-            group: Some("due".to_owned()),
+            group: Some("Priority".to_owned()),
+            date: Some("due".to_owned()),
             ..board()
         };
         let view = saved_view(calendar).unwrap();
         assert_eq!(view.layout, ViewLayout::Calendar);
         let back = view_of(view);
         assert_eq!(back.layout, "calendar");
-        assert_eq!(back.group.as_deref(), Some("due"));
+        assert_eq!(
+            (back.group.as_deref(), back.date.as_deref()),
+            (Some("Priority"), Some("due"))
+        );
+    }
+
+    #[test]
+    fn a_property_name_is_checked_by_vault_cores_rules() {
+        let others = vec!["Effort".to_owned()];
+        assert_eq!(property_name_problem("Owner".into(), others.clone()), None);
+        for taken in ["", "Status", " effort ", "Two\nlines"] {
+            assert!(
+                property_name_problem(taken.into(), others.clone()).is_some(),
+                "{taken:?}"
+            );
+        }
     }
 
     #[test]
@@ -535,7 +564,7 @@ mod tests {
                 .delete_property(page(), "Urgency".to_owned())
                 .await
                 .unwrap();
-            assert_eq!(deleted.values[0].value_json, "\"High\"");
+            assert_eq!(deleted.values[0].value_yaml, "High\n");
             assert!(
                 app.folder_views(page())
                     .await

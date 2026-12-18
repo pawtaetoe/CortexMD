@@ -24,16 +24,16 @@ IconData propertyTypeIcon(PropertyType type) => switch (type) {
   PropertyType.url => Icons.link,
 };
 
-// The panel for a new property (`editing` null) or for changing one; `others` are the page's
-// other properties, whose names it can't take. `folder` names the page they belong to.
+// The panel for a new property (`editing` null) or for changing one of `owner`'s; it can't
+// take another property's name. `folder` names the page they belong to.
 Future<PropertyDefinition?> showPropertyEditor(
   BuildContext context, {
   required String folder,
-  required List<PropertyDefinition> others,
+  required PropertyChanges owner,
   PropertyDefinition? editing,
 }) => showPanel<PropertyDefinition>(
   context,
-  (context) => _PropertyEditor(folder: folder, others: others, editing: editing),
+  (context) => _PropertyEditor(folder: folder, owner: owner, editing: editing),
 );
 
 // A new property for `owner`'s sub-pages from the panel; its definition once written, null
@@ -43,7 +43,7 @@ Future<PropertyDefinition?> addProperty(
   required PropertyChanges owner,
   required String folder,
 }) async {
-  final added = await showPropertyEditor(context, folder: folder, others: owner.definitions.value);
+  final added = await showPropertyEditor(context, folder: folder, owner: owner);
   if (added == null) return null;
   return await owner.defineProperty(added) ? added : null;
 }
@@ -56,15 +56,7 @@ Future<void> editProperty(
   required PropertyDefinition property,
   required String folder,
 }) async {
-  final edited = await showPropertyEditor(
-    context,
-    folder: folder,
-    others: [
-      for (final each in owner.definitions.value)
-        if (each.name != property.name) each,
-    ],
-    editing: property,
-  );
+  final edited = await showPropertyEditor(context, folder: folder, owner: owner, editing: property);
   if (edited == null) return;
   if (edited.name != property.name && !await owner.renameProperty(property.name, edited.name)) {
     return;
@@ -102,10 +94,10 @@ Future<void> showPropertyMenu(
 ]);
 
 class _PropertyEditor extends StatefulWidget {
-  const _PropertyEditor({required this.folder, required this.others, this.editing});
+  const _PropertyEditor({required this.folder, required this.owner, this.editing});
 
   final String folder;
-  final List<PropertyDefinition> others;
+  final PropertyChanges owner;
   final PropertyDefinition? editing;
 
   @override
@@ -136,7 +128,11 @@ class _PropertyEditorState extends State<_PropertyEditor> {
 
   void _keep() {
     final name = _name.text.trim();
-    final problem = propertyNameProblem(name, widget.others);
+    final others = [
+      for (final each in widget.owner.definitions.value)
+        if (each.name != widget.editing?.name) each.name,
+    ];
+    final problem = widget.owner.propertyNameProblem(name, others);
     if (problem != null) {
       setState(() => _problem = problem);
       return;
@@ -163,7 +159,7 @@ class _PropertyEditorState extends State<_PropertyEditor> {
               words: adding
                   ? 'Every page inside ${widget.folder} can have it.'
                   : 'Renaming it renames it on every page inside ${widget.folder}. '
-                        'A new type keeps each page’s value as it is.',
+                        'A new type, or a renamed choice, keeps each page’s value as it is.',
               onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),

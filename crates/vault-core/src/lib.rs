@@ -37,7 +37,7 @@ pub use notes::path::VaultPath;
 pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
-pub use notes::property_defs::{PropertyDef, PropertyKind};
+pub use notes::property_defs::{PropertyDef, PropertyKind, name_problem as property_name_problem};
 pub use notes::review::{
     Annotation, PAGE_THREAD_TITLE, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment,
     review_entries, review_threads,

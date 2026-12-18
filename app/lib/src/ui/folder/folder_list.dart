@@ -31,17 +31,23 @@ class FolderList extends StatefulWidget {
 
 class _FolderListState extends State<FolderList> {
   // A re-sorted line slides from where it showed; one new to the list fades in.
-  final _motion = ListMotion(
-    extentOf: (id) => id.startsWith(_headingId) ? _headingHeight : _lineHeight,
+  late final _motion = ListMotion(
+    extentOf: (id) => id.startsWith(_headingId) ? _heights.heading : _heights.line,
   );
+  // The lines' and headings' heights at the reader's text size.
+  var _heights = (line: _lineHeight, heading: _headingHeight);
 
   FolderState get folder => widget.folder;
   FolderLinks get links => widget.links;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.properties, folder.definitions]),
     builder: (context, _) {
+      _heights = (
+        line: lineHeight(context, _lineHeight),
+        heading: MediaQuery.textScalerOf(context).scale(_headingHeight),
+      );
       final rows = folder.rows.value;
       if (rows.isEmpty) {
         _motion.update(const {'': <String>[]});
@@ -76,13 +82,19 @@ class _FolderListState extends State<FolderList> {
       return ListView.builder(
         itemCount: items.length,
         itemBuilder: (context, index) => switch (items[index]) {
-          final RowGroup heading => _Heading(group: heading),
+          final RowGroup heading => _Heading(group: heading, height: _heights.heading),
           final FolderRow row => MotionItem(
             key: ValueKey(row.path),
             motion: _motion,
             list: '',
             id: row.path,
-            child: _Line(row: row, shown: shown, links: links),
+            child: _Line(
+              row: row,
+              shown: shown,
+              folder: folder,
+              links: links,
+              height: _heights.line,
+            ),
           ),
           _ => const SizedBox.shrink(),
         },
@@ -92,15 +104,16 @@ class _FolderListState extends State<FolderList> {
 }
 
 class _Heading extends StatelessWidget {
-  const _Heading({required this.group});
+  const _Heading({required this.group, required this.height});
 
   final RowGroup group;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return SizedBox(
-      height: _headingHeight,
+      height: height,
       child: Semantics(
         header: true,
         child: Align(
@@ -123,18 +136,26 @@ class _Heading extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.row, required this.shown, required this.links});
+  const _Line({
+    required this.row,
+    required this.shown,
+    required this.folder,
+    required this.links,
+    required this.height,
+  });
 
   final FolderRow row;
   final List<String> shown;
+  final FolderState folder;
   final FolderLinks links;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final title = row.title.isEmpty ? 'Untitled' : row.title;
     return Container(
-      height: _lineHeight,
+      height: height,
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: palette.border.withAlpha(140))),
       ),
@@ -176,7 +197,12 @@ class _Line extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 180),
                   child: ClipRect(
-                    child: PropertyValue(row: row, name: key, onOpen: links.openPage),
+                    child: PropertyValue(
+                      row: row,
+                      name: key,
+                      onOpen: links.openPage,
+                      defined: folder.schema.of(key),
+                    ),
                   ),
                 ),
               ),

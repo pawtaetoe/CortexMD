@@ -294,6 +294,26 @@ void main() {
       expect(find.text('Grace Hopper'), findsOneWidget);
     });
 
+    testWidgets('Undo after leaving Settings puts the person back without a false failure', (
+      tester,
+    ) async {
+      final fake = FakeBackend();
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add a person'));
+      await _tapShown(tester, find.text('Remove person').first);
+      expect(fake.people.peerList.map((peer) => peer.name), isEmpty);
+
+      await tester.tap(find.text('Calendar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsView), findsNothing);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(fake.people.peerList.map((peer) => peer.name), ['Grace Hopper']);
+      expect(find.textContaining('Couldn’t put'), findsNothing);
+    });
+
     testWidgets('the GitHub username shows only while a GitHub token is set', (tester) async {
       final fake = FakeBackend();
       fake.github.token = 'none';

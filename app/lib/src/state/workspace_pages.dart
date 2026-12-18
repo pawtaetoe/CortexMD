@@ -43,16 +43,24 @@ mixin _WorkspacePages on _WorkspaceCore {
   }
 
   // Opens the page in the active tab once it is read, so the last view stays until the
-  // next is ready (docs/03 §4); a newer open wins. Its section unfolds.
+  // next is ready (docs/03 §4); a newer open wins. Its section unfolds. False when a newer
+  // open won and this one showed nothing.
   @override
-  Future<void> openPage(String path, String title) async {
+  Future<bool> openPage(String path, String title) async {
     final opening = ++_opening;
     sidebar.reveal(path);
     await pages.load(path);
-    if (opening != _opening) return;
+    if (opening != _opening) return false;
     phoneNav.beforePageOpens();
     tabs.show(PageTarget(path, title));
     recents.opened(path, title);
+    return true;
+  }
+
+  // Opens the page with the cursor in its title, selected, so typing renames it; not when a
+  // newer open won, or the title would be selected whenever the page opens later.
+  Future<void> openToName(String path, String title) async {
+    if (await openPage(path, title)) pages.rename(path);
   }
 
   // Back in the active tab, to the page or view it showed before; a page is read first, as
@@ -76,10 +84,9 @@ mixin _WorkspacePages on _WorkspaceCore {
     try {
       final path = await backend.createPage(side ?? defaultSide);
       await refreshTrees();
-      await openPage(path, 'Untitled');
-      pages.rename(path);
+      await openToName(path, 'Untitled');
     } on Object catch (error) {
-      notices.error('Couldn’t make a page. ${failureWords(error)}');
+      notices.error('Couldn’t make a page.${failureWords(error)}');
     }
   }
 

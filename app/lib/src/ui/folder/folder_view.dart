@@ -31,6 +31,9 @@ import 'relation_picker.dart';
 import 'view_editors.dart';
 import 'view_tabs.dart';
 
+// The least height a view's body gets; with less room under the header, the whole view scrolls.
+const _minBody = 320.0;
+
 class FolderView extends StatefulWidget {
   const FolderView({
     super.key,
@@ -89,44 +92,74 @@ class _FolderViewState extends State<FolderView> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final side = viewSide(context);
     return Semantics(
       container: true,
       explicitChildNodes: true,
       label: '${widget.title}, ${pageViewName(widget.view).toLowerCase()}',
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(viewSide(context), 56, viewSide(context), Space.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                widget.title.isEmpty ? 'Untitled' : widget.title,
-                style: Font.titleStyle(palette.text),
-              ),
-            ),
-            const SizedBox(height: Space.md),
-            ViewTabs(folder: _folder, notices: _workspace.notices),
-            const SizedBox(height: Space.md),
-            _Toolbar(workspace: _workspace, path: widget.path, folder: _folder),
-            _Notices(folder: _folder),
-            Expanded(
-              child: ValueListenableBuilder<FolderStatus>(
-                valueListenable: _folder.status,
-                builder: (context, status, _) => switch (status) {
-                  FolderStatus.loading => const SizedBox.shrink(),
-                  FolderStatus.failed => _Failed(folder: _folder),
-                  FolderStatus.ready => _Body(
-                    workspace: _workspace,
-                    path: widget.path,
-                    folder: _folder,
-                    links: _links,
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 56, side, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      widget.title.isEmpty ? 'Untitled' : widget.title,
+                      style: Font.titleStyle(palette.text),
+                    ),
                   ),
-                },
+                  const SizedBox(height: Space.md),
+                  ViewTabs(folder: _folder, notices: _workspace.notices),
+                  const SizedBox(height: Space.md),
+                  _Toolbar(workspace: _workspace, path: widget.path, folder: _folder),
+                  _Notices(folder: _folder),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 0, side, Space.lg),
+            sliver: SliverLayoutBuilder(
+              builder: (context, constraints) {
+                // The body fills the room under the header, at least _minBody.
+                final room =
+                    constraints.viewportMainAxisExtent -
+                    constraints.precedingScrollExtent -
+                    Space.lg;
+                // A calendar needs more to show a month's chips; the view scrolls as one for it,
+                // rather than the calendar scrolling inside.
+                return SliverToBoxAdapter(
+                  child: ValueSelector<SavedFolderView, bool>(
+                    listenable: _folder.view,
+                    select: (view) => modeOf(view.layout) == PageMode.calendar,
+                    builder: (context, calendar, child) {
+                      final least = calendar ? calendarLeastHeight : _minBody;
+                      return SizedBox(height: room < least ? least : room, child: child);
+                    },
+                    child: ValueListenableBuilder<FolderStatus>(
+                      valueListenable: _folder.status,
+                      builder: (context, status, _) => switch (status) {
+                        FolderStatus.loading => const SizedBox.shrink(),
+                        FolderStatus.failed => _Failed(folder: _folder),
+                        FolderStatus.ready => _Body(
+                          workspace: _workspace,
+                          path: widget.path,
+                          folder: _folder,
+                          links: _links,
+                        ),
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -393,7 +426,7 @@ class _PlaceBy extends StatelessWidget {
       final defined = folder.definitions.value;
       final keys = dateKeys(folder.rows.value, defined);
       if (keys.length < 2) return const SizedBox.shrink();
-      final shown = dateKeyOf(folder.rows.value, folder.view.value.group, defined);
+      final shown = dateKeyOf(folder.rows.value, folder.view.value.date, defined);
       return Builder(
         builder: (anchor) => LabelButton(
           'Place by ${columnLabel(shown)}',
@@ -401,7 +434,7 @@ class _PlaceBy extends StatelessWidget {
             for (final key in keys)
               MenuEntry(
                 columnLabel(key),
-                () => folder.change(folder.view.value.copyWith(group: () => key)),
+                () => folder.change(folder.view.value.copyWith(date: () => key)),
                 checked: key == shown,
               ),
           ]),

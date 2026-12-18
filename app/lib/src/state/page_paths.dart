@@ -33,6 +33,9 @@ bool isTemplate(String path) => plainPath(path).toLowerCase().startsWith('templa
 // Whether `path` is a page shared with the user, which can't be moved, renamed or binned.
 bool isSharedRoot(String path) => sideOf(path).startsWith('shared:') && parentOf(path) == null;
 
+// Whether `path` can be shared: only pages on the server can.
+bool canShare(String path) => sideOf(path) == 'server';
+
 bool _standsApart(String side) => side.startsWith('space:') || side.startsWith('shared:');
 
 String _slug(String path) => path.replaceFirst(RegExp(r'\.md$'), '').toLowerCase();

@@ -372,7 +372,8 @@ Future<void> showChoices(
 ]);
 
 // A text, number or URL value typed in place; kept on Enter or on leaving the field. A number
-// that doesn't read as one isn't kept, and `onInvalid` says why.
+// that doesn't read as one isn't kept, and `onProblem` says why, then null once the text is
+// back to the saved value.
 class TypedField extends StatefulWidget {
   const TypedField({
     super.key,
@@ -380,7 +381,7 @@ class TypedField extends StatefulWidget {
     required this.value,
     required this.type,
     required this.onChanged,
-    required this.onInvalid,
+    required this.onProblem,
     this.autofocus = false,
     this.focusNode,
   });
@@ -389,7 +390,7 @@ class TypedField extends StatefulWidget {
   final String value;
   final PropertyType type;
   final ValueChanged<Object?> onChanged;
-  final ValueChanged<String> onInvalid;
+  final ValueChanged<String?> onProblem;
   final bool autofocus;
   final FocusNode? focusNode;
 
@@ -428,11 +429,11 @@ class _TypedFieldState extends State<TypedField> {
 
   void _keep() {
     final text = _text.text.trim();
-    if (text == widget.value.trim()) return;
+    if (text == widget.value.trim()) return widget.onProblem(null);
     if (text.isEmpty) return widget.onChanged(null);
     if (widget.type != PropertyType.number) return widget.onChanged(text);
     final number = numberOf(text);
-    number == null ? widget.onInvalid('“$text” isn’t a number.') : widget.onChanged(number);
+    number == null ? widget.onProblem('“$text” isn’t a number.') : widget.onChanged(number);
   }
 
   @override

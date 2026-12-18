@@ -131,8 +131,7 @@ class _PageArtState extends State<PageArt> {
               _Quiet(
                 hovered: widget.hovered,
                 busy: _busy,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+                child: Wrap(
                   children: [
                     if (icon.isEmpty)
                       _QuietButton(

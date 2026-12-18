@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../calendar/calendar_dates.dart';
 import '../rust/api/saved_views.dart';
 import 'property_types.dart';
 
@@ -221,12 +222,17 @@ CellKind kindOf(FolderRow row, String key, [PropertyDefinition? defined]) {
   };
 }
 
+// Whether `value` is a day as a date property holds it: `YYYY-MM-DD`. The Table picks such a
+// value in the date picker and the calendar places a page by it.
+bool isDayValue(Object? value) => value is String && isDay(value);
+
 CellKind cellKind(String key, Object? value) => switch (key) {
   'status' => CellKind.status,
   'write_policy' => CellKind.access,
   'tags' => CellKind.tags,
   'date' || 'end' => CellKind.date,
   'time' || 'end_time' => CellKind.time,
+  _ when isDayValue(value) => CellKind.date,
   _ when value is bool => CellKind.check,
   _ when value is List || value is Map => CellKind.list,
   _ => CellKind.text,

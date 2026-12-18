@@ -13,6 +13,7 @@ import 'package:cortexmd/src/ui/calendar/event_chip.dart';
 import 'package:cortexmd/src/ui/folder/folder_calendar.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,10 +73,11 @@ Finder _chips(String day) => find.descendant(of: _cell(day), matching: find.byTy
 Finder _inCalendar(Finder finder) =>
     find.descendant(of: find.byType(FolderCalendarView), matching: finder);
 
-// Drags what is at `from` to the middle of `to`, as a finger or the mouse would.
+// Drags what is at `from` to the middle of `to`, as a finger or the mouse would; held first,
+// as a page under No date lifts on a long press on touch.
 Future<void> _drag(WidgetTester tester, Offset from, Offset to) async {
   final gesture = await tester.startGesture(from);
-  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
   await gesture.moveTo(Offset((from.dx + to.dx) / 2, (from.dy + to.dy) / 2));
   await gesture.moveTo(to);
   await gesture.up();
@@ -133,12 +135,23 @@ void main() {
       expect(dateKeyOf(rows, 'Code', defined), 'date');
     });
 
-    test('a board keeps its Select grouping until the calendar comes or goes', () {
+    test('a valued Date property of the page places pages ahead of the date fallback', () {
+      final defined = [definition('Deadline', PropertyType.date)];
+      final rows = [
+        _row('A', {'Deadline': '2026-12-01'}),
+        _row('B', {'Deadline': 'later'}),
+      ];
+      expect(dateKeys(rows, defined), ['Deadline']);
+      expect(dateKeyOf(rows, null, defined), 'Deadline');
+    });
+
+    test('a board keeps its grouping through the calendar, which keeps its date', () {
       final board = newView('Board', PageMode.kanban).copyWith(group: () => 'Stage');
       expect(board.withLayout('list').withLayout('kanban').group, 'Stage');
-      final calendar = board.withLayout('calendar');
-      expect(calendar.group, isNull);
-      expect(calendar.copyWith(group: () => 'Deadline').withLayout('kanban').group, isNull);
+      final calendar = board.withLayout('calendar').copyWith(date: () => 'Deadline');
+      final back = calendar.withLayout('kanban');
+      expect((back.group, back.date), ('Stage', 'Deadline'));
+      expect(back.withLayout('calendar').date, 'Deadline');
     });
   });
 
@@ -201,6 +214,23 @@ void main() {
 
       expect(backend.properties['Projects/Native app.md'], {'date': '2026-12-11', 'time': '09:30'});
       expect([for (final edit in backend.propertyEdits.single.$2) edit.key], ['date']);
+    });
+
+    test('pages sit on the page’s own Date property and new ones start on it', () async {
+      final backend = FakeBackend()
+        ..properties['Projects/Native app.md'] = {'Deadline': '2026-12-01'}
+        ..propertyDefs['Projects.md'] = [definition('Deadline', PropertyType.date)];
+      final folder = FolderState(backend, 'Projects.md', layout: PageMode.calendar);
+      await folder.load();
+      final calendar = FolderCalendar(backend, folder, editable: true);
+      addTearDown(() {
+        calendar.dispose();
+        folder.dispose();
+      });
+
+      expect(calendar.data.value.events.single.date, '2026-12-01');
+      expect([for (final row in calendar.noDate.value) row.title], ['Editor spike']);
+      expect(calendar.startingOn('2026-12-05'), {'Deadline': '2026-12-05'});
     });
 
     test('a page with no day takes the one it is dropped on', () async {
@@ -416,10 +446,83 @@ void main() {
       await tester.pump(saveDelay);
       await tester.pumpAndSettle();
       final (_, views) = backend.viewSaves.last;
-      expect((views.single.layout, views.single.group), ('calendar', 'due'));
+      expect((views.single.layout, views.single.date), ('calendar', 'due'));
     });
 
-    testWidgets('the layout comes back on the next launch, and leaving it drops the date', (
+    testWidgets('a board shown as a calendar and back keeps its grouping, saved', (tester) async {
+      final backend = _plan()
+        ..savedViews['Projects.md'] = [
+          const SavedFolderView(
+            name: 'Board',
+            layout: 'kanban',
+            filters: [],
+            sorts: [],
+            group: 'status',
+          ),
+        ];
+      await pumpShell(tester, backend: backend);
+      await tester.tap(find.text('Projects'));
+      await tester.pumpAndSettle();
+      shellWorkspace(tester).views.set('Projects.md', PageMode.kanban);
+      await tester.pumpAndSettle();
+      for (final layout in ['calendar', 'kanban']) {
+        await tester.tap(find.bySemanticsLabel('More for the view Board'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Show as $layout'));
+        await tester.pumpAndSettle();
+        await tester.pump(saveDelay);
+        await tester.pumpAndSettle();
+      }
+
+      final (_, views) = backend.viewSaves.last;
+      expect((views.single.layout, views.single.group), ('kanban', 'status'));
+    });
+
+    testWidgets('on touch a swipe on the No date tray scrolls it rather than lifting a page', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        final backend = _plan();
+        for (var n = 1; n <= 12; n++) {
+          backend.pages['local']!['Projects/Waiting $n.md'] = 'Waiting $n';
+        }
+        await pumpShell(tester, backend: backend, size: const Size(390, 844));
+        await shellWorkspace(tester).openPage('Projects.md', 'Projects');
+        shellWorkspace(tester).views.set('Projects.md', PageMode.calendar);
+        await tester.pumpAndSettle();
+        final chip = _inCalendar(find.text('Editor spike'));
+        final tray = find.ancestor(of: chip, matching: find.byType(Scrollable));
+        final position = tester.state<ScrollableState>(tray.first).position;
+
+        await tester.dragFrom(tester.getCenter(chip), const Offset(-150, 0));
+        await tester.pumpAndSettle();
+
+        expect(position.pixels, greaterThan(0));
+        expect(backend.propertyEdits, isEmpty);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('a short window scrolls the folder view as one, not the calendar inside it', (
+      tester,
+    ) async {
+      await pumpShell(tester, backend: _plan(), size: const Size(1000, 600));
+      await shellWorkspace(tester).openPage('Projects.md', 'Projects');
+      shellWorkspace(tester).views.set('Projects.md', PageMode.calendar);
+      await tester.pumpAndSettle();
+      final vertical = find.descendant(
+        of: find.byType(FolderCalendarView),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is SingleChildScrollView && widget.scrollDirection == Axis.vertical,
+        ),
+      );
+      expect(vertical, findsNothing);
+      expect(tester.getSize(find.byType(FolderCalendarView)).height, greaterThanOrEqualTo(600));
+    });
+
+    testWidgets('an older calendar keeps its date property, and leaving it keeps it apart', (
       tester,
     ) async {
       final backend = _plan()
@@ -435,7 +538,7 @@ void main() {
       final next = FakeBackend(device: backend.device)
         ..properties.addAll(backend.properties)
         ..savedViews['Projects.md'] = [
-          for (final view in backend.savedViews['Projects.md']!) view.copyWith(group: () => 'date'),
+          for (final view in backend.savedViews['Projects.md']!) view.copyWith(date: () => 'date'),
         ];
       await pumpShell(tester, backend: next);
       await tester.tap(find.text('Projects').first);
@@ -452,7 +555,7 @@ void main() {
 
       final (_, views) = next.viewSaves.last;
       expect(views.single.layout, 'kanban');
-      expect(views.single.group, isNull);
+      expect((views.single.group, views.single.date), (null, 'date'));
     });
   });
 }

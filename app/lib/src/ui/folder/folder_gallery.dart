@@ -50,7 +50,7 @@ class _FolderGalleryState extends State<FolderGallery> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([folder.rows, folder.view, folder.properties]),
+    listenable: Listenable.merge([folder.rows, folder.view, folder.properties, folder.definitions]),
     builder: (context, _) {
       final rows = folder.rows.value;
       _motion.update({
@@ -88,7 +88,13 @@ class _FolderGalleryState extends State<FolderGallery> {
               list: '',
               id: rows[index].path,
               offsetOf: from,
-              child: _Card(row: rows[index], shown: shown, links: links, backend: backend),
+              child: _Card(
+                row: rows[index],
+                shown: shown,
+                folder: folder,
+                links: links,
+                backend: backend,
+              ),
             ),
           );
         },
@@ -98,10 +104,17 @@ class _FolderGalleryState extends State<FolderGallery> {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.row, required this.shown, required this.links, required this.backend});
+  const _Card({
+    required this.row,
+    required this.shown,
+    required this.folder,
+    required this.links,
+    required this.backend,
+  });
 
   final FolderRow row;
   final List<String> shown;
+  final FolderState folder;
   final FolderLinks links;
   final EditorBackend backend;
 
@@ -162,7 +175,12 @@ class _Card extends StatelessWidget {
                   child: cellText(row.properties[key]).isEmpty
                       ? const SizedBox.shrink()
                       : ClipRect(
-                          child: PropertyValue(row: row, name: key, onOpen: links.openPage),
+                          child: PropertyValue(
+                            row: row,
+                            name: key,
+                            onOpen: links.openPage,
+                            defined: folder.schema.of(key),
+                          ),
                         ),
                 ),
               ),

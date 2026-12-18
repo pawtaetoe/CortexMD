@@ -119,8 +119,7 @@ extension PageActions on Workspace {
       final copy = await backend.duplicatePage(path);
       await refreshTrees();
       notices.say('Duplicated $title.');
-      await openPage(copy, sidebar.titleOf(copy) ?? '$title (copy)');
-      pages.rename(copy);
+      await openToName(copy, sidebar.titleOf(copy) ?? '$title (copy)');
     } on Object catch (error) {
       notices.error('Couldn’t duplicate $title. ${failureWords(error)}');
     }
@@ -157,8 +156,8 @@ extension PageActions on Workspace {
 
   // Opens the page with the cursor in its title, selected, so typing renames it.
   Future<void> renamePage(String path) async {
-    if (tabs.currentPath.value != path) await openPage(path, pageName(path));
-    pages.rename(path);
+    if (tabs.currentPath.value == path) return pages.rename(path);
+    await openToName(path, pageName(path));
   }
 
   // A new Untitled page inside `parent`, which unfolds; opened to be named. It starts with
@@ -178,8 +177,7 @@ extension PageActions on Workspace {
       }
       sidebar.unfold(parent);
       await refreshTrees();
-      await openPage(path, 'Untitled');
-      pages.rename(path);
+      await openToName(path, 'Untitled');
     } on Object catch (error) {
       notices.error('Couldn’t make a page inside ${pageName(parent)}. ${failureWords(error)}');
     }

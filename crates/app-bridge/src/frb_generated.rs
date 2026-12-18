@@ -41,7 +41,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 500956531;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1991257882;
 
 // Section: executor
 
@@ -14656,6 +14656,39 @@ fn wire__crate__api__files__pdf_first_page_impl(
         },
     )
 }
+fn wire__crate__api__saved_views__property_name_problem_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "property_name_problem",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            let api_others = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::api::saved_views::property_name_problem(
+                    api_name, api_others,
+                ))?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__diagram__render_mermaid_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -17944,10 +17977,10 @@ impl SseDecode for crate::api::saved_views::PropertyValueAt {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_path = <String>::sse_decode(deserializer);
-        let mut var_valueJson = <String>::sse_decode(deserializer);
+        let mut var_valueYaml = <String>::sse_decode(deserializer);
         return crate::api::saved_views::PropertyValueAt {
             path: var_path,
-            value_json: var_valueJson,
+            value_yaml: var_valueYaml,
         };
     }
 }
@@ -18523,6 +18556,7 @@ impl SseDecode for crate::api::saved_views::SavedFolderView {
             <Vec<crate::api::saved_views::FolderViewSort>>::sse_decode(deserializer);
         let mut var_shown = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_group = <Option<String>>::sse_decode(deserializer);
+        let mut var_date = <Option<String>>::sse_decode(deserializer);
         return crate::api::saved_views::SavedFolderView {
             name: var_name,
             layout: var_layout,
@@ -18530,6 +18564,7 @@ impl SseDecode for crate::api::saved_views::SavedFolderView {
             sorts: var_sorts,
             shown: var_shown,
             group: var_group,
+            date: var_date,
         };
     }
 }
@@ -20044,8 +20079,8 @@ fn pde_ffi_dispatcher_primary_impl(
         241 => wire__crate__api__files__clipboard_image_impl(port, ptr, rust_vec_len, data_len),
         246 => wire__crate__api__page__page_markdown_impl(port, ptr, rust_vec_len, data_len),
         247 => wire__crate__api__files__pdf_first_page_impl(port, ptr, rust_vec_len, data_len),
-        248 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
-        251 => wire__crate__api__spell__spell_languages_impl(port, ptr, rust_vec_len, data_len),
+        249 => wire__crate__api__diagram__render_mermaid_impl(port, ptr, rust_vec_len, data_len),
+        252 => wire__crate__api__spell__spell_languages_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -20073,8 +20108,11 @@ fn pde_ffi_dispatcher_sync_impl(
         243 => wire__crate__api__page_links__embeds_page_impl(ptr, rust_vec_len, data_len),
         244 => wire__crate__api__page__markdown_of_impl(ptr, rust_vec_len, data_len),
         245 => wire__crate__api__math__math_layout_impl(ptr, rust_vec_len, data_len),
-        249 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
-        250 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
+        248 => {
+            wire__crate__api__saved_views__property_name_problem_impl(ptr, rust_vec_len, data_len)
+        }
+        250 => wire__crate__api__review__review_threads_impl(ptr, rust_vec_len, data_len),
+        251 => wire__crate__api__page__set_properties_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -22358,7 +22396,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::saved_views::PropertyValueAt 
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.path.into_into_dart().into_dart(),
-            self.value_json.into_into_dart().into_dart(),
+            self.value_yaml.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -23089,6 +23127,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::saved_views::SavedFolderView 
             self.sorts.into_into_dart().into_dart(),
             self.shown.into_into_dart().into_dart(),
             self.group.into_into_dart().into_dart(),
+            self.date.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -26170,7 +26209,7 @@ impl SseEncode for crate::api::saved_views::PropertyValueAt {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.path, serializer);
-        <String>::sse_encode(self.value_json, serializer);
+        <String>::sse_encode(self.value_yaml, serializer);
     }
 }
 
@@ -26533,6 +26572,7 @@ impl SseEncode for crate::api::saved_views::SavedFolderView {
         <Vec<crate::api::saved_views::FolderViewSort>>::sse_encode(self.sorts, serializer);
         <Option<Vec<String>>>::sse_encode(self.shown, serializer);
         <Option<String>>::sse_encode(self.group, serializer);
+        <Option<String>>::sse_encode(self.date, serializer);
     }
 }
 

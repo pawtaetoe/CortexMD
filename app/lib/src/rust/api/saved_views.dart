@@ -9,6 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `definition_of`, `filter_of`, `filters_of`, `property_def`, `relation_of`, `row_of`, `rows_of`, `saved_view`, `sorts_of`, `view_of`
 
+String? propertyNameProblem({required String name, required List<String> others}) =>
+    RustLib.instance.api.crateApiSavedViewsPropertyNameProblem(name: name, others: others);
+
 class DeletedFolderProperty {
   final PropertyDefinition property;
   final int at;
@@ -141,12 +144,12 @@ class PropertyDefinition {
 
 class PropertyValueAt {
   final String path;
-  final String valueJson;
+  final String valueYaml;
 
-  const PropertyValueAt({required this.path, required this.valueJson});
+  const PropertyValueAt({required this.path, required this.valueYaml});
 
   @override
-  int get hashCode => path.hashCode ^ valueJson.hashCode;
+  int get hashCode => path.hashCode ^ valueYaml.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -154,7 +157,7 @@ class PropertyValueAt {
       other is PropertyValueAt &&
           runtimeType == other.runtimeType &&
           path == other.path &&
-          valueJson == other.valueJson;
+          valueYaml == other.valueYaml;
 }
 
 class RelatedPage {
@@ -184,6 +187,7 @@ class SavedFolderView {
   final List<FolderViewSort> sorts;
   final List<String>? shown;
   final String? group;
+  final String? date;
 
   const SavedFolderView({
     required this.name,
@@ -192,6 +196,7 @@ class SavedFolderView {
     required this.sorts,
     this.shown,
     this.group,
+    this.date,
   });
 
   @override
@@ -201,7 +206,8 @@ class SavedFolderView {
       filters.hashCode ^
       sorts.hashCode ^
       shown.hashCode ^
-      group.hashCode;
+      group.hashCode ^
+      date.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -213,7 +219,8 @@ class SavedFolderView {
           filters == other.filters &&
           sorts == other.sorts &&
           shown == other.shown &&
-          group == other.group;
+          group == other.group &&
+          date == other.date;
 }
 
 class ViewRow {

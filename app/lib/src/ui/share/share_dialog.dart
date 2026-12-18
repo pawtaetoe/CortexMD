@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart' show failureWords;
 import '../../rust/api/sharing.dart';
 import '../../state/notices.dart';
-import '../../state/page_paths.dart';
 import '../../state/share_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
@@ -22,9 +21,6 @@ import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'link_rows.dart';
-
-// Only pages on the server can be shared.
-bool canShare(String path) => sideOf(path) == 'server';
 
 Future<void> showShareDialog(BuildContext context, Workspace workspace, String path) =>
     showPanel<void>(context, (context) => ShareDialog(workspace: workspace, path: path));

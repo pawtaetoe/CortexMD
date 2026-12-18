@@ -338,6 +338,7 @@ mixin Loads<W extends StatefulWidget, T> on State<W> {
   }
 
   Future<void> reload() async {
+    if (!mounted) return;
     setState(() => failure = null);
     try {
       final value = await load();

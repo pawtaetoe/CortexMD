@@ -342,6 +342,23 @@ void main() {
       expect(find.widgetWithText(LabelButton, 'main'), findsOneWidget);
     });
 
+    testWidgets('no branches listed says so in the dialog and offers Try again', (tester) async {
+      final fake = await _openPulls(tester);
+      final branches = fake.github.branchList;
+      fake.github.branchList = const [];
+      await tester.tap(_in(PullsView, 'New pull request'));
+      await tester.pumpAndSettle();
+      expect(
+        _inPanel('GitHub doesn’t list any branches of octo/notes yet. Try again in a moment.'),
+        findsOneWidget,
+      );
+      expect(_button(tester, 'Create pull request').onPressed, isNull);
+      fake.github.branchList = branches;
+      await tester.tap(_inPanel('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(LabelButton, 'main'), findsOneWidget);
+    });
+
     test('titles come from the branch name', () {
       expect(titleFromBranch('fix-share_dialog'), 'Fix share dialog');
       expect(titleFromBranch('feature/week'), 'Feature/week');
@@ -456,6 +473,18 @@ void main() {
       await tester.tap(_in(PullsView, 'Create pull request'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Use Edit first… to choose one.'), findsOneWidget);
+      expect(fake.github.createdPulls, isEmpty);
+    });
+
+    testWidgets('with no branches listed yet, it says so rather than naming no other branch', (
+      tester,
+    ) async {
+      final fake = await _openPulls(tester, backend: pushedRecently());
+      fake.github.branchList = const [];
+      await tester.tap(_in(PullsView, 'Create pull request'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('doesn’t list any branches of octo/notes yet'), findsOneWidget);
+      expect(find.textContaining('no other branch'), findsNothing);
       expect(fake.github.createdPulls, isEmpty);
     });
 

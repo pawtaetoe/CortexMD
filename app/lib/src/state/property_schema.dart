@@ -14,6 +14,9 @@ import '../rust/api/saved_views.dart';
 abstract interface class PropertyChanges {
   ValueListenable<List<PropertyDefinition>> get definitions;
 
+  // Why `name` can't name a property beside the ones named `others`, or null when it can.
+  String? propertyNameProblem(String name, Iterable<String> others);
+
   // Adds a property, or changes the type or choices of the one by its name; false when
   // refused.
   Future<bool> defineProperty(PropertyDefinition property);
@@ -58,14 +61,15 @@ class PropertySchema implements PropertyChanges {
     final reading = ++_reading;
     try {
       final set = await _backend.folderViews(page);
-      if (!_disposed && reading == _reading) take(set.properties);
+      if (reading == _reading) take(set.properties);
     } on Object {
       return;
     }
   }
 
+  // Shows `read`, unless the page was left: an Undo then still writes through the backend.
   void take(List<PropertyDefinition> read) {
-    if (!_same(read, definitions.value)) definitions.value = read;
+    if (!_disposed && !_same(read, definitions.value)) definitions.value = read;
   }
 
   // Pages changed elsewhere: read again when the views file is one of them.
@@ -74,21 +78,25 @@ class PropertySchema implements PropertyChanges {
   }
 
   @override
-  Future<bool> defineProperty(PropertyDefinition property) =>
-      _changing('add ${property.name}', () async {
-        final at = definitions.value.indexWhere((each) => each.name == property.name);
-        definitions.value = at < 0
-            ? [...definitions.value, property]
-            : ([...definitions.value]..[at] = property);
-        await _backend.defineProperty(page, property);
-      });
+  String? propertyNameProblem(String name, Iterable<String> others) =>
+      _backend.propertyNameProblem(name, others.toList());
+
+  @override
+  Future<bool> defineProperty(PropertyDefinition property) => _changing(
+    'add ${property.name}',
+    () async {
+      final at = definitions.value.indexWhere((each) => each.name == property.name);
+      _show(at < 0 ? [...definitions.value, property] : ([...definitions.value]..[at] = property));
+      await _backend.defineProperty(page, property);
+    },
+  );
 
   @override
   Future<bool> renameProperty(String from, String to) => _changing('rename $from', () async {
-    definitions.value = [
+    _show([
       for (final each in definitions.value)
         each.name == from ? definition(to.trim(), each.type, each.choices) : each,
-    ];
+    ]);
     await _backend.renameProperty(page, from: from, to: to.trim());
   });
 
@@ -96,10 +104,10 @@ class PropertySchema implements PropertyChanges {
   Future<DeletedFolderProperty?> deleteProperty(String name) async {
     DeletedFolderProperty? deleted;
     await _changing('delete $name', () async {
-      definitions.value = [
+      _show([
         for (final each in definitions.value)
           if (each.name != name) each,
-      ];
+      ]);
       deleted = await _backend.deleteProperty(page, name);
     });
     return deleted;
@@ -108,6 +116,10 @@ class PropertySchema implements PropertyChanges {
   @override
   Future<bool> restoreProperty(DeletedFolderProperty deleted) =>
       _changing('put ${deleted.property.name} back', () => _backend.restoreProperty(page, deleted));
+
+  void _show(List<PropertyDefinition> shown) {
+    if (!_disposed) definitions.value = shown;
+  }
 
   // Runs a change shown at once, then reads the definitions as written.
   Future<bool> _changing(String what, Future<void> Function() change) async {

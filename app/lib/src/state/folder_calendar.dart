@@ -1,6 +1,6 @@
 // A page's sub-pages on the Calendar's own views (docs/03 §4 item 3): each sits on the day its
 // date property names, `end` makes it span days, and a page without the day waits in "No
-// date". The view's `group` names the date property, else the first one the pages have. A
+// date". The view's `date` names the date property, else the first one the pages have. A
 // move or a new page goes through the folder's property edits, so a read-only page's can't.
 import 'package:flutter/foundation.dart';
 
@@ -15,28 +15,32 @@ import 'folder_state.dart';
 // The property most pages carry their day in; it alone has an End date and a Time.
 const dateKey = 'date';
 
-// Keys whose every value is a `YYYY-MM-DD` day (the End date is no start), the date property
-// first, then by name; just the date property when no page has a day. The page's own
-// properties go by their type: a Date one is offered before any page has it, another never.
+// The keys pages have days in, the date property first, then by name: each whose every value
+// is a `YYYY-MM-DD` day (the End date is no start), and each of the page's own Date properties
+// a page has a day for. The date property stands in when no page has a day. The page's other
+// Date properties follow, offered before any page has them; its other types never are.
 List<String> dateKeys(List<FolderRow> rows, [List<PropertyDefinition> defined = const []]) {
   final typed = {for (final each in defined) each.name: each.type == PropertyType.date};
   final days = <String, bool>{};
   for (final row in rows) {
     for (final MapEntry(:key, :value) in row.properties.entries) {
-      if (key == 'end' || value == null || typed.containsKey(key)) continue;
-      days[key] = (days[key] ?? true) && value is String && isDay(value);
+      if (key == 'end' || value == null || typed[key] == false) continue;
+      final day = isDayValue(value);
+      // A Date property counts once a page has a day for it, whatever the others hold.
+      days[key] = typed[key] == true ? day || (days[key] ?? false) : (days[key] ?? true) && day;
     }
   }
   final found = {
     for (final MapEntry(:key, value: all) in days.entries)
       if (all) key,
   };
-  return orderColumns({
-    if (found.isEmpty) dateKey,
-    ...found,
-    for (final MapEntry(:key, value: isDate) in typed.entries)
-      if (isDate) key,
-  });
+  return [
+    ...orderColumns(found.isEmpty ? {dateKey} : found),
+    ...orderColumns({
+      for (final MapEntry(:key, value: isDate) in typed.entries)
+        if (isDate && !found.contains(key)) key,
+    }),
+  ];
 }
 
 // The date property shown: the view's own `chosen` while it is one, else the first.
@@ -70,7 +74,7 @@ class FolderCalendar extends CalendarState {
   String get noun => 'page';
 
   String get property =>
-      dateKeyOf(folder.rows.value, folder.view.value.group, folder.definitions.value);
+      dateKeyOf(folder.rows.value, folder.view.value.date, folder.definitions.value);
 
   @override
   void dispose() {

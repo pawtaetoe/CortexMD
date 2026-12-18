@@ -45,6 +45,10 @@ String titleFromBranch(String branch) {
   return spaced.isEmpty ? spaced : spaced[0].toUpperCase() + spaced.substring(1);
 }
 
+// GitHub lists no branches for an empty repository, or briefly after a first push.
+String _noBranches(String repo) =>
+    'GitHub doesn’t list any branches of $repo yet. Try again in a moment.';
+
 // Makes the pull request, then opens it beside `section`'s list; returns its name.
 Future<String> _makePull(
   Workspace workspace, {
@@ -79,6 +83,10 @@ Future<String?> createPullQuickly(
 }) async {
   try {
     final branches = await workspace.backend.github.branches(branch.repo);
+    if (branches.isEmpty) {
+      workspace.notices.error(_noBranches(branch.repo));
+      return null;
+    }
     final base = branches.where((each) => each.isDefault).firstOrNull?.name;
     if (base == null || base == branch.name) {
       workspace.notices.error(
@@ -154,12 +162,22 @@ class _NewPullPanelState extends State<_NewPullPanel> {
   Future<void> _read() async {
     setState(() {
       _branches = null;
+      _base = null;
+      _head = null;
       _failure = null;
       _unread = false;
     });
     try {
       final branches = await widget.workspace.backend.github.branches(_repo);
       if (!mounted) return;
+      if (branches.isEmpty) {
+        setState(() {
+          _branches = branches;
+          _unread = true;
+          _failure = _noBranches(_repo);
+        });
+        return;
+      }
       final names = [for (final each in branches) each.name];
       final fallback =
           branches.where((each) => each.isDefault).firstOrNull?.name ?? names.firstOrNull;

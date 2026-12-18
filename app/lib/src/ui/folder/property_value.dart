@@ -19,13 +19,13 @@ class PropertyValue extends StatelessWidget {
     required this.row,
     required this.name,
     required this.onOpen,
-    this.defined,
+    required this.defined,
   });
 
   final FolderRow row;
   final String name;
   final OpenPage onOpen;
-  // The property as the page defines it, when it does.
+  // The property as the page defines it; null when it doesn't.
   final PropertyDefinition? defined;
 
   @override

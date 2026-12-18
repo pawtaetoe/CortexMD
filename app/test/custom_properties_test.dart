@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
+import 'package:cortexmd/src/state/property_schema.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
 import 'package:cortexmd/src/ui/page/property_fields.dart';
@@ -84,12 +85,13 @@ Future<void> _newFromBar(WidgetTester tester) async {
 
 void main() {
   group('property types', () {
-    test('a name the app uses, or one taken, is refused in plain words', () {
-      expect(propertyNameProblem('', const []), isNotNull);
-      expect(propertyNameProblem('Status', const []), contains('already has'));
-      final others = [definition('Effort', PropertyType.number)];
-      expect(propertyNameProblem('effort', others), isNotNull);
-      expect(propertyNameProblem('Owner', others), isNull);
+    test('a name is checked by the backend, beside the other names', () {
+      final backend = FakeBackend();
+      final schema = PropertySchema(backend, 'Projects.md');
+      expect(schema.propertyNameProblem('Status', const []), contains('already has'));
+      expect(schema.propertyNameProblem('effort', const ['Effort']), isNotNull);
+      expect(schema.propertyNameProblem('Owner', const ['Effort']), isNull);
+      schema.dispose();
     });
 
     test('a number reads as an int or a decimal, else not at all', () {

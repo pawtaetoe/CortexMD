@@ -33,7 +33,12 @@ class ShownAddress {
 }
 
 class ShareState {
-  ShareState(this._backend, this.path);
+  ShareState(this._backend, this.path) {
+    _open.add(this);
+  }
+
+  // The states of dialogs showing now, so an Undo from a closed one reaches the open ones.
+  static final _open = <ShareState>{};
 
   final Backend _backend;
   final String path;
@@ -53,6 +58,7 @@ class ShareState {
 
   void dispose() {
     _closed = true;
+    _open.remove(this);
     for (final notifier in [access, links, people, failure, readFailure, address, invite, busy]) {
       notifier.dispose();
     }
@@ -127,10 +133,13 @@ class ShareState {
     await _reloadAccess();
   });
 
-  // Puts `person` back at their old level; throws when it fails. Works after the dialog closed.
+  // Puts `person` back at their old level; throws when it fails. Works after the dialog closed,
+  // and updates the dialog open on the page now, if any.
   Future<void> restore(DirectAccess person) async {
     await _backend.sharePage(path, user: person.user, level: person.level);
-    await _reloadAccess();
+    for (final each in [..._open.where((state) => state.path == path)]) {
+      await each._reloadAccess();
+    }
   }
 
   Future<bool> createLink(NewLink link) => _run('make the link', () async {

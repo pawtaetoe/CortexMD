@@ -3,6 +3,7 @@
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/state/sync_watch.dart';
+import 'package:cortexmd/src/state/updates.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,10 +116,17 @@ void main() {
     });
   });
 
+  const outOfDate = SyncStatus(
+    reach: SyncReach.online,
+    state: SyncState.updateRequired,
+    lastSynced: 1,
+  );
+
   testWidgets('a server that needs a newer CortexMD lands on About', (tester) async {
-    await _stopped(
+    await pumpShell(
       tester,
-      const SyncStatus(reach: SyncReach.online, state: SyncState.updateRequired, lastSynced: 1),
+      backend: FakeBackend(paired: true)..sync = outOfDate,
+      updates: UpdateController.new,
     );
     await tester.tap(find.text('See the update'));
     await tester.pumpAndSettle();
@@ -126,6 +134,13 @@ void main() {
     expect(_scrolled(tester), greaterThan(0));
     expect(tester.getTopLeft(_heading('About')).dy, lessThan(900));
     expect(_heading('Sign in to cortex.example.com'), findsNothing);
+  });
+
+  testWidgets('without updates, as on a phone, the notice only opens Settings', (tester) async {
+    await _stopped(tester, outOfDate);
+
+    expect(find.text('See the update'), findsNothing);
+    expect(find.text('Open Settings'), findsOneWidget);
   });
 
   testWidgets('a failed round lands on Server, with no sign-in form', (tester) async {

@@ -47,7 +47,8 @@ class VaultNoticeStack extends StatelessWidget {
                         actions: [
                           LabelButton(switch (view?.fix) {
                             SettingsPart.signIn => 'Sign in again',
-                            SettingsPart.updates => 'See the update',
+                            // The phone has no update row to see.
+                            SettingsPart.updates when workspace.updates != null => 'See the update',
                             _ => 'Open Settings',
                           }, onPressed: () => workspace.openSettings(view?.fix)),
                         ],

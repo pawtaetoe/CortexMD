@@ -1,8 +1,10 @@
 // Settings (docs/03 §4 item 11): Appearance, then the Server and, once paired, the account,
 // its devices and people, then Share with, Spelling, Import, Advanced (folded: GitHub and agent
 // tokens) and About, with updates on a computer.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 
 import '../../state/appearance.dart';
 import '../../state/settings_part.dart';
@@ -42,6 +44,13 @@ class _SettingsViewState extends State<SettingsView> {
   // Tells the Server section to open its sign-in form, once the view has scrolled to it.
   final _signIn = ValueNotifier<int>(0);
 
+  // The part scrolled to, kept at the top for a moment while what is above it finishes
+  // loading and grows.
+  GlobalKey? _held;
+  Timer? _holdTimer;
+  // Every part is built, so the one asked for can be scrolled to; only until it is held.
+  late var _reaching = _workspace.settingsPart.value != null;
+
   Workspace get _workspace => widget.workspace;
 
   @override
@@ -55,6 +64,7 @@ class _SettingsViewState extends State<SettingsView> {
   @override
   void dispose() {
     _workspace.settingsPart.removeListener(_land);
+    _holdTimer?.cancel();
     _signIn.dispose();
     super.dispose();
   }
@@ -64,34 +74,49 @@ class _SettingsViewState extends State<SettingsView> {
     final part = _workspace.settingsPart.value;
     if (part == null || !mounted) return;
     _workspace.settingsPart.value = null;
-    final key = part == SettingsPart.updates ? _about : _server;
+    if (!_reaching) {
+      setState(() => _reaching = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    await _scrollTo(part == SettingsPart.updates ? _about : _server);
+    if (part == SettingsPart.signIn && mounted) _signIn.value++;
+  }
+
+  Future<void> _scrollTo(GlobalKey key) {
     final target = key.currentContext;
-    if (target == null) return;
-    _held = (key, DateTime.now());
-    await Scrollable.ensureVisible(
+    if (target == null) {
+      _release();
+      return Future.value();
+    }
+    _held = key;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(_holdFor, _release);
+    return Scrollable.ensureVisible(
       target,
       duration: Motion.reduced(context) ? Duration.zero : Motion.reveal,
       curve: Motion.curve,
     );
-    if (part == SettingsPart.signIn && mounted) _signIn.value++;
   }
 
-  // The part scrolled to, and when; kept at the top for a moment while what is above it
-  // finishes loading and grows.
-  (GlobalKey, DateTime)? _held;
+  void _release() {
+    _holdTimer?.cancel();
+    _held = null;
+    if (_reaching && mounted) setState(() => _reaching = false);
+  }
 
-  bool _remeasured(ScrollMetricsNotification _) {
-    final held = _held;
-    if (held == null) return false;
-    final (key, since) = held;
-    if (DateTime.now().difference(since) > _holdFor) {
-      _held = null;
-      return false;
+  // Of the settings list itself, not a field or strip inside it.
+  bool _scrolled(ViewportNotificationMixin note) {
+    final key = _held;
+    if (key == null || note.depth != 0) return false;
+    if (note is UserScrollNotification && note.direction != ScrollDirection.idle) {
+      _release();
+    } else if (note is ScrollMetricsNotification) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = key.currentContext;
+        if (mounted && _held == key && target != null) Scrollable.ensureVisible(target);
+      });
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = key.currentContext;
-      if (mounted && target != null) Scrollable.ensureVisible(target);
-    });
     return false;
   }
 
@@ -100,8 +125,8 @@ class _SettingsViewState extends State<SettingsView> {
     final workspace = _workspace;
     final palette = Palette.of(context);
     final appearance = workspace.appearance;
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: _remeasured,
+    return NotificationListener<ViewportNotificationMixin>(
+      onNotification: _scrolled,
       child: _column(context, workspace, palette, appearance),
     );
   }
@@ -114,8 +139,7 @@ class _SettingsViewState extends State<SettingsView> {
   ) {
     return ViewColumn(
       title: 'Settings',
-      // Far enough that every part is built, so any can be scrolled to.
-      cacheExtent: const ScrollCacheExtent.pixels(_allBuilt),
+      cacheExtent: _reaching ? const ScrollCacheExtent.pixels(_allBuilt) : null,
       children: [
         SettingsSection(
           title: 'Appearance',

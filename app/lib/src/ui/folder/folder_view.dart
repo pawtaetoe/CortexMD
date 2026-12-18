@@ -131,9 +131,16 @@ class _FolderViewState extends State<FolderView> {
                     constraints.viewportMainAxisExtent -
                     constraints.precedingScrollExtent -
                     Space.lg;
+                // A calendar needs more to show a month's chips; the view scrolls as one for it,
+                // rather than the calendar scrolling inside.
                 return SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: room < _minBody ? _minBody : room,
+                  child: ValueSelector<SavedFolderView, bool>(
+                    listenable: _folder.view,
+                    select: (view) => modeOf(view.layout) == PageMode.calendar,
+                    builder: (context, calendar, child) {
+                      final least = calendar ? calendarLeastHeight : _minBody;
+                      return SizedBox(height: room < least ? least : room, child: child);
+                    },
                     child: ValueListenableBuilder<FolderStatus>(
                       valueListenable: _folder.status,
                       builder: (context, status, _) => switch (status) {
@@ -419,7 +426,7 @@ class _PlaceBy extends StatelessWidget {
       final defined = folder.definitions.value;
       final keys = dateKeys(folder.rows.value, defined);
       if (keys.length < 2) return const SizedBox.shrink();
-      final shown = dateKeyOf(folder.rows.value, folder.view.value.group, defined);
+      final shown = dateKeyOf(folder.rows.value, folder.view.value.date, defined);
       return Builder(
         builder: (anchor) => LabelButton(
           'Place by ${columnLabel(shown)}',
@@ -427,7 +434,7 @@ class _PlaceBy extends StatelessWidget {
             for (final key in keys)
               MenuEntry(
                 columnLabel(key),
-                () => folder.change(folder.view.value.copyWith(group: () => key)),
+                () => folder.change(folder.view.value.copyWith(date: () => key)),
                 checked: key == shown,
               ),
           ]),

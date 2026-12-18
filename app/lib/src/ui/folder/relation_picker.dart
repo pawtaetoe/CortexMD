@@ -29,28 +29,31 @@ class FolderLinks {
   });
 
   // Asks for a page on `row`'s side and adds it to `key` of `row`, written through `folder`.
-  // Adding a sub-page is offered where the page's side can be written.
-  factory FolderLinks.of(BuildContext context, Workspace workspace, FolderState folder) =>
-      FolderLinks(
-        openPage: workspace.openPage,
-        notices: workspace.notices,
-        addPage: workspace.writable(folder.path)
-            ? (properties) => workspace.newSubPage(folder.path, properties: properties)
-            : null,
-        editable: workspace.writable(folder.path) && workspace.readOnlyReason(folder.path) == null,
-        linkPage: (row, key) async {
-          final picked = await showPagePicker(
-            context,
-            workspace,
-            heading: 'Link a page to ${columnLabel(key)} of “${row.title}”',
-            action: 'Link',
-            allowed: (path) => sideOf(path) == sideOf(row.path) && path != row.path,
-          );
-          final path = picked?.path;
-          if (picked == null || path == null) return;
-          await link(folder, row, key, RelatedPage(path: path, title: picked.title));
-        },
-      );
+  // Adding a sub-page is offered where the page can be changed.
+  factory FolderLinks.of(BuildContext context, Workspace workspace, FolderState folder) {
+    final editable =
+        workspace.writable(folder.path) && workspace.readOnlyReason(folder.path) == null;
+    return FolderLinks(
+      openPage: workspace.openPage,
+      notices: workspace.notices,
+      addPage: editable
+          ? (properties) => workspace.newSubPage(folder.path, properties: properties)
+          : null,
+      editable: editable,
+      linkPage: (row, key) async {
+        final picked = await showPagePicker(
+          context,
+          workspace,
+          heading: 'Link a page to ${columnLabel(key)} of “${row.title}”',
+          action: 'Link',
+          allowed: (path) => sideOf(path) == sideOf(row.path) && path != row.path,
+        );
+        final path = picked?.path;
+        if (picked == null || path == null) return;
+        await link(folder, row, key, RelatedPage(path: path, title: picked.title));
+      },
+    );
+  }
 
   final OpenPage openPage;
   final LinkPage linkPage;

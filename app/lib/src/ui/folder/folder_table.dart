@@ -4,6 +4,8 @@
 // yes/no as a box, a date or time in the picker, a relation's pages from the page picker, the
 // rest as text (tags split at commas, a number column numbers only, "Link a page" to make it
 // a relation). Enter keeps an edit, Esc drops it.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -21,6 +23,7 @@ import '../kit/popup.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
@@ -28,6 +31,11 @@ const _titleWidth = 260.0;
 const _cellWidth = 160.0;
 const _addWidth = 40.0;
 const _rowHeight = 36.0;
+
+// A line's height for a table row or list line: `height` at the normal text size, grown with
+// the reader's, and never under a touch target.
+double lineHeight(BuildContext context, double height) =>
+    math.max(MediaQuery.textScalerOf(context).scale(height), minHit(context));
 
 class FolderTable extends StatefulWidget {
   const FolderTable({super.key, required this.folder, required this.links});
@@ -41,7 +49,8 @@ class FolderTable extends StatefulWidget {
 
 class _FolderTableState extends State<FolderTable> {
   // A re-sorted row slides from where it showed; one a search brings back fades in.
-  final _motion = ListMotion(extentOf: (_) => _rowHeight);
+  late final _motion = ListMotion(extentOf: (_) => _extent);
+  var _extent = _rowHeight;
   final _columns = ScrollController();
 
   @override
@@ -65,13 +74,14 @@ class _FolderTableState extends State<FolderTable> {
       ]),
       builder: (context, _) {
         final rows = folder.rows.value;
+        _extent = lineHeight(context, _rowHeight);
         _motion.update({
           '': [for (final row in rows) row.path],
         });
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
-        final adds = links.addPage != null;
-        final width = _titleWidth + columns.length * _cellWidth + (adds ? _addWidth : 0);
+        final adds = links.editable;
+        final width = _titleWidth + columns.length * _cellWidth + (adds ? _addWidthOf(context) : 0);
         return AppScrollbar(
           controller: _columns,
           child: SingleChildScrollView(
@@ -95,7 +105,7 @@ class _FolderTableState extends State<FolderTable> {
                     child: rows.isEmpty
                         ? const NoMatches()
                         : ListView.builder(
-                            itemExtent: _rowHeight,
+                            itemExtent: _extent,
                             itemCount: rows.length,
                             itemBuilder: (context, index) => MotionItem(
                               key: ValueKey(rows[index].path),
@@ -120,6 +130,9 @@ class _FolderTableState extends State<FolderTable> {
     );
   }
 }
+
+// The header's "+", a touch target wide on touch.
+double _addWidthOf(BuildContext context) => math.max(_addWidth, minHit(context));
 
 // A header pressed: ascending first, then descending.
 FolderViewSort _pressed(SavedFolderView view, String column) {
@@ -182,7 +195,7 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final writes = links.addPage != null;
+    final writes = links.editable;
     Widget heading(String key, String label, double width) {
       final sorted = sort?.property == key;
       final down = sort?.descending ?? false;
@@ -248,7 +261,7 @@ class _Header extends StatelessWidget {
         for (final key in columns) heading(key, columnLabel(key), _cellWidth),
         if (writes)
           SizedBox(
-            width: _addWidth,
+            width: _addWidthOf(context),
             child: Pressable(
               onPressed: () async {
                 final added = await addProperty(

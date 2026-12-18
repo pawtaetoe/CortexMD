@@ -47,24 +47,8 @@ class _CalendarViewState extends State<CalendarView> {
     super.dispose();
   }
 
-  Future<void> _newEvent(String day, {String? time}) async {
-    final made = await showNewEvent(
-      context,
-      day: day,
-      calendar: _calendar,
-      workspace: widget.workspace,
-      into: widget.only,
-      time: time,
-    );
-    if (made != null && mounted) {
-      final (path, title) = made;
-      widget.workspace.notices.say(
-        'Made the event $title.',
-        actionLabel: 'Open',
-        action: () => widget.workspace.openPage(path, title),
-      );
-    }
-  }
+  Future<void> _newEvent(String day, {String? time}) =>
+      addEvent(context, widget.workspace, day: day, into: widget.only, time: time);
 
   void _open(CalendarEvent event, BuildContext anchor) =>
       showEventPopover(anchor, widget.workspace, event);

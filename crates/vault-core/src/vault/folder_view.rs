@@ -14,6 +14,7 @@ use crate::notes::path::VaultPath;
 use crate::notes::policy::AgentOp;
 use crate::notes::property_defs::{
     PropertyDef, drop_from_views, name_problem, properties_problem, rename_in_views,
+    restore_in_views,
 };
 use crate::notes::view_rows::{RelationLink, ViewRow, excerpt, relations};
 use crate::notes::views::{
@@ -45,13 +46,13 @@ pub struct FolderViews {
 }
 
 // What deleting a property took away, for `restore_property` to put back: its definition and
-// place, the views as they were, and each sub-page's value by path.
-#[derive(Clone, Debug, PartialEq)]
+// place, the views as they were, and each sub-page's value by path, as YAML text.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeletedProperty {
     pub property: PropertyDef,
     pub at: usize,
     pub views: Vec<SavedView>,
-    pub values: Vec<(String, serde_norway::Value)>,
+    pub values: Vec<(String, String)>,
 }
 
 // What one view asks of a page's sub-pages; `previews` adds each one's gallery card.
@@ -131,10 +132,24 @@ impl Vault {
             Ok(text) => read_views(text, name),
             Err(_) => ViewsFile {
                 warnings: vec![format!("{name} isn’t text, so its views can’t be read.")],
+                damaged: true,
                 ..ViewsFile::default()
             },
         };
         Ok((file, read, Some(rev)))
+    }
+
+    // The views file as `views_now` reads it, to change its properties: refused when it
+    // couldn't be read, as writing it back would lose what it holds.
+    fn views_to_change(&self, page: &VaultPath) -> Result<(VaultPath, ViewsFile, Option<RevHash>)> {
+        let now = self.views_now(page)?;
+        if now.1.damaged {
+            return Err(invalid(
+                page,
+                "the page’s saved views file can’t be read; fix it or remove it first",
+            ));
+        }
+        Ok(now)
     }
 
     // Writes `views` as the note at `page`'s views file over the version `expected` (None
@@ -168,7 +183,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<Option<RevHash>> {
         self.must_exist(page)?;
-        let (file, mut read, rev) = self.views_now(page)?;
+        let (file, mut read, rev) = self.views_to_change(page)?;
         let property = PropertyDef {
             name: property.name.trim().to_owned(),
             ..property.clone()
@@ -200,7 +215,7 @@ impl Vault {
     ) -> Result<()> {
         self.must_exist(page)?;
         let to = to.trim();
-        let (file, mut read, rev) = self.views_now(page)?;
+        let (file, mut read, rev) = self.views_to_change(page)?;
         let at = defined_at(page, &read, from)?;
         if from == to {
             return Ok(());
@@ -214,19 +229,17 @@ impl Vault {
         if let Some(reason) = name_problem(to, &others) {
             return Err(invalid(page, reason));
         }
+        // A sub-page's own value under the new name would read as the renamed property's.
+        if let Some((path, ..)) = self.holding(page, to)?.first() {
+            return Err(invalid(
+                path,
+                "a sub-page already has a property by that name",
+            ));
+        }
         read.properties[at].name = to.to_owned();
         rename_in_views(&mut read.views, from, to);
         let mut changes = Vec::new();
         for (path, text, rev, value) in self.holding(page, from)? {
-            if Envelope::split(&text)
-                .frontmatter_map()
-                .is_some_and(|map| map.contains_key(to))
-            {
-                return Err(invalid(
-                    &path,
-                    "a sub-page already has a property by that name",
-                ));
-            }
             let edits = [(from, None), (to, Some(value))];
             changes.push(page_change(path, &text, rev, &edits)?);
         }
@@ -244,7 +257,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<DeletedProperty> {
         self.must_exist(page)?;
-        let (file, mut read, rev) = self.views_now(page)?;
+        let (file, mut read, rev) = self.views_to_change(page)?;
         let at = defined_at(page, &read, name)?;
         let property = read.properties.remove(at);
         let views = read.views.clone();
@@ -252,8 +265,11 @@ impl Vault {
         let mut changes = Vec::new();
         let mut values = Vec::new();
         for (path, text, rev, value) in self.holding(page, name)? {
+            // Turned to text before anything is written, so a value that can't be kept stops it.
+            let kept =
+                serde_norway::to_string(&value).map_err(|_| VaultError::FrontmatterInvalid)?;
             changes.push(page_change(path.clone(), &text, rev, &[(name, None)])?);
-            values.push((path.as_str().to_owned(), value));
+            values.push((path.as_str().to_owned(), kept));
         }
         changes.extend(file_change(file, &read, rev));
         self.commit_one(changes, actor)?;
@@ -266,7 +282,8 @@ impl Vault {
     }
 
     // Puts a deleted property back as `delete_property` took it: its definition in its place,
-    // the views as they were, and its value in each sub-page still there without one.
+    // the views' mentions of it, and its value in each sub-page still there without one.
+    // Other changes to the views since stay.
     pub fn restore_property(
         &mut self,
         page: &VaultPath,
@@ -274,16 +291,18 @@ impl Vault {
         actor: &Actor,
     ) -> Result<()> {
         self.must_exist(page)?;
-        let (file, mut read, rev) = self.views_now(page)?;
+        let (file, mut read, rev) = self.views_to_change(page)?;
         let name = deleted.property.name.as_str();
         if let Some(reason) = name_problem(name, &read.properties) {
             return Err(invalid(page, reason));
         }
         let at = deleted.at.min(read.properties.len());
         read.properties.insert(at, deleted.property.clone());
-        read.views.clone_from(&deleted.views);
+        restore_in_views(&mut read.views, &deleted.views, name);
         let mut changes = Vec::new();
         for (path, value) in &deleted.values {
+            let value: serde_norway::Value =
+                serde_norway::from_str(value).map_err(|_| VaultError::FrontmatterInvalid)?;
             let path = VaultPath::parse(path)?;
             let (text, rev) = match self.read_text(&path) {
                 Ok(read) => read,
@@ -294,7 +313,7 @@ impl Vault {
                 .frontmatter_map()
                 .is_some_and(|map| map.contains_key(name));
             if !has {
-                let edits = [(name, Some(value.clone()))];
+                let edits = [(name, Some(value))];
                 changes.push(page_change(path, &text, rev, &edits)?);
             }
         }
@@ -820,6 +839,119 @@ mod tests {
             vault.delete_property(&page, "Missing", &me()),
             Err(VaultError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn an_undo_puts_back_only_the_deleted_propertys_mentions() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\nA: 1\nB: 2\n---\n");
+        let page = path("p.md");
+        for name in ["A", "B"] {
+            let property = PropertyDef {
+                name: name.into(),
+                ..PropertyDef::default()
+            };
+            vault.define_property(&page, &property, &me()).unwrap();
+        }
+        let filter = |property: &str| ViewFilter {
+            property: property.into(),
+            condition: Condition::IsNotEmpty,
+        };
+        let views = vec![SavedView {
+            name: "All".into(),
+            filters: vec![filter("A"), filter("B")],
+            ..SavedView::default()
+        }];
+        let rev = vault.folder_views(&page).unwrap().rev;
+        vault
+            .save_folder_views(&page, &views, rev.as_ref(), &me())
+            .unwrap();
+
+        let a = vault.delete_property(&page, "A", &me()).unwrap();
+        vault.delete_property(&page, "B", &me()).unwrap();
+        // A filter added after the deletes stays through the undo.
+        let read = vault.folder_views(&page).unwrap();
+        let edited = vec![SavedView {
+            filters: vec![filter("status")],
+            ..read.views[0].clone()
+        }];
+        vault
+            .save_folder_views(&page, &edited, read.rev.as_ref(), &me())
+            .unwrap();
+
+        vault.restore_property(&page, &a, &me()).unwrap();
+        let read = vault.folder_views(&page).unwrap();
+        let filtered: Vec<_> = read.views[0]
+            .filters
+            .iter()
+            .map(|filter| filter.property.as_str())
+            .collect();
+        assert_eq!(filtered, ["A", "status"]);
+        assert_eq!(text_of(&vault, "p/a.md"), "---\ntitle: A\nA: 1\n---\n");
+    }
+
+    #[test]
+    fn a_value_that_isnt_plain_comes_back_as_it_was() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\nScore: .nan\n---\n");
+        let page = path("p.md");
+        let score = PropertyDef {
+            name: "Score".into(),
+            kind: PropertyKind::Number,
+            choices: Vec::new(),
+        };
+        vault.define_property(&page, &score, &me()).unwrap();
+        let deleted = vault.delete_property(&page, "Score", &me()).unwrap();
+        vault.restore_property(&page, &deleted, &me()).unwrap();
+        assert_eq!(
+            text_of(&vault, "p/a.md"),
+            "---\ntitle: A\nScore: .nan\n---\n"
+        );
+    }
+
+    #[test]
+    fn a_rename_onto_a_key_any_sub_page_has_is_refused() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\nPriority: High\n---\n");
+        put(&mut vault, "p/b.md", "---\ntitle: B\nUrgency: Low\n---\n");
+        let page = path("p.md");
+        vault.define_property(&page, &priority(), &me()).unwrap();
+        assert!(matches!(
+            vault.rename_property(&page, "Priority", "Urgency", &me()),
+            Err(VaultError::PathInvalid { .. })
+        ));
+        assert!(text_of(&vault, "p/a.md").contains("Priority: High"));
+        assert_eq!(
+            vault.folder_views(&page).unwrap().properties[0].name,
+            "Priority"
+        );
+    }
+
+    #[test]
+    fn property_changes_leave_a_views_file_that_cant_be_read_alone() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\nPriority: High\n---\n");
+        let page = path("p.md");
+        vault.define_property(&page, &priority(), &me()).unwrap();
+        let deleted = vault.delete_property(&page, "Priority", &me()).unwrap();
+        let broken = "views: [oops\nproperties:\n- name: Priority\n";
+        put(&mut vault, "p.views.yaml", broken);
+
+        let refused = [
+            vault.define_property(&page, &priority(), &me()).map(|_| ()),
+            vault.rename_property(&page, "Priority", "Urgency", &me()),
+            vault.delete_property(&page, "Priority", &me()).map(|_| ()),
+            vault.restore_property(&page, &deleted, &me()),
+        ];
+        for result in refused {
+            assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        }
+        assert_eq!(text_of(&vault, "p.views.yaml"), broken);
+        assert_eq!(text_of(&vault, "p/a.md"), "---\ntitle: A\n---\n");
     }
 
     #[test]

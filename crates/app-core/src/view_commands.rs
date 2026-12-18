@@ -2,8 +2,7 @@
 // sub-pages one of them keeps, filtered and sorted by vault-core from the index.
 
 use vault_core::{
-    DeletedProperty, PropertyDef, RelatedPage, SavedView, VaultError, ViewFilter, ViewPage,
-    ViewQuery, ViewSort, YamlValue,
+    DeletedProperty, PropertyDef, RelatedPage, SavedView, ViewFilter, ViewPage, ViewQuery, ViewSort,
 };
 
 use crate::App;
@@ -22,14 +21,14 @@ pub struct ViewSet {
     pub rev: Option<String>,
 }
 
-// What deleting a property took, to put back: each sub-page's value as JSON, by its path in
-// the folder page's vault.
-#[derive(Clone, Debug, PartialEq)]
+// What deleting a property took, to put back: each sub-page's value as YAML text, by its path
+// in the folder page's vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeletedEntry {
     pub property: PropertyDef,
     pub at: usize,
     pub views: Vec<SavedView>,
-    pub values: Vec<(String, serde_json::Value)>,
+    pub values: Vec<(String, String)>,
 }
 
 // What a view asks for; `previews` adds each page's gallery card.
@@ -147,19 +146,11 @@ async fn delete_property_on(
     let deleted = writing(sides, &side)?
         .run(move |vault| vault.delete_property(&path, &name, &human()))
         .await??;
-    let values = deleted
-        .values
-        .into_iter()
-        .map(|(path, value)| {
-            let json = serde_json::to_value(value).map_err(|_| VaultError::FrontmatterInvalid);
-            Ok((path, json?))
-        })
-        .collect::<vault_core::Result<_>>()?;
     Ok(DeletedEntry {
         property: deleted.property,
         at: deleted.at,
         views: deleted.views,
-        values,
+        values: deleted.values,
     })
 }
 
@@ -169,20 +160,11 @@ async fn restore_property_on(
     deleted: DeletedEntry,
 ) -> CommandResult<()> {
     let (side, path) = side_note(&path)?;
-    let values = deleted
-        .values
-        .into_iter()
-        .map(|(path, json)| {
-            let value = serde_json::from_value::<YamlValue>(json)
-                .map_err(|_| VaultError::FrontmatterInvalid);
-            Ok((path, value?))
-        })
-        .collect::<vault_core::Result<_>>()?;
     let deleted = DeletedProperty {
         property: deleted.property,
         at: deleted.at,
         views: deleted.views,
-        values,
+        values: deleted.values,
     };
     writing(sides, &side)?
         .run(move |vault| vault.restore_property(&path, &deleted, &human()))
@@ -295,7 +277,7 @@ fn attachment_name(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use vault_core::{Condition, ErrorCode, Vault, VaultService, ViewLayout};
+    use vault_core::{Condition, ErrorCode, Vault, VaultService, ViewLayout, YamlValue};
 
     use super::*;
 
@@ -353,7 +335,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_deleted_property_comes_back_through_json() {
+    async fn a_deleted_property_comes_back_through_yaml_text() {
         let dir = tempfile::tempdir().unwrap();
         let sides = sides(&dir);
         let page = "server:work.md".to_owned();
@@ -380,7 +362,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             deleted.values,
-            [("work/a.md".to_owned(), serde_json::json!(2.5))]
+            [("work/a.md".to_owned(), "2.5\n".to_owned())]
         );
         restore_property_on(&sides, page.clone(), deleted)
             .await

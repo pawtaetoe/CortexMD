@@ -119,6 +119,10 @@ abstract interface class PagesBackend {
 
   Future<void> restoreProperty(String path, DeletedFolderProperty deleted);
 
+  // Why `name` can't name a page's own property beside `others`, or null when it can, by
+  // vault-core's rules.
+  String? propertyNameProblem(String name, List<String> others);
+
   // A page's sub-pages that pass `filters` and hold `search`, in `sorts`' order (by title
   // without), with gallery cards when `previews`.
   Future<ViewRows> viewRows(
@@ -276,6 +280,10 @@ mixin _RustPages implements Backend {
   @override
   Future<void> restoreProperty(String path, DeletedFolderProperty deleted) =>
       _app.restoreProperty(path: path, deleted: deleted);
+
+  @override
+  String? propertyNameProblem(String name, List<String> others) =>
+      rust_views.propertyNameProblem(name: name, others: others);
 
   @override
   Future<ViewRows> viewRows(

@@ -14,6 +14,9 @@ import '../rust/api/saved_views.dart';
 abstract interface class PropertyChanges {
   ValueListenable<List<PropertyDefinition>> get definitions;
 
+  // Why `name` can't name a property beside the ones named `others`, or null when it can.
+  String? propertyNameProblem(String name, Iterable<String> others);
+
   // Adds a property, or changes the type or choices of the one by its name; false when
   // refused.
   Future<bool> defineProperty(PropertyDefinition property);
@@ -73,6 +76,10 @@ class PropertySchema implements PropertyChanges {
   void changed(Iterable<String> paths) {
     if (paths.contains(_file)) unawaited(load());
   }
+
+  @override
+  String? propertyNameProblem(String name, Iterable<String> others) =>
+      _backend.propertyNameProblem(name, others.toList());
 
   @override
   Future<bool> defineProperty(PropertyDefinition property) => _changing(

@@ -237,7 +237,7 @@ pub(crate) fn properties_value(properties: &[PropertyDef]) -> Value {
     Value::Sequence(items)
 }
 
-// Every mention of property `from` in `views` (filters, sorts, shown, group) renamed `to`.
+// Every mention of property `from` in `views` (filters, sorts, shown, group, date) renamed `to`.
 pub(crate) fn rename_in_views(views: &mut [SavedView], from: &str, to: &str) {
     let rename = |key: &mut String| {
         if key == from {
@@ -253,6 +253,7 @@ pub(crate) fn rename_in_views(views: &mut [SavedView], from: &str, to: &str) {
             .for_each(|sort| rename(&mut sort.property));
         view.show.iter_mut().flatten().for_each(rename);
         view.group.iter_mut().for_each(rename);
+        view.date.iter_mut().for_each(rename);
     }
 }
 
@@ -264,8 +265,42 @@ pub(crate) fn drop_from_views(views: &mut [SavedView], name: &str) {
         if let Some(show) = &mut view.show {
             show.retain(|key| key != name);
         }
-        if view.group.as_deref() == Some(name) {
-            view.group = None;
+        for key in [&mut view.group, &mut view.date] {
+            if key.as_deref() == Some(name) {
+                *key = None;
+            }
+        }
+    }
+}
+
+// Puts back in `views` the mentions of property `name` that `before` had, each view by its
+// name and each mention near its old place; whatever else changed since stays as it is now.
+pub(crate) fn restore_in_views(views: &mut [SavedView], before: &[SavedView], name: &str) {
+    for view in views {
+        let Some(was) = before.iter().find(|was| was.name == view.name) else {
+            continue;
+        };
+        for (at, filter) in was.filters.iter().enumerate() {
+            if filter.property == name {
+                view.filters
+                    .insert(at.min(view.filters.len()), filter.clone());
+            }
+        }
+        for (at, sort) in was.sorts.iter().enumerate() {
+            if sort.property == name && !view.sorts.iter().any(|sort| sort.property == name) {
+                view.sorts.insert(at.min(view.sorts.len()), sort.clone());
+            }
+        }
+        if let (Some(show), Some(was_shown)) = (&mut view.show, &was.show) {
+            let at = was_shown.iter().position(|key| key == name);
+            if let Some(at) = at.filter(|_| !show.iter().any(|key| key == name)) {
+                show.insert(at.min(show.len()), name.to_owned());
+            }
+        }
+        for (key, was_key) in [(&mut view.group, &was.group), (&mut view.date, &was.date)] {
+            if key.is_none() && was_key.as_deref() == Some(name) {
+                *key = Some(name.to_owned());
+            }
         }
     }
 }
@@ -389,6 +424,7 @@ mod tests {
             }],
             show: Some(vec!["Priority".into(), "date".into()]),
             group: Some("Priority".into()),
+            date: Some("Priority".into()),
             ..SavedView::default()
         }];
         rename_in_views(&mut views, "Priority", "Urgency");
@@ -400,12 +436,40 @@ mod tests {
             Some(&["Urgency".into(), "date".into()][..])
         );
         assert_eq!(view.group.as_deref(), Some("Urgency"));
+        assert_eq!(view.date.as_deref(), Some("Urgency"));
 
         drop_from_views(&mut views, "Urgency");
         let view = &views[0];
         assert_eq!(view.filters.len(), 1);
         assert!(view.sorts.is_empty());
         assert_eq!(view.show.as_deref(), Some(&["date".into()][..]));
-        assert_eq!(view.group, None);
+        assert_eq!((&view.group, &view.date), (&None, &None));
+    }
+
+    #[test]
+    fn a_restore_puts_back_one_propertys_mentions_and_keeps_later_changes() {
+        let filter = |property: &str| ViewFilter {
+            property: property.into(),
+            condition: Condition::IsNotEmpty,
+        };
+        let before = vec![SavedView {
+            name: "Board".into(),
+            filters: vec![filter("A"), filter("B"), filter("status")],
+            show: Some(vec!["A".into(), "B".into()]),
+            group: Some("A".into()),
+            ..SavedView::default()
+        }];
+        // A and B were deleted, then a filter on owner was added.
+        let mut views = before.clone();
+        drop_from_views(&mut views, "A");
+        drop_from_views(&mut views, "B");
+        views[0].filters.push(filter("owner"));
+
+        restore_in_views(&mut views, &before, "A");
+        let view = &views[0];
+        let filtered: Vec<_> = view.filters.iter().map(|f| f.property.as_str()).collect();
+        assert_eq!(filtered, ["A", "status", "owner"]);
+        assert_eq!(view.show.as_deref(), Some(&["A".into()][..]));
+        assert_eq!(view.group.as_deref(), Some("A"));
     }
 }

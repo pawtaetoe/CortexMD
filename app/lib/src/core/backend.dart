@@ -17,6 +17,7 @@ import '../rust/api/import.dart';
 import '../rust/api/review.dart';
 import '../rust/api/review.dart' as rust_review show reviewThreads;
 import '../rust/api/saved_views.dart';
+import '../rust/api/saved_views.dart' as rust_views show propertyNameProblem;
 import '../rust/api/math.dart' as rust_math;
 import '../rust/api/page.dart';
 import '../rust/api/page.dart' as rust_page show docOf, markdownOf, pageMarkdown, setProperties;

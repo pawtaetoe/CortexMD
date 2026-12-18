@@ -5,13 +5,13 @@
 use serde_norway::{Mapping, Value};
 
 use crate::notes::calendar::is_date;
-use crate::notes::property_defs::{PropertyDef, properties_value, read_properties};
+use crate::notes::property_defs::{PropertyDef, properties_value, read_properties, same_name};
 
 // The comment every written file starts with, so a person opening it knows what it is.
 const HEADER: &str = "# Saved views of the page beside this file, shown as tabs above its sub-pages.\n\
 # Each has a name, a layout (table, kanban, gallery, list or calendar), and optionally filter,\n\
-# sort, show (the properties shown) and group (kanban columns, list sections or the\n\
-# calendar's date property).\n\
+# sort, show (the properties shown), group (kanban columns or list sections) and date (the\n\
+# date property a calendar places pages by).\n\
 # Properties, when any, are the sub-pages' own: each frontmatter key's name, its type (text,\n\
 # number, select, multi-select, date, checkbox or url) and a select's choices.\n";
 const VIEWS: &str = "views";
@@ -78,8 +78,8 @@ pub struct ViewSort {
 }
 
 // One saved view; `show` None shows the layout's default properties (every one in a table,
-// none elsewhere), `group` None groups a kanban by status and puts a calendar on the first
-// date property.
+// none elsewhere), `group` None groups a kanban by status, and `date` None puts a calendar on
+// the first date property. Each layout keeps the other's, so switching back finds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedView {
     pub name: String,
@@ -88,14 +88,18 @@ pub struct SavedView {
     pub sorts: Vec<ViewSort>,
     pub show: Option<Vec<String>>,
     pub group: Option<String>,
+    pub date: Option<String>,
 }
 
-// What a views file holds, and what in it was left out, in plain words.
+// What a views file holds, and what in it was left out, in plain words. `damaged` when the
+// file, or its whole list of views or properties, couldn't be read, so writing it back from
+// this read would lose them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewsFile {
     pub views: Vec<SavedView>,
     pub properties: Vec<PropertyDef>,
     pub warnings: Vec<String>,
+    pub damaged: bool,
 }
 
 // A view's keys as the file spells them.
@@ -105,9 +109,10 @@ const FILTER: &str = "filter";
 const SORT: &str = "sort";
 const SHOW: &str = "show";
 const GROUP: &str = "group";
+const DATE: &str = "date";
 const PROPERTY: &str = "property";
 const ORDER: &str = "order";
-const VIEW_KEYS: [&str; 6] = [NAME, LAYOUT, FILTER, SORT, SHOW, GROUP];
+const VIEW_KEYS: [&str; 7] = [NAME, LAYOUT, FILTER, SORT, SHOW, GROUP, DATE];
 // A filter's condition keys, one per filter.
 const IS: &str = "is";
 const IS_NOT: &str = "is not";
@@ -135,11 +140,13 @@ pub fn read_views(text: &str, file: &str) -> ViewsFile {
             read.warnings.push(format!(
                 "{file} isn’t valid YAML{line}, so its views can’t be read."
             ));
+            read.damaged = true;
             return read;
         }
     };
     let properties = top.get(PROPERTIES);
     if let Some(properties) = properties {
+        read.damaged = !properties.is_null() && !properties.is_sequence();
         let mut warn = |words: String| read.warnings.push(format!("{file}: {words}"));
         read.properties = read_properties(properties, &mut warn);
     }
@@ -152,6 +159,7 @@ pub fn read_views(text: &str, file: &str) -> ViewsFile {
                 read.warnings.push(format!(
                     "{file} has no list of views under “views:”, so none can be read."
                 ));
+                read.damaged = true;
                 return read;
             }
         },
@@ -251,13 +259,23 @@ fn read_view(fields: &Mapping, at: usize, warn: &mut impl FnMut(String)) -> Save
                 .collect(),
         );
     }
-    if let Some(group) = fields.get(GROUP) {
-        match scalar_text(group).filter(|group| !group.trim().is_empty()) {
-            Some(group) => view.group = Some(group.trim().to_owned()),
-            None => warn("“group” isn’t a property name, so it is left out.".into()),
-        }
+    view.group = property_name(fields, GROUP, &mut warn);
+    view.date = property_name(fields, DATE, &mut warn);
+    // Files written before `date` kept a calendar's date property in `group`.
+    if view.layout == ViewLayout::Calendar && view.date.is_none() {
+        view.date = view.group.take();
     }
     view
+}
+
+// The property named under `key`, if any.
+fn property_name(fields: &Mapping, key: &str, warn: &mut impl FnMut(String)) -> Option<String> {
+    let value = fields.get(key)?;
+    let name = scalar_text(value).filter(|name| !name.trim().is_empty());
+    if name.is_none() {
+        warn(format!("“{key}” isn’t a property name, so it is left out."));
+    }
+    name.map(|name| name.trim().to_owned())
 }
 
 // A list under `key`; one value alone counts as a list of one.
@@ -398,6 +416,9 @@ pub fn view_value(view: &SavedView) -> Value {
     if let Some(group) = &view.group {
         fields.insert(GROUP.into(), group.clone().into());
     }
+    if let Some(date) = &view.date {
+        fields.insert(DATE.into(), date.clone().into());
+    }
     Value::Mapping(fields)
 }
 
@@ -445,10 +466,6 @@ pub fn views_problem(views: &[SavedView]) -> Option<&'static str> {
         }
     }
     None
-}
-
-fn same_name(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 // `name` numbered past every view's name: "Board 2", "Board 3", …
@@ -571,11 +588,13 @@ mod tests {
                 }],
                 show: Some(vec![]),
                 group: Some("status".into()),
+                date: None,
             },
             SavedView {
                 name: "Dates".into(),
                 layout: ViewLayout::Calendar,
-                group: Some("due".into()),
+                group: Some("Priority".into()),
+                date: Some("due".into()),
                 ..SavedView::default()
             },
         ];
@@ -585,6 +604,44 @@ mod tests {
         let read = read(&text);
         assert_eq!(read.warnings, Vec::<String>::new());
         assert_eq!(read.views, views);
+    }
+
+    #[test]
+    fn an_older_calendar_reads_its_date_property_from_group() {
+        let read = read(
+            "views:\n\
+             - name: Dates\n  layout: calendar\n  group: due\n\
+             - name: Board\n  layout: kanban\n  group: owner\n\
+             - name: Both\n  layout: calendar\n  group: owner\n  date: due\n",
+        );
+        assert_eq!(read.warnings, Vec::<String>::new());
+        let keys: Vec<_> = read
+            .views
+            .iter()
+            .map(|view| (view.group.as_deref(), view.date.as_deref()))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (None, Some("due")),
+                (Some("owner"), None),
+                (Some("owner"), Some("due")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_or_list_that_cant_be_read_is_damaged_and_a_bad_part_isnt() {
+        for text in ["views: [oops\n", "views: 3\n", "views: []\nproperties: 3\n"] {
+            assert!(read(text).damaged, "for {text:?}");
+        }
+        for text in [
+            "views:\n- name: A\n  colour: red\n",
+            "properties:\n- 7\n",
+            "",
+        ] {
+            assert!(!read(text).damaged, "for {text:?}");
+        }
     }
 
     #[test]

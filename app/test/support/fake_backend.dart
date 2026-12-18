@@ -1268,7 +1268,8 @@ class FakeBackend implements Backend {
     final values = <PropertyValueAt>[];
     for (final child in _children(path)) {
       final value = properties[child]?.remove(name);
-      if (value != null) values.add(PropertyValueAt(path: child, valueJson: jsonEncode(value)));
+      // JSON is YAML, so the fake keeps a value as JSON text.
+      if (value != null) values.add(PropertyValueAt(path: child, valueYaml: jsonEncode(value)));
     }
     _viewRevs[path] = 'views-${++_viewRev}';
     return DeletedFolderProperty(
@@ -1284,10 +1285,25 @@ class FakeBackend implements Backend {
     propertyDefs.putIfAbsent(path, () => []).insert(deleted.at, deleted.property);
     for (final value in deleted.values) {
       properties.putIfAbsent(value.path, () => {})[deleted.property.name] = jsonDecode(
-        value.valueJson,
+        value.valueYaml,
       );
     }
     _viewRevs[path] = 'views-${++_viewRev}';
+  }
+
+  // A stand-in for vault-core's rules: blank, one line, and no other property's name.
+  @override
+  String? propertyNameProblem(String name, List<String> others) {
+    final trimmed = name.trim().toLowerCase();
+    if (trimmed.isEmpty) return 'Give the property a name.';
+    if (trimmed.contains('\n')) return 'A property’s name fits on one line.';
+    if (const {'status', 'date', 'title', 'tags'}.contains(trimmed)) {
+      return 'CortexMD already has a property by that name. Pick another name.';
+    }
+    if (others.any((other) => other.trim().toLowerCase() == trimmed)) {
+      return 'Another property already has that name.';
+    }
+    return null;
   }
 
   @override

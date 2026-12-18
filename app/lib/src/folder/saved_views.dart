@@ -97,14 +97,45 @@ String freeName(String name, Iterable<String> taken) {
 }
 
 extension SavedViewCopy on SavedFolderView {
-  // The view in another layout. Its grouping goes when the calendar comes or goes, as it names
-  // a date property there and a column or section elsewhere.
-  SavedFolderView withLayout(String layout, {String? name}) => copyWith(
-    name: name,
-    layout: layout,
-    group: (modeOf(layout) == PageMode.calendar) == (modeOf(this.layout) == PageMode.calendar)
-        ? null
-        : () => null,
+  // The view in another layout; a board's grouping and a calendar's date property are each
+  // kept, so switching back finds them.
+  SavedFolderView withLayout(String layout, {String? name}) => copyWith(name: name, layout: layout);
+
+  // Every mention of property `from` named `to`, as vault-core renames a saved view's.
+  SavedFolderView withRenamed(String from, String to) {
+    String named(String key) => key == from ? to : key;
+    return copyWith(
+      filters: [
+        for (final each in filters)
+          FolderViewFilter(
+            property: named(each.property),
+            condition: each.condition,
+            value: each.value,
+          ),
+      ],
+      sorts: [
+        for (final each in sorts)
+          FolderViewSort(property: named(each.property), descending: each.descending),
+      ],
+      shown: () => shown?.map(named).toList(),
+      group: () => group == null ? null : named(group!),
+      date: () => date == null ? null : named(date!),
+    );
+  }
+
+  // The view without any mention of property `name`, as vault-core drops a saved view's.
+  SavedFolderView without(String name) => copyWith(
+    filters: [
+      for (final each in filters)
+        if (each.property != name) each,
+    ],
+    sorts: [
+      for (final each in sorts)
+        if (each.property != name) each,
+    ],
+    shown: () => shown?.where((key) => key != name).toList(),
+    group: () => group == name ? null : group,
+    date: () => date == name ? null : date,
   );
 
   SavedFolderView copyWith({
@@ -114,6 +145,7 @@ extension SavedViewCopy on SavedFolderView {
     List<FolderViewSort>? sorts,
     List<String>? Function()? shown,
     String? Function()? group,
+    String? Function()? date,
   }) => SavedFolderView(
     name: name ?? this.name,
     layout: layout ?? this.layout,
@@ -121,5 +153,6 @@ extension SavedViewCopy on SavedFolderView {
     sorts: sorts ?? this.sorts,
     shown: shown == null ? this.shown : shown(),
     group: group == null ? this.group : group(),
+    date: date == null ? this.date : date(),
   );
 }

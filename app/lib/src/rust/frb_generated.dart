@@ -89,7 +89,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 500956531;
+  int get rustContentHash => 1991257882;
 
   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
     stem: 'app_bridge',
@@ -1336,6 +1336,11 @@ abstract class RustLibApi extends BaseApi {
   Future<String> crateApiPagePageMarkdown({required String docJson});
 
   Future<PdfPage> crateApiFilesPdfFirstPage({required String file, required int width});
+
+  String? crateApiSavedViewsPropertyNameProblem({
+    required String name,
+    required List<String> others,
+  });
 
   Future<String> crateApiDiagramRenderMermaid({required String source, required bool dark});
 
@@ -9129,6 +9134,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "pdf_first_page", argNames: ["file", "width"]);
 
   @override
+  String? crateApiSavedViewsPropertyNameProblem({
+    required String name,
+    required List<String> others,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(name, serializer);
+          sse_encode_list_String(others, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 248)!;
+        },
+        codec: SseCodec(decodeSuccessData: sse_decode_opt_String, decodeErrorData: null),
+        constMeta: kCrateApiSavedViewsPropertyNameProblemConstMeta,
+        argValues: [name, others],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSavedViewsPropertyNameProblemConstMeta =>
+      const TaskConstMeta(debugName: "property_name_problem", argNames: ["name", "others"]);
+
+  @override
   Future<String> crateApiDiagramRenderMermaid({required String source, required bool dark}) {
     return handler.executeNormal(
       NormalTask(
@@ -9136,7 +9165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(source, serializer);
           sse_encode_bool(dark, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 248, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 249, port: port_);
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -9159,7 +9188,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(review, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 249)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 250)!;
         },
         codec: SseCodec(decodeSuccessData: sse_decode_list_review_thread, decodeErrorData: null),
         constMeta: kCrateApiReviewReviewThreadsConstMeta,
@@ -9185,7 +9214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(path, serializer);
           sse_encode_String(frontmatter, serializer);
           sse_encode_list_property_edit(edits, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 250)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 251)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_edited_properties,
@@ -9214,7 +9243,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(dataDir, serializer);
           sse_encode_opt_String(home, serializer);
           sse_encode_String(locale, serializer);
-          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 251, port: port_);
+          pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 252, port: port_);
         },
         codec: SseCodec(decodeSuccessData: sse_decode_spell_languages, decodeErrorData: null),
         constMeta: kCrateApiSpellSpellLanguagesConstMeta,
@@ -11421,7 +11450,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
     if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return PropertyValueAt(path: dco_decode_String(arr[0]), valueJson: dco_decode_String(arr[1]));
+    return PropertyValueAt(path: dco_decode_String(arr[0]), valueYaml: dco_decode_String(arr[1]));
   }
 
   @protected
@@ -11846,7 +11875,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SavedFolderView dco_decode_saved_folder_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return SavedFolderView(
       name: dco_decode_String(arr[0]),
       layout: dco_decode_String(arr[1]),
@@ -11854,6 +11883,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sorts: dco_decode_list_folder_view_sort(arr[3]),
       shown: dco_decode_opt_list_String(arr[4]),
       group: dco_decode_opt_String(arr[5]),
+      date: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -15214,8 +15244,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PropertyValueAt sse_decode_property_value_at(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_path = sse_decode_String(deserializer);
-    var var_valueJson = sse_decode_String(deserializer);
-    return PropertyValueAt(path: var_path, valueJson: var_valueJson);
+    var var_valueYaml = sse_decode_String(deserializer);
+    return PropertyValueAt(path: var_path, valueYaml: var_valueYaml);
   }
 
   @protected
@@ -15701,6 +15731,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sorts = sse_decode_list_folder_view_sort(deserializer);
     var var_shown = sse_decode_opt_list_String(deserializer);
     var var_group = sse_decode_opt_String(deserializer);
+    var var_date = sse_decode_opt_String(deserializer);
     return SavedFolderView(
       name: var_name,
       layout: var_layout,
@@ -15708,6 +15739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sorts: var_sorts,
       shown: var_shown,
       group: var_group,
+      date: var_date,
     );
   }
 
@@ -18450,7 +18482,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_property_value_at(PropertyValueAt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.path, serializer);
-    sse_encode_String(self.valueJson, serializer);
+    sse_encode_String(self.valueYaml, serializer);
   }
 
   @protected
@@ -18771,6 +18803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_folder_view_sort(self.sorts, serializer);
     sse_encode_opt_list_String(self.shown, serializer);
     sse_encode_opt_String(self.group, serializer);
+    sse_encode_opt_String(self.date, serializer);
   }
 
   @protected

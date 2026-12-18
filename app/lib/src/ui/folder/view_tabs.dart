@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/backend.dart' show failureWords;
 import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
@@ -67,13 +68,24 @@ class _ViewTabsState extends State<ViewTabs> {
     setState(() => _renaming = null);
   }
 
-  // Deleting is undone from the notice, which puts the view back where it was.
+  // Deleting is undone from the notice, which puts the view back where it was, even once the
+  // page has closed.
   void _delete(int at) {
     final gone = _folder.delete(at);
-    widget.notices.say(
+    final notices = widget.notices;
+    notices.say(
       'Deleted the view ${gone.name}.',
       actionLabel: 'Undo',
-      action: () async => _folder.restore(at, gone),
+      action: () async {
+        try {
+          await _folder.restore(at, gone);
+        } on Object catch (error) {
+          notices.say(
+            'Couldn’t put the view ${gone.name} back. ${failureWords(error)}',
+            tone: NoticeTone.error,
+          );
+        }
+      },
     );
   }
 

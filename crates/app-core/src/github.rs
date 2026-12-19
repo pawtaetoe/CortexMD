@@ -26,7 +26,7 @@ use crate::commands::human;
 use crate::github_locks::{RepoLock, RepoLocked, RepoLocks};
 use crate::github_settings::GitHubSettings;
 use crate::lock;
-use crate::secret_store::SecretStore;
+use crate::secret_store::{SecretStore, replace};
 use crate::sides::Side;
 
 const MIRROR_FOLDER: &str = ".cortex";
@@ -38,6 +38,7 @@ const FOREGROUND_GAP: Duration = Duration::from_secs(60);
 const MAX_TOKEN_CHARS: usize = 255;
 pub(crate) const NOT_A_TOKEN: &str =
     "That doesn’t look like a GitHub token. Copy it again from GitHub’s Developer settings.";
+const OLD_TOKEN_KEPT: &str = "This computer’s password store couldn’t replace the saved token, so the old one is still in use. Try again.";
 
 // Makes the client a token reaches GitHub with: `HttpApi` in the app, a fixture in tests.
 pub type ApiFactory = Arc<dyn Fn(&str) -> Result<Box<dyn GitHubApi>, String> + Send + Sync>;
@@ -258,28 +259,20 @@ impl GitHubWork {
     }
 
     // Keeps `token` in the credential store (this session only if it refuses), then reaches
-    // GitHub with it. `Err` names what is wrong with it, never the token.
+    // GitHub with it. `Err` names what is wrong with it, never the token; a saved token the
+    // store can neither replace nor forget stays in use.
     pub async fn set_token(self: &Arc<Self>, token: &str) -> Result<GitHubInfo, String> {
         let token = token.trim().to_owned();
         if !looks_like_token(&token) {
             return Err(NOT_A_TOKEN.to_owned());
         }
-        let store = Arc::clone(&self.store);
-        let kept = token.clone();
-        let saved = self
-            .runtime
-            .spawn_blocking(move || store.save(&kept))
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|saved| saved);
-        if let Err(error) = &saved {
-            eprintln!("The GitHub token lasts this session only: {error}");
-        }
+        let had_saved = lock(&self.token).saved;
+        let saved = replace_kept(&self.runtime, &self.store, &token, had_saved, "GitHub").await?;
         {
             let _round = self.round.lock().await;
             *lock(&self.token) = Token {
                 value: Some(token),
-                saved: saved.is_ok(),
+                saved,
             };
             self.reconnect().await;
         }
@@ -671,6 +664,35 @@ pub(crate) fn looks_like_token(token: &str) -> bool {
         && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
+// Saves `token` over the kept one, off the async runtime; Ok(whether it is saved). `Err`
+// when the store keeps a token it held (`had_saved`) and could neither replace nor forget.
+pub(crate) async fn replace_kept(
+    runtime: &Handle,
+    store: &Arc<dyn SecretStore>,
+    token: &str,
+    had_saved: bool,
+    which: &str,
+) -> Result<bool, String> {
+    let store = Arc::clone(store);
+    let kept = token.to_owned();
+    let replaced = runtime
+        .spawn_blocking(move || replace(store.as_ref(), &kept))
+        .await
+        .map_err(|error| error.to_string())
+        .and_then(|replaced| replaced);
+    match replaced {
+        Ok(saved) => Ok(saved),
+        Err(error) if had_saved => {
+            eprintln!("The credential store still holds the old {which} token: {error}");
+            Err(OLD_TOKEN_KEPT.to_owned())
+        }
+        Err(error) => {
+            eprintln!("The {which} token lasts this session only: {error}");
+            Ok(false)
+        }
+    }
+}
+
 // Whether `held` is `token`, compared in constant time.
 pub(crate) fn same_token(held: Option<&str>, token: &str) -> bool {
     held.is_some_and(|held| bool::from(held.as_bytes().ct_eq(token.as_bytes())))
@@ -796,10 +818,13 @@ mod tests {
     use github_sync::{FixtureApi, IssueDraft, Origin};
     use vault_core::{VaultPath, VaultService};
 
+    use std::sync::atomic::Ordering::SeqCst;
+
     use super::*;
     use crate::agent_token::tests::MemoryStore;
 
     const TOKEN: &str = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    const OTHER_TOKEN: &str = "ghp_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210zyxw";
 
     struct Setup {
         _dirs: (tempfile::TempDir, tempfile::TempDir),
@@ -1120,6 +1145,32 @@ mod tests {
         assert!(refusing.set_token("two words").await.is_err());
         assert!(refusing.set_token("").await.is_err());
         assert_eq!(refusing.info().token, TokenState::Session);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replacing_token_the_store_refuses_forgets_the_saved_one() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        setup.store.refuse_saves.store(true, SeqCst);
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
+        let info = setup.work.set_token(OTHER_TOKEN).await.unwrap();
+        assert_eq!(info.token, TokenState::Session);
+        assert!(setup.work.holds_token(OTHER_TOKEN));
+        assert_eq!(*setup.store.kept.lock().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_token_the_store_can_neither_replace_nor_forget_stays_in_use() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "o" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        setup.store.available.store(false, SeqCst);
+        let refused = setup.work.set_token(OTHER_TOKEN).await.unwrap_err();
+        assert_eq!(refused, OLD_TOKEN_KEPT);
+        assert!(setup.work.holds_token(TOKEN));
+        assert_eq!(setup.work.info().token, TokenState::Saved);
+        assert_eq!(setup.store.kept.lock().unwrap().as_deref(), Some(TOKEN));
     }
 
     #[tokio::test(flavor = "multi_thread")]

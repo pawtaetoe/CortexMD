@@ -8,7 +8,9 @@ use github_sync::{Admin, AdminError, AdminResult};
 use serde::Serialize;
 use tokio::runtime::Handle;
 
-use crate::github::{ApiFactory, NOT_A_TOKEN, TokenState, looks_like_token, now, same_token};
+use crate::github::{
+    ApiFactory, NOT_A_TOKEN, TokenState, looks_like_token, now, replace_kept, same_token,
+};
 use crate::github_admin_gate::UnlockGate;
 use crate::lock;
 use crate::secret_store::SecretStore;
@@ -112,26 +114,25 @@ impl GitHubAdmin {
     }
 
     // Keeps `token` in the credential store (this session only if it refuses), then asks
-    // GitHub whose it is; one GitHub refuses is forgotten. `Err` never names the token.
+    // GitHub whose it is; one GitHub refuses is forgotten. `Err` never names the token; a
+    // saved token the store can neither replace nor forget stays in use.
     pub async fn set_token(&self, token: &str) -> Result<AdminInfo, String> {
         let token = token.trim().to_owned();
         if !looks_like_token(&token) {
             return Err(NOT_A_TOKEN.to_owned());
         }
-        let store = Arc::clone(&self.store);
-        let kept = token.clone();
-        let saved = self
-            .runtime
-            .spawn_blocking(move || store.save(&kept))
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|saved| saved);
-        if let Err(error) = &saved {
-            eprintln!("The GitHub admin token lasts this session only: {error}");
-        }
+        let had_saved = lock(&self.token).saved;
+        let saved = replace_kept(
+            &self.runtime,
+            &self.store,
+            &token,
+            had_saved,
+            "GitHub admin",
+        )
+        .await?;
         *lock(&self.token) = AdminToken {
             value: Some(token),
-            saved: saved.is_ok(),
+            saved,
             login: None,
         };
         let confirmed = self.confirm().await;
@@ -208,6 +209,7 @@ mod tests {
     use crate::agent_token::tests::MemoryStore;
 
     const TOKEN: &str = "ghp_ADMIN0123456789abcdefghijklmnopqrstuv";
+    const OTHER_TOKEN: &str = "ghp_ADMINzyxwvutsrqponmlkjihgfedcba987654";
     const START: i64 = 1_765_000_000;
 
     struct Setup {
@@ -303,6 +305,31 @@ mod tests {
 
         let junk = setup.admin.set_token("two words").await.unwrap_err();
         assert_eq!(junk, NOT_A_TOKEN);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_replacing_token_the_store_refuses_forgets_the_saved_one() {
+        let setup = setup(false);
+        answer_user(&setup.api, 200, json!({ "login": "ana" }));
+        setup.admin.set_token(TOKEN).await.unwrap();
+        setup.store.refuse_saves.store(true, Ordering::SeqCst);
+        answer_user(&setup.api, 200, json!({ "login": "ana" }));
+        let info = setup.admin.set_token(OTHER_TOKEN).await.unwrap();
+        assert_eq!(info.token, TokenState::Session);
+        assert!(setup.admin.holds_token(OTHER_TOKEN));
+        assert_eq!(*setup.store.kept.lock().unwrap(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_token_the_store_can_neither_replace_nor_forget_stays_in_use() {
+        let setup = setup(false);
+        answer_user(&setup.api, 200, json!({ "login": "ana" }));
+        setup.admin.set_token(TOKEN).await.unwrap();
+        setup.store.available.store(false, Ordering::SeqCst);
+        assert!(setup.admin.set_token(OTHER_TOKEN).await.is_err());
+        assert!(setup.admin.holds_token(TOKEN));
+        assert_eq!(setup.admin.info().token, TokenState::Saved);
+        assert_eq!(setup.store.kept.lock().unwrap().as_deref(), Some(TOKEN));
     }
 
     #[tokio::test(flavor = "multi_thread")]

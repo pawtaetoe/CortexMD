@@ -21,6 +21,20 @@ pub trait SecretStore: Send + Sync {
     fn clear(&self) -> Result<(), String>;
 }
 
+// Saves `secret` over the kept one. A refused save clears the store instead, so the secret
+// being replaced never comes back at the next launch.
+// - Ok(true): saved. Ok(false): nothing kept now.
+// - Err: the clear failed too, so the store may still hold the replaced secret.
+pub fn replace(store: &dyn SecretStore, secret: &str) -> Result<bool, String> {
+    let Err(refused) = store.save(secret) else {
+        return Ok(true);
+    };
+    eprintln!(
+        "The credential store refused a new secret, so it lasts this session only: {refused}"
+    );
+    store.clear().map(|()| false)
+}
+
 // Windows Credential Manager, the Linux Secret Service or Apple's Keychain, one entry per
 // secret. Calls may wait on the OS (an unlock prompt), so they run off the async runtime.
 #[cfg(feature = "keyring")]

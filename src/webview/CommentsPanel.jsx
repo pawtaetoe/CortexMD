@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useEscapeKey } from '../ui/useEscapeKey.js'
+import { useStableCallback } from '../ui/useStableCallback.js'
 import { problemText } from './problems.js'
 import { INPUT, MUTED, PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
 
@@ -9,7 +11,7 @@ export const isLinkComment = (writer) =>
 
 // The page's comment threads beside it (a bottom sheet on a phone): each thread's passage and
 // comments, replies, and for write links Resolve. A passage chosen on the page starts a new
-// thread at the top (`draft`, `{ anchor }`).
+// thread at the top (`draft`, `{ anchor }`). It takes the focus on open; Esc closes it.
 // - `onSend(operation)`: resolves once the server took it; a rejection is shown here.
 export function CommentsPanel({
   threads,
@@ -23,6 +25,14 @@ export function CommentsPanel({
   onClose,
 }) {
   const panel = useRef(null)
+  const heading = useRef(null)
+  useEscapeKey(useStableCallback(onClose))
+
+  // Focus moves in unless something inside, a new thread's field, already took it.
+  useEffect(() => {
+    if (!panel.current.contains(document.activeElement)) heading.current.focus()
+  }, [])
+
   useEffect(() => {
     if (!shown) return
     panel.current
@@ -34,11 +44,12 @@ export function CommentsPanel({
     <aside
       ref={panel}
       aria-label="Comments"
-      onKeyDown={(event) => event.key === 'Escape' && onClose()}
       className="sheet-enter fixed inset-x-0 bottom-0 z-30 flex max-h-[75dvh] flex-col rounded-t-2xl border-t border-stone-200 bg-white shadow-2xl shadow-stone-900/15 md:top-14 md:right-0 md:left-auto md:max-h-none md:w-96 md:rounded-none md:border-t-0 md:border-l dark:border-stone-800 dark:bg-stone-900"
     >
       <div className="flex items-center justify-between px-4 pt-3">
-        <h2 className="text-base font-semibold">Comments</h2>
+        <h2 ref={heading} tabIndex={-1} className="text-base font-semibold outline-none">
+          Comments
+        </h2>
         <button type="button" onClick={onClose} className={QUIET_BUTTON}>
           Close
         </button>

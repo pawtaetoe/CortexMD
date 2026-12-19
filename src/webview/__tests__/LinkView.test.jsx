@@ -120,6 +120,7 @@ beforeEach(() => {
   window.scrollTo = vi.fn()
   window.localStorage.clear()
   window.location.hash = ''
+  document.title = 'Shared page · CortexMD'
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
 })
@@ -351,5 +352,82 @@ describe('LinkView', () => {
     await settle()
     expect(container.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement.textContent).toContain('Budget')
+  })
+
+  it('names the open page in the tab, and only the shell once the link locks', async () => {
+    serve()
+    await render()
+    expect(document.title).toBe('Q4 plan · CortexMD')
+
+    await act(async () => treeButton('Budget').click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    expect(document.title).toBe('Budget · CortexMD')
+
+    routes['GET api/tree'] = () => json(401)
+    await act(async () => {
+      streams[0].close()
+      streams[0].listeners.error()
+    })
+    await settle()
+    expect(document.title).toBe('Shared page · CortexMD')
+  })
+
+  it('hides Comments on a read link with no threads, and keeps it where one can comment', async () => {
+    serve()
+    window.location.hash = encodeURIComponent('plan/budget.md')
+    await render()
+    expect(container.querySelector('h1').textContent).toContain('Budget')
+    expect(button('Comments')).toBeUndefined()
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    serve({ level: 'comment' })
+    await render()
+    expect(button('Comments')).toBeDefined()
+  })
+
+  it('moves focus into the comments panel, and Esc from anywhere returns it', async () => {
+    serve()
+    await render()
+    const opener = button('Comments 1')
+    opener.focus()
+    await act(async () => opener.click())
+    const panel = container.querySelector('aside[aria-label="Comments"]')
+    expect(document.activeElement.tagName).toBe('H2')
+    expect(panel.contains(document.activeElement)).toBe(true)
+
+    await act(async () => press(document.body, 'Escape'))
+    expect(container.querySelector('aside[aria-label="Comments"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes only the newest of the comments panel and the Pages sheet on Esc', async () => {
+    serve()
+    await render()
+    await act(async () => button('Comments 1').click())
+    await act(async () => button('Pages').click())
+    await act(async () => press(document.body, 'Escape'))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(container.querySelector('aside[aria-label="Comments"]')).not.toBeNull()
+  })
+
+  it('returns focus to Comments when the panel’s Close is pressed', async () => {
+    serve()
+    await render()
+    await act(async () => button('Comments 1').click())
+    const panel = container.querySelector('aside[aria-label="Comments"]')
+    const close = [...panel.querySelectorAll('button')].find((each) => each.textContent === 'Close')
+    await act(async () => close.click())
+    expect(document.activeElement).toBe(button('Comments 1'))
+  })
+
+  it('starts with a Skip to page control that moves focus to the page', async () => {
+    serve()
+    await render()
+    const first = container.querySelector('button, a[href], input, textarea, [tabindex="0"]')
+    expect(first.textContent).toBe('Skip to page')
+    await act(async () => first.click())
+    expect(document.activeElement.tagName).toBe('MAIN')
   })
 })

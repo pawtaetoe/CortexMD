@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { trapTab } from '../ui/trapTab.js'
+import { useEscapeKey } from '../ui/useEscapeKey.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { hashFor, pageFor } from './pageAddress.js'
 import { PageView } from './PageView.jsx'
 import { SearchPanel } from './SearchPanel.jsx'
-import { QUIET_BUTTON } from './styles.js'
+import { PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
 import { TreeNav } from './TreeNav.jsx'
 import { useLinkEvents } from './useLinkEvents.js'
 
@@ -71,6 +72,14 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
 
   return (
     <div className="view-enter flex min-h-dvh flex-col">
+      {/* A button, not an in-page link: the address hash names the open page. */}
+      <button
+        type="button"
+        onClick={() => main.current?.focus()}
+        className={`sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 ${PRIMARY_BUTTON}`}
+      >
+        Skip to page
+      </button>
       <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-stone-200/80 bg-white/95 px-4 dark:border-stone-800 dark:bg-stone-950/95">
         <p className="min-w-0 flex-1 truncate text-[0.9375rem] text-stone-600 dark:text-stone-300">
           Shared by <span className="font-semibold text-stone-900 dark:text-stone-50">{owner}</span>{' '}
@@ -156,15 +165,7 @@ function NavigationSheet({ onClose, children }) {
   }, [])
 
   // Esc works wherever focus is while the sheet is open.
-  useEffect(() => {
-    const onKey = (event) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      close()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [close])
+  useEscapeKey(close)
 
   return (
     <div

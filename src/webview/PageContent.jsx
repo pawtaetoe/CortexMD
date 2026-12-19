@@ -50,6 +50,7 @@ export function PageContent({
   const [nameBanner, setNameBanner] = useState(false)
   const saver = useRef(null)
   const heading = useRef(null)
+  const commentsButton = useRef(null)
   const isRoot = path === tree.rootPath
 
   const openThread = useStableCallback((id) => {
@@ -178,9 +179,25 @@ export function PageContent({
     setPanelOpen(true)
   }
 
+  // Focus goes back to the Comments button, or the title if a live update hid it.
+  const closePanel = () => {
+    setPanelOpen(false)
+    const back = commentsButton.current ?? heading.current
+    back?.focus()
+  }
+
   const title = tree.titles.get(path) ?? 'Untitled'
   const icon = tree.icons.get(path)
   const trail = tree.ancestors(path)
+
+  // The tab names the open page; the shell's title comes back when it closes.
+  useEffect(() => {
+    const shell = document.title
+    document.title = `${title} · CortexMD`
+    return () => {
+      document.title = shell
+    }
+  }, [title])
 
   return (
     <div className={panelOpen ? 'md:pr-96' : ''}>
@@ -202,14 +219,18 @@ export function PageContent({
           ))}
         </nav>
         {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
-        <button
-          type="button"
-          onClick={() => setPanelOpen((open) => !open)}
-          aria-expanded={panelOpen}
-          className={`${QUIET_BUTTON} shrink-0 tabular-nums`}
-        >
-          Comments{threads.length > 0 ? ` ${threads.length}` : ''}
-        </button>
+        {/* A reader can't add one, so with none there is nothing to open. */}
+        {(canComment || threads.length > 0) && (
+          <button
+            ref={commentsButton}
+            type="button"
+            onClick={() => setPanelOpen((open) => !open)}
+            aria-expanded={panelOpen}
+            className={`${QUIET_BUTTON} shrink-0 tabular-nums`}
+          >
+            Comments{threads.length > 0 ? ` ${threads.length}` : ''}
+          </button>
+        )}
         {writable && (
           <button
             type="button"
@@ -286,7 +307,7 @@ export function PageContent({
           askName={askName}
           onSend={sendComment}
           onCancelDraft={() => setDraft(null)}
-          onClose={() => setPanelOpen(false)}
+          onClose={closePanel}
         />
       )}
       {dialog === 'new' && (

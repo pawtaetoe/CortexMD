@@ -3,6 +3,7 @@
 // results stay up while a new search runs.
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../rust/api/app.dart';
 import '../../state/sidebar_search.dart';
@@ -14,7 +15,7 @@ import '../kit/selector.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
 
-class SearchResultsList extends StatelessWidget {
+class SearchResultsList extends StatefulWidget {
   const SearchResultsList({
     super.key,
     required this.workspace,
@@ -30,14 +31,50 @@ class SearchResultsList extends StatelessWidget {
   final bool touch;
 
   @override
+  State<SearchResultsList> createState() => _SearchResultsListState();
+}
+
+class _SearchResultsListState extends State<SearchResultsList> {
+  ValueNotifier<SearchResults> get _results => widget.workspace.pageSearch.results;
+
+  @override
+  void initState() {
+    super.initState();
+    _results.addListener(_announceCount);
+  }
+
+  @override
+  void didUpdateWidget(SearchResultsList old) {
+    super.didUpdateWidget(old);
+    old.workspace.pageSearch.results.removeListener(_announceCount);
+    _results.addListener(_announceCount);
+  }
+
+  @override
+  void dispose() {
+    _results.removeListener(_announceCount);
+    super.dispose();
+  }
+
+  // Each finished search with hits sets the results once; no hits reads out below.
+  void _announceCount() {
+    final results = _results.value;
+    if (results.status != SearchStatus.ready || results.hits.isEmpty) return;
+    final pages = results.hits.map((hit) => hit.path).toSet().length;
+    final said = pages == 1 ? '1 page matches' : '$pages pages match';
+    SemanticsService.sendAnnouncement(View.of(context), said, Directionality.of(context));
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final workspace = widget.workspace;
     final palette = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
     return ValueListenableBuilder<SearchResults>(
-      valueListenable: workspace.pageSearch.results,
+      valueListenable: _results,
       builder: (context, results, _) {
         final waiting = results.status == SearchStatus.pending && results.hits.isEmpty;
-        if (results.status == SearchStatus.idle || waiting) return skeleton;
+        if (results.status == SearchStatus.idle || waiting) return widget.skeleton;
         if (results.status == SearchStatus.failed) {
           return Semantics(
             liveRegion: true,
@@ -71,8 +108,8 @@ class SearchResultsList extends StatelessWidget {
               hit: results.hits[at],
               place: workspace.sidebar.placeOf(results.hits[at].path),
               current: workspace.tabs.currentPath,
-              onOpen: onOpen,
-              touch: touch,
+              onOpen: widget.onOpen,
+              touch: widget.touch,
             ),
           ),
         );

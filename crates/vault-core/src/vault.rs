@@ -804,7 +804,14 @@ impl Vault {
         actor: &Actor,
     ) -> Result<VaultPath> {
         let path = templates::day_note_path(at)?;
-        let mut line = format!("- {} {}", at.time, single_line(text));
+        let text = single_line(text);
+        if text.is_empty() {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "a capture needs some text",
+            });
+        }
+        let mut line = format!("- {} {}", at.time, text);
         if let Some(url) = source_url {
             line.push_str(&format!(" ([source](<{}>))", link_destination(url)));
         }
@@ -3651,6 +3658,18 @@ mod tests {
         assert!(inbox.ends_with(
             "---\n- 09:15 Read the FLP paper ([source](<https://example.com/flp>))\n- 12:00 Lunch idea\n",
         ));
+    }
+
+    #[test]
+    fn an_empty_capture_is_refused_and_writes_nothing() {
+        let (_dir, mut vault) = setup();
+        let day = LocalTime {
+            date: "2026-12-05",
+            time: "09:15",
+        };
+        let refused = vault.capture(" \n\t ", None, day, &agent());
+        assert!(matches!(refused, Err(VaultError::PathInvalid { .. })));
+        assert!(vault.read(&note("inbox/2026-12-05.md")).is_err());
     }
 
     #[test]

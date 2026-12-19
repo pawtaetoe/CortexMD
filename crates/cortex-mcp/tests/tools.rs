@@ -399,6 +399,14 @@ async fn capture_appends_to_the_local_days_inbox() {
 }
 
 #[tokio::test]
+async fn an_empty_capture_is_refused() {
+    let harness = connect(&[]).await;
+    let refused = harness.call("kb_capture", json!({ "text": "  \n " })).await;
+    assert_eq!(refused.error_code(), "PATH_INVALID");
+    assert!(!harness.root.join("inbox/2026-12-07.md").exists());
+}
+
+#[tokio::test]
 async fn concurrent_captures_are_serialized_and_none_is_lost() {
     let harness = Arc::new(connect(&[]).await);
     let calls = (0..8).map(|index| {

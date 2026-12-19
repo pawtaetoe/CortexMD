@@ -917,25 +917,28 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.is_empty());
     assert_eq!(headers[header::CONTENT_LENGTH], PNG.len().to_string());
-    // An SVG or anything else downloads rather than renders.
+    // An SVG carries its image type so an `<img>` shows it, but downloads, sandboxed, when
+    // opened; anything else downloads as plain bytes.
+    let embedded = async |name: &str, body: &[u8]| {
+        let (_, made) = upload(&s, &segment, Some(name), body).await;
+        let stored = made["embed"].as_str().unwrap().trim_start_matches("![[");
+        let stored = stored.split('|').next().unwrap().to_owned();
+        public(&s, Method::GET, &file(&stored), None, None).await
+    };
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
-    let (_, made) = upload(&s, &segment, Some("x.svg"), svg).await;
-    let svg_name = made["embed"]
-        .as_str()
-        .unwrap()
-        .trim_start_matches("![[")
-        .split('|')
-        .next()
-        .unwrap()
-        .to_owned();
-    let (_, headers, _) = public(&s, Method::GET, &file(&svg_name), None, None).await;
+    let (status, headers, body) = embedded("x.svg", svg).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, svg.as_slice()));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    let downloads = |headers: &HeaderMap| {
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.starts_with("attachment"), "{disposition}");
+        assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    };
+    downloads(&headers);
+    let (_, headers, _) = embedded("page.html", b"<html><script>alert(1)</script></html>").await;
     assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
-    assert!(
-        headers[header::CONTENT_DISPOSITION]
-            .to_str()
-            .unwrap()
-            .starts_with("attachment")
-    );
+    downloads(&headers);
     // The owner's other files and missing ones answer alike.
     let secret: &[u8] = b"%PDF secret";
     let pushed = s

@@ -585,7 +585,9 @@ pub async fn attachment(
 }
 
 // `GET|HEAD api/file?path=.attachments/<file>`: a visible attachment, shown inline only
-// when its bytes are PNG, JPEG, GIF, WebP or PDF; anything else, SVG included, downloads.
+// when its bytes are PNG, JPEG, GIF, WebP or PDF; anything else downloads. An SVG carries
+// its image type, as an `<img>` shows nothing else, yet still downloads when opened: as a
+// document it could run script, and an `<img>` never does.
 pub async fn file(
     State(state): State<AppState>,
     Path(segment): Path<String>,
@@ -617,20 +619,15 @@ pub async fn file(
         Ok(found) => found,
         Err(answer) => return answer,
     };
-    let inline = match FileKind::sniff(&bytes) {
-        FileKind::Png => Some("image/png"),
-        FileKind::Jpeg => Some("image/jpeg"),
-        FileKind::Gif => Some("image/gif"),
-        FileKind::Webp => Some("image/webp"),
-        FileKind::Pdf => Some("application/pdf"),
-        _ => None,
-    };
-    let (content_type, disposition) = match inline {
-        Some(content_type) => (content_type, "inline".to_owned()),
-        None => (
-            "application/octet-stream",
-            format!("attachment; filename=\"{name}\""),
-        ),
+    let download = format!("attachment; filename=\"{name}\"");
+    let (content_type, disposition) = match FileKind::sniff(&bytes) {
+        FileKind::Png => ("image/png", "inline".to_owned()),
+        FileKind::Jpeg => ("image/jpeg", "inline".to_owned()),
+        FileKind::Gif => ("image/gif", "inline".to_owned()),
+        FileKind::Webp => ("image/webp", "inline".to_owned()),
+        FileKind::Pdf => ("application/pdf", "inline".to_owned()),
+        FileKind::Svg => ("image/svg+xml", download),
+        _ => ("application/octet-stream", download),
     };
     (
         [

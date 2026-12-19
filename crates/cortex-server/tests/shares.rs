@@ -1315,35 +1315,42 @@ async fn recent_changes_keep_to_a_page_and_a_guest_sees_only_the_root() {
     );
 }
 
+// Commits `commits` new commits of `files` scans each below the acme root, as in history
+// a vault brought along: none of them is a note a guest can see.
+async fn commit_scans(s: &Setup, commits: usize, files: usize) {
+    s.server.vaults.shutdown().await;
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let git = Arc::clone(&s.server.git);
+    vault
+        .service
+        .run(move |vault| {
+            vault.with_write_lock(|root| {
+                for commit in 0..commits {
+                    let folder = format!("work/clients/acme/scans/{commit}");
+                    std::fs::create_dir_all(root.join(&folder)).unwrap();
+                    let scans: Vec<String> =
+                        (0..files).map(|n| format!("{folder}/{n}.png")).collect();
+                    for scan in &scans {
+                        std::fs::write(root.join(scan), b"scan").unwrap();
+                    }
+                    git.add(root, &scans).unwrap();
+                    let committed = git.commit(root, "Alice <alice@example.com>", "Scans");
+                    assert!(committed.unwrap());
+                }
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[tokio::test]
 async fn a_guest_sees_older_changes_past_a_page_of_hidden_ones() {
     let s = setup().await;
     let root = share_acme(&s, "view").await;
     // The setup's notes are one commit. A newer one, as in history a vault brought along,
     // holds more files below the root than a page, none of them a note the guest can see.
-    s.server.vaults.shutdown().await;
-    let vault = s.server.vaults.get(&s.vault).unwrap();
-    let git = Arc::clone(&s.server.git);
-    let committed = vault
-        .service
-        .run(move |vault| {
-            vault.with_write_lock(|root| {
-                let scans: Vec<String> = (0..60)
-                    .map(|n| format!("work/clients/acme/scans/{n}.png"))
-                    .collect();
-                std::fs::create_dir_all(root.join("work/clients/acme/scans")).unwrap();
-                for scan in &scans {
-                    std::fs::write(root.join(scan), b"scan").unwrap();
-                }
-                git.add(root, &scans)?;
-                git.commit(root, "Alice <alice@example.com>", "Scans")
-            })
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(committed);
+    commit_scans(&s, 1, 60).await;
 
     let owner = format!("{VAULTS}/{}/changes?under={ACME}", s.vault);
     let newest = changed_paths(&s, &s.alice, &owner).await.unwrap();
@@ -1357,4 +1364,32 @@ async fn a_guest_sees_older_changes_past_a_page_of_hidden_ones() {
         changed_paths(&s, &s.bob, &guest).await.unwrap(),
         ["acme.md", "acme/deep.md", "acme/notes.md"],
     );
+}
+
+#[tokio::test]
+async fn a_guest_sees_older_changes_past_nine_pages_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // A page is 50 changes, so each commit of 50 scans is one hidden page.
+    commit_scans(&s, 9, 50).await;
+
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+}
+
+#[tokio::test]
+async fn a_guest_gets_an_empty_page_past_ten_pages_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    commit_scans(&s, 10, 50).await;
+
+    // One read takes 10 pages, all hidden here. The answer is a bare empty list with no
+    // cursor, so a client takes it as the end and never reaches the notes below.
+    let guest = format!("{VAULTS}/{root}/changes");
+    let (status, body) = call(&s.server, Method::GET, &guest, &s.bob, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!([]));
 }

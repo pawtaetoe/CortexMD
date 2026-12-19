@@ -1,5 +1,7 @@
 // Editing an issue's title, labels and assignees on its screen (docs/04 §3, Phase B of the
 // space repositories plan): each edit sends only its own field, and a conflict names it.
+import 'dart:async';
+
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
@@ -129,6 +131,30 @@ void main() {
 
       expect(fake.github.edits, isEmpty);
     });
+  });
+
+  group('while a picker loads', () {
+    for (final (field, label, choice) in [
+      ('Labels', 'Loading labels', 'import'),
+      ('Assigned to', 'Loading people', '@ada'),
+    ]) {
+      testWidgets('$field shows a spinner a screen reader names, then the choices', (tester) async {
+        final fake = await _openIssue(tester);
+        final gate = fake.github.pickerGate = Completer<void>();
+        await tester.tap(_field(field));
+        // The spinner turns until the gate opens, so the frames are pumped by hand.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+        expect(find.byType(PickRow), findsNothing);
+
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(label), findsNothing);
+        expect(_pick(choice), findsOneWidget);
+      });
+    }
   });
 
   group('Labels', () {

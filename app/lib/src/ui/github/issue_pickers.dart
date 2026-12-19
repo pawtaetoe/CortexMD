@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github.dart';
 import '../../rust/api/people.dart';
+import '../kit/app_progress.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
@@ -113,7 +114,7 @@ class _LabelPickerState extends State<_LabelPicker> {
               future: _labels,
               builder: (context, snapshot) {
                 if (snapshot.connectionState != ConnectionState.done) {
-                  return const SizedBox(height: 2 * 44);
+                  return const _Loading('Loading labels');
                 }
                 final known = snapshot.data;
                 final choices = _choices(known ?? const []);
@@ -200,6 +201,22 @@ class _Note extends StatelessWidget {
     child: Text(
       words,
       style: TextStyle(fontSize: Font.ui, height: 1.5, color: Palette.of(context).muted),
+    ),
+  );
+}
+
+// A spinner in the space of two rows, so the card keeps its height while choices load.
+class _Loading extends StatelessWidget {
+  const _Loading(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 2 * 44,
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: AppProgress.spinner(label: label),
     ),
   );
 }
@@ -316,7 +333,7 @@ class _AssigneePickerState extends State<_AssigneePicker> {
               future: _loaded,
               builder: (context, snapshot) {
                 final loaded = snapshot.data;
-                if (loaded == null) return const SizedBox(height: 2 * 44);
+                if (loaded == null) return const _Loading('Loading people');
                 final peers = [
                   for (final peer in loaded[0] as List<Peer>)
                     if (peer.githubLogin != null) peer,

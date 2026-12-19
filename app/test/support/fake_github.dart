@@ -1,6 +1,8 @@
 // In-memory GitHub Work tier, repository admin and people calls for widget tests: a
 // mirrored repository with a few issues and a project board, an admin token, Peers and the
 // server's people. Writes are kept in lists for tests to read.
+import 'dart:async';
+
 import 'package:cortexmd/src/core/github_calls.dart';
 import 'package:cortexmd/src/core/people_calls.dart';
 import 'package:cortexmd/src/core/repo_admin_calls.dart';
@@ -275,12 +277,20 @@ class FakeGitHub implements GitHubCalls {
     IssueLabel(name: 'ui', color: '0075ca'),
   ];
   var seenAssignees = const ['ada', 'alan'];
+  // Holds both picker reads until it completes, to look at a picker while it loads.
+  Completer<void>? pickerGate;
 
   @override
-  Future<List<IssueLabel>> labels(String repo) async => repoLabels;
+  Future<List<IssueLabel>> labels(String repo) async {
+    await pickerGate?.future;
+    return repoLabels;
+  }
 
   @override
-  Future<List<String>> assignees(String repo) async => seenAssignees;
+  Future<List<String>> assignees(String repo) async {
+    await pickerGate?.future;
+    return seenAssignees;
+  }
 
   // Holds every issue read until it completes, to look at the pane while it reads.
   Future<void>? holdIssue;

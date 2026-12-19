@@ -74,6 +74,13 @@ describe.each([
         '1. a\n   > [!INFO]\n   > A [A ](https://x.y/0)\n',
         '1. a\n   > [!INFO]\n   > A [A](https://x.y/0)\n',
       ],
+      ['lazy line after a `#` line in a list item', '- A\nb #\nc\n', '- A\n  b #\n\nc\n'],
+      ['later paragraph in an ordered item', '1. a\n\n   p\n   q\n', '1. a\n\n   p\n   q\n'],
+      [
+        'lazy line in a bullet item inside an ordered item',
+        '1. x\n   - a\n   b #\n   c\n',
+        '1. x\n   - a\n     b #\n\n   c\n',
+      ],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

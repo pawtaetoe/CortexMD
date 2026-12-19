@@ -275,8 +275,11 @@ describe('turn a list item into', () => {
     expect(markdown()).toBe('- a\n  1. x\n  2. y\n  3. z\n')
     open('1. a\n   - x\n   - y\n')
     const first = ids(turnIntoItems(editor, [blockOf('x')]))
-    expect(first).not.toContain('codeBlock')
     expect(first).not.toContain('toggle')
+    // The item's lines are indented, so a code block there reads back.
+    expect(first).toContain('codeBlock')
+    turn(blockOf('x'), 'codeBlock')
+    expect(markdown()).toBe('1. a\n   ```\n   x\n   ```\n   - y\n')
   })
 
   it('undoes a nested item’s turn in one step', () => {

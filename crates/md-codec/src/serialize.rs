@@ -760,8 +760,10 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 }
                 _ => "- ".to_string(),
             };
-            let align = matches!(parent.kind(), Some(NodeKind::OrderedList { .. }));
-            let output = render_nested(content, me, &prefix, level, align, false);
+            // A bullet item's lazy lines can end it (after a line holding `#`), so its
+            // first block is indented. Ordered items keep lazy lines in the item.
+            let ordered = matches!(parent.kind(), Some(NodeKind::OrderedList { .. }));
+            let output = render_nested(content, me, &prefix, level, ordered, !ordered);
             let leading_empty = content.first().is_some_and(is_empty_paragraph);
             if leading_empty && level > 1 {
                 format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])

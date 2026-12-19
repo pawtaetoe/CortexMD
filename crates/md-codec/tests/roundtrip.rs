@@ -15,12 +15,10 @@ fn word() -> impl Strategy<Value = String> {
 }
 
 // Characters with Markdown meaning, to stress escaping.
-// - No `#`: a list item continuation line holding one splits the item
-//   (B7.md bug 8).
 fn punct() -> impl Strategy<Value = String> {
     prop::sample::select(vec![
-        "*", "_", "[", "]", "\\", "<", ">", "(", ")", "\"", "~", "|", "$", "!", "&", ":", "-", "+",
-        ".", "=", "`",
+        "#", "*", "_", "[", "]", "\\", "<", ">", "(", ")", "\"", "~", "|", "$", "!", "&", ":", "-",
+        "+", ".", "=", "`",
     ])
     .prop_map(str::to_string)
 }
@@ -325,7 +323,6 @@ fn backslash_in_code_span_after_code_block_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 8: continuation line with `#` splits a list item"]
 fn hash_in_list_item_continuation_is_stable() {
     assert_stable("- A\n  b #\n  c\n");
 }

@@ -7,6 +7,7 @@ import { CanonicalHardBreak } from './hardBreak.js'
 import { CanonicalLink } from './link.js'
 import { CanonicalListItem } from './listItem.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
+import { CanonicalOrderedList } from './orderedList.js'
 import { CanonicalParagraph } from './paragraph.js'
 import { ReviewHighlight } from './reviewHighlight.js'
 import { CanonicalTable, TableCell, TableHeader, TableRow } from './table.js'
@@ -23,12 +24,14 @@ export function createExtensions() {
       hardBreak: false,
       link: false,
       listItem: false,
+      orderedList: false,
       dropcursor: { color: false, width: 2, class: 'drop-cursor' },
     }),
     CanonicalParagraph,
     CanonicalHardBreak,
     CanonicalLink,
     CanonicalListItem,
+    CanonicalOrderedList,
     HighlightedCodeBlock,
     TaskList,
     TaskItem.configure({ nested: true }),

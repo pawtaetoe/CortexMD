@@ -87,6 +87,12 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "1. a\n   > [!INFO]\n   > A [A ](https://x.y/0)\n",
             "1. a\n   > [!INFO]\n   > A [A](https://x.y/0)\n",
         ),
+        ("- A\nb #\nc\n", "- A\n  b #\n\nc\n"),
+        ("1. a\n\n   p\n   q\n", "1. a\n\n   p\n   q\n"),
+        (
+            "1. x\n   - a\n   b #\n   c\n",
+            "1. x\n   - a\n     b #\n\n   c\n",
+        ),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");
@@ -361,4 +367,49 @@ fn edge_spaces_the_parser_keeps_are_unchanged() {
         "content": [{ "type": "blockquote", "content": [text_block("paragraph", "a ")] }],
     });
     assert_eq!(serialize_value(&quote), "> a \n");
+}
+
+fn list_of(list: &str, items: Vec<Vec<Value>>) -> Value {
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|content| json!({ "type": "listItem", "content": content }))
+        .collect();
+    json!({ "type": list, "content": items })
+}
+
+fn two_line_paragraph() -> Value {
+    json!({
+        "type": "paragraph",
+        "content": [
+            { "type": "text", "text": "b #" },
+            { "type": "hardBreak" },
+            { "type": "text", "text": "c" },
+        ],
+    })
+}
+
+#[test]
+fn list_item_continuation_lines_are_indented() {
+    let bullet = list_of("bulletList", vec![vec![two_line_paragraph()]]);
+    let doc = json!({ "type": "doc", "content": [bullet] });
+    assert_eq!(stable_markdown(&doc), "- b #  \n  c\n");
+
+    // An ordered item keeps lazy lines in the item.
+    let ordered = list_of("orderedList", vec![vec![two_line_paragraph()]]);
+    let doc = json!({ "type": "doc", "content": [ordered] });
+    assert_eq!(stable_markdown(&doc), "1. b #  \nc\n");
+
+    let nested = list_of(
+        "bulletList",
+        vec![vec![text_block("paragraph", "a"), bullet.clone()]],
+    );
+    let doc = json!({ "type": "doc", "content": [nested] });
+    assert_eq!(stable_markdown(&doc), "- a\n  - b #  \n    c\n");
+
+    let in_ordered = list_of(
+        "orderedList",
+        vec![vec![text_block("paragraph", "a"), bullet]],
+    );
+    let doc = json!({ "type": "doc", "content": [in_ordered] });
+    assert_eq!(stable_markdown(&doc), "1. a\n   - b #  \n     c\n");
 }

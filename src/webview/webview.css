@@ -16,3 +16,15 @@ html {
     color: var(--color-stone-100);
   }
 }
+
+/* Headings the outline goes to clear the sticky header and page bar. */
+.note-content h2,
+.note-content h3 {
+  scroll-margin-top: 7.5rem;
+}
+
+/* A heading takes focus from the outline as the page title does, with no ring. */
+.note-content h2:focus,
+.note-content h3:focus {
+  outline: none;
+}

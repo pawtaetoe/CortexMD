@@ -519,4 +519,79 @@ describe('LinkView', () => {
     await act(async () => first.click())
     expect(document.activeElement.tagName).toBe('MAIN')
   })
+
+  describe('On this page', () => {
+    const OUTLINED = '## Goals\n\nText.\n\n### Hiring\n\nText.\n\n## Risks\n\nText.\n'
+    let scrolled
+
+    // The shared page with three headings; Budget keeps one paragraph and none.
+    function serveOutlined(level) {
+      serve({ level })
+      const read = routes['GET api/page']
+      routes['GET api/page'] = (url) =>
+        url.searchParams.get('path') === 'plan.md'
+          ? json(200, { path: 'plan.md', text: OUTLINED, rev: 'rev-1' })
+          : read(url)
+      scrolled = vi.fn()
+      Element.prototype.scrollIntoView = scrolled
+    }
+
+    afterEach(() => {
+      delete Element.prototype.scrollIntoView
+    })
+
+    const outline = (scope) => scope.querySelector('nav[aria-labelledby]')
+    const entry = (scope, name) =>
+      [...outline(scope).querySelectorAll('button')].find((each) => each.textContent === name)
+    const pageHeading = (name) =>
+      [...container.querySelectorAll('.note-content h2, .note-content h3')].find(
+        (each) => each.textContent === name,
+      )
+
+    it('lists the page’s headings beside it, and none on a page without', async () => {
+      serveOutlined('read')
+      await render()
+      const aside = container.querySelector('aside')
+      expect([...outline(aside).querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+        'Goals',
+        'Hiring',
+        'Risks',
+      ])
+
+      await act(async () => treeLink('Budget').click())
+      await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+      await settle()
+      expect(outline(aside)).toBeNull()
+    })
+
+    it('scrolls to the heading clicked on a read link and moves focus to it', async () => {
+      serveOutlined('read')
+      await render()
+      await act(async () => entry(container.querySelector('aside'), 'Hiring').click())
+      expect(scrolled.mock.contexts).toEqual([pageHeading('Hiring')])
+      expect(document.activeElement).toBe(pageHeading('Hiring'))
+    })
+
+    it('puts the caret in the heading clicked on a write link', async () => {
+      serveOutlined('write')
+      await render()
+      await act(async () => entry(container.querySelector('aside'), 'Risks').click())
+      // The editor takes focus on the next frame.
+      await act(() => new Promise((done) => requestAnimationFrame(done)))
+      expect(scrolled.mock.contexts).toEqual([pageHeading('Risks')])
+      expect(document.activeElement).toBe(container.querySelector('.note-content'))
+      expect(pageHeading('Risks').contains(window.getSelection().anchorNode)).toBe(true)
+    })
+
+    it('lists them in the Pages sheet too, which closes on going to one', async () => {
+      serveOutlined('read')
+      await render()
+      await act(async () => button('Pages').click())
+      const sheet = container.querySelector('[role="dialog"]')
+      await act(async () => entry(sheet, 'Risks').click())
+      expect(container.querySelector('[role="dialog"]')).toBeNull()
+      expect(scrolled.mock.contexts).toEqual([pageHeading('Risks')])
+      expect(document.activeElement).toBe(pageHeading('Risks'))
+    })
+  })
 })

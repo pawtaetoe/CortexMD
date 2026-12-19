@@ -12,6 +12,7 @@ import { CopyLinkButton } from './CopyLinkButton.jsx'
 import { LinkDialog } from './LinkDialog.jsx'
 import { LinkedFromList } from './LinkedFromList.jsx'
 import { PageLink } from './PageLink.jsx'
+import { headingsOf, sameHeadings } from './pageOutline.js'
 import { splitNote, threadsOf } from './noteText.js'
 import { PageSaver } from './pageSaver.js'
 import { problemText } from './problems.js'
@@ -24,6 +25,8 @@ const SAVE_TEXT = { saving: 'Saving…', saved: 'Saved', conflict: 'Saved' }
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.
 // - `focusTitle`: the page was opened from another, so its title takes the focus.
+// - `onOutline(outline)`: the page's headings changed, `{ headings, go(index) }`; null as it
+//   closes.
 export function PageContent({
   api,
   identity,
@@ -34,6 +37,7 @@ export function PageContent({
   loaded,
   focusTitle,
   onOpen,
+  onOutline,
   reloadTree,
   onLost,
 }) {
@@ -108,6 +112,43 @@ export function PageContent({
       if (saver.current === pageSaver) saver.current = null
     }
   }, [editor, writable, api, path, loaded, show, onLost, identity])
+
+  // Goes to a heading of the outline: the caret to its start on a write link, else focus on
+  // the heading itself, then the heading to the top, below the sticky bars.
+  const goToHeading = useStableCallback((index) => {
+    const target = headingsOf(editor.state.doc)[index]
+    const dom = target && editor.view.nodeDOM(target.pos)
+    if (!(dom instanceof HTMLElement)) return
+    if (writable) {
+      editor
+        .chain()
+        .setTextSelection(target.pos + 1)
+        .focus(null, { scrollIntoView: false })
+        .run()
+    } else {
+      dom.tabIndex = -1
+      dom.focus({ preventScroll: true })
+    }
+    dom.scrollIntoView({ block: 'start' })
+  })
+
+  // The outline follows the headings as the page changes, and only when they change.
+  useEffect(() => {
+    if (!editor) return undefined
+    let shown = null
+    const report = () => {
+      const headings = headingsOf(editor.state.doc)
+      if (shown && sameHeadings(shown, headings)) return
+      shown = headings
+      onOutline({ headings, go: goToHeading })
+    }
+    report()
+    editor.on('update', report)
+    return () => {
+      editor.off('update', report)
+      onOutline(null)
+    }
+  }, [editor, onOutline, goToHeading])
 
   // Only while focus still waits on the page, so a tab elsewhere during the load stays.
   useEffect(() => {

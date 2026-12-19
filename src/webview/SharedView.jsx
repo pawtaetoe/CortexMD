@@ -3,6 +3,7 @@ import { trapTab } from '../ui/trapTab.js'
 import { useEscapeKey } from '../ui/useEscapeKey.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { hashFor, pageFor } from './pageAddress.js'
+import { PageOutline } from './PageOutline.jsx'
 import { PageView } from './PageView.jsx'
 import { SearchPanel } from './SearchPanel.jsx'
 import { PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
@@ -30,6 +31,8 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
   // The last live update: `{ paths }` (null: anything), counted so each one is new.
   const [change, setChange] = useState(null)
   const searchField = useRef(null)
+  // The open page's "On this page" headings, `{ headings, go(index) }`, from its editor.
+  const [outline, setOutline] = useState(null)
 
   useEffect(() => {
     const follow = () => setHash(window.location.hash)
@@ -69,6 +72,11 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
       <TreeNav tree={tree} current={current} onOpen={openPage} />
     </SearchPanel>
   )
+  const headings = outline?.headings ?? []
+  const goToHeading = (index) => {
+    setSheetOpen(false)
+    outline.go(index)
+  }
 
   return (
     <div className="view-enter flex min-h-dvh flex-col">
@@ -91,8 +99,14 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
       </header>
       {treeStale && <StaleTreeNotice onRetry={reloadTree} />}
       <div className="flex flex-1">
-        <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 overflow-y-auto border-r border-stone-200/80 bg-stone-50 p-3 md:block dark:border-stone-800 dark:bg-stone-900">
-          {navigation}
+        {/* The outline keeps its own scroll at the bottom, so the tree above never moves. */}
+        <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 flex-col border-r border-stone-200/80 bg-stone-50 md:flex dark:border-stone-800 dark:bg-stone-900">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">{navigation}</div>
+          <PageOutline
+            headings={headings}
+            onGo={goToHeading}
+            className="max-h-[40%] shrink-0 overflow-y-auto overscroll-contain border-t border-stone-200/80 p-3 dark:border-stone-800"
+          />
         </aside>
         <main ref={main} tabIndex={-1} className="min-w-0 flex-1 pb-20 outline-none md:pb-0">
           <PageView
@@ -105,6 +119,7 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
             change={change}
             focusTitle={shown.moved}
             onOpen={openPage}
+            onOutline={setOutline}
             reloadTree={reloadTree}
             onLost={onLost}
           />
@@ -123,7 +138,14 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
         </button>
       </nav>
       {sheetOpen && (
-        <NavigationSheet onClose={() => setSheetOpen(false)}>{navigation}</NavigationSheet>
+        <NavigationSheet onClose={() => setSheetOpen(false)}>
+          {navigation}
+          <PageOutline
+            headings={headings}
+            onGo={goToHeading}
+            className="mt-3 border-t border-stone-200/80 pt-3 dark:border-stone-800"
+          />
+        </NavigationSheet>
       )}
     </div>
   )

@@ -99,6 +99,16 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "1. &nbsp;\n   ```\n   x\n   ```\n",
             "1. &nbsp;\n   ```\n   x\n   ```\n",
         ),
+        ("1.\n", "1. \n"),
+        ("1.\n2. b\n", "1. \n2. b\n"),
+        ("1. a\n\n   1.\n", "1. a\n   1. &nbsp;\n"),
+        ("- a\n  1.\n", "- a\n  1. &nbsp;\n"),
+        ("1.\n   - a\n", "1. &nbsp;\n   - a\n"),
+        ("- a\n\n  -\n", "- a\n  - &nbsp;\n"),
+        ("- a\n  - b\n  -\n", "- a\n  - b\n  - &nbsp;\n"),
+        // A `-` right under an item's text underlines it as a heading (CommonMark
+        // setext), so it is not an item; the heading becomes text (bug 16).
+        ("- a\n  -\n", "- a\n"),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

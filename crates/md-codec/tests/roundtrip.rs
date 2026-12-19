@@ -165,8 +165,9 @@ fn leaf_block() -> impl Strategy<Value = String> {
         2 => code_block(),
         1 => table(),
         1 => Just("---".to_string()),
-        // A list whose only item is empty.
+        // A list whose only item is empty (B7.md bugs 4 and 12).
         1 => Just("-".to_string()),
+        1 => Just("1.".to_string()),
         1 => plain().prop_map(|t| format!("$$\n{t}\n$$")),
         1 => word().prop_map(|w| format!("![[{w}.png]]")),
     ]
@@ -293,6 +294,13 @@ fn hard_break_at_line_start_is_stable() {
 #[test]
 fn lone_empty_list_item_is_stable() {
     assert_stable("-\n");
+}
+
+#[test]
+fn empty_ordered_items_are_stable() {
+    for markdown in ["1.\n", "1.\n2. b\n", "- a\n  1.\n", "1.\n   - a\n"] {
+        assert_stable(markdown);
+    }
 }
 
 #[test]

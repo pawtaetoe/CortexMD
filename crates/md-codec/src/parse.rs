@@ -684,8 +684,13 @@ impl Parser {
                 _ => content.extend(self.parse_token(token, false)),
             }
         }
+        // An empty item (`1.`) or one opening with a block still gets its leading
+        // paragraph, as bullet items do: the schema needs one and the writer expects it.
+        if content.is_empty() {
+            content.push(paragraph(Vec::new()));
+        }
         node(NodeKind::ListItem {
-            content: Some(content),
+            content: Some(ensure_leading_paragraph(content)),
         })
     }
 

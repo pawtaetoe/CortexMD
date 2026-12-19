@@ -88,6 +88,16 @@ describe.each([
         '1. &nbsp;\n   ```\n   x\n   ```\n',
         '1. &nbsp;\n   ```\n   x\n   ```\n',
       ],
+      ['empty ordered item', '1.\n', '1. \n'],
+      ['empty ordered item before another', '1.\n2. b\n', '1. \n2. b\n'],
+      ['nested empty ordered item', '1. a\n\n   1.\n', '1. a\n   1. &nbsp;\n'],
+      ['empty ordered item in a bullet item', '- a\n  1.\n', '- a\n  1. &nbsp;\n'],
+      ['ordered item opening with a list', '1.\n   - a\n', '1. &nbsp;\n   - a\n'],
+      ['nested empty bullet item', '- a\n\n  -\n', '- a\n  - &nbsp;\n'],
+      ['nested empty item after another', '- a\n  - b\n  -\n', '- a\n  - b\n  - &nbsp;\n'],
+      // A `-` right under an item's text underlines it as a heading (CommonMark
+      // setext), so it is not an item; the heading becomes text (bug 16).
+      ['dash under item text', '- a\n  -\n', '- a\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

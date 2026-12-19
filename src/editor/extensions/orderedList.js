@@ -9,7 +9,22 @@ const MARKER_LINE = /^\s*(?:\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})[.)]\s/
 const shiftIndentedLine = (line) =>
   line.startsWith('  ') && !MARKER_LINE.test(line) ? line.slice(1) : line
 
+// Upstream leaves an empty item (`1.`) with no content and an item opening with a
+// block without its leading paragraph; the writer then threw or put the block on
+// the marker line (B7 bug 12). Bullet items get one, so ordered items do too.
+const withLeadingParagraph = (item) => {
+  if (item.type !== 'listItem' || item.content?.[0]?.type === 'paragraph') {
+    return item
+  }
+  return { ...item, content: [{ type: 'paragraph', content: [] }, ...(item.content ?? [])] }
+}
+
 export const CanonicalOrderedList = OrderedList.extend({
+  parseMarkdown(token, helpers) {
+    const list = this.parent(token, helpers)
+    return list?.content ? { ...list, content: list.content.map(withLeadingParagraph) } : list
+  },
+
   markdownTokenizer: {
     ...upstream,
     tokenize(src, tokens, lexer) {

@@ -25,6 +25,10 @@ pub struct CommentQuery {
 
 // Longest client-made operation id kept.
 const MAX_OP_ID_CHARS: usize = 64;
+// Longest comment text and quoted anchor taken. Link holders reach this too, so each
+// request can only add so much to the owner's note.
+const MAX_COMMENT_CHARS: usize = 20_000;
+const MAX_ANCHOR_CHARS: usize = 5_000;
 
 #[derive(Deserialize)]
 pub struct CommentRequest {
@@ -74,12 +78,24 @@ fn missing(field: &str) -> ApiError {
     ApiError::Code(ErrorCode::PathInvalid, Some(format!("{field} is missing")))
 }
 
+// `value` as given, or refused when longer than `max` characters.
+fn capped(field: &str, value: Option<&String>, max: usize) -> Result<String, ApiError> {
+    let value = value.ok_or_else(|| missing(field))?;
+    if value.chars().count() > max {
+        return Err(ApiError::Code(
+            ErrorCode::PathInvalid,
+            Some(format!("{field} is at most {max} characters")),
+        ));
+    }
+    Ok(value.clone())
+}
+
 pub(crate) fn operation(request: &CommentRequest) -> Result<CommentOp, ApiError> {
     let thread = || request.thread.clone().ok_or_else(|| missing("thread"));
-    let text = || request.text.clone().ok_or_else(|| missing("text"));
+    let text = || capped("text", request.text.as_ref(), MAX_COMMENT_CHARS);
     Ok(match request.op.as_str() {
         "start" => CommentOp::Start {
-            quote: request.anchor.clone().ok_or_else(|| missing("anchor"))?,
+            quote: capped("anchor", request.anchor.as_ref(), MAX_ANCHOR_CHARS)?,
             text: text()?,
         },
         "reply" => CommentOp::Reply {

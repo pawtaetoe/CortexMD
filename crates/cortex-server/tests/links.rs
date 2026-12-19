@@ -1193,3 +1193,34 @@ async fn the_built_web_view_is_served_when_present() {
     }
     assert!(named > 0, "{shell}");
 }
+
+#[tokio::test]
+async fn an_overlong_comment_from_a_link_is_refused() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let key = "ab".repeat(16);
+    let made = owner_text(&s, ACME);
+    let long = "x".repeat(20_001);
+    let start = json!({ "op": "start", "anchor": "plan", "text": long, "authorKey": key });
+    let (status, body) = send_json(&s, Method::POST, &uri, start).await;
+    assert_eq!(
+        (status, body["code"].as_str(), body["message"].as_str()),
+        (
+            StatusCode::BAD_REQUEST,
+            Some("PATH_INVALID"),
+            Some("text is at most 20000 characters")
+        )
+    );
+    assert_eq!(owner_text(&s, ACME), made);
+    // At the limit it goes in, and a reply past it is refused just the same.
+    let start =
+        json!({ "op": "start", "anchor": "plan", "text": "x".repeat(20_000), "authorKey": key });
+    let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    let before = owner_text(&s, ACME);
+    let reply = json!({ "op": "reply", "thread": thread["id"], "text": long, "authorKey": key });
+    let (status, _) = send_json(&s, Method::POST, &uri, reply).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(owner_text(&s, ACME), before);
+}

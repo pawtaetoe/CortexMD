@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, TestServer, bytes, idle_worker, json};
 use cortex_server::domain::directory::DirectoryError;
 use cortex_server::domain::staging::{Author, stage_and_commit};
@@ -435,4 +435,49 @@ async fn events_start_with_a_standing_backup_warning() {
     let frame = next_frame(&mut body).await;
     assert!(frame.starts_with("event: backup_failing\n"), "{frame}");
     assert!(frame.contains(r#""retry_in_secs":30"#), "{frame}");
+}
+
+#[tokio::test]
+async fn an_overlong_anchor_is_refused() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let device = server.paired_token(ADMIN, "Laptop").await;
+    let text = "# Plan\n\nThe plan is ready.\n";
+    server
+        .write("plan.md", text.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!(
+        "/api/v1/vaults/{}/comments?path=plan.md",
+        server.admin.vault_id
+    );
+    let start =
+        |anchor: String| serde_json::json!({ "op": "start", "anchor": anchor, "text": "Why?" });
+    let response = server
+        .call(
+            Method::POST,
+            &uri,
+            Some(&device),
+            Some(start("p".repeat(5_001))),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(
+        (body["code"].as_str(), body["message"].as_str()),
+        (
+            Some("PATH_INVALID"),
+            Some("anchor is at most 5000 characters")
+        )
+    );
+    let root = server.data.vault_root(&server.admin.vault_id);
+    assert_eq!(std::fs::read_to_string(root.join("plan.md")).unwrap(), text);
+    // A quote within the limit still starts a thread.
+    let response = server
+        .call(
+            Method::POST,
+            &uri,
+            Some(&device),
+            Some(start("plan".to_owned())),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
 }

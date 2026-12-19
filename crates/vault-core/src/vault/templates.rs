@@ -1,18 +1,22 @@
 // New pages from `templates/` notes and the Today note (docs/01 §1, docs/03 §4 item 7).
 
+use std::path::Path;
+use std::{fs, io};
+
 use serde_norway::Mapping;
 
 use super::{LocalTime, NoteDraft, Vault, note_markdown, taken, titled_paths};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
-use crate::notes::path::VaultPath;
+use crate::notes::path::{VaultPath, fold};
 use crate::notes::policy::is_template;
 use crate::notes::template::Placeholders;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, read_file};
 
-// Today's note, when present, starts from this template.
-const DAILY_TEMPLATE: &str = "templates/daily.md";
+// Today's note, when present, starts from this template, matched in any case.
+const DAILY_DIR: &str = "templates";
+const DAILY_FILE: &str = "daily.md";
 
 impl Vault {
     // The text of the template at `template`, a note under `templates/`.
@@ -79,8 +83,7 @@ impl Vault {
     // The text a new day note starts with: the daily template filled for `at`, else a
     // bare page titled with the date.
     pub(super) fn new_day_note(&self, at: LocalTime, actor: &Actor) -> Result<String> {
-        let template = VaultPath::parse(DAILY_TEMPLATE)?;
-        match read_file(&self.root, &template) {
+        match read_daily_template(&self.root) {
             Ok((bytes, _)) => Ok(Placeholders {
                 title: at.date,
                 date: at.date,
@@ -100,6 +103,57 @@ impl Vault {
             Err(error) => Err(error),
         }
     }
+}
+
+// The daily template's bytes: `templates/daily.md` if there exactly, else the same path in
+// another case (`Templates/Daily.md`), the first in sort order if several.
+fn read_daily_template(root: &Path) -> Result<(Vec<u8>, RevHash)> {
+    let exact = VaultPath::parse(&format!("{DAILY_DIR}/{DAILY_FILE}"))?;
+    match read_file(root, &exact) {
+        Err(VaultError::NotFound(_)) => {}
+        found => return found,
+    }
+    let mut candidates = Vec::new();
+    for dir in names_folding_to(root, DAILY_DIR)? {
+        for file in names_folding_to(&root.join(&dir), DAILY_FILE)? {
+            // Skips names that aren't notes, such as `daily.MD`.
+            if let Ok(path) = VaultPath::parse(&format!("{dir}/{file}")) {
+                candidates.push(path);
+            }
+        }
+    }
+    let Some(path) = candidates
+        .into_iter()
+        .min_by(|a, b| a.as_str().cmp(b.as_str()))
+    else {
+        return Err(VaultError::NotFound(exact.as_str().to_owned()));
+    };
+    read_file(root, &path)
+}
+
+// The entries of `dir` whose name folds to `wanted`; none if `dir` isn't there.
+fn names_folding_to(dir: &Path, wanted: &str) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        if let Some(name) = entry?.file_name().to_str()
+            && fold(name) == wanted
+        {
+            names.push(name.to_owned());
+        }
+    }
+    Ok(names)
 }
 
 // `inbox/YYYY-MM-DD.md` for `at`'s day.
@@ -232,6 +286,24 @@ mod tests {
         );
         assert_eq!(vault.open_today(AT, &me()).unwrap(), path);
         assert_eq!(text(&vault, &path), captured);
+    }
+
+    #[test]
+    fn todays_note_uses_a_daily_template_in_any_case() {
+        let (_dir, mut capitalised) = vault();
+        put(&mut capitalised, "Templates/daily.md", "Marker {{date}}\n");
+        let path = capitalised.open_today(AT, &me()).unwrap();
+        let made = text(&capitalised, &path);
+        assert!(made.ends_with("\nMarker 2026-12-08\n"), "{made}");
+
+        let (_dir, mut shouted) = vault();
+        put(&mut shouted, "TEMPLATES/Daily.md", "Shouted {{date}}\n");
+        let path = shouted.capture("Idea", None, AT, &me()).unwrap();
+        let captured = text(&shouted, &path);
+        assert!(
+            captured.ends_with("\nShouted 2026-12-08\n- 09:05 Idea\n"),
+            "{captured}"
+        );
     }
 
     #[test]

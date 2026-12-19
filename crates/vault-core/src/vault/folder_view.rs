@@ -14,7 +14,7 @@ use crate::notes::path::VaultPath;
 use crate::notes::policy::AgentOp;
 use crate::notes::property_defs::{
     PropertyDef, drop_from_views, name_problem, properties_problem, rename_in_views,
-    restore_in_views,
+    restore_in_views, same_name,
 };
 use crate::notes::view_rows::{RelationLink, ViewRow, excerpt, relations};
 use crate::notes::views::{
@@ -229,8 +229,10 @@ impl Vault {
         if let Some(reason) = name_problem(to, &others) {
             return Err(invalid(page, reason));
         }
-        // A sub-page's own value under the new name would read as the renamed property's.
-        if let Some((path, ..)) = self.holding(page, to)?.first() {
+        // A sub-page's own value under the new name, in any case, would read as the renamed
+        // property's. Its value under `from` is the one that moves, so a case-only rename works.
+        let collides = |key: &str| key != from && same_name(key, to);
+        if let Some((path, ..)) = self.holding_where(page, collides)?.first() {
             return Err(invalid(
                 path,
                 "a sub-page already has a property by that name",
@@ -328,18 +330,30 @@ impl Vault {
         page: &VaultPath,
         key: &str,
     ) -> Result<Vec<(VaultPath, String, RevHash, serde_norway::Value)>> {
+        self.holding_where(page, |held| held == key)
+    }
+
+    // Each sub-page of the note at `page` whose frontmatter has a key `matches` accepts: its
+    // path, text, rev and the first such key's value as written.
+    fn holding_where(
+        &self,
+        page: &VaultPath,
+        matches: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(VaultPath, String, RevHash, serde_norway::Value)>> {
         let folder = sub_page_folder(page)?;
         let mut held = Vec::new();
         for note in self.indexer.folder_notes(folder, i64::MAX as usize)? {
             let indexed = serde_json::from_str::<Map<String, Value>>(&note.properties);
-            if !indexed.is_ok_and(|properties| properties.contains_key(key)) {
+            if !indexed.is_ok_and(|properties| properties.keys().any(|key| matches(key))) {
                 continue;
             }
             let path = VaultPath::parse(&note.path)?;
             let (text, rev) = self.read_text(&path)?;
-            let value = Envelope::split(&text)
-                .frontmatter_map()
-                .and_then(|map| map.get(key).cloned());
+            let value = Envelope::split(&text).frontmatter_map().and_then(|map| {
+                map.iter()
+                    .find(|(key, _)| key.as_str().is_some_and(&matches))
+                    .map(|(_, value)| value.clone())
+            });
             if let Some(value) = value {
                 held.push((path, text, rev, value));
             }
@@ -924,6 +938,54 @@ mod tests {
             Err(VaultError::PathInvalid { .. })
         ));
         assert!(text_of(&vault, "p/a.md").contains("Priority: High"));
+        assert_eq!(
+            vault.folder_views(&page).unwrap().properties[0].name,
+            "Priority"
+        );
+    }
+
+    #[test]
+    fn renaming_onto_a_sub_page_key_in_another_case_is_refused() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\nPriority: High\n---\n");
+        put(&mut vault, "p/b.md", "---\ntitle: B\nurgency: Low\n---\n");
+        let page = path("p.md");
+        vault.define_property(&page, &priority(), &me()).unwrap();
+        assert!(matches!(
+            vault.rename_property(&page, "Priority", "Urgency", &me()),
+            Err(VaultError::PathInvalid { .. })
+        ));
+        assert_eq!(
+            text_of(&vault, "p/a.md"),
+            "---\ntitle: A\nPriority: High\n---\n"
+        );
+        assert_eq!(
+            vault.folder_views(&page).unwrap().properties[0].name,
+            "Priority"
+        );
+    }
+
+    #[test]
+    fn a_case_only_rename_moves_each_sub_page_value() {
+        let (_dir, mut vault) = vault();
+        put(&mut vault, "p.md", "# P\n");
+        put(&mut vault, "p/a.md", "---\ntitle: A\npriority: High\n---\n");
+        put(&mut vault, "p/b.md", "---\ntitle: B\n---\n");
+        let page = path("p.md");
+        let lower = PropertyDef {
+            name: "priority".into(),
+            ..priority()
+        };
+        vault.define_property(&page, &lower, &me()).unwrap();
+        vault
+            .rename_property(&page, "priority", "Priority", &me())
+            .unwrap();
+        assert_eq!(
+            text_of(&vault, "p/a.md"),
+            "---\ntitle: A\nPriority: High\n---\n"
+        );
+        assert_eq!(text_of(&vault, "p/b.md"), "---\ntitle: B\n---\n");
         assert_eq!(
             vault.folder_views(&page).unwrap().properties[0].name,
             "Priority"

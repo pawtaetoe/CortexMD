@@ -111,14 +111,16 @@ class FolderCalendar extends CalendarState {
     }
 
     final end = own(isDay, 'end');
+    final time = own(isTime, 'time');
+    final endTime = own(isTime, 'end_time');
     return CalendarEvent(
       path: row.path,
       title: row.title.isEmpty ? 'Untitled' : row.title,
       icon: row.icon,
       date: start,
       end: end != null && end.compareTo(start) > 0 ? end : start,
-      time: own(isTime, 'time'),
-      endTime: own(isTime, 'end_time'),
+      time: time == null ? null : paddedTime(time),
+      endTime: endTime == null ? null : paddedTime(endTime),
     );
   }
 

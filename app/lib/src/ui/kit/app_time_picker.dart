@@ -84,7 +84,7 @@ class _AppTimePickerState extends State<AppTimePicker> {
   ];
 
   late final String? _selected = switch (widget.selected) {
-    final time? when isTime(time) => time,
+    final time? when isTime(time) => paddedTime(time),
     _ => null,
   };
   late String _cursor = _selected ?? _defaultTime;

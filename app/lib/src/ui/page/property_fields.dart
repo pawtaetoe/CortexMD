@@ -498,7 +498,9 @@ class DateField extends StatelessWidget {
     final word = kind == DateKind.date ? 'date' : 'time';
     if (!_fits) return '“$value” isn’t a $word, so the Calendar skips it.';
     final early = switch (min) {
-      final min? => kind == DateKind.time ? value.compareTo(min) <= 0 : value.compareTo(min) < 0,
+      // By minutes, as text puts `9:30` after `10:00`.
+      final min? when kind == DateKind.time => minutesOf(value)! <= (minutesOf(min) ?? -1),
+      final min? => value.compareTo(min) < 0,
       null => false,
     };
     if (early) {
@@ -642,9 +644,8 @@ String dateWords(BuildContext context, DateKind kind, String value) {
     final day = dayToUtc(value);
     return '${words.formatShortMonthDay(day)}, ${words.formatYear(day)}';
   }
-  return words.formatTimeOfDay(
-    TimeOfDay(hour: int.parse(value.substring(0, 2)), minute: int.parse(value.substring(3))),
-  );
+  final minutes = minutesOf(value)!;
+  return words.formatTimeOfDay(TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60));
 }
 
 // The app's date or time picker over `value` (else `min`, else today or 9:00); the value

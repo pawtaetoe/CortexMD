@@ -116,7 +116,8 @@ class _NewEventState extends State<_NewEvent> {
   String? _invalid() {
     if (_title.text.trim().isEmpty) return 'Give the event a title.';
     if (_endTime.isNotEmpty && _time.isEmpty) return 'Add a start time before an end time.';
-    if (_endTime.isNotEmpty && _endTime.compareTo(_time) <= 0) {
+    // By minutes, as text puts `9:30` after `10:00`.
+    if (_endTime.isNotEmpty && (minutesOf(_endTime) ?? 0) <= (minutesOf(_time) ?? 0)) {
       return 'The end time must be after the start.';
     }
     return null;

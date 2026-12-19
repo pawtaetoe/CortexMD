@@ -90,6 +90,28 @@ void main() {
       expect(isTime('23:59'), isTrue);
     });
 
+    test('a time has a one- or two-digit hour and two-digit minutes, as vault-core reads it', () {
+      for (final time in ['0:00', '9:30', '09:30', '19:05', '23:59']) {
+        expect(isTime(time), isTrue, reason: time);
+      }
+      for (final time in [
+        '9:3',
+        '009:30',
+        '24:00',
+        '25:00',
+        '9:60',
+        ':30',
+        '9:',
+        '+9:30',
+        '9:30:00',
+        '',
+      ]) {
+        expect(isTime(time), isFalse, reason: time);
+      }
+      expect(paddedTime('9:30'), '09:30');
+      expect(paddedTime('10:00'), '10:00');
+    });
+
     test('Week places timed events by length, overlapping ones side by side', () {
       final day = '2026-12-08';
       CalendarEvent at(String path, String time, [String? endTime]) =>
@@ -126,6 +148,18 @@ void main() {
       expect(
         [for (final event in eventsOn(events, '2026-12-08')) event.path],
         ['Trip.md', 'Late.md'],
+      );
+    });
+
+    test('events on a day run in clock order, so 9:30 comes before 10:00', () {
+      final events = [
+        _event('Ten.md', '2026-12-08', time: '10:00'),
+        _event('Half nine.md', '2026-12-08', time: '9:30'),
+        _event('All day.md', '2026-12-08'),
+      ];
+      expect(
+        [for (final event in eventsOn(events, '2026-12-08')) event.path],
+        ['All day.md', 'Half nine.md', 'Ten.md'],
       );
     });
   });

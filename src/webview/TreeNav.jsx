@@ -1,15 +1,15 @@
-import { memo, useState } from 'react'
+import { memo } from 'react'
 import { PageLink } from './PageLink.jsx'
 
 // The shared page and the pages inside it, as the app's sidebar shows a page tree:
 // expanding and collapsing is instant, only the caret turns (docs/03 §4).
 // - `current`: the open page's path; `onOpen(path)` opens another.
-export const TreeNav = memo(function TreeNav({ tree, current, onOpen }) {
-  // Folds the reader chose; the rest follow the open page: its parents show open.
-  const [chosen, setChosen] = useState(() => new Map())
+// - `folds`: the reader's chosen folds, path to open; `onFold(path, open)` adds one.
+//   The rest follow the open page: its parents show open.
+export const TreeNav = memo(function TreeNav({ tree, current, folds, onFold, onOpen }) {
   const parents = new Set([tree.rootPath, ...tree.ancestors(current)])
-  const isOpen = (path) => chosen.get(path) ?? parents.has(path)
-  const toggle = (path) => setChosen((now) => new Map(now).set(path, !isOpen(path)))
+  const isOpen = (path) => folds.get(path) ?? parents.has(path)
+  const toggle = (path) => onFold(path, !isOpen(path))
 
   return (
     <nav aria-label="Pages">

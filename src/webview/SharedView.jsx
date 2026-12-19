@@ -9,6 +9,7 @@ import { SearchPanel } from './SearchPanel.jsx'
 import { PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
 import { TreeNav } from './TreeNav.jsx'
 import { useLinkEvents } from './useLinkEvents.js'
+import { useSearch } from './useSearch.js'
 
 // The link's level as the owner's Share dialog names it (docs/06 §10, Decided Defaults 3).
 export const LEVEL_LABELS = {
@@ -33,6 +34,10 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
   const searchField = useRef(null)
   // The open page's "On this page" headings, `{ headings, go(index) }`, from its editor.
   const [outline, setOutline] = useState(null)
+  // Held here, not in the panels: the phone sheet unmounts them on closing.
+  const search = useSearch(api, onLost)
+  const [folds, setFolds] = useState(() => new Map())
+  const fold = useCallback((path, open) => setFolds((now) => new Map(now).set(path, open)), [])
 
   useEffect(() => {
     const follow = () => setHash(window.location.hash)
@@ -68,8 +73,8 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
   }
 
   const navigation = (
-    <SearchPanel api={api} onOpen={openPage} onLost={onLost} inputRef={searchField}>
-      <TreeNav tree={tree} current={current} onOpen={openPage} />
+    <SearchPanel search={search} onOpen={openPage} inputRef={searchField}>
+      <TreeNav tree={tree} current={current} folds={folds} onFold={fold} onOpen={openPage} />
     </SearchPanel>
   )
   const headings = outline?.headings ?? []

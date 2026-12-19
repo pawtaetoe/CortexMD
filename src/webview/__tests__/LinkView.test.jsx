@@ -437,6 +437,45 @@ describe('LinkView', () => {
     expect(document.activeElement.textContent).toContain('Budget')
   })
 
+  it('the phone sheet keeps the search after opening a result', async () => {
+    serve()
+    routes['GET api/search'] = () =>
+      json(200, [{ path: 'plan/budget.md', title: 'Budget', snippet: 'Numbers.' }])
+    await render()
+    await act(async () => button('Search').click())
+    let sheet = container.querySelector('[role="dialog"]')
+    await act(async () => type(sheet.querySelector('input[type="search"]'), 'numbers'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    const hit = [...sheet.querySelectorAll('a')].find((each) => each.textContent.includes('Budget'))
+    await act(async () => hit.click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => button('Search').click())
+    sheet = container.querySelector('[role="dialog"]')
+    expect(sheet.querySelector('input[type="search"]').value).toBe('numbers')
+    expect(sheet.textContent).toContain('Numbers.')
+    expect(sheet.querySelector('nav[aria-label="Pages"]')).toBeNull()
+  })
+
+  it('the phone sheet keeps folded sections', async () => {
+    serve()
+    await render()
+    const collapse = () =>
+      container.querySelector('[role="dialog"] button[aria-label="Collapse Q4 plan"]')
+    await act(async () => button('Pages').click())
+    await act(async () => collapse().click())
+    await act(async () => button('Close').click())
+
+    await act(async () => button('Pages').click())
+    const sheet = container.querySelector('[role="dialog"]')
+    expect(collapse()).toBeNull()
+    expect(sheet.querySelector('button[aria-label="Expand Q4 plan"]')).not.toBeNull()
+    expect(sheet.textContent).not.toContain('Budget')
+  })
+
   it('names the open page in the tab, and only the shell once the link locks', async () => {
     serve()
     await render()

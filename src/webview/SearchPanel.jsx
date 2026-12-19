@@ -1,39 +1,14 @@
-import { useEffect, useId, useState } from 'react'
+import { useId } from 'react'
 import { PageLink } from './PageLink.jsx'
 import { problemText } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 
-// Pause after typing before searching.
-const SEARCH_DELAY_MS = 250
-
 // Search within the shared pages (docs/06 §10, What It Shows); with nothing typed it shows
 // `children`, the page tree. A pending search keeps the results before it, fully shown.
-export function SearchPanel({ api, onOpen, onLost, inputRef, children }) {
-  const [query, setQuery] = useState('')
-  // `{ query, hits }` last shown, `{ query, error }` after a failure, or null.
-  const [answer, setAnswer] = useState(null)
-  const [attempt, setAttempt] = useState(0)
+// - `search`: from `useSearch`, so the query outlives this panel.
+export function SearchPanel({ search, onOpen, inputRef, children }) {
+  const { query, setQuery, wanted, answer, retry } = search
   const field = useId()
-  const wanted = query.trim()
-
-  useEffect(() => {
-    if (!wanted) return undefined
-    let live = true
-    const timer = setTimeout(async () => {
-      try {
-        const hits = await api.search(wanted)
-        if (live) setAnswer({ query: wanted, hits })
-      } catch (error) {
-        if (!live) return
-        if (error?.locked || error?.notFound) onLost(error)
-        else setAnswer({ query: wanted, error })
-      }
-    }, SEARCH_DELAY_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [api, wanted, attempt, onLost])
 
   return (
     <div className="flex flex-col gap-3">
@@ -54,12 +29,7 @@ export function SearchPanel({ api, onOpen, onLost, inputRef, children }) {
       {!wanted ? (
         children
       ) : (
-        <SearchResults
-          answer={answer}
-          query={wanted}
-          onOpen={onOpen}
-          onRetry={() => setAttempt((count) => count + 1)}
-        />
+        <SearchResults answer={answer} query={wanted} onOpen={onOpen} onRetry={retry} />
       )}
     </div>
   )

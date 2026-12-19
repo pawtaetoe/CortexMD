@@ -816,8 +816,16 @@ class FakeBackend implements Backend {
     tokenSaved: paired,
   );
 
+  // While true, reading the server state fails as an unreachable server does.
+  var serverStateFails = false;
+
   @override
-  Future<ServerState> serverState() async => _server;
+  Future<ServerState> serverState() async {
+    if (serverStateFails) {
+      throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    }
+    return _server;
+  }
 
   // What syncStatus answers; tests change it and send a `sync-status` event.
   SyncStatus sync = const SyncStatus(reach: SyncReach.online, state: SyncState.idle);

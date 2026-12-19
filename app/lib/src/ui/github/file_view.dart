@@ -1,6 +1,9 @@
 // One file of a repository (Phase D), read live: Markdown drawn as a page, other text in
-// monospace with line numbers, an image shown, and a binary or oversized file said so with a
-// link to github.com. Read only.
+// monospace with line numbers, an image shown (or why it can't be: a Git LFS pointer, or a file
+// that won't decode), and a binary or oversized file said so with a link to github.com. Read only.
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_code.dart';
@@ -83,11 +86,23 @@ class _FileBody extends StatelessWidget {
         child: MarkdownText(workspace: workspace, markdown: text),
       ),
       'text' || 'markdown' => _Lines(text: text ?? ''),
+      'image' when bytes != null && _lfsPointer(bytes) => _Aside(
+        '${_name(file.path)} is stored with Git LFS, so only a pointer to it is in the '
+        'repository. View it on GitHub.',
+      ),
       'image' when bytes != null => Center(
         child: Semantics(
           image: true,
           label: file.path,
-          child: Image.memory(bytes, fit: BoxFit.contain),
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            // A damaged file or a format this device can't decode.
+            errorBuilder: (_, _, _) => _Aside(
+              'Can’t show ${_name(file.path)}. The file may be damaged or in a format this '
+              'device can’t read. View it on GitHub.',
+            ),
+          ),
         ),
       ),
       'too_large' => _Aside('This file is over 1 MB, too large to show here.'),
@@ -95,6 +110,16 @@ class _FileBody extends StatelessWidget {
     };
   }
 }
+
+String _name(String path) => path.split('/').last;
+
+// A Git LFS pointer: a short text file that names the real file stored elsewhere.
+final _lfsSpec = ascii.encode('version https://git-lfs.github.com/spec/');
+
+bool _lfsPointer(Uint8List bytes) =>
+    bytes.length < 1024 &&
+    bytes.length >= _lfsSpec.length &&
+    Iterable.generate(_lfsSpec.length).every((at) => bytes[at] == _lfsSpec[at]);
 
 class _Aside extends StatelessWidget {
   const _Aside(this.words);

@@ -4,7 +4,10 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
+    params_from_iter,
+};
 
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
@@ -397,25 +400,36 @@ impl IndexDb {
                 None => Ok(Vec::new()),
             };
         }
-        let query = query.trim();
-        if query.chars().count() >= MIN_TRIGRAM_CHARS {
-            return self.hits(
-                &format!(
-                    "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
-                     FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
-                     WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
-                ),
-                params![quote_phrase(query), limit, note_type, status, under],
-            );
-        }
-        self.hits(
-            &format!(
+        // Each word must appear, not the whole query as one run:
+        // - Words of 3+ chars match as trigram phrases in title or body.
+        // - Shorter words, too short for trigrams, must be in the title.
+        let (phrases, short): (Vec<&str>, Vec<&str>) = query
+            .split_whitespace()
+            .partition(|word| word.chars().count() >= MIN_TRIGRAM_CHARS);
+        let matched = phrases
+            .into_iter()
+            .map(quote_phrase)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let short: Vec<String> = short.into_iter().map(escape_like).collect();
+        let in_title: String = (6..6 + short.len())
+            .map(|index| format!(" AND n.title LIKE '%' || ?{index} || '%' ESCAPE '\\'"))
+            .collect();
+        let mut values: Vec<&dyn ToSql> = vec![&matched, &limit, &note_type, &status, &under];
+        values.extend(short.iter().map(|word| word as &dyn ToSql));
+        let sql = if matched.is_empty() {
+            format!(
                 "SELECT {HIT_COLUMNS}, '' FROM notes n
-                 WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
-                 ORDER BY n.title LIMIT ?2"
-            ),
-            params![escape_like(query), limit, note_type, status, under],
-        )
+                 WHERE {HIT_FILTER}{in_title} ORDER BY n.title LIMIT ?2"
+            )
+        } else {
+            format!(
+                "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
+                 FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+                 WHERE notes_cjk MATCH ?1 AND {HIT_FILTER}{in_title} ORDER BY rank LIMIT ?2"
+            )
+        };
+        self.hits(&sql, params_from_iter(values))
     }
 
     // Notes linking to `path` via `[[folder/slug]]`, case-insensitively.
@@ -1303,6 +1317,47 @@ mod tests {
         assert_eq!(paths(db.search("共識演算", 10).unwrap()), vec!["zh.md"]);
         assert_eq!(paths(db.search("分散", 10).unwrap()), Vec::<String>::new());
         assert_eq!(paths(db.search("會議", 10).unwrap()), vec!["zh.md"]);
+    }
+
+    #[test]
+    fn a_cjk_search_finds_words_apart() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "zh.md",
+            "---\ntitle: 會議紀錄\n---\n共識演算法的討論，以及分散式系統。\n",
+        );
+        index_note(
+            &mut db,
+            "other.md",
+            "---\ntitle: 筆記\n---\n共識演算法的討論。\n",
+        );
+        assert_eq!(
+            paths(db.search("共識演算 分散式", 10).unwrap()),
+            vec!["zh.md"]
+        );
+        assert_eq!(
+            paths(db.search("共識演算 會議", 10).unwrap()),
+            vec!["zh.md"]
+        );
+        assert_eq!(paths(db.search("會議 紀錄", 10).unwrap()), vec!["zh.md"]);
+        assert!(db.search("共識演算 不存在", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mixed_cjk_and_latin_search_needs_both() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "both.md",
+            "---\ntitle: Notes\n---\nThe API needs a 設計方案 first.\n",
+        );
+        index_note(&mut db, "cjk.md", "---\ntitle: Plan\n---\n設計方案 only.\n");
+        index_note(&mut db, "latin.md", "---\ntitle: Api\n---\nAPI only.\n");
+        assert_eq!(
+            paths(db.search("api 設計方案", 10).unwrap()),
+            vec!["both.md"]
+        );
     }
 
     #[test]

@@ -48,6 +48,8 @@ export function PageContent({
   const [shownThread, setShownThread] = useState(null)
   const [panelOpen, setPanelOpen] = useState(false)
   const [draft, setDraft] = useState(null)
+  // Half-typed comments by thread id, or `new`, kept while the panel is closed.
+  const [drafts] = useState(() => new Map())
   const [saveState, setSaveState] = useState({ kind: 'saved' })
   const [conflict, setConflict] = useState(null)
   const [problem, setProblem] = useState(null)
@@ -348,6 +350,7 @@ export function PageContent({
       {panelOpen && (
         <CommentsPanel
           threads={threads}
+          drafts={drafts}
           shown={shownThread}
           draft={draft}
           canComment={canComment}

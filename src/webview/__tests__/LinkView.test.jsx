@@ -243,6 +243,89 @@ describe('LinkView', () => {
     })
   })
 
+  it('a typed reply survives closing and reopening the panel', async () => {
+    serve({ level: 'comment' })
+    await render()
+    const panel = () => container.querySelector('aside[aria-label="Comments"]')
+    await act(async () => button('Comments 1').click())
+    await act(async () => type(panel().querySelector('input[autocomplete="name"]'), 'Bob'))
+    await act(async () => type(panel().querySelector('textarea'), 'Half a thought'))
+    await act(async () => press(panel().querySelector('textarea'), 'Escape'))
+    expect(panel()).toBeNull()
+
+    await act(async () => button('Comments 1').click())
+    expect(panel().querySelector('textarea').value).toBe('Half a thought')
+    expect(panel().querySelector('input[autocomplete="name"]').value).toBe('Bob')
+  })
+
+  it('keeps a reply whose send failed, and clears it once one succeeds', async () => {
+    serve({ level: 'comment' })
+    routes['POST api/comments'] = () => json(500, { code: 'INTERNAL' })
+    await render()
+    const panel = () => container.querySelector('aside[aria-label="Comments"]')
+    await act(async () => button('Comments 1').click())
+    await act(async () => type(panel().querySelector('textarea'), 'Final now.'))
+    await act(async () => panel().querySelector('textarea').form.requestSubmit())
+    await settle()
+    expect(panel().querySelector('[role="alert"]')).not.toBeNull()
+    await act(async () => button('Close').click())
+    await act(async () => button('Comments 1').click())
+    expect(panel().querySelector('textarea').value).toBe('Final now.')
+
+    routes['POST api/comments'] = () => json(200, null)
+    await act(async () => panel().querySelector('textarea').form.requestSubmit())
+    await settle()
+    expect(panel().querySelector('textarea').value).toBe('')
+    await act(async () => button('Close').click())
+    await act(async () => button('Comments 1').click())
+    expect(panel().querySelector('textarea').value).toBe('')
+  })
+
+  it('Ctrl+Enter sends a comment', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const field = container.querySelector('aside[aria-label="Comments"] textarea')
+    await act(async () => type(field, 'Final now.'))
+    await act(async () => press(field, 'Enter', { ctrlKey: true }))
+    await settle()
+    const sent = calls.filter(
+      (call) => call.method === 'POST' && call.path.endsWith('/api/comments'),
+    )
+    expect(sent.map((call) => JSON.parse(call.init.body).text)).toEqual(['Final now.'])
+    expect(field.value).toBe('')
+  })
+
+  it('Cmd+Enter sends a comment', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const field = container.querySelector('aside[aria-label="Comments"] textarea')
+    await act(async () => type(field, 'Final now.'))
+    await act(async () => press(field, 'Enter', { metaKey: true }))
+    await settle()
+    expect(
+      calls.some((call) => call.method === 'POST' && call.path.endsWith('/api/comments')),
+    ).toBe(true)
+  })
+
+  it('does not send on Ctrl+Enter while an input method is composing, nor a blank one', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const field = container.querySelector('aside[aria-label="Comments"] textarea')
+    await act(async () => press(field, 'Enter', { ctrlKey: true }))
+    await act(async () => type(field, '日本'))
+    await act(async () => press(field, 'Enter', { ctrlKey: true, isComposing: true }))
+    await act(async () => press(field, 'Enter', { ctrlKey: true, keyCode: 229 }))
+    await act(async () => press(field, 'Enter'))
+    await settle()
+    expect(
+      calls.some((call) => call.method === 'POST' && call.path.endsWith('/api/comments')),
+    ).toBe(false)
+    expect(field.value).toBe('日本')
+  })
+
   it('offers Delete only on comments made through a link', async () => {
     serve({ level: 'comment' })
     await render()

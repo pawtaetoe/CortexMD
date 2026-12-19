@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { IS_APPLE, isComposing } from '../ui/keys.js'
 import { useEscapeKey } from '../ui/useEscapeKey.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { problemText } from './problems.js'
@@ -13,8 +14,10 @@ export const isLinkComment = (writer) =>
 // comments, replies, and for write links Resolve. A passage chosen on the page starts a new
 // thread at the top (`draft`, `{ anchor }`). It takes the focus on open; Esc closes it.
 // - `onSend(operation)`: resolves once the server took it; a rejection is shown here.
+// - `drafts`: a Map kept by the caller, so typed text outlives the panel closing.
 export function CommentsPanel({
   threads,
+  drafts,
   shown,
   draft,
   canComment,
@@ -58,6 +61,7 @@ export function CommentsPanel({
         {draft && (
           <NewThread
             anchor={draft.anchor}
+            drafts={drafts}
             askName={askName}
             onSend={onSend}
             onCancel={onCancelDraft}
@@ -77,6 +81,7 @@ export function CommentsPanel({
             active={thread.id === shown}
             canComment={canComment}
             canResolve={canResolve}
+            drafts={drafts}
             askName={askName}
             onSend={onSend}
           />
@@ -86,7 +91,7 @@ export function CommentsPanel({
   )
 }
 
-function Thread({ thread, active, canComment, canResolve, askName, onSend }) {
+function Thread({ thread, active, canComment, canResolve, drafts, askName, onSend }) {
   const [problem, setProblem] = useState(null)
   const send = async (operation) => {
     setProblem(null)
@@ -144,6 +149,8 @@ function Thread({ thread, active, canComment, canResolve, askName, onSend }) {
           label={`Reply to ${thread.title}`}
           placeholder="Reply"
           submitLabel="Reply"
+          drafts={drafts}
+          draftKey={thread.id}
           askName={askName}
           onSubmit={(text, displayName) =>
             send({ op: 'reply', thread: thread.id, text, displayName })
@@ -164,7 +171,7 @@ function Thread({ thread, active, canComment, canResolve, askName, onSend }) {
   )
 }
 
-function NewThread({ anchor, askName, onSend, onCancel }) {
+function NewThread({ anchor, drafts, askName, onSend, onCancel }) {
   const [problem, setProblem] = useState(null)
   return (
     <section className="rounded-xl border border-indigo-300 p-3 dark:border-indigo-700">
@@ -180,6 +187,8 @@ function NewThread({ anchor, askName, onSend, onCancel }) {
         placeholder="Add a comment"
         submitLabel="Comment"
         autoFocus
+        drafts={drafts}
+        draftKey="new"
         askName={askName}
         onSubmit={async (text, displayName) => {
           setProblem(null)
@@ -191,7 +200,14 @@ function NewThread({ anchor, askName, onSend, onCancel }) {
           }
         }}
       >
-        <button type="button" onClick={onCancel} className={QUIET_BUTTON}>
+        <button
+          type="button"
+          onClick={() => {
+            drafts.delete('new')
+            onCancel()
+          }}
+          className={QUIET_BUTTON}
+        >
           Cancel
         </button>
       </Composer>
@@ -199,19 +215,38 @@ function NewThread({ anchor, askName, onSend, onCancel }) {
   )
 }
 
+const EMPTY_DRAFT = { text: '', name: '' }
+
 // A comment field; the first comment from this browser also asks for an optional name.
-function Composer({ label, placeholder, submitLabel, autoFocus, askName, onSubmit, children }) {
-  const [text, setText] = useState('')
-  const [name, setName] = useState('')
+// Its text and name live in `drafts` under `draftKey` until a send succeeds.
+function Composer({
+  label,
+  placeholder,
+  submitLabel,
+  autoFocus,
+  drafts,
+  draftKey,
+  askName,
+  onSubmit,
+  children,
+}) {
+  const [{ text, name }, setDraft] = useState(() => drafts.get(draftKey) ?? EMPTY_DRAFT)
   const [pending, setPending] = useState(false)
   const nameField = useId()
+  const edit = (change) =>
+    setDraft((current) => {
+      const next = { ...current, ...change }
+      drafts.set(draftKey, next)
+      return next
+    })
   const submit = async (event) => {
     event.preventDefault()
     if (!text.trim() || pending) return
     setPending(true)
     try {
       await onSubmit(text.trim(), askName ? name.trim() : undefined)
-      setText('')
+      drafts.delete(draftKey)
+      setDraft(EMPTY_DRAFT)
     } catch {
       // The thread shows why.
     } finally {
@@ -229,7 +264,7 @@ function Composer({ label, placeholder, submitLabel, autoFocus, askName, onSubmi
             id={nameField}
             autoComplete="name"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => edit({ name: event.target.value })}
             className={`${INPUT} mt-1`}
           />
         </div>
@@ -240,12 +275,23 @@ function Composer({ label, placeholder, submitLabel, autoFocus, askName, onSubmi
         autoFocus={autoFocus}
         rows={2}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => edit({ text: event.target.value })}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !isComposing(event)) {
+            submit(event)
+          }
+        }}
         className={`${INPUT} min-h-16 py-2`}
       />
       <div className="flex flex-wrap justify-end gap-2">
         {children}
-        <button type="submit" disabled={pending || !text.trim()} className={PRIMARY_BUTTON}>
+        <button
+          type="submit"
+          disabled={pending || !text.trim()}
+          aria-keyshortcuts={IS_APPLE ? 'Meta+Enter' : 'Control+Enter'}
+          title={`${submitLabel} (${IS_APPLE ? '⌘↩' : 'Ctrl+Enter'})`}
+          className={PRIMARY_BUTTON}
+        >
           {pending ? 'Sending…' : submitLabel}
         </button>
       </div>

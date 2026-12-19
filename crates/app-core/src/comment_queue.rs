@@ -189,27 +189,33 @@ fn unanswered(error: &ApiError) -> bool {
     )
 }
 
-// A damaged file is set aside as `<QUEUE_FILE>.damaged`, so the next save can't overwrite it.
+// A file that can't be parsed or read is set aside, so the next save can't overwrite it:
+// - `<QUEUE_FILE>.damaged` when it isn't a queue (bad JSON or bytes).
+// - `<QUEUE_FILE>.unreadable` when reading it fails.
 fn load(data_dir: &std::path::Path) -> Kept {
     let path = data_dir.join(QUEUE_FILE);
-    match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-            let aside = data_dir.join(format!("{QUEUE_FILE}.damaged"));
-            match fs::rename(&path, &aside) {
-                Ok(()) => eprintln!(
-                    "The queued comments are damaged, so they were set aside in {}: {error}",
-                    aside.display(),
-                ),
-                Err(moved) => eprintln!(
-                    "The queued comments are damaged and couldn't be set aside: {error}; {moved}"
-                ),
-            }
+    match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            set_aside(data_dir, "damaged", &error);
             Kept::default()
         }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Kept::default(),
         Err(error) => {
-            eprintln!("Couldn't read the queued comments: {error}");
+            set_aside(data_dir, "unreadable", &error);
             Kept::default()
+        }
+    }
+}
+
+fn set_aside(data_dir: &std::path::Path, why: &str, error: &dyn std::fmt::Display) {
+    let aside = data_dir.join(format!("{QUEUE_FILE}.{why}"));
+    match fs::rename(data_dir.join(QUEUE_FILE), &aside) {
+        Ok(()) => eprintln!(
+            "The queued comments are {why}, so they were set aside in {}: {error}",
+            aside.display(),
+        ),
+        Err(moved) => {
+            eprintln!("The queued comments are {why} and couldn't be set aside: {error}; {moved}")
         }
     }
 }
@@ -549,6 +555,41 @@ mod tests {
             .unwrap();
         let aside = fs::read_to_string(dir.path().join(format!("{QUEUE_FILE}.damaged"))).unwrap();
         assert_eq!(aside, "{ not json");
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_queue_file_is_set_aside_not_overwritten() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, _) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"{\"next\":1,\"ops\":[\"\xff\"]}";
+        fs::write(dir.path().join(QUEUE_FILE), bytes).unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        queue
+            .send(&session(&url), "s-team", &page("plan.md"), start("new"))
+            .await
+            .unwrap();
+        let aside = fs::read(dir.path().join(format!("{QUEUE_FILE}.damaged"))).unwrap();
+        assert_eq!(aside, bytes);
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_queue_file_that_cant_be_read_is_set_aside_not_overwritten() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, _) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join(QUEUE_FILE);
+        fs::create_dir(&blocked).unwrap();
+        fs::write(blocked.join("kept"), "old").unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        queue
+            .send(&session(&url), "s-team", &page("plan.md"), start("new"))
+            .await
+            .unwrap();
+        let aside = dir.path().join(format!("{QUEUE_FILE}.unreadable"));
+        assert_eq!(fs::read_to_string(aside.join("kept")).unwrap(), "old");
         assert_eq!(load(dir.path()).ops.len(), 1);
     }
 }

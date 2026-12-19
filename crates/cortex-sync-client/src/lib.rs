@@ -16,6 +16,8 @@ use vault_core::{
 
 // Long enough for a 110 MB upload on a slow link.
 const TIMEOUT: Duration = Duration::from_secs(600);
+// For requests with no file body either way, so a stalled server fails the round sooner.
+const SMALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct HttpTransport {
@@ -23,6 +25,7 @@ pub struct HttpTransport {
     // `<server>/api/v1/vaults/<vault_id>/sync/`.
     base: Url,
     token: String,
+    small_timeout: Duration,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +62,7 @@ impl HttpTransport {
             client,
             base,
             token: token.to_owned(),
+            small_timeout: SMALL_TIMEOUT,
         })
     }
 
@@ -121,7 +125,8 @@ impl SyncTransport for HttpTransport {
         if let Some(epoch) = epoch {
             url.query_pairs_mut().append_pair("epoch", epoch);
         }
-        self.send(self.client.get(url))?.json().map_err(unreachable)
+        let request = self.client.get(url).timeout(self.small_timeout);
+        self.send(request)?.json().map_err(unreachable)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
@@ -162,6 +167,7 @@ impl SyncTransport for HttpTransport {
         let request = self
             .client
             .delete(self.file_url(path)?)
+            .timeout(self.small_timeout)
             .header(BASE_HASH_HEADER, base.as_str());
         let response = self.send(request)?;
         self.pushed(path, response)
@@ -172,7 +178,12 @@ impl SyncTransport for HttpTransport {
             from: from.as_str().to_owned(),
             to: to.as_str().to_owned(),
         };
-        let response = self.send(self.client.post(self.url("move")?).json(&body))?;
+        let request = self
+            .client
+            .post(self.url("move")?)
+            .timeout(self.small_timeout)
+            .json(&body);
+        let response = self.send(request)?;
         self.pushed(to, response)
     }
 }
@@ -240,7 +251,40 @@ pub fn install_tls() {
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+    use std::time::Instant;
+
     use super::*;
+
+    impl HttpTransport {
+        fn with_small_timeout(mut self, timeout: Duration) -> Self {
+            self.small_timeout = timeout;
+            self
+        }
+    }
+
+    #[test]
+    fn a_stalled_manifest_gives_up_at_the_short_timeout() {
+        // Accepts the connection, then never answers.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let _server = std::thread::spawn(move || {
+            let held: Vec<_> = listener.incoming().collect();
+            drop(held);
+        });
+        let transport = HttpTransport::new(&format!("http://{address}"), "v", "t")
+            .unwrap()
+            .with_small_timeout(Duration::from_secs(1));
+        let started = Instant::now();
+        let result = transport.manifest(0, None);
+        let waited = started.elapsed();
+        assert!(
+            matches!(result, Err(RemoteError::Unreachable(_))),
+            "expected Unreachable",
+        );
+        assert!(waited >= Duration::from_secs(1), "gave up after {waited:?}");
+        assert!(waited < Duration::from_secs(10), "waited {waited:?}");
+    }
 
     #[test]
     fn plain_http_is_only_for_this_machine_or_a_private_network() {

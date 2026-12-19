@@ -262,11 +262,17 @@ class SidebarState {
     _keepExpanded();
   }
 
-  // Drops `page` and its sub-pages from the unfolded ones, as they went to the Bin.
-  void forget(String page) {
-    final before = _expanded.length;
-    _expanded.removeWhere((key) => isWithin(key, page));
-    if (_expanded.length != before) _keepExpanded();
+  // Drops `page` and its sub-pages from the unfolded ones, as they went to the Bin; the
+  // result unfolds them again, for the next showing of the trees, if Undo puts them back.
+  PutBack forget(String page) {
+    final gone = [..._expanded.where((key) => isWithin(key, page))];
+    _expanded.removeAll(gone);
+    if (gone.isNotEmpty) _keepExpanded();
+    return (back) {
+      if (gone.isEmpty) return;
+      _expanded.addAll([for (final key in gone) rebased(key, page, back)]);
+      _keepExpanded();
+    };
   }
 
   // Folds or unfolds the page at `key`; only its section changes. Rows below slide to their

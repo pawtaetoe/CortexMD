@@ -108,6 +108,18 @@ void main() {
         ..forget('Projects.md');
       expect(store.read(_key), ['Journal']);
     });
+
+    test('a bin put back elsewhere unfolds its pages there again', () {
+      final store = MemoryDeviceStore()
+        ..write(_key, ['Projects', 'Projects/Native app', 'Journal']);
+      final state = SidebarState(store)..loadExpanded('/vault');
+      state.forget('Projects.md')('Archive/Projects.md');
+      expect(
+        store.read(_key),
+        unorderedEquals(['Journal', 'Archive/Projects', 'Archive/Projects/Native app']),
+      );
+      expect(state.isExpanded('Projects'), isFalse);
+    });
   });
 
   group('in the shell', () {

@@ -49,13 +49,22 @@ class Pins {
     if (!listEquals(moved, _paths.value)) _keep(moved);
   }
 
-  // Drops the pins of `page` and its sub-pages, as they went to the Bin.
-  void forget(String page) {
-    final kept = [
-      for (final pin in _paths.value)
-        if (!isWithin(pin, page)) pin,
+  // Drops the pins of `page` and its sub-pages, as they went to the Bin; the result pins
+  // them again, in their old places, if Undo puts them back.
+  PutBack forget(String page) {
+    final gone = [
+      for (final (at, pin) in _paths.value.indexed)
+        if (isWithin(pin, page)) (at, pin),
     ];
-    if (kept.length != _paths.value.length) _keep(kept);
+    if (gone.isNotEmpty) _keep([..._paths.value.where((pin) => !isWithin(pin, page))]);
+    return (back) {
+      final list = [..._paths.value];
+      for (final (at, pin) in gone) {
+        final path = rebased(pin, page, back);
+        if (!list.contains(path)) list.insert(at.clamp(0, list.length), path);
+      }
+      if (gone.isNotEmpty) _keep(list);
+    };
   }
 
   void _keep(List<String> next) {

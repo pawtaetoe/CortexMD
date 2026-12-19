@@ -69,15 +69,21 @@ class KeptPerPage<T> {
     if (changed) _keep();
   }
 
-  // Drops the choices of `page` and its sub-pages, as they went to the Bin.
-  void forget(String page) {
-    final gone = [
-      for (final path in _kept.keys)
-        if (isWithin(path, page)) path,
-    ];
-    for (final path in gone) {
+  // Drops the choices of `page` and its sub-pages, as they went to the Bin; the result
+  // makes them again if Undo puts them back.
+  PutBack forget(String page) {
+    final gone = {
+      for (final MapEntry(:key, :value) in _kept.entries)
+        if (isWithin(key, page)) key: value,
+    };
+    for (final path in gone.keys) {
       set(path, none);
     }
+    return (back) {
+      for (final MapEntry(:key, :value) in gone.entries) {
+        set(rebased(key, page, back), value);
+      }
+    };
   }
 
   void _keep() =>

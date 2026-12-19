@@ -3,6 +3,7 @@
 import 'dart:ui' show Tristate;
 
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/calendar_state.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
@@ -34,6 +35,21 @@ FakeBackend _dated() {
   return FakeBackend()
     ..properties['Journal.md'] = {'date': today, 'time': '09:30'}
     ..properties['Reading list.md'] = {'date': addDays(today, 2), 'end': addDays(today, 3)};
+}
+
+// A FakeBackend whose next `failReads` calendar reads fail, as an index out of reach would.
+class _UnreadableCalendar extends FakeBackend {
+  var failReads = 0;
+
+  @override
+  Future<CalendarRange> calendar(String from, String to, String today) async {
+    if (failReads > 0) {
+      failReads--;
+      calendarReads.add((from, to));
+      throw const BridgeError(code: 'INTERNAL', message: 'The index is busy.');
+    }
+    return super.calendar(from, to, today);
+  }
 }
 
 // The subtree drawing `mode`, keyed by the mode and the calendars shown.
@@ -148,6 +164,38 @@ void main() {
       calendar.dispose();
     });
 
+    test('calendar read error clears after a good reload', () async {
+      final backend = _UnreadableCalendar()
+        ..properties['Journal.md'] = {'date': '2026-12-08'}
+        ..failReads = 1;
+      final calendar = CalendarState(backend, today: () => '2026-12-08');
+
+      await calendar.reload();
+      expect(calendar.failure.value, 'Couldn’t read the calendar. The index is busy.');
+      expect(calendar.readFailed, isTrue);
+
+      await calendar.reload();
+      expect(calendar.failure.value, isNull);
+      expect(calendar.data.value.events.single.path, 'Journal.md');
+      calendar.dispose();
+    });
+
+    test('a good read leaves a newer move failure showing', () async {
+      final backend = _UnreadableCalendar()
+        ..properties['Journal.md'] = {'date': '2026-12-08'}
+        ..failReads = 1;
+      final calendar = CalendarState(backend, today: () => '2026-12-08');
+      await calendar.reload();
+      await calendar.reload();
+      backend.failEdit = 'The page changed elsewhere.';
+      await calendar.moveEvent(calendar.data.value.events.single, '2026-12-11');
+
+      await calendar.reload();
+      expect(calendar.failure.value, '“Journal” wasn’t moved. The page changed elsewhere.');
+      expect(calendar.readFailed, isFalse);
+      calendar.dispose();
+    });
+
     test('a tick writes at the task’s rev and keeps the new one', () async {
       final backend = FakeBackend()
         ..tasks.add(
@@ -187,6 +235,45 @@ void main() {
     await tester.tap(find.text('Open page'));
     await tester.pumpAndSettle();
     expect(find.text('Body of Journal.'), findsOneWidget);
+  });
+
+  testWidgets('a calendar read error offers Try again, which reads again and clears it', (
+    tester,
+  ) async {
+    final backend = _UnreadableCalendar()
+      ..properties['Journal.md'] = {'date': todayDay(), 'time': '09:30'}
+      ..failReads = 1;
+    await pumpShell(tester, backend: backend);
+    await _openCalendar(tester);
+
+    expect(find.text('Couldn’t read the calendar. The index is busy.'), findsOneWidget);
+    expect(find.text('09:30 Journal'), findsNothing);
+    final reads = backend.calendarReads.length;
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    expect(backend.calendarReads, hasLength(reads + 1));
+    expect(find.text('Couldn’t read the calendar. The index is busy.'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    expect(find.text('09:30 Journal'), findsOneWidget);
+  });
+
+  testWidgets('a failed move says why without offering Try again', (tester) async {
+    final backend = _dated();
+    await pumpShell(tester, backend: backend);
+    await _openCalendar(tester);
+    backend.failEdit = 'The page changed elsewhere.';
+    final state = tester.widget<CalendarView>(find.byType(CalendarView)).workspace.calendar;
+
+    await state.moveEvent(
+      state.data.value.events.firstWhere((each) => each.path == 'Journal.md'),
+      addDays(todayDay(), 1),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('“Journal” wasn’t moved. The page changed elsewhere.'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
   });
 
   testWidgets('a short window shows fewer chips in a busy day, and nothing overflows', (

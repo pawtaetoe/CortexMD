@@ -274,6 +274,50 @@ void main() {
     expect(find.byType(TabFace), findsNWidgets(2));
   });
 
+  testWidgets('Ctrl+\\ hides the sidebar and shows it again, kept for the next launch', (
+    tester,
+  ) async {
+    final device = MemoryDeviceStore();
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    expect(find.byType(Sidebar), findsOneWidget);
+
+    await press(tester, LogicalKeyboardKey.backslash);
+    expect(find.byType(Sidebar), findsNothing);
+    // The tabs take the room it left.
+    expect(tester.getTopLeft(find.byType(TabStrip)).dx, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    expect(find.byType(Sidebar), findsNothing);
+
+    await press(tester, LogicalKeyboardKey.backslash);
+    expect(find.byType(Sidebar), findsOneWidget);
+  });
+
+  testWidgets('the button before the tabs hides and shows the sidebar', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.bySemanticsLabel('Hide sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Sidebar), findsNothing);
+
+    await tester.tap(find.bySemanticsLabel('Show sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Sidebar), findsOneWidget);
+  });
+
+  testWidgets('hiding the sidebar while typing in its search box keeps the shortcuts working', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    await tester.tap(find.widgetWithText(TextField, 'Search pages · Ctrl+K'));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.backslash);
+    expect(find.byType(Sidebar), findsNothing);
+    await press(tester, LogicalKeyboardKey.backslash);
+    expect(find.byType(Sidebar), findsOneWidget);
+  });
+
   testWidgets('the Bin restores a page, and deletes forever after asking', (tester) async {
     final backend = FakeBackend();
     await backend.binPage('Journal.md');

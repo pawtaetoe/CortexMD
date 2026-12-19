@@ -121,13 +121,17 @@ enum TreesStatus { loading, ready, failed }
 
 const _foldedKey = 'folded-sections';
 const _githubFoldedKey = 'folded-github';
+const _hiddenKey = 'sidebar-hidden';
 
 class SidebarState {
   SidebarState(this._store)
     : _folded = {...?(_store.read(_foldedKey) as List?)?.whereType<String>()},
-      _githubFolded = {...?(_store.read(_githubFoldedKey) as List?)?.whereType<String>()};
+      _githubFolded = {...?(_store.read(_githubFoldedKey) as List?)?.whereType<String>()},
+      shown = ValueNotifier(_store.read(_hiddenKey) != true);
 
   final DeviceStore _store;
+  // Whether the desktop window shows the sidebar, kept on the device.
+  final ValueNotifier<bool> shown;
   // The sections shown, in order: Server, Shared with me, Spaces, then Local.
   final sections = ValueNotifier<List<Section>>(const []);
   final status = ValueNotifier<TreesStatus>(TreesStatus.loading);
@@ -165,6 +169,12 @@ class SidebarState {
     if (!folded) _githubFolded.remove(section);
     _store.write(_githubFoldedKey, _githubFolded.toList());
     (githubFoldedOf(section) as ValueNotifier<bool>).value = folded;
+  }
+
+  // Hides the sidebar, or shows it again.
+  void toggleShown() {
+    shown.value = !shown.value;
+    _store.write(_hiddenKey, shown.value ? null : true);
   }
 
   // Every page's path and title, for keeping only pages still there.

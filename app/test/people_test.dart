@@ -388,6 +388,23 @@ void main() {
       expect(find.textContaining('Tokens let AI agents'), findsOneWidget);
     });
 
+    testWidgets('when the server settings can’t be read, Try again reads them', (tester) async {
+      final fake = FakeBackend()..serverUrl = 'https://cortex.example.com';
+      await pumpShell(tester, backend: fake);
+      fake.serverStateFails = true;
+      await _openSettings(tester);
+      expect(find.textContaining('Couldn’t read the server settings.'), findsOneWidget);
+      expect(_field('Server address'), findsNothing);
+
+      fake.serverStateFails = false;
+      await _tapShown(tester, find.text('Try again'));
+      expect(find.textContaining('Couldn’t read the server settings.'), findsNothing);
+      expect(
+        tester.widget<TextField>(_field('Server address')).controller!.text,
+        'https://cortex.example.com',
+      );
+    });
+
     testWidgets('without a linked repository, Issues stays out of the palette', (tester) async {
       final fake = FakeBackend();
       fake.github.repos = [];

@@ -91,6 +91,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   }
 
   Future<void> _read() async {
+    if (!mounted) return;
     setState(() => failure = null);
     try {
       _show(await _backend.serverState());
@@ -324,7 +325,9 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
                 ),
               ],
             ],
-            if (failure != null) FailureLine(failure!),
+            // Until the state is read, nothing else shows, so the failure offers to read again.
+            if (failure case final failure?)
+              state == null ? FailureRetry(failure, onRetry: _read) : FailureLine(failure),
           ],
         ),
         if (signedIn && state.enabled) ...[

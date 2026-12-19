@@ -416,7 +416,7 @@ function SaveStatus({ state, onRetry }) {
 
 // Beside a passage selected on the page: starts a thread on it, or says why it can't.
 function CommentButton({ passage, onStart }) {
-  const top = Math.min(passage.rect.bottom + 8, window.innerHeight - 56)
+  const top = Math.min(passage.rect.bottom + 8, window.innerHeight - 72)
   const left = Math.max(8, Math.min(passage.rect.left, window.innerWidth - 220))
   return (
     <div className="fade-enter fixed z-30" style={{ top, left }}>
@@ -431,8 +431,8 @@ function CommentButton({ passage, onStart }) {
           Comment
         </button>
       ) : (
-        <p className="rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-600 shadow-lg dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
-          Select text within one paragraph to comment.
+        <p className="max-w-[13rem] rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm text-stone-600 shadow-lg dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300">
+          {passage.problem}
         </p>
       )}
     </div>

@@ -217,6 +217,12 @@ function NewThread({ anchor, drafts, askName, onSend, onCancel }) {
 
 const EMPTY_DRAFT = { text: '', name: '' }
 
+// The server refuses a comment longer than this, in characters (code points).
+const MAX_COMMENT_CHARS = 20000
+// The count shows from here on, so the limit is in view before it is reached.
+const COUNT_FROM = MAX_COMMENT_CHARS * 0.9
+const LIMIT_TEXT = MAX_COMMENT_CHARS.toLocaleString('en')
+
 // A comment field; the first comment from this browser also asks for an optional name.
 // Its text and name live in `drafts` under `draftKey` until a send succeeds.
 function Composer({
@@ -233,6 +239,10 @@ function Composer({
   const [{ text, name }, setDraft] = useState(() => drafts.get(draftKey) ?? EMPTY_DRAFT)
   const [pending, setPending] = useState(false)
   const nameField = useId()
+  const limitNote = useId()
+  const field = useRef(null)
+  const length = [...text.trim()].length
+  const tooLong = length > MAX_COMMENT_CHARS
   const edit = (change) =>
     setDraft((current) => {
       const next = { ...current, ...change }
@@ -242,6 +252,10 @@ function Composer({
   const submit = async (event) => {
     event.preventDefault()
     if (!text.trim() || pending) return
+    if (tooLong) {
+      field.current.focus()
+      return
+    }
     setPending(true)
     try {
       await onSubmit(text.trim(), askName ? name.trim() : undefined)
@@ -270,7 +284,10 @@ function Composer({
         </div>
       )}
       <textarea
+        ref={field}
         aria-label={label}
+        aria-invalid={tooLong || undefined}
+        aria-describedby={length >= COUNT_FROM ? limitNote : undefined}
         placeholder={placeholder}
         autoFocus={autoFocus}
         rows={2}
@@ -281,8 +298,25 @@ function Composer({
             submit(event)
           }
         }}
-        className={`${INPUT} min-h-16 py-2`}
+        className={`${INPUT} min-h-16 py-2 ${tooLong ? 'border-red-600 dark:border-red-400' : ''}`}
       />
+      {length >= COUNT_FROM && (
+        <div id={limitNote} className="flex flex-wrap justify-between gap-x-3 text-sm">
+          {tooLong ? (
+            <p role="alert" className="text-red-700 dark:text-red-300">
+              <span aria-hidden="true">⚠ </span>
+              Too long to send. Comments are at most {LIMIT_TEXT} characters.
+            </p>
+          ) : (
+            <p className={MUTED}>Comments are at most {LIMIT_TEXT} characters.</p>
+          )}
+          <p
+            className={`ml-auto tabular-nums ${tooLong ? 'text-red-700 dark:text-red-300' : MUTED}`}
+          >
+            {length.toLocaleString('en')} / {LIMIT_TEXT}
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap justify-end gap-2">
         {children}
         <button

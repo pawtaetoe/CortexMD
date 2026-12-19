@@ -326,6 +326,50 @@ describe('LinkView', () => {
     expect(field.value).toBe('日本')
   })
 
+  it('shows the comment limit near it, and sends a comment of exactly 20,000 characters', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const panel = container.querySelector('aside[aria-label="Comments"]')
+    const field = panel.querySelector('textarea')
+    await act(async () => type(field, 'a'.repeat(17999)))
+    expect(panel.textContent).not.toContain('at most 20,000 characters')
+    await act(async () => type(field, 'a'.repeat(18000)))
+    expect(panel.textContent).toContain('Comments are at most 20,000 characters.18,000 / 20,000')
+    await act(async () => type(field, `  ${'a'.repeat(20000)}  `))
+    expect(panel.querySelector('[role="alert"]')).toBeNull()
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+    await act(async () => press(field, 'Enter', { ctrlKey: true }))
+    await settle()
+    const sent = calls.filter(
+      (call) => call.method === 'POST' && call.path.endsWith('/api/comments'),
+    )
+    expect(sent.map((call) => JSON.parse(call.init.body).text.length)).toEqual([20000])
+  })
+
+  it('flags a comment over 20,000 characters and does not send it', async () => {
+    serve({ level: 'comment' })
+    await render()
+    await act(async () => button('Comments 1').click())
+    const panel = container.querySelector('aside[aria-label="Comments"]')
+    const field = panel.querySelector('textarea')
+    // 20,001 characters, each two UTF-16 units: the server counts characters.
+    await act(async () => type(field, '😀'.repeat(20001)))
+    const alert = panel.querySelector('[role="alert"]')
+    expect(alert.textContent).toBe('⚠ Too long to send. Comments are at most 20,000 characters.')
+    expect(panel.textContent).toContain('20,001 / 20,000')
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(field.getAttribute('aria-describedby'))).toContain(alert)
+    await act(async () => press(field, 'Enter', { ctrlKey: true }))
+    await act(async () => button('Reply').click())
+    await settle()
+    expect(
+      calls.some((call) => call.method === 'POST' && call.path.endsWith('/api/comments')),
+    ).toBe(false)
+    expect(document.activeElement).toBe(field)
+    expect([...field.value].length).toBe(20001)
+  })
+
   it('offers Delete only on comments made through a link', async () => {
     serve({ level: 'comment' })
     await render()

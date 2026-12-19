@@ -21,6 +21,7 @@ const SAVE_TEXT = { saving: 'Saving…', saved: 'Saved', conflict: 'Saved' }
 
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.
+// - `focusTitle`: the page was opened from another, so its title takes the focus.
 export function PageContent({
   api,
   identity,
@@ -29,6 +30,7 @@ export function PageContent({
   level,
   change,
   loaded,
+  focusTitle,
   onOpen,
   reloadTree,
   onLost,
@@ -47,6 +49,7 @@ export function PageContent({
   const [askName, setAskName] = useState(() => identity.displayName === null)
   const [nameBanner, setNameBanner] = useState(false)
   const saver = useRef(null)
+  const heading = useRef(null)
   const isRoot = path === tree.rootPath
 
   const openThread = useStableCallback((id) => {
@@ -102,6 +105,14 @@ export function PageContent({
       if (saver.current === pageSaver) saver.current = null
     }
   }, [editor, writable, api, path, loaded, show, onLost, identity])
+
+  // Only while focus still waits on the page, so a tab elsewhere during the load stays.
+  useEffect(() => {
+    const waiting = [document.body, heading.current?.closest('main')]
+    if (focusTitle && waiting.includes(document.activeElement)) {
+      heading.current.focus({ preventScroll: true })
+    }
+  }, [focusTitle])
 
   // Leaving with edits not yet saved asks first.
   useEffect(() => {
@@ -247,7 +258,11 @@ export function PageContent({
             }}
           />
         )}
-        <h1 className="note-title mb-6 text-[2rem] leading-tight font-bold tracking-tight text-stone-900 dark:text-stone-50">
+        <h1
+          ref={heading}
+          tabIndex={-1}
+          className="note-title mb-6 outline-none text-[2rem] leading-tight font-bold tracking-tight text-stone-900 dark:text-stone-50"
+        >
           {icon && (
             <span aria-hidden="true" className="mr-2">
               {icon}

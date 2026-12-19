@@ -19,6 +19,8 @@ const readTree = (api) =>
 // The whole page for one link, `api` null when the address names none.
 export function LinkView({ api, identity }) {
   const [state, setState] = useState(() => (api ? { kind: 'loading' } : { kind: 'gone' }))
+  // A background read of the tree failed: the open page stays, with a notice to try again.
+  const [treeStale, setTreeStale] = useState(false)
 
   useEffect(() => {
     if (!api) return undefined
@@ -29,8 +31,16 @@ export function LinkView({ api, identity }) {
     }
   }, [api])
 
-  // Read again after unlocking, and whenever a page is made, binned or changed elsewhere.
+  // Read again after unlocking or from the failed view.
   const loadTree = useCallback(async () => setState(await readTree(api)), [api])
+
+  // Read again from the open view, after a page is made, binned or changed elsewhere. Only a
+  // locked or gone link leaves the view, so a server blip can't lose the open page's edits.
+  const refreshTree = useCallback(async () => {
+    const next = await readTree(api)
+    setTreeStale(next.kind === 'failed')
+    if (next.kind !== 'failed') setState(next)
+  }, [api])
 
   // A call from the open view found the session over or the link gone.
   const onLost = useCallback((error) => setState(stateAfter(error)), [])
@@ -52,7 +62,8 @@ export function LinkView({ api, identity }) {
           owner={state.answer.owner}
           level={state.answer.level}
           tree={state.tree}
-          reloadTree={loadTree}
+          reloadTree={refreshTree}
+          treeStale={treeStale}
           onLost={onLost}
         />
       )

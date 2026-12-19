@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadCodecFrom } from '../codec.js'
 import { LinkApi } from '../linkApi.js'
 import { LinkIdentity } from '../linkIdentity.js'
@@ -43,7 +43,27 @@ const json = (status, body) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-let root, container, calls, routes
+let root, container, calls, routes, streams
+
+// The link's live stream, driven by the test: `emit('change', data)` or `close()`.
+class FakeEventSource {
+  static CLOSED = 2
+  readyState = 1
+  listeners = {}
+  constructor(url) {
+    this.url = url
+    streams.push(this)
+  }
+  addEventListener(type, listener) {
+    this.listeners[type] = listener
+  }
+  emit(type, data) {
+    this.listeners[type]?.({ data: JSON.stringify(data) })
+  }
+  close() {
+    this.readyState = FakeEventSource.CLOSED
+  }
+}
 
 // Answers each request from `routes`, `'METHOD path'` to a function of the request's URL and
 // init; anything else is a 404.
@@ -95,6 +115,9 @@ const type = (input, value) => {
 
 beforeEach(() => {
   calls = []
+  streams = []
+  vi.stubGlobal('EventSource', FakeEventSource)
+  window.scrollTo = vi.fn()
   window.localStorage.clear()
   window.location.hash = ''
   container = document.body.appendChild(document.createElement('div'))
@@ -104,7 +127,15 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
 })
+
+const treeButton = (name) =>
+  [...container.querySelectorAll('aside nav[aria-label="Pages"] button')].find((each) =>
+    each.textContent.includes(name),
+  )
+const press = (target, key, options = {}) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }))
 
 describe('LinkView', () => {
   it('says only that a link no longer works', async () => {
@@ -231,5 +262,94 @@ describe('LinkView', () => {
     expect(text()).toContain('This page isn’t here anymore')
     expect(text()).toContain('Shared by Alice Moreau')
     PAGES['plan/budget.md'] = 'Numbers.\n'
+  })
+
+  it('keeps the open page and its editor when a background tree read fails', async () => {
+    serve({ level: 'write' })
+    await render()
+    const editor = container.querySelector('.note-content')
+    routes['GET api/tree'] = () => json(503)
+    await act(async () => streams[0].emit('change', { paths: ['plan/budget.md'] }))
+    await settle()
+    expect(editor.isConnected).toBe(true)
+    expect(text()).not.toContain('Couldn’t load this page')
+    expect(container.querySelector('[role="status"]').textContent).toContain(
+      'Couldn’t refresh the page list.',
+    )
+
+    serve({ level: 'write' })
+    await act(async () => button('Try again').click())
+    await settle()
+    expect(editor.isConnected).toBe(true)
+    expect(text()).not.toContain('Couldn’t refresh')
+  })
+
+  it('leaves the view when a background tree read finds the link locked', async () => {
+    serve()
+    await render()
+    routes['GET api/tree'] = () => json(401)
+    await act(async () => {
+      streams[0].close()
+      streams[0].listeners.error()
+    })
+    await settle()
+    expect(text()).toContain('Enter the password')
+  })
+
+  it('leaves scroll and focus alone when the view first shows', async () => {
+    serve()
+    await render()
+    expect(window.scrollTo).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('opens another page at its top with focus on its title', async () => {
+    serve()
+    await render()
+    await act(async () => treeButton('Budget').click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+    expect(document.activeElement.tagName).toBe('H1')
+    expect(document.activeElement.textContent).toContain('Budget')
+  })
+
+  it('holds focus in the Pages sheet, and Esc returns it to the Pages button', async () => {
+    serve()
+    await render()
+    const opener = button('Pages')
+    opener.focus()
+    await act(async () => opener.click())
+    const sheet = container.querySelector('[role="dialog"]')
+    expect(sheet.getAttribute('aria-modal')).toBe('true')
+    const title = document.getElementById(sheet.getAttribute('aria-labelledby'))
+    expect(title.textContent).toBe('Pages')
+    expect(document.activeElement.textContent).toBe('Close')
+
+    const stops = [...sheet.querySelectorAll('button')]
+    stops.at(-1).focus()
+    await act(async () => press(stops.at(-1), 'Tab'))
+    expect(sheet.contains(document.activeElement)).toBe(true)
+    await act(async () => press(document.activeElement, 'Tab', { shiftKey: true }))
+    expect(document.activeElement).toBe(stops.at(-1))
+
+    await act(async () => press(document.body, 'Escape'))
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('closes the Pages sheet on opening a page, moving focus to it', async () => {
+    serve()
+    await render()
+    await act(async () => button('Pages').click())
+    const sheet = container.querySelector('[role="dialog"]')
+    const budget = [...sheet.querySelectorAll('button')].find((each) =>
+      each.textContent.includes('Budget'),
+    )
+    await act(async () => budget.click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.activeElement.textContent).toContain('Budget')
   })
 })

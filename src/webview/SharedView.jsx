@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { trapTab } from '../ui/trapTab.js'
+import { useStableCallback } from '../ui/useStableCallback.js'
 import { hashFor, pageFor } from './pageAddress.js'
 import { PageView } from './PageView.jsx'
 import { SearchPanel } from './SearchPanel.jsx'
@@ -15,9 +17,14 @@ export const LEVEL_LABELS = {
 
 // The unlocked view: the "Shared by" header, the page tree with search, and the open page.
 // On a phone the tree and search sit in a sheet opened from the bar at the bottom.
-export function SharedView({ api, identity, owner, level, tree, reloadTree, onLost }) {
+// - `treeStale`: the last background read of the tree failed; `reloadTree()` tries again.
+export function SharedView({ api, identity, owner, level, tree, reloadTree, treeStale, onLost }) {
   const [hash, setHash] = useState(() => window.location.hash)
   const current = pageFor(hash, tree)
+  // Whether a page was opened since the view came, so its title takes the focus.
+  const [shown, setShown] = useState({ path: current, moved: false })
+  if (shown.path !== current) setShown({ path: current, moved: true })
+  const main = useRef(null)
   const [sheetOpen, setSheetOpen] = useState(false)
   // The last live update: `{ paths }` (null: anything), counted so each one is new.
   const [change, setChange] = useState(null)
@@ -28,6 +35,14 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, onLo
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
   }, [])
+
+  // Another page starts at its top, with focus in it for keyboard and screen readers. Its
+  // title takes the focus once the page loads.
+  useEffect(() => {
+    if (!shown.moved) return
+    window.scrollTo(0, 0)
+    main.current?.focus({ preventScroll: true })
+  }, [shown])
 
   const openPage = useCallback((path) => {
     if (window.location.hash !== hashFor(path)) window.location.hash = hashFor(path)
@@ -65,11 +80,12 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, onLo
           {LEVEL_LABELS[level] ?? LEVEL_LABELS.read}
         </span>
       </header>
+      {treeStale && <StaleTreeNotice onRetry={reloadTree} />}
       <div className="flex flex-1">
         <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 overflow-y-auto border-r border-stone-200/80 bg-stone-50 p-3 md:block dark:border-stone-800 dark:bg-stone-900">
           {navigation}
         </aside>
-        <main className="min-w-0 flex-1 pb-20 md:pb-0">
+        <main ref={main} tabIndex={-1} className="min-w-0 flex-1 pb-20 outline-none md:pb-0">
           <PageView
             key={current}
             api={api}
@@ -78,6 +94,7 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, onLo
             tree={tree}
             level={level}
             change={change}
+            focusTitle={shown.moved}
             onOpen={openPage}
             reloadTree={reloadTree}
             onLost={onLost}
@@ -103,27 +120,74 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, onLo
   )
 }
 
-// The tree and search over the page on a phone, closed by Close, Esc or a tap outside.
+// Over the view, below its header: the page list couldn't be read again, the page stays.
+function StaleTreeNotice({ onRetry }) {
+  return (
+    <div
+      role="status"
+      className="flex min-h-11 items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
+    >
+      <span aria-hidden="true">⚠</span>
+      <span className="flex-1">Couldn’t refresh the page list. This page stays open.</span>
+      <button type="button" onClick={onRetry} className={`${QUIET_BUTTON} min-h-9 px-2`}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+// The tree and search over the page on a phone, closed by Close, Esc or a tap outside, then
+// focus goes back to what opened it. Tab stays inside while it is open.
+// - `onClose()`: closes it with no page opened; opening a page closes it from outside.
 function NavigationSheet({ onClose, children }) {
+  const panel = useRef(null)
+  const closeButton = useRef(null)
+  const [returnTo] = useState(() => document.activeElement)
+  const id = useId()
+
+  const close = useStableCallback(() => {
+    onClose()
+    returnTo?.focus?.()
+  })
+
+  // Focus moves in unless something inside, the search field, already took it.
+  useEffect(() => {
+    if (!panel.current.contains(document.activeElement)) closeButton.current?.focus()
+  }, [])
+
+  // Esc works wherever focus is while the sheet is open.
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      close()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [close])
+
   return (
     <div
       className="fade-enter fixed inset-0 z-30 flex items-end bg-stone-950/30 md:hidden dark:bg-black/50"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => event.target === event.currentTarget && close()}
     >
       <div
+        ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-label="Pages"
-        onKeyDown={(event) => event.key === 'Escape' && onClose()}
+        aria-labelledby={`${id}-title`}
+        onKeyDown={(event) => event.key === 'Tab' && trapTab(event, panel.current)}
         className="sheet-up-enter flex max-h-[85dvh] w-full flex-col rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl shadow-stone-900/20 dark:bg-stone-900"
       >
         <div className="flex items-center justify-between px-4 pt-3">
-          <h2 className="text-base font-semibold">Pages</h2>
-          <button type="button" onClick={onClose} className={QUIET_BUTTON}>
+          <h2 id={`${id}-title`} className="text-base font-semibold">
+            Pages
+          </h2>
+          <button ref={closeButton} type="button" onClick={close} className={QUIET_BUTTON}>
             Close
           </button>
         </div>
-        <div className="overflow-y-auto px-3 pt-2 pb-4">{children}</div>
+        <div className="overflow-y-auto overscroll-contain px-3 pt-2 pb-4">{children}</div>
       </div>
     </div>
   )

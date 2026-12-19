@@ -44,6 +44,9 @@ part 'editor_threads_spelling.dart';
 
 const _noSelection = TextSelection.collapsed(offset: -1);
 
+// A heading as the page's outline lists it: its line, level (1 for H1) and words.
+typedef OutlineHeading = ({int id, int level, String text});
+
 bool _collapsed(OrderedRange range) =>
     range.startLine == range.endLine && range.startOffset == range.endOffset;
 
@@ -869,6 +872,39 @@ class EditorController {
     if (said == _foldsSaid) return;
     _foldsSaid = said;
     onFolded?.call(keys);
+  }
+
+  // ---- Outline ----
+
+  // The page's headings with words, in order, for its outline; those in list items left out.
+  List<OutlineHeading> headings() => [
+    for (var at = 0; at < _doc.length; at++)
+      if (_doc[at] case final line
+          when line.kind == LineKind.heading &&
+              line.itemDepth < 0 &&
+              line.text.replaceAll(atomChar, '').trim().isNotEmpty)
+        (id: line.id, level: line.level, text: line.text.replaceAll(atomChar, '').trim()),
+  ];
+
+  // Puts the caret at the end of heading `id` and scrolls it to the top, its section shown:
+  // the folds and closed toggles around it open, and so does its own fold.
+  void jumpToHeading(int id) {
+    final index = _doc.indexOf(id);
+    if (index < 0) return;
+    final line = _doc[index];
+    if (_folded.contains(id)) toggleFold(id);
+    final closed = [
+      for (final frame in line.path)
+        if (frame.isToggle && !_open.contains(frame)) frame,
+    ];
+    if (closed.isNotEmpty) {
+      _open.addAll(closed);
+      if (_reshape(reveal: true)) layout.value++;
+    }
+    setSelection(DocSelection.collapsed(DocPosition(id, line.length)));
+    // A row not built yet was scrolled to as the focus asked for it.
+    final row = _handles[id]?.editableKey.currentContext;
+    if (row != null) Scrollable.ensureVisible(row);
   }
 
   // Shows `next` (the note as another app or a merge left it) in place of the document,

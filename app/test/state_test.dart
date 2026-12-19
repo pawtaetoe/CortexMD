@@ -327,6 +327,34 @@ void main() {
       expect(again.current.value, isA<SettingsTarget>());
     });
 
+    test('a restored set whose active page is gone opens its neighbour', () {
+      Map<String, Object?> kept(int active) => {
+        'active': active,
+        'tabs': [
+          {'page': 'a.md', 'title': 'A'},
+          {'page': 'b.md', 'title': 'B'},
+          {'page': 'gone.md', 'title': 'Gone'},
+          {'page': 'd.md', 'title': 'D'},
+        ],
+      };
+      bool exists(String path) => path != 'gone.md';
+      // The tab before it, as closing it would show, not the first tab.
+      expect((TabsState()..restore(kept(2), exists)).current.value, const PageTarget('b.md', 'B'));
+      // With none before it, the one after.
+      final first = TabsState()
+        ..restore({
+          'active': 0,
+          'tabs': [
+            {'page': 'gone.md', 'title': 'Gone'},
+            {'page': 'b.md', 'title': 'B'},
+            {'page': 'c.md', 'title': 'C'},
+          ],
+        }, exists);
+      expect(first.current.value, const PageTarget('b.md', 'B'));
+      // A kept active tab stays active, past a gone one before it.
+      expect((TabsState()..restore(kept(3), exists)).current.value, const PageTarget('d.md', 'D'));
+    });
+
     test('a tab names a page as the page list does', () {
       final names = {'a.md': 'Heading One'};
       final tabs = TabsState()..listedTitle = (path) => names[path];

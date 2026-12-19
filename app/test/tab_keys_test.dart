@@ -1,6 +1,6 @@
 // The tab strip's keys (docs/03 §4 item 10, Keyboard): one tab stop on the active tab; ←/→
 // move focus round the ends, Home and End go to the first and last, Enter shows the focused
-// tab and Delete closes it, focus going to the tab shown after.
+// tab and Delete or Backspace closes it, focus going to the tab shown after.
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -116,6 +116,22 @@ void main() {
     expect(tabs.tabs.value.length, 2);
     expect(tabs.current.value, const PageTarget('Page 2.md', 'Page 2'));
     expect(_focused(tester), 'Page 2');
+  });
+
+  testWidgets('Backspace closes the focused tab', (tester) async {
+    final tabs = await _threeTabs(tester);
+    _node(tester, 'Page 3').requestFocus();
+    await tester.pump();
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+
+    await _key(tester, LogicalKeyboardKey.backspace);
+    expect(tabs.tabs.value.map((tab) => tabTitle(tab.target.value)), [
+      'New tab',
+      'Page 1',
+      'Page 3',
+    ]);
+    expect(tabs.current.value, const PageTarget('Page 3.md', 'Page 3'));
+    expect(_focused(tester), 'Page 3');
   });
 
   testWidgets('Alt+→ still moves the tab rather than focus', (tester) async {

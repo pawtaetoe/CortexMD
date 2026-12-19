@@ -131,7 +131,8 @@ class _TabStripState extends State<TabStrip> {
     if (shown != null) Scrollable.ensureVisible(shown, alignment: 0.5);
   }
 
-  // ←/→, Home, End and Delete on a focused tab (Alt+←/→ the tab takes first, to move it).
+  // ←/→, Home, End and Delete or Backspace (the Mac delete key) on a focused tab (Alt+←/→ the
+  // tab takes first, to move it).
   KeyEventResult _key(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final ids = [for (final tab in _tabs.tabs.value) tab.id];
@@ -149,7 +150,9 @@ class _TabStripState extends State<TabStrip> {
       _focusTab(ids[to]);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.delete && event is KeyDownEvent) {
+    final closes = key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace;
+    // Only the tab itself, never a field inside it, takes the close.
+    if (closes && event is KeyDownEvent && _focus[ids[at]]!.hasPrimaryFocus) {
       _tabs.close(ids[at]);
       // Once the strip has rebuilt, focus goes to the tab shown now.
       WidgetsBinding.instance.addPostFrameCallback((_) {

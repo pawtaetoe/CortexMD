@@ -1,18 +1,13 @@
 import { useState } from 'react'
+import { copyText } from './copyText.js'
 import { QUIET_BUTTON } from './styles.js'
 
 // A save the server's merge couldn't settle (docs/06 §10, Editing): the page now shows the
 // server's text, and this browser's version sits beside it to copy back what is still wanted.
 export function ConflictNotice({ mine, onDismiss }) {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(mine)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
+  // 'idle', 'copied', or 'failed': nothing could copy, so the user is told to copy by hand.
+  const [copy, setCopy] = useState('idle')
+  const copyMine = async () => setCopy((await copyText(mine)) ? 'copied' : 'failed')
   return (
     <section
       role="status"
@@ -34,13 +29,21 @@ export function ConflictNotice({ mine, onDismiss }) {
         </pre>
       </details>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={copy} className={`${QUIET_BUTTON} -ml-3`}>
-          {copied ? 'Copied' : 'Copy your version'}
+        <button type="button" onClick={copyMine} className={`${QUIET_BUTTON} -ml-3`}>
+          {copy === 'copied' ? 'Copied' : 'Copy your version'}
         </button>
         <button type="button" onClick={onDismiss} className={QUIET_BUTTON}>
           Dismiss
         </button>
       </div>
+      <span role="status" className="sr-only">
+        {copy === 'copied' ? 'Your version copied' : ''}
+      </span>
+      {copy === 'failed' && (
+        <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">
+          Couldn’t copy. Select your version above and copy it.
+        </p>
+      )}
     </section>
   )
 }

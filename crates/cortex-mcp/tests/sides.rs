@@ -417,7 +417,50 @@ async fn the_calendar_spans_both_sides() {
         .iter()
         .map(|event| event["path"].as_str().unwrap())
         .collect();
-    assert_eq!(paths, ["launch.md", "@local/dentist.md"]);
+    assert_eq!(paths, ["@local/dentist.md", "launch.md"]);
+}
+
+#[tokio::test]
+async fn calendar_across_sides_lists_by_day() {
+    let event = |title: &str, date: &str, time: &str| {
+        format!("---\ntitle: {title}\ndate: {date}\n{time}---\n")
+    };
+    let harness = connect(
+        &[
+            ("launch.md", &event("Launch", "2026-12-20", "")),
+            (
+                "review.md",
+                &event("Review", "2026-12-08", "time: \"10:00\"\n"),
+            ),
+            ("ship.md", "- [ ] Ship 📅 2026-12-20\n"),
+        ],
+        &[
+            ("dentist.md", &event("Dentist", "2026-12-08", "")),
+            ("gym.md", &event("Gym", "2026-12-12", "")),
+            ("book.md", "- [ ] Book 📅 2026-12-09\n"),
+        ],
+    )
+    .await;
+    let range = json!({ "from": "2026-12-01", "to": "2026-12-31" });
+    let listed = harness.ok("cal_list", range).await;
+    let paths = |key: &str| -> Vec<String> {
+        listed[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["path"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        paths("events"),
+        [
+            "@local/dentist.md",
+            "review.md",
+            "@local/gym.md",
+            "launch.md"
+        ],
+    );
+    assert_eq!(paths("tasks"), ["@local/book.md", "ship.md"]);
 }
 
 #[tokio::test]
@@ -436,11 +479,36 @@ async fn tasks_span_both_sides_and_a_page_keeps_to_its_own() {
             .collect()
     };
     let all = harness.ok("kb_tasks", json!({})).await;
-    assert_eq!(paths(&all), ["launch.md", "@local/dentist.md"]);
+    assert_eq!(paths(&all), ["@local/dentist.md", "launch.md"]);
     let local = harness
         .ok("kb_tasks", json!({ "page": "@local/dentist" }))
         .await;
     assert_eq!(paths(&local), ["@local/dentist.md"]);
+}
+
+#[tokio::test]
+async fn tasks_across_sides_list_by_due_day_before_the_limit() {
+    let harness = connect(
+        &[(
+            "launch.md",
+            "- [ ] Ship 📅 2026-12-20\n- [ ] Plan 📅 2026-12-15\n",
+        )],
+        &[("dentist.md", "- [ ] Book 📅 2026-12-10\n")],
+    )
+    .await;
+    let texts = |listed: &Value| -> Vec<String> {
+        listed["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let first = harness.ok("kb_tasks", json!({ "limit": 1 })).await;
+    assert_eq!(first["tasks"][0]["path"], "@local/dentist.md");
+    assert_eq!(texts(&first), ["Book"]);
+    let all = harness.ok("kb_tasks", json!({})).await;
+    assert_eq!(texts(&all), ["Book", "Plan", "Ship"]);
 }
 
 #[tokio::test]

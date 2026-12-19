@@ -31,8 +31,12 @@ export function LinkView({ api, identity }) {
     }
   }, [api])
 
-  // Read again after unlocking or from the failed view.
-  const loadTree = useCallback(async () => setState(await readTree(api)), [api])
+  // Read again after unlocking or from the failed view; answers the state it set.
+  const loadTree = useCallback(async () => {
+    const next = await readTree(api)
+    setState(next)
+    return next
+  }, [api])
 
   // Read again from the open view, after a page is made, binned or changed elsewhere. Only a
   // locked or gone link leaves the view, so a server blip can't lose the open page's edits.

@@ -165,6 +165,62 @@ describe('LinkView', () => {
     expect(text()).toContain('Read only')
   })
 
+  // Types `password` into the locked form and submits it.
+  async function submitPassword(password) {
+    const field = container.querySelector('input[type="password"]')
+    await act(async () => type(field, password))
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    return field
+  }
+
+  it('a right password that doesn’t open the page says why and can be tried again', async () => {
+    serve({ locked: true })
+    // The browser drops the session cookie: the tree read still answers locked.
+    routes['GET api/tree'] = () => json(401)
+    await render()
+
+    const field = await submitPassword('correct horse battery')
+    expect(text()).toContain('The password was right, but this browser didn’t keep the session.')
+    expect(button('Open').disabled).toBe(false)
+    expect(field.getAttribute('aria-invalid')).toBeNull()
+
+    routes['GET api/tree'] = () => json(200, TREE)
+    await act(async () => field.form.requestSubmit())
+    await settle()
+    expect(text()).toContain('Shared by Alice Moreau from CortexMD')
+  })
+
+  it('a password whose send fails says so and can be tried again', async () => {
+    serve({ locked: true })
+    routes['POST unlock'] = () => Promise.reject(new DOMException('aborted', 'AbortError'))
+    await render()
+
+    await submitPassword('correct horse battery')
+    expect(text()).toContain('Couldn’t reach the server.')
+    expect(button('Open').disabled).toBe(false)
+  })
+
+  it('a right password whose tree answer can’t be read says so and can be tried again', async () => {
+    serve({ locked: true })
+    await render()
+    routes['GET api/tree'] = () => json(200, {})
+
+    await submitPassword('correct horse battery')
+    expect(text()).toContain('Couldn’t reach the server.')
+    expect(button('Open').disabled).toBe(false)
+  })
+
+  it('a right password whose tree read fails offers to load it again', async () => {
+    serve({ locked: true })
+    await render()
+    routes['GET api/tree'] = () => json(500)
+
+    await submitPassword('correct horse battery')
+    expect(text()).toContain('Couldn’t load this page')
+    expect(button('Try again')).toBeDefined()
+  })
+
   it('shows the shared page with its tree, links it shows, and No access for the rest', async () => {
     serve()
     await render()

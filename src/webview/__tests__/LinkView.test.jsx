@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadCodecFrom } from '../codec.js'
 import { LinkApi } from '../linkApi.js'
 import { LinkIdentity } from '../linkIdentity.js'
-import { LinkView } from '../LinkView.jsx'
+import { LinkView, TREE_TIMEOUT_MS } from '../LinkView.jsx'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 // As main.jsx does before the link opens, from the built module on disk.
@@ -466,6 +466,49 @@ describe('LinkView', () => {
     await settle()
     expect(editor.isConnected).toBe(true)
     expect(text()).not.toContain('Couldn’t refresh')
+  })
+
+  it('an older tree answer that lands last is ignored', async () => {
+    serve()
+    await render()
+    const answers = []
+    routes['GET api/tree'] = () => new Promise((resolve) => answers.push(resolve))
+    const withPage = (title) => ({
+      ...TREE,
+      level: 'read',
+      pages: [...TREE.pages, { path: 'extra.md', title, icon: null, parent: 'plan.md' }],
+    })
+    await act(async () => streams[0].emit('change', { paths: ['plan.md'] }))
+    await act(async () => streams[0].emit('change', { paths: ['plan.md'] }))
+    await settle()
+    expect(answers).toHaveLength(2)
+
+    await act(async () => answers[1](json(200, withPage('Newer page'))))
+    await settle()
+    await act(async () => answers[0](json(200, withPage('Older page'))))
+    await settle()
+    expect(treeLink('Newer page')).toBeDefined()
+    expect(treeLink('Older page')).toBeUndefined()
+  })
+
+  it('a tree read that never answers shows the failed view, which can load again', async () => {
+    serve()
+    routes['GET api/tree'] = () => new Promise(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await render()
+      expect(text()).not.toContain('Couldn’t load this page')
+      await act(async () => vi.advanceTimersByTimeAsync(TREE_TIMEOUT_MS))
+      await settle()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(text()).toContain('Couldn’t load this page')
+
+    serve()
+    await act(async () => button('Try again').click())
+    await settle()
+    expect(text()).toContain('Shared by Alice Moreau from CortexMD')
   })
 
   it('leaves the view when a background tree read finds the link locked', async () => {

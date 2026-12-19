@@ -134,6 +134,7 @@ class _TitleFieldState extends State<_TitleField> {
             readOnly: widget.readOnly,
             style: style,
             maxLines: null,
+            inputFormatters: const [_OneLine()],
             cursorColor: palette.text,
             textInputAction: TextInputAction.next,
             onChanged: widget.onChanged,
@@ -144,6 +145,52 @@ class _TitleFieldState extends State<_TitleField> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// A title is one line: a pasted line break becomes a space, or nothing at either end.
+class _OneLine extends TextInputFormatter {
+  const _OneLine();
+
+  // Whitespace runs that hold a line break.
+  static final _breaks = RegExp(r'[ \t]*[\r\n][\r\n \t]*');
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final text = newValue.text;
+    if (!text.contains(RegExp(r'[\r\n]'))) return newValue;
+    final out = StringBuffer();
+    // Where each offset of the pasted text lands, for the caret.
+    final moved = List<int>.filled(text.length + 1, 0);
+    var at = 0;
+    void keep(int end) {
+      for (; at < end; at++) {
+        moved[at] = out.length;
+        out.write(text[at]);
+      }
+    }
+
+    for (final match in _breaks.allMatches(text)) {
+      keep(match.start);
+      moved[at] = out.length;
+      if (match.start > 0 && match.end < text.length) out.write(' ');
+      // A caret inside the run goes after its space.
+      for (at++; at < match.end; at++) {
+        moved[at] = out.length;
+      }
+    }
+    keep(text.length);
+    moved[text.length] = out.length;
+    int place(int offset) => offset < 0 ? offset : moved[offset];
+
+    final selection = newValue.selection;
+    return TextEditingValue(
+      text: out.toString(),
+      selection: selection.copyWith(
+        baseOffset: place(selection.baseOffset),
+        extentOffset: place(selection.extentOffset),
       ),
     );
   }

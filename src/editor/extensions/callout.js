@@ -64,6 +64,7 @@ class CalloutView {
     this.contentDOM = document.createElement('div')
     this.contentDOM.className = 'callout-body'
     this.dom.append(header, this.contentDOM)
+    editor.on('update', this.#showAccess)
     this.#show()
   }
 
@@ -84,22 +85,29 @@ class CalloutView {
   }
 
   destroy() {
+    this.#editor.off('update', this.#showAccess)
     this.#closeKinds(false)
   }
 
   #show() {
     const { kind, title } = this.#node.attrs
-    const label = labelOf(kind)
     this.dom.dataset.callout = kind
     this.#icon.innerHTML = KIND_ICONS[kind] ?? KIND_ICONS.INFO
-    this.#kindButton.setAttribute('aria-label', `${label} callout. Change kind`)
-    this.#kindButton.title = 'Change kind'
-    this.#title.placeholder = label
-    // A read-only note shows the header without letting it change.
-    this.#kindButton.disabled = !this.#editor.isEditable
-    this.#title.readOnly = !this.#editor.isEditable
+    this.#title.placeholder = labelOf(kind)
+    this.#showAccess()
     // Rewriting the value while typing would move the caret.
     if (this.#title.value !== title) this.#title.value = title
+  }
+
+  // A read-only note shows the header without offering to change it.
+  #showAccess = () => {
+    const editable = this.#editor.isEditable
+    const name = `${labelOf(this.#node.attrs.kind)} callout`
+    this.#kindButton.setAttribute('aria-label', editable ? `${name}. Change kind` : name)
+    if (editable) this.#kindButton.title = 'Change kind'
+    else this.#kindButton.removeAttribute('title')
+    this.#kindButton.disabled = !editable
+    this.#title.readOnly = !editable
   }
 
   #setAttrs(attrs) {

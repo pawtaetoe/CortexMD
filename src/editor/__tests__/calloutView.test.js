@@ -15,9 +15,14 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function open(markdown) {
+function open(markdown, editable = true) {
   const element = document.body.appendChild(document.createElement('div'))
-  editor = new Editor({ element, extensions: createExtensions(), content: codec.parse(markdown) })
+  editor = new Editor({
+    element,
+    editable,
+    extensions: createExtensions(),
+    content: codec.parse(markdown),
+  })
 }
 
 const markdown = () => codec.serialize(editor.getJSON())
@@ -85,5 +90,24 @@ describe('callout header', () => {
     const { $from } = editor.state.selection
     expect($from.parent.textContent).toBe('Body')
     expect($from.parentOffset).toBe(0)
+  })
+
+  it('names only the kind on a read-only note', () => {
+    open('> [!TIP] Hint\n> Body\n', false)
+    expect(kindButton().getAttribute('aria-label')).toBe('Tip callout')
+    expect(kindButton().hasAttribute('title')).toBe(false)
+    expect(kindButton().disabled).toBe(true)
+    expect(title().readOnly).toBe(true)
+  })
+
+  it('offers to change kind once the note becomes editable, and not after', () => {
+    open('> [!TIP] Hint\n> Body\n', false)
+    editor.setEditable(true)
+    expect(kindButton().getAttribute('aria-label')).toBe('Tip callout. Change kind')
+    expect(kindButton().title).toBe('Change kind')
+    expect(kindButton().disabled).toBe(false)
+    editor.setEditable(false)
+    expect(kindButton().getAttribute('aria-label')).toBe('Tip callout')
+    expect(title().readOnly).toBe(true)
   })
 })

@@ -174,6 +174,21 @@ fn ensure_leading_paragraph(mut content: Vec<Node>) -> Vec<Node> {
     content
 }
 
+// Lexed text in a list item becomes a paragraph: as a bare text node,
+// text after a block in a tight item kept its escapes literally.
+fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
+    tokens
+        .iter()
+        .map(|token| {
+            let mut token = token.clone();
+            if token.kind == Kind::Text && !token.tokens.borrow().is_empty() {
+                token.kind = Kind::Paragraph;
+            }
+            token
+        })
+        .collect()
+}
+
 // Splits trailing blank lines off tokens into their own space token.
 fn extract_absorbed_blank_lines(tokens: &[Token]) -> Vec<Cow<'_, Token>> {
     let mut out = Vec::with_capacity(tokens.len());
@@ -630,6 +645,9 @@ impl Parser {
                 let inline = self.lexer.inline_tokens(&token.text);
                 return item(vec![paragraph(self.parse_inline(&inline))]);
             }
+        }
+        let tokens = &text_as_paragraphs(tokens);
+        if let Some(first) = tokens.first() {
             if first.kind == Kind::Heading {
                 let first_tokens = first.tokens.borrow();
                 let mut content = vec![paragraph(self.parse_inline(&first_tokens))];

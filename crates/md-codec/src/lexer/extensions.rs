@@ -512,7 +512,8 @@ fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
                 next += 1;
             } else if next_line.starts_with(js::is_ws) {
                 let leading = indent_units(next_line);
-                let content_indent = indent_level + js::utf16_len(&marker) + 1;
+                // Marker, delimiter and one space.
+                let content_indent = indent_level + js::utf16_len(&marker) + 2;
                 item_lines.push(next_line.to_string());
                 content_lines.push(
                     next_line[js::byte_at_utf16(next_line, leading.min(content_indent))..]

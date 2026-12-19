@@ -57,6 +57,11 @@ describe.each([
         '[a](https://x.y "say \\"hi\\"")\n',
       ],
       ['brackets in link text', '[a [b] c](https://x.y)\n', '[a \\[b\\] c](https://x.y)\n'],
+      [
+        'escape after a code block in a list item',
+        '- a\n  ```\n  x\n  ```\n  \\*b\n',
+        '- a\n  ```\n  x\n  ```\n\n  \\*b\n',
+      ],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

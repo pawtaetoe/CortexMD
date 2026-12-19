@@ -4,6 +4,7 @@ import { Callout } from './callout.js'
 import { HighlightedCodeBlock } from './codeBlock.js'
 import { FileEmbed } from './fileEmbed.js'
 import { CanonicalLink } from './link.js'
+import { CanonicalListItem } from './listItem.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
 import { CanonicalParagraph } from './paragraph.js'
 import { ReviewHighlight } from './reviewHighlight.js'
@@ -19,10 +20,12 @@ export function createExtensions() {
       paragraph: false,
       codeBlock: false,
       link: false,
+      listItem: false,
       dropcursor: { color: false, width: 2, class: 'drop-cursor' },
     }),
     CanonicalParagraph,
     CanonicalLink,
+    CanonicalListItem,
     HighlightedCodeBlock,
     TaskList,
     TaskItem.configure({ nested: true }),

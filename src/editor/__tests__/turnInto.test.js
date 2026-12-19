@@ -264,10 +264,11 @@ describe('turn a list item into', () => {
     },
   )
 
-  it('no type Markdown would read back as part of the item before, or as text', () => {
+  it('no type Markdown would read back as part of the item before', () => {
     open('- a\n  1. x\n  2. y\n  3. z\n')
     const between = ids(turnIntoItems(editor, [blockOf('y')]))
-    expect(between).not.toContain('text')
+    // Text between the lists reads back as a paragraph.
+    expect(between).toContain('text')
     expect(between).not.toContain('quote')
     expect(between).not.toContain('toggle')
     expect(turnBlockInto(editor, blockOf('y'), item('quote'))).toBe(false)

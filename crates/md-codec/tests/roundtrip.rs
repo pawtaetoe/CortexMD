@@ -37,10 +37,12 @@ fn plain() -> impl Strategy<Value = String> {
     prop::collection::vec(word(), 1..4).prop_map(|parts| parts.join(" "))
 }
 
-// No backticks inside: the serializer shortens the fence of a code span
-// holding backticks, which can hide later emphasis (B7.md bug 6).
+// Not in the body:
+// - backticks: the serializer shortens the fence, which can hide later emphasis (B7.md bug 6);
+// - a trailing backslash: it escapes the closing backtick for emphasis (B7.md bug 11).
 fn code_span() -> impl Strategy<Value = String> {
-    (1usize..4, plain()).prop_map(|(fence, body)| {
+    let body = text().prop_filter("trailing backslash", |body| !body.ends_with('\\'));
+    (1usize..4, body).prop_map(|(fence, body)| {
         let fence = "`".repeat(fence);
         format!("{fence} {body} {fence}")
     })
@@ -53,9 +55,12 @@ fn link() -> impl Strategy<Value = String> {
     // Labels lead with a word: an empty link is dropped, and a lone empty
     // list item drifts (B7.md bug 4).
     (word(), text(), href, title).prop_map(|(lead, label, href, title)| {
-        // Trimmed: edge spaces in a label drift out of the link (B7.md bug 5).
+        // Trimmed:
+        // - edge spaces in a label drift out of the link (B7.md bug 5);
+        // - a trailing backslash escapes the `]`, and a later `]` can then
+        //   close an earlier `[` (B7.md bug 10).
         let label = format!("{lead} {}", label.replace(['[', ']'], ""));
-        let label = label.trim_end();
+        let label = label.trim_end_matches([' ', '\\']);
         let href = href.replace(['<', '>', '\\', '(', ')', ' '], "");
         match title {
             Some(title) => {
@@ -199,13 +204,17 @@ fn list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
     })
 }
 
-// Single-line items only: multi-line ordered items drift (B7.md bug 1).
-fn ordered_list() -> impl Strategy<Value = String> {
-    prop::collection::vec(line(), 1..4).prop_map(|items| {
+// No toggles in items: an ordered item does not end its paragraph at
+// `<details>`, so the toggle becomes text (B7.md bug 9).
+fn ordered_list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
+    let item = item.prop_filter("toggle in an ordered item", |item| {
+        !item.contains("<details>")
+    });
+    prop::collection::vec(item, 1..4).prop_map(|items| {
         items
             .iter()
             .enumerate()
-            .map(|(i, item)| format!("{}. {item}", i + 1))
+            .map(|(i, item)| indent(item, "   ", &format!("{}. ", i + 1)))
             .collect::<Vec<_>>()
             .join("\n")
     })
@@ -221,8 +230,8 @@ fn block() -> impl Strategy<Value = String> {
             })
             .boxed();
         prop_oneof![
-            list(item),
-            ordered_list(),
+            list(item.clone()),
+            ordered_list(item),
             blocks.clone().prop_map(|b| indent(&b, "> ", "> ")),
             (
                 prop::sample::select(vec!["INFO", "TIP", "WARNING", "ERROR"]),
@@ -272,7 +281,6 @@ fn assert_stable(markdown: &str) {
 }
 
 #[test]
-#[ignore = "B7.md bug 1: ordered item continuation gains a space per save"]
 fn ordered_item_continuation_line_is_stable() {
     assert_stable("1. a\n\n   para\n   more\n");
 }
@@ -308,13 +316,37 @@ fn code_span_holding_backticks_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 7: escapes double after a code block in a list item"]
+#[ignore = "B7.md bug 11: code span ending in a backslash hides later emphasis"]
+fn code_span_ending_in_backslash_is_stable() {
+    assert_stable("` 0 \\ ` *a* ` a `\n");
+}
+
+#[test]
 fn escape_after_code_block_in_list_item_is_stable() {
     assert_stable("- a\n  ```\n  x\n  ```\n  \\*b\n");
+}
+
+#[test]
+fn backslash_in_code_span_after_code_block_is_stable() {
+    assert_stable("- a\n  ```\n  x\n  ```\n  `a\\b`\n");
 }
 
 #[test]
 #[ignore = "B7.md bug 8: continuation line with `#` splits a list item"]
 fn hash_in_list_item_continuation_is_stable() {
     assert_stable("- A\n  b #\n  c\n");
+}
+
+#[test]
+#[ignore = "B7.md bug 9: a toggle in an ordered item becomes text"]
+fn toggle_in_ordered_item_is_stable() {
+    assert_stable(
+        "1. a\n   <details>\n   <summary>a\n\n   | 0 |\n   | --- |\n   | a |\n\n   </details>\n",
+    );
+}
+
+#[test]
+#[ignore = "B7.md bug 10: a `]` after a lone `[` line becomes a link"]
+fn bracket_line_before_escaped_bracket_is_stable() {
+    assert_stable("[\n[0 \\](https://x.y/a)\n");
 }

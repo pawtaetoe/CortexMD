@@ -72,6 +72,10 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "[a](https://x.y \"say \\\"hi\\\"\")\n",
         ),
         ("[a [b] c](https://x.y)\n", "[a \\[b\\] c](https://x.y)\n"),
+        (
+            "- a\n  ```\n  x\n  ```\n  \\*b\n",
+            "- a\n  ```\n  x\n  ```\n\n  \\*b\n",
+        ),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

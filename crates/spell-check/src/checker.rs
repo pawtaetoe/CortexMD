@@ -2,6 +2,7 @@
 // until the app closes. Shared by the bridge's workers: the word sets sit behind their own
 // locks, held only while words are looked up or one is put in, never over file I/O.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -51,7 +52,12 @@ impl Speller {
         Ok(Self {
             language,
             dictionary,
-            personal: RwLock::new(personal::load(&personal_file)?),
+            personal: RwLock::new(
+                personal::load(&personal_file)?
+                    .iter()
+                    .map(|word| key(word).into_owned())
+                    .collect(),
+            ),
             personal_file,
             ignored: RwLock::new(HashSet::new()),
         })
@@ -79,9 +85,10 @@ impl Speller {
         found
             .into_iter()
             .filter(|word| {
-                let known = ignored.contains(word.text)
-                    || personal.contains(word.text)
-                    || personal.contains(&word.text.to_lowercase());
+                let key = key(word.text);
+                let known = ignored.contains(key.as_ref())
+                    || personal.contains(key.as_ref())
+                    || personal.contains(&key.to_lowercase());
                 !known
                     && match (&self.dictionary, flagged) {
                         (Some(dictionary), _) => !dictionary.check(word.text),
@@ -104,14 +111,15 @@ impl Speller {
         out
     }
 
-    // Adds `word` to the personal dictionary, on disk first.
+    // Adds `word` to the personal dictionary, on disk first, as it was typed.
     pub fn add(&self, word: &str) -> Result<(), SpellError> {
         let word = personal::checked_word(word)?;
+        let key = key(word);
         let known = self
             .personal
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains(word);
+            .contains(key.as_ref());
         if known {
             return Ok(());
         }
@@ -119,7 +127,7 @@ impl Speller {
         self.personal
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(word.to_owned());
+            .insert(key.into_owned());
         Ok(())
     }
 
@@ -128,7 +136,17 @@ impl Speller {
         self.ignored
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(word.trim().to_owned());
+            .insert(key(word.trim()).into_owned());
+    }
+}
+
+// How a word is kept in and looked up in the word sets: a word may be written with either
+// apostrophe, so the curly one counts as straight.
+fn key(word: &str) -> Cow<'_, str> {
+    if word.contains('\u{2019}') {
+        Cow::Owned(word.replace('\u{2019}', "'"))
+    } else {
+        Cow::Borrowed(word)
     }
 }
 
@@ -232,6 +250,36 @@ mod tests {
         assert!(speller.check("Zorblat", &[], None).is_empty());
         assert!(!file.exists());
         assert_eq!(english(file).check("Zorblat", &[], None), [0..7]);
+    }
+
+    #[test]
+    fn a_personal_word_matches_either_apostrophe() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("personal.txt");
+        let speller = english(file.clone());
+        speller.add("Zorblat's").unwrap();
+        speller.add("Zorblat’s").unwrap();
+        speller.add("Quuxer’s").unwrap();
+
+        let text = "Zorblat's Zorblat’s Quuxer's Quuxer’s";
+        assert!(speller.check(text, &[], None).is_empty());
+        // The file keeps the words as typed, once each.
+        assert_eq!(fs::read_to_string(&file).unwrap(), "Zorblat's\nQuuxer’s\n");
+        // A word written by hand with a curly apostrophe matches the straight one too.
+        assert!(english(file).check(text, &[], None).is_empty());
+    }
+
+    #[test]
+    fn an_ignored_word_matches_either_apostrophe() {
+        let dir = tempfile::tempdir().unwrap();
+        let speller = english(dir.path().join("personal.txt"));
+        speller.ignore("Zorblat’s");
+        speller.ignore(" Quuxer's ");
+        assert!(
+            speller
+                .check("Zorblat's Zorblat’s Quuxer's Quuxer’s", &[], None)
+                .is_empty()
+        );
     }
 
     #[test]

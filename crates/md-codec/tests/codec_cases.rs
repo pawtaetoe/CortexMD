@@ -93,6 +93,12 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "1. x\n   - a\n   b #\n   c\n",
             "1. x\n   - a\n     b #\n\n   c\n",
         ),
+        ("- ```\n  x\n  ```\n", "- &nbsp;\n  ```\n  x\n  ```\n"),
+        ("- &#32;\n  - b\n", "- &nbsp;\n  - b\n"),
+        (
+            "1. &nbsp;\n   ```\n   x\n   ```\n",
+            "1. &nbsp;\n   ```\n   x\n   ```\n",
+        ),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

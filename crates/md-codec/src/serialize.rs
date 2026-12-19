@@ -764,8 +764,10 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             // first block is indented. Ordered items keep lazy lines in the item.
             let ordered = matches!(parent.kind(), Some(NodeKind::OrderedList { .. }));
             let output = render_nested(content, me, &prefix, level, ordered, !ordered);
+            // An empty first paragraph is written as `&nbsp;` when nested or followed by
+            // another block: a lone `- ` line reads back as text and drops the item.
             let leading_empty = content.first().is_some_and(is_empty_paragraph);
-            if leading_empty && level > 1 {
+            if leading_empty && (level > 1 || content.len() > 1) {
                 format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
             } else if output == "- " {
                 // A lone `- ` line reads back as text; a bare `-` stays an empty item.

@@ -340,3 +340,20 @@ fn toggle_in_ordered_item_is_stable() {
 fn bracket_line_before_escaped_bracket_is_stable() {
     assert_stable("[\n[0 \\](https://x.y/a)\n");
 }
+
+#[test]
+fn code_block_leading_a_bullet_item_keeps_its_content() {
+    let input = "- ```\n  x\n  ```\n";
+    let once = round_trip(input);
+    let twice = round_trip(&once);
+    assert_eq!(twice, once);
+    assert!(twice.contains("```\n  x\n  ```"), "content lost: {twice:?}");
+}
+
+#[test]
+fn blank_first_paragraph_before_a_nested_list_is_stable() {
+    let once = round_trip("- &#32;\n  - b\n");
+    let twice = round_trip(&once);
+    assert_eq!(twice, once);
+    assert!(twice.contains("\n  - b"), "nested list lost: {twice:?}");
+}

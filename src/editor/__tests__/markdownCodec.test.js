@@ -81,6 +81,13 @@ describe.each([
         '1. x\n   - a\n   b #\n   c\n',
         '1. x\n   - a\n     b #\n\n   c\n',
       ],
+      ['code block leading a bullet item', '- ```\n  x\n  ```\n', '- &nbsp;\n  ```\n  x\n  ```\n'],
+      ['blank first line before a nested list', '- &#32;\n  - b\n', '- &nbsp;\n  - b\n'],
+      [
+        'code block leading an ordered item',
+        '1. &nbsp;\n   ```\n   x\n   ```\n',
+        '1. &nbsp;\n   ```\n   x\n   ```\n',
+      ],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

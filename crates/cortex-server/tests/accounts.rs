@@ -332,3 +332,90 @@ async fn pairing_codes_are_gone() {
         .await;
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 }
+
+// A reset code for the admin, as Forgot password mails it.
+fn reset_code(server: &TestServer) -> String {
+    server
+        .directory
+        .sign_in_code(ADMIN_EMAIL)
+        .unwrap()
+        .unwrap()
+        .code
+}
+
+#[tokio::test]
+async fn a_reset_by_mail_revokes_agent_tokens() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    server.set_password(ADMIN).await;
+    let agent = server
+        .directory
+        .create_agent_token(ADMIN, "claude")
+        .unwrap();
+
+    let code = reset_code(&server);
+    let reset = server.join(&code, "amber lantern meadow", "Phone").await;
+    assert_eq!(reset.status(), StatusCode::OK);
+    assert!(
+        server
+            .directory
+            .authenticate_agent(&agent.token)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_admin_reset_revokes_agent_tokens() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    server.set_password(ADMIN).await;
+    let agent = server
+        .directory
+        .create_agent_token(ADMIN, "claude")
+        .unwrap();
+
+    server.directory.set_password(ADMIN, "hash-two").unwrap();
+    assert!(
+        server
+            .directory
+            .authenticate_agent(&agent.token)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn a_new_reset_code_ends_the_earlier_one() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    server.set_password(ADMIN).await;
+    let older = reset_code(&server);
+    let newer = reset_code(&server);
+
+    let stale = server.join(&older, "amber lantern meadow", "Phone").await;
+    assert_eq!(stale.status(), StatusCode::UNAUTHORIZED);
+    let fresh = server.join(&newer, "amber lantern meadow", "Phone").await;
+    assert_eq!(fresh.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_reset_ends_the_users_other_open_codes() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    server.set_password(ADMIN).await;
+    let user_id = server.directory.user(ADMIN).unwrap().id;
+    let invite = server.directory.invite(ADMIN).unwrap().code;
+    let device = server.directory.device_code(user_id).unwrap().code;
+
+    let reset = server
+        .join(&reset_code(&server), "amber lantern meadow", "Phone")
+        .await;
+    assert_eq!(reset.status(), StatusCode::OK);
+    let invited = server
+        .join(&invite, "copper willow harbour", "Laptop")
+        .await;
+    assert_eq!(invited.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        server
+            .directory
+            .redeem_device_code(&device, "Tablet")
+            .is_err()
+    );
+}

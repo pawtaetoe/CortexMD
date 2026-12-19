@@ -484,24 +484,27 @@ impl Directory {
         })
     }
 
-    // A password-reset code for the account at `email`, or `None` if there is none.
+    // A password-reset code for the account at `email`, replacing any open one; `None` if
+    // there is no such account.
     pub fn sign_in_code(&self, email: &str) -> DirectoryResult<Option<LoginCode>> {
         let Ok(email) = normalize_email(email) else {
             return Ok(None);
         };
         let code = new_pairing_code()?;
-        let db = self.db();
-        let Some(user) = users::by_email(db.conn(), &email)? else {
-            return Ok(None);
-        };
-        login_codes::insert(
-            db.conn(),
-            &hash(&normalize_code(&code)),
-            user.id,
-            LoginKind::SignIn,
-            now() + SIGN_IN_CODE_SECS,
-        )?;
-        Ok(Some(LoginCode { user, code }))
+        self.db().in_transaction(|tx| {
+            let Some(user) = users::by_email(tx, &email)? else {
+                return Ok(None);
+            };
+            login_codes::delete_of_user(tx, user.id, LoginKind::SignIn)?;
+            login_codes::insert(
+                tx,
+                &hash(&normalize_code(&code)),
+                user.id,
+                LoginKind::SignIn,
+                now() + SIGN_IN_CODE_SECS,
+            )?;
+            Ok(Some(LoginCode { user, code }))
+        })
     }
 
     // The user at `email` and their password hash; `None` for an unknown address or an
@@ -841,12 +844,14 @@ fn insert_admin(
     Ok(id)
 }
 
-// Sets `user_id`'s password. Replacing an existing one signs out all their devices and ends
-// their open device codes; a first password (accounts from before passwords) leaves them.
+// Sets `user_id`'s password. Replacing an existing one signs out all their devices, revokes
+// their agent tokens and ends all their open codes; a first password (accounts from before
+// passwords) leaves them.
 fn replace_password(tx: &Transaction, user_id: i64, password_hash: &str) -> DirectoryResult<()> {
     if users::password_hash(tx, user_id)?.is_some() {
         devices::revoke_all_of(tx, user_id)?;
-        login_codes::delete_of_user(tx, user_id, LoginKind::Device)?;
+        agent_tokens::revoke_all_of(tx, user_id)?;
+        login_codes::delete_all_of_user(tx, user_id)?;
     }
     users::set_password_hash(tx, user_id, password_hash)?;
     Ok(())

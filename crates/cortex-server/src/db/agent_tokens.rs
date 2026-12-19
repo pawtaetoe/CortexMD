@@ -87,6 +87,15 @@ pub fn revoke(conn: &Connection, id: &str, user_id: Option<i64>) -> DbResult<boo
     Ok(changed == 1)
 }
 
+// Revokes every live token of `user_id`.
+pub fn revoke_all_of(conn: &Connection, user_id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE agent_tokens SET revoked = 1 WHERE user_id = ?1 AND revoked = 0",
+        params![user_id],
+    )?;
+    Ok(())
+}
+
 pub fn touch(conn: &Connection, id: &str) -> DbResult<()> {
     let at = now();
     conn.execute(

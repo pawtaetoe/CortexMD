@@ -63,6 +63,17 @@ describe.each([
         '- a\n  ```\n  x\n  ```\n\n  \\*b\n',
       ],
       ['hard break leading a paragraph', '\\\nA\n', 'A\n'],
+      ['blank code span leading a list item', '- ` ` x\n', '- x\n'],
+      ['link label ending a heading in a space', '# a [0 ](u)\n', '# a [0](u)\n'],
+      ['encoded space ending a list item', '- a&#32;\n', '- a\n'],
+      ['encoded tab ending a heading', '## **a**&#9;\n', '## **a**\n'],
+      ['encoded space ending a quoted list item', '> - a&#32;\n', '> - a\n'],
+      ['encoded space ending an ordered item', '1. a&#32;\n2. b\n', '1. a\n2. b\n'],
+      [
+        'link label ending a callout in an ordered item',
+        '1. a\n   > [!INFO]\n   > A [A ](https://x.y/0)\n',
+        '1. a\n   > [!INFO]\n   > A [A](https://x.y/0)\n',
+      ],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {
@@ -110,6 +121,42 @@ describe.each([
     it('ignore the `:::` syntax of the upstream extension', () => {
       const markdown = ':::detailsSummary\nText\n:::\n'
       expect(types(codec.parse(markdown))).not.toContain('detailsSummary')
+    })
+  })
+
+  describe('edge spaces in headings and list items are dropped once', () => {
+    const text = (value) => [{ type: 'text', text: value }]
+    const item = (type, value) => ({
+      type,
+      ...(type === 'taskItem' ? { attrs: { checked: false } } : {}),
+      content: [{ type: 'paragraph', content: text(value) }],
+    })
+    const docs = [
+      ['leading space in a bullet item', 'bulletList', item('listItem', ' a'), '- a\n'],
+      ['leading space in an ordered item', 'orderedList', item('listItem', ' a'), '1. a\n'],
+      ['spaces around a task item', 'taskList', item('taskItem', ' a '), '- [ ] a\n'],
+      ['backslash before a space', 'bulletList', item('listItem', 'a\\ '), '- a\\\\\n'],
+    ]
+
+    it.each(docs)('%s', (_label, list, listItem, expected) => {
+      const markdown = codec.serialize({
+        type: 'doc',
+        content: [{ type: list, content: [listItem] }],
+      })
+      expect(markdown).toBe(expected)
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+
+    it('trailing space in a heading', () => {
+      const heading = { type: 'heading', attrs: { level: 2 }, content: text('a\t ') }
+      expect(codec.serialize({ type: 'doc', content: [heading] })).toBe('## a\n')
+    })
+
+    it('paragraph outside a list keeps its spaces', () => {
+      const paragraph = { type: 'paragraph', content: text(' a ') }
+      expect(codec.serialize({ type: 'doc', content: [paragraph] })).toBe(' a \n')
+      const quote = { type: 'blockquote', content: [{ type: 'paragraph', content: text('a ') }] }
+      expect(codec.serialize({ type: 'doc', content: [quote] })).toBe('> a \n')
     })
   })
 

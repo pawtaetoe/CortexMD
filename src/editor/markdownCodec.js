@@ -1,5 +1,6 @@
 import { encodeHtmlEntities, resolveExtensions } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
+import { trimEdgeWhitespace } from './edgeWhitespace.js'
 import { escapeInlineText } from './escapeMarkdownText.js'
 import { createExtensions } from './extensions/index.js'
 
@@ -29,7 +30,7 @@ export class MarkdownCodec {
   }
 
   serialize(doc) {
-    const markdown = this.#manager.serialize(doc).replace(/\n+$/, '')
+    const markdown = this.#manager.serialize(trimEdgeWhitespace(doc)).replace(/\n+$/, '')
     return markdown ? `${markdown}\n` : ''
   }
 }

@@ -5,6 +5,7 @@
 // - The lexer ports marked v17 (GFM) and the editor's tokenizer extensions, so
 //   files round-trip byte for byte against the JS codec.
 
+mod edge_whitespace;
 mod escape;
 mod js;
 mod lexer;

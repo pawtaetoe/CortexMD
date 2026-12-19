@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
+use crate::edge_whitespace;
 use crate::escape::{
     encode_html_entities, escape_block_starts, escape_inline_text, link_destination, link_title,
 };
@@ -396,6 +397,7 @@ fn round_width(width: f64) -> String {
 }
 
 pub(crate) fn serialize(doc: &Document) -> String {
+    let doc = edge_whitespace::trim(doc);
     let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", 0);
     let without_nbsp = markdown.replace(EMPTY_PARAGRAPH, "").replace('\u{A0}', "");
     if js::is_blank(&markdown) || js::is_blank(&without_nbsp) {

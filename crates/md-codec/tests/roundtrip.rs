@@ -17,12 +17,10 @@ fn word() -> impl Strategy<Value = String> {
 // Characters with Markdown meaning, to stress escaping.
 // - No `#`: a list item continuation line holding one splits the item
 //   (B7.md bug 8).
-// - No backtick: two make a blank code span, whose edge spaces drift in
-//   lists and headings (B7.md bug 2).
 fn punct() -> impl Strategy<Value = String> {
     prop::sample::select(vec![
         "*", "_", "[", "]", "\\", "<", ">", "(", ")", "\"", "~", "|", "$", "!", "&", ":", "-", "+",
-        ".", "=",
+        ".", "=", "`",
     ])
     .prop_map(str::to_string)
 }
@@ -52,15 +50,12 @@ fn link() -> impl Strategy<Value = String> {
     let href = prop::collection::vec(prop_oneof![word(), punct()], 1..4)
         .prop_map(|parts| format!("https://x.y/{}", parts.concat()));
     let title = prop::option::of(text());
-    // Labels lead with a word: an empty link is dropped, and the space
-    // before it then drifts at the end of a heading (B7.md bug 5).
+    // Labels lead with a word, as an empty link is dropped.
     (word(), text(), href, title).prop_map(|(lead, label, href, title)| {
-        // Trimmed:
-        // - edge spaces in a label drift out of the link (B7.md bug 5);
-        // - a trailing backslash escapes the `]`, and a later `]` can then
-        //   close an earlier `[` (B7.md bug 10).
+        // No trailing backslash: it escapes the `]`, and a later `]` can
+        // then close an earlier `[` (B7.md bug 10).
         let label = format!("{lead} {}", label.replace(['[', ']'], ""));
-        let label = label.trim_end_matches([' ', '\\']);
+        let label = label.trim_end_matches('\\');
         let href = href.replace(['<', '>', '\\', '(', ')', ' '], "");
         match title {
             Some(title) => {
@@ -288,7 +283,6 @@ fn ordered_item_continuation_line_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 2: leading spaces in a list item drift"]
 fn blank_code_span_in_list_item_is_stable() {
     assert_stable("- ` ` x\n");
 }
@@ -304,7 +298,6 @@ fn lone_empty_list_item_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 5: trailing space in a heading drifts"]
 fn link_label_trailing_space_in_heading_is_stable() {
     assert_stable("# a [0 ](u)\n");
 }

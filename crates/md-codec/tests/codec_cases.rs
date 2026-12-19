@@ -77,6 +77,16 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "- a\n  ```\n  x\n  ```\n\n  \\*b\n",
         ),
         ("\\\nA\n", "A\n"),
+        ("- ` ` x\n", "- x\n"),
+        ("# a [0 ](u)\n", "# a [0](u)\n"),
+        ("- a&#32;\n", "- a\n"),
+        ("## **a**&#9;\n", "## **a**\n"),
+        ("> - a&#32;\n", "> - a\n"),
+        ("1. a&#32;\n2. b\n", "1. a\n2. b\n"),
+        (
+            "1. a\n   > [!INFO]\n   > A [A ](https://x.y/0)\n",
+            "1. a\n   > [!INFO]\n   > A [A](https://x.y/0)\n",
+        ),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");
@@ -267,4 +277,88 @@ fn hard_break_at_paragraph_start_is_dropped_once() {
     assert_eq!(round_trip("\\\nA\n"), "A\n");
     assert_eq!(round_trip("\\\n\\\nA\n"), "A\n");
     assert_eq!(round_trip("A\n"), "A\n");
+}
+
+fn text_block(kind: &str, text: &str) -> Value {
+    json!({ "type": kind, "content": [{ "type": "text", "text": text }] })
+}
+
+fn serialize_value(doc: &Value) -> String {
+    md_codec::serialize_json(&doc.to_string()).expect("valid JSON")
+}
+
+// Serializes `doc`, checks the output stays put, and returns it.
+fn stable_markdown(doc: &Value) -> String {
+    let markdown = serialize_value(doc);
+    assert_eq!(round_trip(&markdown), markdown, "doc {doc}");
+    markdown
+}
+
+#[test]
+fn leading_space_in_list_item_is_dropped() {
+    for (list, marker) in [("bulletList", "-"), ("orderedList", "1.")] {
+        let doc = json!({
+            "type": "doc",
+            "content": [{
+                "type": list,
+                "content": [{ "type": "listItem", "content": [text_block("paragraph", " a")] }],
+            }],
+        });
+        assert_eq!(stable_markdown(&doc), format!("{marker} a\n"));
+    }
+}
+
+#[test]
+fn trailing_space_in_heading_is_dropped() {
+    let doc = json!({
+        "type": "doc",
+        "content": [{
+            "type": "heading",
+            "attrs": { "level": 2 },
+            "content": [{ "type": "text", "text": "a\t " }],
+        }],
+    });
+    assert_eq!(stable_markdown(&doc), "## a\n");
+}
+
+#[test]
+fn task_item_edge_spaces_are_dropped() {
+    let doc = json!({
+        "type": "doc",
+        "content": [{
+            "type": "taskList",
+            "content": [{
+                "type": "taskItem",
+                "attrs": { "checked": false },
+                "content": [text_block("paragraph", " a ")],
+            }],
+        }],
+    });
+    assert_eq!(stable_markdown(&doc), "- [ ] a\n");
+}
+
+#[test]
+fn trailing_backslash_before_space_in_list_item_stays_escaped() {
+    let doc = json!({
+        "type": "doc",
+        "content": [{
+            "type": "bulletList",
+            "content": [{ "type": "listItem", "content": [text_block("paragraph", "a\\ ")] }],
+        }],
+    });
+    assert_eq!(stable_markdown(&doc), "- a\\\\\n");
+}
+
+#[test]
+fn edge_spaces_the_parser_keeps_are_unchanged() {
+    // Trailing spaces survive anywhere but a list's last line.
+    assert_eq!(round_trip("- a \n- b\n"), "- a \n- b\n");
+    assert_eq!(round_trip("- a\n\n  b \n\n  c\n"), "- a\n\n  b \n\n  c\n");
+    let doc = json!({ "type": "doc", "content": [text_block("paragraph", " a ")] });
+    assert_eq!(serialize_value(&doc), " a \n");
+    let quote = json!({
+        "type": "doc",
+        "content": [{ "type": "blockquote", "content": [text_block("paragraph", "a ")] }],
+    });
+    assert_eq!(serialize_value(&quote), "> a \n");
 }

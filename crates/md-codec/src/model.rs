@@ -339,6 +339,29 @@ impl NodeKind {
         }
     }
 
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Vec<Node>> {
+        match self {
+            NodeKind::Paragraph { content }
+            | NodeKind::Heading { content, .. }
+            | NodeKind::Blockquote { content }
+            | NodeKind::Callout { content, .. }
+            | NodeKind::Details { content, .. }
+            | NodeKind::DetailsSummary { content }
+            | NodeKind::DetailsContent { content }
+            | NodeKind::BulletList { content }
+            | NodeKind::OrderedList { content, .. }
+            | NodeKind::ListItem { content }
+            | NodeKind::TaskList { content }
+            | NodeKind::TaskItem { content, .. }
+            | NodeKind::CodeBlock { content, .. }
+            | NodeKind::Table { content }
+            | NodeKind::TableRow { content }
+            | NodeKind::TableHeader { content, .. }
+            | NodeKind::TableCell { content, .. } => content.as_mut(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn marks(&self) -> &[Mark] {
         match self {
             NodeKind::Text { marks, .. }

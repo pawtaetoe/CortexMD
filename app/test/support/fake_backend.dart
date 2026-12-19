@@ -1688,12 +1688,28 @@ class FakeBackend implements Backend {
   @override
   Future<String> spaceToPersonal(String slug) async => 'server:Team notes.md';
 
-  @override
-  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async =>
-      before == null ? [...?changes[slug]] : const [];
+  // A space's changes are the first page; an older page is empty, after `olderChangesGate`.
+  Completer<void>? olderChangesGate;
 
   @override
-  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async => const ChangeDiff(
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async {
+    if (before == null) return [...?changes[slug]];
+    await olderChangesGate?.future;
+    return const [];
+  }
+
+  // A diff waits for `changeDiffGate`; a failure fails the next read.
+  Completer<void>? changeDiffGate;
+  final changeDiffFailures = <BridgeError>[];
+
+  @override
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async {
+    await changeDiffGate?.future;
+    if (changeDiffFailures.isNotEmpty) throw changeDiffFailures.removeAt(0);
+    return _diff;
+  }
+
+  static const _diff = ChangeDiff(
     made: false,
     deleted: false,
     hunks: [

@@ -215,6 +215,13 @@ void main() {
 
       expect(backend.calendarActivityReads, [(_calendar, null), (_calendar, 'c49')]);
       expect(find.byType(ChangeRow), findsNWidgets(60));
+
+      // Only an empty page ends the list, as a page can stop short of 50.
+      await tester.ensureVisible(find.text('Show older changes'));
+      await tester.tap(find.text('Show older changes'));
+      await tester.pumpAndSettle();
+      expect(backend.calendarActivityReads.last, (_calendar, 'c59'));
+      expect(find.byType(ChangeRow), findsNWidgets(60));
       expect(find.text('Show older changes'), findsNothing);
     });
 

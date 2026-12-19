@@ -356,4 +356,63 @@ void main() {
     );
     expect(find.text('Open page'), findsOneWidget);
   });
+
+  testWidgets('a short page still offers older changes', (tester) async {
+    final backend = _withTeam()
+      ..changes['team'] = [
+        for (final at in [1, 2, 3])
+          SpaceChange(
+            commit: 'c$at',
+            at: 1765180800 - at * 60,
+            path: 'space:team:Plans $at.md',
+            user: 'grace',
+            name: 'Grace',
+            actor: 'user',
+          ),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Recent changes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Show older changes'), findsOneWidget);
+
+    final older = Completer<void>();
+    backend.olderChangesGate = older;
+    await tester.tap(find.text('Show older changes'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Reading older changes'), findsOneWidget);
+    expect(find.text('Show older changes'), findsNothing);
+
+    older.complete();
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Reading older changes'), findsNothing);
+    expect(find.text('Show older changes'), findsNothing);
+    expect(find.textContaining('Plans 3'), findsOneWidget);
+  });
+
+  testWidgets('a diff shows it is loading, and a failed one offers Try again', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Recent changes'));
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    backend
+      ..changeDiffGate = gate
+      ..changeDiffFailures.add(
+        const BridgeError(code: 'SERVER_OFFLINE', message: 'The server can’t be reached.'),
+      );
+    await tester.tap(find.text('Plans'));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Loading change'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t read the change. The server can’t be reached.'), findsOneWidget);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Couldn’t read the change'), findsNothing);
+    expect(find.text('Open page'), findsOneWidget);
+  });
 }

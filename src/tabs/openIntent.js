@@ -8,6 +8,10 @@ export function tabIntent(event, apple = IS_APPLE) {
   return event.shiftKey ? 'foreground' : 'background'
 }
 
+// A primary click with no modifier: the page opens here, so a link's own navigation can wait.
+export const isPlainClick = (event) =>
+  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+
 // A page link's handlers, calling `open(intent)` on a click or a middle-click; a middle
 // press neither scrolls nor pastes.
 export function openOnClick(open) {

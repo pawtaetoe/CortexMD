@@ -8,8 +8,10 @@ import { useStableCallback } from '../ui/useStableCallback.js'
 import { codec } from './codec.js'
 import { CommentsPanel } from './CommentsPanel.jsx'
 import { ConflictNotice } from './ConflictNotice.jsx'
+import { CopyLinkButton } from './CopyLinkButton.jsx'
 import { LinkDialog } from './LinkDialog.jsx'
 import { LinkedFromList } from './LinkedFromList.jsx'
+import { PageLink } from './PageLink.jsx'
 import { splitNote, threadsOf } from './noteText.js'
 import { PageSaver } from './pageSaver.js'
 import { problemText } from './problems.js'
@@ -205,13 +207,13 @@ export function PageContent({
         <nav aria-label="Where this page is" className="flex min-w-0 flex-1 items-center">
           {trail.map((crumb) => (
             <span key={crumb} className="flex min-w-0 shrink items-center">
-              <button
-                type="button"
-                onClick={() => onOpen(crumb)}
-                className="min-h-9 truncate rounded-md px-1.5 text-sm text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+              <PageLink
+                path={crumb}
+                onOpen={onOpen}
+                className="truncate rounded-md px-1.5 text-sm leading-9 text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
               >
                 {tree.titles.get(crumb)}
-              </button>
+              </PageLink>
               <span aria-hidden="true" className="px-0.5 text-stone-300 dark:text-stone-600">
                 /
               </span>
@@ -219,6 +221,11 @@ export function PageContent({
           ))}
         </nav>
         {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
+        <CopyLinkButton
+          onFailed={() =>
+            setProblem('Couldn’t copy the link. Copy it from the address bar instead.')
+          }
+        />
         {/* A reader can't add one, so with none there is nothing to open. */}
         {(canComment || threads.length > 0) && (
           <button

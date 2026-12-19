@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageLink } from './PageLink.jsx'
 import { problemText } from './problems.js'
 import { MUTED, QUIET_BUTTON } from './styles.js'
 
@@ -45,10 +46,10 @@ export function LinkedFromList({ api, path, change, onOpen }) {
         <ul className="mt-2 space-y-1">
           {answer.hits.map((hit) => (
             <li key={hit.path}>
-              <button
-                type="button"
-                onClick={() => onOpen(hit.path)}
-                className="block min-h-11 w-full rounded-lg px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-stone-800/60"
+              <PageLink
+                path={hit.path}
+                onOpen={onOpen}
+                className="block min-h-11 w-full rounded-lg px-3 py-2 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-stone-800/60"
               >
                 <span className="block font-medium text-stone-800 dark:text-stone-100">
                   {hit.title}
@@ -58,7 +59,7 @@ export function LinkedFromList({ api, path, change, onOpen }) {
                     {hit.snippet}
                   </span>
                 )}
-              </button>
+              </PageLink>
             </li>
           ))}
         </ul>

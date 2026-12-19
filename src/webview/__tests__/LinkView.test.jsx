@@ -131,8 +131,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const treeButton = (name) =>
-  [...container.querySelectorAll('aside nav[aria-label="Pages"] button')].find((each) =>
+const treeLink = (name) =>
+  [...container.querySelectorAll('aside nav[aria-label="Pages"] a')].find((each) =>
     each.textContent.includes(name),
   )
 const press = (target, key, options = {}) =>
@@ -203,7 +203,7 @@ describe('LinkView', () => {
     serve()
     await render()
     const tree = container.querySelector('aside nav[aria-label="Pages"]')
-    const budget = [...tree.querySelectorAll('button')].find((each) =>
+    const budget = [...tree.querySelectorAll('a')].find((each) =>
       each.textContent.includes('Budget'),
     )
     await act(async () => budget.click())
@@ -307,7 +307,7 @@ describe('LinkView', () => {
   it('opens another page at its top with focus on its title', async () => {
     serve()
     await render()
-    await act(async () => treeButton('Budget').click())
+    await act(async () => treeLink('Budget').click())
     await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
     await settle()
     expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
@@ -327,7 +327,7 @@ describe('LinkView', () => {
     expect(title.textContent).toBe('Pages')
     expect(document.activeElement.textContent).toBe('Close')
 
-    const stops = [...sheet.querySelectorAll('button')]
+    const stops = [...sheet.querySelectorAll('button, a[href]')]
     stops.at(-1).focus()
     await act(async () => press(stops.at(-1), 'Tab'))
     expect(sheet.contains(document.activeElement)).toBe(true)
@@ -344,7 +344,7 @@ describe('LinkView', () => {
     await render()
     await act(async () => button('Pages').click())
     const sheet = container.querySelector('[role="dialog"]')
-    const budget = [...sheet.querySelectorAll('button')].find((each) =>
+    const budget = [...sheet.querySelectorAll('a')].find((each) =>
       each.textContent.includes('Budget'),
     )
     await act(async () => budget.click())
@@ -359,7 +359,7 @@ describe('LinkView', () => {
     await render()
     expect(document.title).toBe('Q4 plan · CortexMD')
 
-    await act(async () => treeButton('Budget').click())
+    await act(async () => treeLink('Budget').click())
     await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
     await settle()
     expect(document.title).toBe('Budget · CortexMD')
@@ -420,6 +420,95 @@ describe('LinkView', () => {
     const close = [...panel.querySelectorAll('button')].find((each) => each.textContent === 'Close')
     await act(async () => close.click())
     expect(document.activeElement).toBe(button('Comments 1'))
+  })
+
+  it('makes the tree, the trail and page links real links to each page’s address', async () => {
+    serve()
+    window.location.hash = encodeURIComponent('plan/budget.md')
+    await render()
+    expect(treeLink('Budget').getAttribute('href')).toBe('#plan%2Fbudget.md')
+    const trail = container.querySelector('nav[aria-label="Where this page is"]')
+    const crumb = [...trail.querySelectorAll('a')].find((each) => each.textContent === 'Q4 plan')
+    expect(crumb.getAttribute('href')).toBe('#plan.md')
+
+    await act(async () => crumb.click())
+    await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+    await settle()
+    const links = [...container.querySelectorAll('.wikilink')]
+    const budget = links.find((each) => each.textContent === 'Budget')
+    const noAccess = links.find((each) => each.textContent === 'No access')
+    expect(budget.getAttribute('href')).toBe('#plan%2Fbudget.md')
+    expect(noAccess.hasAttribute('href')).toBe(false)
+  })
+
+  it('opens a page link in place on a plain click, leaving other clicks to the browser', async () => {
+    serve()
+    await render()
+    const plain = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    await act(async () => treeLink('Budget').dispatchEvent(plain))
+    expect(plain.defaultPrevented).toBe(true)
+    expect(decodeURIComponent(window.location.hash)).toBe('#plan/budget.md')
+
+    window.location.hash = ''
+    const ctrl = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ctrlKey: true,
+    })
+    // Notes whether the view held the click back, then stops jsdom following the link.
+    let heldBack
+    const note = (event) => {
+      heldBack = event.defaultPrevented
+      event.preventDefault()
+    }
+    window.addEventListener('click', note, { once: true })
+    await act(async () => treeLink('Budget').dispatchEvent(ctrl))
+    expect(heldBack).toBe(false)
+    expect(window.location.hash).toBe('')
+  })
+
+  it('copies the open page’s address and says so, then clears the note', async () => {
+    serve()
+    window.location.hash = encodeURIComponent('plan/budget.md')
+    await render()
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => button('Copy link✓ Copied').click())
+      expect(writeText).toHaveBeenCalledWith(window.location.href)
+      expect(window.location.href).toContain('#plan%2Fbudget.md')
+      const status = [...container.querySelectorAll('[role="status"]')]
+      expect(status.some((each) => each.textContent === 'Link to this page copied')).toBe(true)
+      await act(async () => vi.advanceTimersByTime(2000))
+      expect(text()).not.toContain('Link to this page copied')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('copies through the older copy command where the Clipboard API is missing', async () => {
+    serve()
+    await render()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined })
+    document.execCommand = vi.fn(() => true)
+    await act(async () => button('Copy link✓ Copied').click())
+    expect(document.execCommand).toHaveBeenCalledWith('copy')
+    expect(text()).toContain('Link to this page copied')
+    expect(container.querySelector('textarea[readonly]')).toBeNull()
+  })
+
+  it('says to use the address bar when nothing can copy', async () => {
+    serve()
+    await render()
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined })
+    document.execCommand = vi.fn(() => false)
+    await act(async () => button('Copy link✓ Copied').click())
+    expect(container.querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t copy the link. Copy it from the address bar instead.',
+    )
+    expect(text()).not.toContain('Link to this page copied')
   })
 
   it('starts with a Skip to page control that moves focus to the page', async () => {

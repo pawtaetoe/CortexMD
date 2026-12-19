@@ -15,10 +15,14 @@ let editor
 
 afterEach(() => editor?.destroy())
 
-function open(markdownText, onOpen = vi.fn(), titles = TITLES) {
+function open(markdownText, onOpen = vi.fn(), titles = TITLES, options = {}) {
   editor = new Editor({
     element: document.body.appendChild(document.createElement('div')),
-    extensions: [...createExtensions(), PageLinks.configure({ titles, onOpen })],
+    editable: options.editable ?? true,
+    extensions: [
+      ...createExtensions(),
+      PageLinks.configure({ titles, onOpen, hrefFor: options.hrefFor ?? null }),
+    ],
     content: codec.parse(markdownText),
   })
   return onOpen
@@ -124,5 +128,54 @@ describe('PageLinks', () => {
     expect(links().map((link) => link.dataset.icon)).toEqual(['🧠', undefined])
     setPageTitles(editor, TITLES, new Map())
     expect(links()[0].hasAttribute('data-icon')).toBe(false)
+  })
+
+  describe('with addresses', () => {
+    const hrefFor = (path) => `#${encodeURIComponent(path)}`
+    const addressed = (editable) => (markdownText) =>
+      open(markdownText, vi.fn(), TITLES, { hrefFor, editable })
+    // A click as the browser sends it, on the first link, that only ProseMirror's handler sees.
+    const clickLink = (init) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init })
+      links()[0].dispatchEvent(event)
+      const handled = editor.view.someProp('handleClickOn', (f) =>
+        f(editor.view, 1, editor.state.doc.nodeAt(1), 1, event, true),
+      )
+      return { event, handled }
+    }
+
+    it('gives links to shown pages an address, and none to missing or No access ones', () => {
+      addressed(false)('[[cortex/sync]] [[later]] [[?Zk3q9TfLm2xa]]\n')
+      expect(links().map((link) => link.getAttribute('href'))).toEqual([
+        '#cortex%2Fsync.md',
+        null,
+        null,
+      ])
+    })
+
+    it('leaves a modified or middle-click on a read-only link to the browser', () => {
+      const onOpen = addressed(false)('[[cortex]]\n')
+      const { event, handled } = clickLink({ ctrlKey: true })
+      expect(handled).toBeFalsy()
+      expect(event.defaultPrevented).toBe(false)
+      const middle = new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true })
+      links()[0].dispatchEvent(middle)
+      expect(middle.defaultPrevented).toBe(false)
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it('opens a read-only link in place on a plain click', () => {
+      const onOpen = addressed(false)('[[cortex]]\n')
+      expect(clickLink({}).handled).toBe(true)
+      expect(onOpen).toHaveBeenCalledWith('cortex.md', 'CortexMD', undefined)
+    })
+
+    it('keeps the browser from following a link in an editable page, opening it itself', () => {
+      const onOpen = addressed(true)('[[cortex]]\n')
+      const { event } = clickLink({ ctrlKey: true })
+      expect(event.defaultPrevented).toBe(true)
+      expect(onOpen).toHaveBeenCalledWith('cortex.md', 'CortexMD', 'background')
+      expect(links()[0].draggable).toBe(false)
+    })
   })
 })

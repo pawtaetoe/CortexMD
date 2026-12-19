@@ -3,7 +3,8 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use vault_core::{IssueNumber, IssueRef, RepoName};
 
 use crate::clock::now_secs;
@@ -17,13 +18,43 @@ use crate::remote::{
 };
 use crate::tables;
 
+// Repository metadata and the first page of each list; `rest_of` fetches the remaining pages.
 const REPO_META: &str = "query RepoMeta($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     id nameWithOwner
-    labels(first: 100) { nodes { name color } }
-    milestones(first: 100) { nodes { number title state } }
+    labels(first: 100) { pageInfo { hasNextPage endCursor } nodes { name color } }
+    milestones(first: 100) { pageInfo { hasNextPage endCursor } nodes { number title state } }
     issueTypes(first: 50) { nodes { name } }
-    projectsV2(first: 20) { nodes {
+    projectsV2(first: 20) { pageInfo { hasNextPage endCursor } nodes {
+      id number title closed viewerCanUpdate
+      owner { ... on User { login } ... on Organization { login } }
+      fields(first: 50) { nodes {
+        ... on ProjectV2FieldCommon { id name dataType }
+        ... on ProjectV2SingleSelectField { options { id name } }
+      } }
+    } }
+  }
+}";
+
+// Later pages of one list in REPO_META.
+const REPO_LABELS: &str = "query RepoLabels($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    labels(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { name color } }
+  }
+}";
+
+const REPO_MILESTONES: &str =
+    "query RepoMilestones($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    milestones(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number title state }
+    }
+  }
+}";
+
+const REPO_PROJECTS: &str = "query RepoProjects($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    projectsV2(first: 20, after: $after) { pageInfo { hasNextPage endCursor } nodes {
       id number title closed viewerCanUpdate
       owner { ... on User { login } ... on Organization { login } }
       fields(first: 50) { nodes {
@@ -57,10 +88,19 @@ const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $si
 struct RepoMeta {
     id: String,
     name_with_owner: String,
-    labels: Nodes<Label>,
-    milestones: Nodes<Milestone>,
+    labels: Page<Label>,
+    milestones: Page<Milestone>,
     issue_types: Option<Nodes<Named>>,
-    projects_v2: Nodes<ProjectNode>,
+    projects_v2: Page<ProjectNode>,
+}
+
+// A repository's metadata with every page of each list fetched.
+struct Meta {
+    id: String,
+    labels: Vec<Label>,
+    milestones: Vec<Milestone>,
+    issue_types: Vec<Named>,
+    projects: Vec<ProjectNode>,
 }
 
 #[derive(Deserialize)]
@@ -210,12 +250,34 @@ fn refresh_repo(
 ) -> Result<()> {
     let names = json!({ "owner": repo.owner(), "name": repo.name() });
     let data = remote.graphql(REPO_META, names.clone())?;
-    let meta: RepoMeta = decode(data["repository"].clone())?;
-    let canonical = RepoName::parse(&meta.name_with_owner)
-        .ok_or_else(|| ApiError::Invalid(format!("repository {}", meta.name_with_owner)))?;
+    let first: RepoMeta = decode(data["repository"].clone())?;
+    let canonical = RepoName::parse(&first.name_with_owner)
+        .ok_or_else(|| ApiError::Invalid(format!("repository {}", first.name_with_owner)))?;
+    // Every page is fetched before the stored lists are replaced, so a failed page keeps them.
+    let meta = Meta {
+        id: first.id,
+        labels: rest_of(remote, &names, REPO_LABELS, "labels", first.labels)?,
+        milestones: rest_of(
+            remote,
+            &names,
+            REPO_MILESTONES,
+            "milestones",
+            first.milestones,
+        )?,
+        issue_types: first
+            .issue_types
+            .map(|types| types.nodes)
+            .unwrap_or_default(),
+        projects: rest_of(
+            remote,
+            &names,
+            REPO_PROJECTS,
+            "projectsV2",
+            first.projects_v2,
+        )?,
+    };
     let projects: Vec<String> = meta
-        .projects_v2
-        .nodes
+        .projects
         .iter()
         .filter(|project| !project.closed)
         .map(|project| project.id.clone())
@@ -256,7 +318,28 @@ fn refresh_repo(
     Ok(())
 }
 
-fn store_meta(conn: &Connection, repo: &RepoName, meta: RepoMeta) -> Result<()> {
+// `first`'s nodes followed by those of every later page `query` lists under `connection`.
+fn rest_of<T: DeserializeOwned>(
+    remote: &Remote,
+    names: &Value,
+    query: &str,
+    connection: &str,
+    first: Page<T>,
+) -> Result<Vec<T>> {
+    let mut nodes = first.nodes;
+    let mut after = first.page_info.next();
+    while let Some(cursor) = after {
+        let mut variables = names.clone();
+        variables["after"] = json!(cursor);
+        let data = remote.graphql(query, variables)?;
+        let page: Page<T> = decode(data["repository"][connection].clone())?;
+        nodes.extend(page.nodes);
+        after = page.page_info.next();
+    }
+    Ok(nodes)
+}
+
+fn store_meta(conn: &Connection, repo: &RepoName, meta: Meta) -> Result<()> {
     let name = repo.as_str();
     conn.execute(
         "INSERT INTO repos (name, node_id) VALUES (?1, ?2)
@@ -266,34 +349,25 @@ fn store_meta(conn: &Connection, repo: &RepoName, meta: RepoMeta) -> Result<()> 
     for table in ["labels", "milestones", "issue_types", "project_repos"] {
         conn.execute(&format!("DELETE FROM {table} WHERE repo = ?1"), [name])?;
     }
-    for label in meta.labels.nodes {
+    for label in meta.labels {
         conn.execute(
             "INSERT OR REPLACE INTO labels (repo, name, color) VALUES (?1, ?2, ?3)",
             params![name, label.name, label.color],
         )?;
     }
-    for milestone in meta.milestones.nodes {
+    for milestone in meta.milestones {
         conn.execute(
             "INSERT OR REPLACE INTO milestones (repo, number, title, state) VALUES (?1, ?2, ?3, ?4)",
             params![name, milestone.number as i64, milestone.title, milestone.state],
         )?;
     }
-    for issue_type in meta
-        .issue_types
-        .map(|types| types.nodes)
-        .unwrap_or_default()
-    {
+    for issue_type in meta.issue_types {
         conn.execute(
             "INSERT OR REPLACE INTO issue_types (repo, name) VALUES (?1, ?2)",
             params![name, issue_type.name],
         )?;
     }
-    for project in meta
-        .projects_v2
-        .nodes
-        .into_iter()
-        .filter(|project| !project.closed)
-    {
+    for project in meta.projects.into_iter().filter(|project| !project.closed) {
         let owner = project
             .owner
             .and_then(|owner| owner.login)
@@ -393,7 +467,7 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
 }
 
 // Items of one project: all are listed, as GitHub can't filter them by `updatedAt`, but only
-// those changed since its cursor are written; items gone from it are dropped.
+// those changed at or after its cursor are written; items gone from it are dropped.
 fn refresh_project(
     conn: &mut Connection,
     remote: &Remote,
@@ -422,9 +496,11 @@ fn refresh_project(
         let tx = conn.transaction()?;
         for item in page.nodes {
             seen.push(item.id.clone());
+            // Timestamps are to the second, so items at the cursor are written again: one
+            // changed later in that second would otherwise stay stale.
             if since
                 .as_deref()
-                .is_some_and(|since| item.updated_at.as_str() <= since)
+                .is_some_and(|since| item.updated_at.as_str() < since)
             {
                 continue;
             }

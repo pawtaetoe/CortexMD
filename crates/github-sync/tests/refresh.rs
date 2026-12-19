@@ -1,9 +1,10 @@
 mod common;
 
-use common::{issue, open, push, repo, seeded};
+use common::{answer, issue, open, push, repo, seeded};
 use github_sync::{
     BoardScope, Error, FixtureApi, IssueState, Mirror, Origin, RepoName, StateFilter,
 };
+use serde_json::{Value, json};
 
 fn titles(mirror: &Mirror, state: StateFilter) -> Vec<String> {
     let issues = mirror.list_issues(&[repo()], state, None, 10).unwrap();
@@ -182,6 +183,159 @@ fn the_next_refresh_asks_only_for_issues_updated_since_and_writes_only_changed_i
     assert_eq!(first.statuses[0].status, "Todo");
     let second = mirror.issue(&issue("o/r#2")).unwrap();
     assert_eq!(second.statuses[0].status, "Done");
+}
+
+// An issue listing with nothing updated since the cursor.
+fn no_new_issues(api: &FixtureApi) {
+    let issues = json!({ "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] });
+    let body = json!({ "data": { "repository": { "issues": issues } } });
+    answer(api, "POST", "/graphql", 200, body);
+}
+
+// Queues one page of project `id`'s items.
+fn items(api: &FixtureApi, id: &str, nodes: Value) {
+    let page = json!({ "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes });
+    let body = json!({ "data": { "node": { "items": page } } });
+    let exchange = json!([{
+        "method": "POST",
+        "path": "/graphql",
+        "body_contains": ["query ProjectItems", format!("\"id\":\"{id}\"")],
+        "response": { "status": 200, "body": body },
+    }]);
+    api.push_json(&exchange.to_string()).unwrap();
+}
+
+// Queues `repo_meta.json` with a further page after its first of labels, milestones and
+// projects, each with the cursor "<list>-1".
+fn meta_with_more_pages(api: &FixtureApi) {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repo_meta.json");
+    let mut meta: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let repository = &mut meta[0]["response"]["body"]["data"]["repository"];
+    for list in ["labels", "milestones", "projectsV2"] {
+        repository[list]["pageInfo"] =
+            json!({ "hasNextPage": true, "endCursor": format!("{list}-1") });
+    }
+    api.push_json(&meta.to_string()).unwrap();
+}
+
+// Queues the last page of `list`, asked for by `query` after the cursor "<list>-1".
+fn last_page(api: &FixtureApi, query: &str, list: &str, nodes: Value) {
+    let page = json!({ "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": nodes });
+    let exchange = json!([{
+        "method": "POST",
+        "path": "/graphql",
+        "body_contains": [format!("query {query}"), format!("\"after\":\"{list}-1\"")],
+        "response": { "status": 200, "body": { "data": { "repository": { list: page } } } },
+    }]);
+    api.push_json(&exchange.to_string()).unwrap();
+}
+
+fn label_names(mirror: &Mirror) -> Vec<String> {
+    let labels = mirror.labels(&repo()).unwrap();
+    labels.into_iter().map(|label| label.name).collect()
+}
+
+fn project_titles(mirror: &Mirror) -> Vec<String> {
+    let projects = mirror.projects(&[repo()]).unwrap();
+    projects.into_iter().map(|project| project.title).collect()
+}
+
+#[test]
+fn an_item_changed_in_the_same_second_as_the_cursor_is_written() {
+    let (_dir, mut mirror, api) = seeded();
+    // The cursor is PI_draft's 10:06:00; PI_1 moved to Done within that second.
+    let moved = json!([
+        {
+            "id": "PI_1",
+            "updatedAt": "2026-12-01T10:06:00Z",
+            "content": { "number": 1, "repository": { "nameWithOwner": "o/r" } },
+            "fieldValues": { "nodes": [{ "name": "Done", "field": { "id": "F_status" } }] },
+        },
+        { "id": "PI_draft", "updatedAt": "2026-12-01T10:06:00Z", "content": {}, "fieldValues": { "nodes": [] } },
+    ]);
+    for _ in 0..2 {
+        push(&api, "repo_meta", &[]);
+        no_new_issues(&api);
+        items(&api, "P_1", moved.clone());
+        let report = mirror.refresh(&[repo()]).unwrap();
+        assert!(report.failed.is_empty(), "{report:?}");
+        // Both items sit at the cursor, so each run writes them again and then stops.
+        assert_eq!((report.issues, report.items), (0, 2));
+        assert_eq!(api.pending(), 0);
+        let first = mirror.issue(&issue("o/r#1")).unwrap();
+        assert_eq!(first.statuses[0].status, "Done");
+    }
+}
+
+#[test]
+fn labels_milestones_and_projects_past_the_first_page_are_all_mirrored() {
+    let api = FixtureApi::new();
+    let (dir, mut mirror) = open(&api);
+    meta_with_more_pages(&api);
+    last_page(
+        &api,
+        "RepoLabels",
+        "labels",
+        json!([{ "name": "wontfix", "color": "ffffff" }]),
+    );
+    last_page(
+        &api,
+        "RepoMilestones",
+        "milestones",
+        json!([{ "number": 2, "title": "v2", "state": "OPEN" }]),
+    );
+    last_page(
+        &api,
+        "RepoProjects",
+        "projectsV2",
+        json!([{
+            "id": "P_2",
+            "number": 3,
+            "title": "Ops",
+            "closed": false,
+            "viewerCanUpdate": true,
+            "owner": { "login": "o" },
+            "fields": { "nodes": [] },
+        }]),
+    );
+    push(&api, "issues_first", &[]);
+    push(&api, "items_first", &[]);
+    items(&api, "P_2", json!([]));
+    let report = mirror.refresh(&[repo()]).unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(api.pending(), 0);
+
+    assert_eq!(label_names(&mirror), ["bug", "docs", "wontfix"]);
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    let mut select = conn
+        .prepare("SELECT title FROM milestones WHERE repo = 'o/r' ORDER BY number")
+        .unwrap();
+    let milestones: Vec<String> = select
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(milestones, ["v1", "v2"]);
+    assert_eq!(project_titles(&mirror), ["Ops", "Roadmap"]);
+}
+
+#[test]
+fn a_later_page_that_fails_keeps_the_mirrored_labels_milestones_and_projects() {
+    let (_dir, mut mirror, api) = seeded();
+    meta_with_more_pages(&api);
+    api.push_json(
+        r#"[{"method": "POST", "path": "/graphql", "body_contains": ["query RepoLabels"],
+            "network_error": "timed out"}]"#,
+    )
+    .unwrap();
+    let report = mirror.refresh(&[repo()]).unwrap();
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert_eq!(api.pending(), 0);
+    assert_eq!(label_names(&mirror), ["bug", "docs"]);
+    assert_eq!(project_titles(&mirror), ["Roadmap"]);
+    let first = mirror.issue(&issue("o/r#1")).unwrap();
+    assert_eq!(first.milestone.as_deref(), Some("v1"));
 }
 
 #[test]

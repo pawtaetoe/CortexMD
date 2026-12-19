@@ -13,13 +13,13 @@
           "repository": {
             "id": "R_1",
             "nameWithOwner": "o/r",
-            "labels": { "nodes": [
+            "labels": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [
               { "name": "bug", "color": "d73a4a" },
               { "name": "docs", "color": "0075ca" }
             ] },
-            "milestones": { "nodes": [{ "number": 1, "title": "v1", "state": "OPEN" }] },
+            "milestones": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [{ "number": 1, "title": "v1", "state": "OPEN" }] },
             "issueTypes": { "nodes": [{ "name": "Bug" }, { "name": "Task" }] },
-            "projectsV2": { "nodes": [
+            "projectsV2": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [
               {
                 "id": "P_1",
                 "number": 1,

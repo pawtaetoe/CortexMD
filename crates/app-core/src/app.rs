@@ -739,8 +739,10 @@ mod tests {
         assert!(!unavailable.default);
     }
 
+    #[cfg(feature = "desktop")]
     struct NoWindow;
 
+    #[cfg(feature = "desktop")]
     impl EventSink for NoWindow {
         fn emit(&self, _event: &str, _payload: serde_json::Value) {}
     }

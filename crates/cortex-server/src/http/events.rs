@@ -1,11 +1,11 @@
 // `GET /api/v1/events`: Server-Sent Events for the user's vaults (docs/02 §1): `change`
 // when notes change, backup warnings (`backup_failing`, `backup_ok`), and `presence` with
 // who else is editing a page (docs/06 §8). Standing warnings and presence are sent first.
-// Share roots are read afresh per event, so roots added or ended mid-stream apply at once.
+// Access is read afresh per event: a space joined or left, or a share root added or ended,
+// mid-stream applies at once, and a revoked device gets nothing more.
 // A listener that fell behind gets a `change` with no paths per vault, meaning "pull
 // everything". The stream ends within 30 s of the device's revocation.
 
-use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -26,17 +26,9 @@ pub async fn stream(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let own: Arc<HashSet<String>> = Arc::new(
-        vaults_of(&state, &session)
-            .await?
-            .into_iter()
-            .map(|access| access.vault_id)
-            .collect(),
-    );
     // Subscribed before the standing events are read, so none falls between them.
     let receiver = state.events.subscribe();
-    let mut vault_ids: Vec<String> = own.iter().cloned().collect();
-    vault_ids.extend(share_root_ids(&state, &session.user).await?);
+    let vault_ids = listened_ids(&state, &session).await?;
     let mut standing = state.events.warnings_for(&vault_ids);
     standing.extend(state.presence.standing(&vault_ids));
     let user = session.user.name.clone();
@@ -48,11 +40,11 @@ pub async fn stream(
             Err(RecvError::Closed) => None,
         }
     });
-    let (routing, listener) = (state.clone(), session.user.clone());
+    let (routing, listener) = (state.clone(), session.clone());
     let live = live
         .then(move |event| {
-            let (state, listener, own) = (routing.clone(), listener.clone(), Arc::clone(&own));
-            async move { route(&state, &listener, &own, event).await }
+            let (state, listener) = (routing.clone(), listener.clone());
+            async move { route(&state, &listener, event).await }
         })
         .flat_map(stream::iter);
     let events = stream::iter(standing)
@@ -62,45 +54,63 @@ pub async fn stream(
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
-// The share roots `user` has now, by vault id.
-async fn share_root_ids(state: &AppState, user: &UserRow) -> Result<Vec<String>, ApiError> {
-    let roots = shares::roots_of(&state.directory, &state.vaults, user).await?;
-    Ok(roots
-        .iter()
-        .map(|root| root.grant.share_vault_id())
-        .collect())
+// The vaults `session`'s user may hear about now: their own vaults and spaces, then share roots.
+async fn listened_ids(state: &AppState, session: &DeviceSession) -> Result<Vec<String>, ApiError> {
+    let mut vault_ids: Vec<String> = vaults_of(state, session)
+        .await?
+        .into_iter()
+        .map(|access| access.vault_id)
+        .collect();
+    let roots = shares::roots_of(&state.directory, &state.vaults, &session.user).await?;
+    vault_ids.extend(roots.iter().map(|root| root.grant.share_vault_id()));
+    Ok(vault_ids)
 }
 
-// What `listener` is sent for `event` (`None`: events were missed). Their own vaults' events
-// pass; share roots are checked afresh on each event, so a share added while the stream is
-// open starts delivering and an ended one stops at once.
+// What `listener` is sent for `event` (`None`: events were missed). A revoked device, or
+// a removed user's, gets nothing even before `ended` notices.
 async fn route(
     state: &AppState,
-    listener: &UserRow,
-    own: &HashSet<String>,
+    listener: &DeviceSession,
     event: Option<ServerEvent>,
 ) -> Vec<ServerEvent> {
-    let Some(event) = event else {
-        let mut vault_ids: Vec<String> = own.iter().cloned().collect();
-        match share_root_ids(state, listener).await {
-            Ok(roots) => vault_ids.extend(roots),
-            Err(error) => tracing::error!(?error, "Couldn't read a listener's shares"),
-        }
-        return vault_ids
+    let events = match event {
+        Some(event) => heard(state, &listener.user, event).await,
+        None => pull_everything(state, listener).await,
+    };
+    if events.is_empty() || device_is_live(state, &listener.device_id).await {
+        events
+    } else {
+        Vec::new()
+    }
+}
+
+// A pathless `change` for every vault `listener` may hear about now.
+async fn pull_everything(state: &AppState, listener: &DeviceSession) -> Vec<ServerEvent> {
+    match listened_ids(state, listener).await {
+        Ok(vault_ids) => vault_ids
             .into_iter()
             .map(|vault_id| ServerEvent::Change {
                 vault_id,
                 paths: Vec::new(),
             })
-            .collect();
-    };
+            .collect(),
+        Err(error) => {
+            tracing::error!(?error, "Couldn't read a listener's vaults");
+            Vec::new()
+        }
+    }
+}
+
+// `event` as `listener` may hear it now. Their personal vault's events pass; a space's pass
+// while they're still a member, and a share root's while the share is active.
+async fn heard(state: &AppState, listener: &UserRow, event: ServerEvent) -> Vec<ServerEvent> {
     let vault_id = event.vault_id();
-    if own.contains(vault_id) {
+    if listener.vault() == Some(vault_id) {
         return vec![event];
     }
+    let directory = Arc::clone(&state.directory);
+    let (asking, id) = (listener.clone(), vault_id.to_owned());
     if is_share_root(vault_id) {
-        let directory = Arc::clone(&state.directory);
-        let (asking, id) = (listener.clone(), vault_id.to_owned());
         let shared = blocking(move || Ok(directory.grant(&asking, &id)?)).await;
         return match shared {
             Ok(Some(grant)) if grant.active => vec![event],
@@ -111,30 +121,43 @@ async fn route(
             }
         };
     }
-    share_root::translate(state, listener, &event).await
+    match blocking(move || Ok(directory.access(&asking, &id)?)).await {
+        Ok(Some(_)) => vec![event],
+        Ok(None) => share_root::translate(state, listener, &event).await,
+        Err(error) => {
+            tracing::error!(?error, "Couldn't read a listener's access");
+            Vec::new()
+        }
+    }
+}
+
+// Whether `device_id` is unrevoked; `false` when that can't be read.
+async fn device_is_live(state: &AppState, device_id: &str) -> bool {
+    let directory = Arc::clone(&state.directory);
+    let device_id = device_id.to_owned();
+    match blocking(move || Ok(directory.device_is_live(&device_id)?)).await {
+        Ok(live) => live,
+        Err(error) => {
+            tracing::error!(?error, "Can't check an event stream's device");
+            false
+        }
+    }
 }
 
 // Resolves when the server stops or the device is found revoked, checked every
 // `device_recheck` (a CLI revoke writes `server.db` from another process).
 fn ended(state: &AppState, device_id: String) -> impl Future<Output = ()> + Send + use<> {
     let closed = state.events.closed();
-    let directory = Arc::clone(&state.directory);
+    let state = state.clone();
     let mut checks = tokio::time::interval(state.device_recheck);
     let revoked = async move {
         // The first tick is immediate, and the token was just checked.
         checks.tick().await;
         loop {
             checks.tick().await;
-            let directory = Arc::clone(&directory);
-            let device_id = device_id.clone();
-            match blocking(move || Ok(directory.device_is_live(&device_id)?)).await {
-                Ok(true) => {}
-                Ok(false) => return,
-                // Ended rather than left open unchecked; the client reconnects.
-                Err(error) => {
-                    tracing::error!(?error, "Can't check an event stream's device");
-                    return;
-                }
+            // An unreadable device ends the stream rather than leaving it unchecked.
+            if !device_is_live(&state, &device_id).await {
+                return;
             }
         }
     };

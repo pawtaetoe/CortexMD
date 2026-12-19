@@ -12,6 +12,7 @@ use cortex_server::db::ServerDb;
 use cortex_server::db::spaces;
 use cortex_server::db::users::{self, NewUser};
 use cortex_server::domain::events::{PresenceUser, ServerEvent};
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use vault_core::{Actor, ActorKind, RevHash, VaultPath};
@@ -757,6 +758,91 @@ async fn presence_reaches_other_members_and_expires_after_45_seconds() {
         unreachable!();
     };
     assert!(users.is_empty());
+}
+
+// The next event on an open `/api/v1/events` stream, skipping keep-alive comments.
+async fn next_streamed(body: &mut Body) -> Value {
+    loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("an event in time")
+            .unwrap()
+            .unwrap();
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        let text = String::from_utf8(data.to_vec()).unwrap();
+        if let Some(data) = text.lines().find_map(|line| line.strip_prefix("data: ")) {
+            return serde_json::from_str(data).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_open_event_stream_follows_space_membership() {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.paired_token("bob", "Phone").await;
+    let vault_id = create_space(&server, &alice, "Team").await;
+    let mut events = server.get("/api/v1/events", Some(&bob)).await.into_body();
+    let presence = format!("{VAULTS}/{vault_id}/presence");
+
+    // Added while the stream is open: the space's events reach it at once.
+    add_member(
+        &server,
+        &alice,
+        &vault_id,
+        json!({ "user": "bob", "role": "viewer" }),
+    )
+    .await;
+    let response = server
+        .call(
+            Method::POST,
+            &presence,
+            Some(&alice),
+            Some(json!({ "path": "plan.md" })),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let event = next_streamed(&mut events).await;
+    assert_eq!(event["type"], "presence", "{event}");
+    assert_eq!(event["vault_id"], vault_id.as_str(), "{event}");
+    assert_eq!(event["path"], "plan.md", "{event}");
+
+    // Removed while the stream is open: the space's presence and changes stop at once.
+    let response = server
+        .call(
+            Method::DELETE,
+            &format!("{VAULTS}/{vault_id}/members/bob"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = server
+        .call(
+            Method::POST,
+            &presence,
+            Some(&alice),
+            Some(json!({ "path": "salaries.md" })),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    server.events.publish(ServerEvent::Change {
+        vault_id: vault_id.clone(),
+        paths: vec!["salaries.md".to_owned()],
+    });
+    // Bob's own vault still reaches him, and is the next event he gets.
+    let bob_user = server.directory.user("bob").unwrap();
+    let bobs_vault = bob_user.vault().unwrap().to_owned();
+    server.events.publish(ServerEvent::BackupOk {
+        vault_id: bobs_vault.clone(),
+    });
+    let event = next_streamed(&mut events).await;
+    assert_eq!(
+        event,
+        json!({ "type": "backup_ok", "vault_id": bobs_vault })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

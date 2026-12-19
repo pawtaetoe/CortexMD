@@ -404,6 +404,8 @@ async fn revoking_a_device_ends_its_open_event_stream() {
         .into_body();
 
     server.directory.revoke_device("alice-phone").unwrap();
+    // A change before the next device check isn't delivered either.
+    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
     // Only keep-alive comments may come before the end.
     loop {
         let frame = tokio::time::timeout(Duration::from_secs(5), phones.frame())
@@ -415,7 +417,6 @@ async fn revoking_a_device_ends_its_open_event_stream() {
         }
     }
 
-    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
     let frame = next_frame(&mut tablets).await;
     assert!(frame.starts_with("event: change\n"), "{frame}");
 }

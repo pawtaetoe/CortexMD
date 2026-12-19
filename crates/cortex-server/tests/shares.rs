@@ -2,6 +2,7 @@
 // owner's routes, and what a guest reaches through a share root, at each level.
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -1311,5 +1312,49 @@ async fn recent_changes_keep_to_a_page_and_a_guest_sees_only_the_root() {
     assert_eq!(
         changed_paths(&s, &s.bob, &cursor).await,
         Err(StatusCode::NOT_FOUND)
+    );
+}
+
+#[tokio::test]
+async fn a_guest_sees_older_changes_past_a_page_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // The setup's notes are one commit. A newer one, as in history a vault brought along,
+    // holds more files below the root than a page, none of them a note the guest can see.
+    s.server.vaults.shutdown().await;
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let git = Arc::clone(&s.server.git);
+    let committed = vault
+        .service
+        .run(move |vault| {
+            vault.with_write_lock(|root| {
+                let scans: Vec<String> = (0..60)
+                    .map(|n| format!("work/clients/acme/scans/{n}.png"))
+                    .collect();
+                std::fs::create_dir_all(root.join("work/clients/acme/scans")).unwrap();
+                for scan in &scans {
+                    std::fs::write(root.join(scan), b"scan").unwrap();
+                }
+                git.add(root, &scans)?;
+                git.commit(root, "Alice <alice@example.com>", "Scans")
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(committed);
+
+    let owner = format!("{VAULTS}/{}/changes?under={ACME}", s.vault);
+    let newest = changed_paths(&s, &s.alice, &owner).await.unwrap();
+    assert_eq!(newest.len(), 50, "{newest:?}");
+    assert!(
+        newest.iter().all(|path| path.ends_with(".png")),
+        "{newest:?}"
+    );
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
     );
 }

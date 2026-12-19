@@ -76,6 +76,7 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "- a\n  ```\n  x\n  ```\n  \\*b\n",
             "- a\n  ```\n  x\n  ```\n\n  \\*b\n",
         ),
+        ("\\\nA\n", "A\n"),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");
@@ -241,4 +242,29 @@ fn block_lookalike_after_a_hard_break() {
     });
     let markdown = md_codec::serialize_json(&doc.to_string()).expect("valid JSON");
     assert_eq!(to_json(&parse(&markdown)), doc);
+}
+
+#[test]
+fn hard_break_after_a_space_keeps_the_space() {
+    let doc = json!({
+        "type": "doc",
+        "content": [{
+            "type": "paragraph",
+            "content": [
+                { "type": "text", "text": "A " },
+                { "type": "hardBreak" },
+                { "type": "text", "text": "0" },
+            ],
+        }],
+    });
+    let markdown = md_codec::serialize_json(&doc.to_string()).expect("valid JSON");
+    assert_eq!(markdown, "A \\\n0\n");
+    assert_eq!(to_json(&parse(&markdown)), doc);
+}
+
+#[test]
+fn hard_break_at_paragraph_start_is_dropped_once() {
+    assert_eq!(round_trip("\\\nA\n"), "A\n");
+    assert_eq!(round_trip("\\\n\\\nA\n"), "A\n");
+    assert_eq!(round_trip("A\n"), "A\n");
 }

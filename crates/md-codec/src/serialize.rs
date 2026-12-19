@@ -661,6 +661,23 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         NodeKind::Text { text, marks } => {
             encode_text(text, marks.as_deref().unwrap_or(&[]), parent)
         }
+        NodeKind::Paragraph {
+            content: Some(content),
+        } if content
+            .first()
+            .is_some_and(|node| matches!(node.kind, NodeKind::HardBreak { .. })) =>
+        {
+            // A break leading a paragraph reads back as nothing.
+            let rest = content
+                .iter()
+                .skip_while(|node| matches!(node.kind, NodeKind::HardBreak { .. }))
+                .cloned()
+                .collect();
+            let trimmed = Node::from(NodeKind::Paragraph {
+                content: Some(rest),
+            });
+            render_node(&trimmed, parent, index, level)
+        }
         NodeKind::Paragraph { content } => match content.as_deref() {
             None | Some([]) => {
                 if previous.is_some_and(is_empty_paragraph) {
@@ -746,6 +763,9 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let leading_empty = content.first().is_some_and(is_empty_paragraph);
             if leading_empty && level > 1 {
                 format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
+            } else if output == "- " {
+                // A lone `- ` line reads back as text; a bare `-` stays an empty item.
+                "-".to_string()
             } else {
                 output
             }
@@ -774,7 +794,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         NodeKind::Table { content } => {
             render_table(content.as_deref().unwrap_or(&[]), me, index, level)
         }
-        NodeKind::HardBreak { .. } => "  \n".to_string(),
+        NodeKind::HardBreak { .. } => hard_break(parent, previous).to_string(),
         NodeKind::InlineMath { attrs, .. } => format!("${}$", attrs.latex),
         NodeKind::Wikilink { attrs, .. } => {
             match attrs.alias.as_deref().filter(|a| !a.is_empty()) {
@@ -788,6 +808,21 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         | NodeKind::TableHeader { .. }
         | NodeKind::TableCell { .. }
         | NodeKind::Unknown => String::new(),
+    }
+}
+
+// Trailing spaces at a line start make a blank line, and after a space they
+// merge with it; a backslash break keeps both. Table cells turn `  \n` into `<br>`.
+fn hard_break(parent: Parent<'_>, previous: Option<&Node>) -> &'static str {
+    let after_space_or_line_start = previous.is_some_and(|node| match &node.kind {
+        NodeKind::HardBreak { .. } => true,
+        NodeKind::Text { text, .. } => text.ends_with([' ', '\t', '\n']),
+        _ => false,
+    });
+    if after_space_or_line_start && !matches!(parent.kind(), Some(NodeKind::Table { .. })) {
+        "\\\n"
+    } else {
+        "  \n"
     }
 }
 

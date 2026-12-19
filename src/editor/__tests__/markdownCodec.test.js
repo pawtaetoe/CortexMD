@@ -62,6 +62,7 @@ describe.each([
         '- a\n  ```\n  x\n  ```\n  \\*b\n',
         '- a\n  ```\n  x\n  ```\n\n  \\*b\n',
       ],
+      ['hard break leading a paragraph', '\\\nA\n', 'A\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

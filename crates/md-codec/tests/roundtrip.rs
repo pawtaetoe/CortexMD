@@ -52,8 +52,8 @@ fn link() -> impl Strategy<Value = String> {
     let href = prop::collection::vec(prop_oneof![word(), punct()], 1..4)
         .prop_map(|parts| format!("https://x.y/{}", parts.concat()));
     let title = prop::option::of(text());
-    // Labels lead with a word: an empty link is dropped, and a lone empty
-    // list item drifts (B7.md bug 4).
+    // Labels lead with a word: an empty link is dropped, and the space
+    // before it then drifts at the end of a heading (B7.md bug 5).
     (word(), text(), href, title).prop_map(|(lead, label, href, title)| {
         // Trimmed:
         // - edge spaces in a label drift out of the link (B7.md bug 5);
@@ -103,14 +103,14 @@ fn inline() -> impl Strategy<Value = String> {
     ]
 }
 
-// Leads with a word, and no backslash before the line end: that is a
-// hard break, and hard breaks at a line start or after a space drift
-// (B7.md bug 3).
+// Leads with a word, so it starts no block. A backslash at the line end,
+// or on a line of its own, is a hard break.
 fn line() -> impl Strategy<Value = String> {
-    (word(), prop::collection::vec(inline(), 0..3)).prop_map(|(lead, parts)| {
+    let words = (word(), prop::collection::vec(inline(), 0..3)).prop_map(|(lead, parts)| {
         let line = [vec![lead], parts].concat().join(" ");
-        line.trim_end_matches([' ', '\\']).to_string()
-    })
+        line.trim_end_matches(' ').to_string()
+    });
+    prop_oneof![9 => words, 1 => Just("\\".to_string())]
 }
 
 fn paragraph() -> impl Strategy<Value = String> {
@@ -172,6 +172,8 @@ fn leaf_block() -> impl Strategy<Value = String> {
         2 => code_block(),
         1 => table(),
         1 => Just("---".to_string()),
+        // A list whose only item is empty.
+        1 => Just("-".to_string()),
         1 => plain().prop_map(|t| format!("$$\n{t}\n$$")),
         1 => word().prop_map(|w| format!("![[{w}.png]]")),
     ]
@@ -292,13 +294,11 @@ fn blank_code_span_in_list_item_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 3: hard break at a line start becomes a blank line"]
 fn hard_break_at_line_start_is_stable() {
     assert_stable("A\n\\\n0\n");
 }
 
 #[test]
-#[ignore = "B7.md bug 4: lone empty list item becomes a paragraph"]
 fn lone_empty_list_item_is_stable() {
     assert_stable("-\n");
 }

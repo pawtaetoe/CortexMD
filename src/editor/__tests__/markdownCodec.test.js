@@ -35,6 +35,12 @@ describe.each([
         '| a | bb |\n| --- | --- |\n| ccc | d |\n',
         '| a   | bb  |\n| --- | --- |\n| ccc | d   |\n',
       ],
+      [
+        'tilde fence around backticks',
+        '~~~\n```\ninner\n```\n~~~\n',
+        '````\n```\ninner\n```\n````\n',
+      ],
+      ['fence longer than needed', '`````js\nplain\n`````\n', '```js\nplain\n```\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

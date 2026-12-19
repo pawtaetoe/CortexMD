@@ -127,8 +127,24 @@ class MermaidView {
   }
 }
 
+// Backticks one longer than any fence-like run opening a line of `code`, at least three,
+// so no content line closes the block. Mirrors md-codec's `code_block_fence`.
+function codeBlockFence(code) {
+  const longest = code
+    .split('\n')
+    .reduce((most, line) => Math.max(most, /^ {0,3}(`*)/.exec(line)[1].length), 0)
+  return '`'.repeat(Math.max(longest + 1, 3))
+}
+
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  renderMarkdown(node, h) {
+    const language = node.attrs?.language || ''
+    const code = node.content ? h.renderChildren(node.content) : ''
+    const fence = codeBlockFence(code)
+    return `${fence}${language}\n${code}\n${fence}`
+  },
+
   addNodeView() {
     return ({ node, editor, getPos }) => {
       if (node.attrs.language !== 'mermaid') return null

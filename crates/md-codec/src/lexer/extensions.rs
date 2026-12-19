@@ -646,13 +646,22 @@ impl Lexer {
         let after = &src[open_raw.len()..];
         let lines: Vec<&str> = after.split('\n').collect();
         let mut depth = 1;
-        let mut in_fence = false;
+        let mut open_fence: Option<(char, usize)> = None;
         let mut close = None;
         for (index, line) in lines.iter().enumerate() {
-            if line.starts_with("```") || line.starts_with("~~~") {
-                in_fence = !in_fence;
+            match (open_fence, fence_run(line)) {
+                (None, Some(run)) => open_fence = Some(run),
+                (Some((mark, length)), Some((run_mark, run_length)))
+                    if run_mark == mark
+                        && run_length >= length
+                        && line[run_length..].trim_end_matches([' ', '\t']).is_empty() =>
+                {
+                    open_fence = None;
+                    continue;
+                }
+                _ => {}
             }
-            if in_fence {
+            if open_fence.is_some() {
                 continue;
             }
             let trimmed = line.trim_end_matches([' ', '\t']);
@@ -1010,6 +1019,13 @@ fn split_item_content(lines: &[String]) -> (Vec<String>, Vec<String>) {
         paragraph.push(line.clone());
     }
     (paragraph, blocks)
+}
+
+// The backtick or tilde run of three or more opening `line`, as `(mark, length)`.
+fn fence_run(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = line.len() - line.trim_start_matches(mark).len();
+    (length >= 3).then_some((mark, length))
 }
 
 #[cfg(test)]

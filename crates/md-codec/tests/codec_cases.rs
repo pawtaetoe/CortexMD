@@ -54,6 +54,11 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "| a | bb |\n| --- | --- |\n| ccc | d |\n",
             "| a   | bb  |\n| --- | --- |\n| ccc | d   |\n",
         ),
+        (
+            "~~~\n```\ninner\n```\n~~~\n",
+            "````\n```\ninner\n```\n````\n",
+        ),
+        ("`````js\nplain\n`````\n", "```js\nplain\n```\n"),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

@@ -65,6 +65,25 @@ fn shortest_unused_backtick_run(text: &str) -> usize {
     length
 }
 
+// Backticks one longer than any fence-like run opening a line of `code`, at least three,
+// so no content line closes the block.
+fn code_block_fence(code: &str) -> String {
+    let longest = code
+        .split('\n')
+        .map(|line| {
+            let unindented = line.trim_start_matches(' ');
+            let indent = line.len() - unindented.len();
+            if indent > 3 {
+                0
+            } else {
+                unindented.len() - unindented.trim_start_matches('`').len()
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    "`".repeat((longest + 1).max(3))
+}
+
 fn mark_opening(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
     if mode == Mode::Html {
         return html_reopen(mark.type_name())
@@ -737,10 +756,11 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         }
         NodeKind::CodeBlock { attrs, content } => {
             let language = attrs.language.as_deref().unwrap_or("");
-            match content {
-                None => format!("```{language}\n\n```"),
-                Some(content) => format!("```{language}\n{}\n```", children(content, "", level)),
-            }
+            let code = content
+                .as_ref()
+                .map_or_else(String::new, |content| children(content, "", level));
+            let fence = code_block_fence(&code);
+            format!("{fence}{language}\n{code}\n{fence}")
         }
         NodeKind::BlockMath { attrs } => format!("$$\n{}\n$$", attrs.latex),
         NodeKind::HorizontalRule {} => "---".to_string(),

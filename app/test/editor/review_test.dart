@@ -1,7 +1,9 @@
 // Review threads on a page, read-only and comment-only pages, and files pasted in.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cortexmd/src/editor/editor_controller.dart';
+import 'package:cortexmd/src/editor/image_files.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
@@ -16,6 +18,7 @@ import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/editor_harness.dart';
@@ -340,6 +343,55 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('^First page of paper.pdf')), findsOneWidget);
       expect(find.text('PDF · 4 KB'), findsOneWidget);
     });
+
+    testWidgets('an SVG shows as a picture, drawn by flutter_svg', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('svg-embed');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final logo = File('${dir.path}/logo.svg')
+        ..writeAsStringSync(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60">'
+          '<rect width="120" height="60" fill="#3a6"/></svg>',
+        );
+      final backend = FakeBackend();
+      backend.attachments['logo.svg'] = Attachment(
+        path: logo.path,
+        size: BigInt.from(2048),
+        width: 120,
+        height: 60,
+      );
+      await openPage(tester, embedded('logo.svg'), backend: backend);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SvgPicture), findsOneWidget);
+      expect(find.bySemanticsLabel('logo.svg'), findsOneWidget);
+      expect(find.text('2 KB'), findsNothing);
+      expect(find.text('This image can’t be shown'), findsNothing);
+    });
+
+    testWidgets('an AVIF shows as a picture', (tester) async {
+      final backend = FakeBackend();
+      backend.attachments['photo.AVIF'] = Attachment(
+        path: '/vault/photo.AVIF',
+        size: BigInt.from(2048),
+        width: 400,
+        height: 300,
+      );
+      await openPage(tester, embedded('photo.AVIF'), backend: backend);
+
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.bySemanticsLabel('photo.AVIF'), findsOneWidget);
+      expect(find.text('2 KB'), findsNothing);
+    });
+
+    test('pasted and dropped SVG and AVIF files count as images', () {
+      for (final name in ['logo.svg', 'Photo.AVIF', '/home/me/art/diagram.SVG', 'shot.png']) {
+        expect(isImageFile(name), isTrue, reason: name);
+      }
+      for (final name in ['notes.txt', 'svg', 'archive.svg.zip', 'paper.pdf']) {
+        expect(isImageFile(name), isFalse, reason: name);
+      }
+    });
   });
 
   group('files', () {
@@ -384,6 +436,38 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(backend.imports, [(editorPage, 'rev-0', null, 'Pasted image.gif', 2)]);
+    });
+
+    testWidgets('an SVG or AVIF a phone keyboard inserts keeps its format', (tester) async {
+      final backend = FakeBackend();
+      final (editor, _) = await openPage(tester, _body, backend: backend);
+      await caret(tester, editor, 0, 3);
+
+      final line = tester.widget<EditableText>(
+        find.descendant(of: find.byType(LineRow).first, matching: find.byType(EditableText)),
+      );
+      final insert = line.contentInsertionConfiguration!;
+      expect(insert.allowedMimeTypes, containsAll(['image/svg+xml', 'image/avif']));
+      insert.onContentInserted(
+        KeyboardInsertedContent(
+          mimeType: 'image/svg+xml',
+          uri: 'content://keyboard/1',
+          data: Uint8List.fromList([1, 2, 3]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      insert.onContentInserted(
+        KeyboardInsertedContent(
+          mimeType: 'image/avif',
+          uri: 'content://keyboard/2',
+          data: Uint8List.fromList([4, 5]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(backend.imports, [
+        (editorPage, 'rev-0', null, 'Pasted image.svg', 3),
+        (editorPage, 'rev-0', null, 'Pasted image.avif', 2),
+      ]);
     });
 
     testWidgets('a failed import says why and can be dismissed', (tester) async {

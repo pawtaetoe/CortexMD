@@ -1,10 +1,12 @@
 // An `![[…]]` embed: an image shows in the page, scaled down to fit and decoded at the
-// size shown; a PDF shows its first page, drawn natively by hayro in Rust, over its name
-// and size; any other file is a card with its name and size. Each file is looked up once
-// per page and name, and a missing one again once the vault's files change.
+// size shown. An SVG is drawn by flutter_svg; an AVIF the platform can't decode stays a
+// card. A PDF shows its first page, drawn natively by hayro in Rust, over its name and
+// size; any other file is a card with its name and size. Each file is looked up once per
+// page and name, and a missing one again once the vault's files change.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
 import '../../rust/api/files.dart';
@@ -12,8 +14,8 @@ import '../../ui/kit/motion.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
 import '../editor_controller.dart';
+import '../image_files.dart';
 
-const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _maxHeight = 480.0;
 // A PDF's first page shows this wide at most, and this tall before it is drawn (A4).
 const _pdfWidth = 360.0;
@@ -86,16 +88,15 @@ class EmbedBlock extends StatelessWidget {
           if (_type == 'pdf') {
             return _PdfPreview(backend: editor.backend, file: file, name: shown);
           }
-          if (!_images.contains(_type)) {
-            return _Card(name: shown, note: _size(file.size.toInt()), palette: palette);
-          }
-          return _image(file, shown, palette);
+          final card = _Card(name: shown, note: _size(file.size.toInt()), palette: palette);
+          if (!isImageFile(src)) return card;
+          return _image(file, shown, palette, card);
         },
       ),
     );
   }
 
-  Widget _image(Attachment file, String shown, Palette palette) => LayoutBuilder(
+  Widget _image(Attachment file, String shown, Palette palette, Widget card) => LayoutBuilder(
     builder: (context, constraints) {
       final ratio = MediaQuery.devicePixelRatioOf(context);
       final width = constraints.maxWidth;
@@ -103,6 +104,9 @@ class EmbedBlock extends StatelessWidget {
           ? file.width! / file.height!
           : null;
       final height = aspect == null ? null : (width / aspect).clamp(0.0, _maxHeight);
+      Widget broken(BuildContext context, Object _, StackTrace? _) => _type == 'avif'
+          ? card
+          : _Card(name: shown, note: 'This image can’t be shown', palette: palette, missing: true);
       return Semantics(
         image: true,
         label: shown,
@@ -110,19 +114,24 @@ class EmbedBlock extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radius),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: _maxHeight),
-            child: Image.file(
-              File(file.path),
-              height: height,
-              fit: BoxFit.contain,
-              alignment: Alignment.centerLeft,
-              cacheWidth: (width * ratio).round(),
-              errorBuilder: (context, _, _) => _Card(
-                name: shown,
-                note: 'This image can’t be shown',
-                palette: palette,
-                missing: true,
-              ),
-            ),
+            child: isSvgFile(src)
+                ? SvgPicture.file(
+                    File(file.path),
+                    height: height,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.centerLeft,
+                    excludeFromSemantics: true,
+                    placeholderBuilder: (context) => SizedBox(width: width, height: height),
+                    errorBuilder: broken,
+                  )
+                : Image.file(
+                    File(file.path),
+                    height: height,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.centerLeft,
+                    cacheWidth: (width * ratio).round(),
+                    errorBuilder: broken,
+                  ),
           ),
         ),
       );

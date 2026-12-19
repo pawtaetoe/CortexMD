@@ -13,22 +13,14 @@ import 'package:flutter/widgets.dart';
 import '../core/backend.dart';
 import 'editor_backend.dart';
 import 'editor_controller.dart';
+import 'image_files.dart';
 import 'model/selection.dart';
 import 'review.dart';
 
 // The vault's limit on one attachment (vault-core MAX_ATTACHMENT_BYTES).
 const maxAttachmentBytes = 100 * 1024 * 1024;
 
-final _imageFile = RegExp(r'\.(png|jpe?g|gif|webp|svg|bmp|avif)$', caseSensitive: false);
-
-// The images a phone's keyboard may insert, by their file extension.
-const _insertable = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/gif': 'gif',
-  'image/webp': 'webp',
-};
-final insertableImages = _insertable.keys.toList();
+final insertableImages = insertableImageTypes.keys.toList();
 
 sealed class ImportStatus {
   const ImportStatus();
@@ -101,7 +93,7 @@ class FileImport {
       unawaited(put([(name: null, size: () async => png.length, read: () async => png)]));
       return true;
     }
-    if (trimmed.contains('\n') || !_imageFile.hasMatch(trimmed)) return false;
+    if (trimmed.contains('\n') || !isImageFile(trimmed)) return false;
     final file = File(trimmed.startsWith('file://') ? Uri.parse(trimmed).toFilePath() : trimmed);
     if (!file.isAbsolute || !await file.exists()) return false;
     unawaited(put([(name: file.uri.pathSegments.last, size: file.length, read: file.readAsBytes)]));
@@ -112,7 +104,7 @@ class FileImport {
   // the caret's block, named for its kind so the vault keeps its format.
   void inserted(KeyboardInsertedContent content) {
     final bytes = content.data;
-    final extension = _insertable[content.mimeType];
+    final extension = insertableImageTypes[content.mimeType];
     if (!editor.editable || bytes == null || extension == null) return;
     unawaited(
       put([

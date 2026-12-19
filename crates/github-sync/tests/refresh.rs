@@ -491,3 +491,196 @@ fn an_issue_with_more_than_a_page_of_sub_issues_is_mirrored_in_full() {
         .collect();
     assert_eq!(children, ["o/r#2", "o/r#3"]);
 }
+
+// Marks `o/r`'s last sweep as `ago` before now, through SQLite's clock.
+fn swept_ago(dir: &tempfile::TempDir, ago: &str) {
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    let changed = conn
+        .execute(
+            "UPDATE sync_cursors SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?1)
+             WHERE scope = 'sweep:o/r'",
+            [format!("-{ago}")],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+// Queues the sweep's listing, one exchange per page; page `n` follows cursor "numbers-<n>".
+fn issue_numbers(api: &FixtureApi, pages: &[&[u64]]) {
+    for (index, numbers) in pages.iter().enumerate() {
+        let next = index + 1 < pages.len();
+        let mut asks = vec!["query RepoIssueNumbers".to_owned()];
+        if index > 0 {
+            asks.push(format!("\"after\":\"numbers-{index}\""));
+        }
+        let nodes: Vec<Value> = numbers.iter().map(|n| json!({ "number": n })).collect();
+        let page = json!({
+            "pageInfo": { "hasNextPage": next, "endCursor": format!("numbers-{}", index + 1) },
+            "nodes": nodes,
+        });
+        let exchange = json!([{
+            "method": "POST",
+            "path": "/graphql",
+            "body_contains": asks,
+            "response": { "status": 200, "body": { "data": { "repository": { "issues": page } } } },
+        }]);
+        api.push_json(&exchange.to_string()).unwrap();
+    }
+}
+
+// Refreshes `o/r` with nothing new, sweeping with `numbers` if it is queued.
+fn refresh_sweeping(mirror: &mut Mirror, api: &FixtureApi, numbers: Option<&[&[u64]]>) {
+    push(api, "repo_meta", &[]);
+    no_new_issues(api);
+    if let Some(pages) = numbers {
+        issue_numbers(api, pages);
+    }
+    push(api, "items_first", &[]);
+    let report = mirror.refresh(&[repo()]).unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(api.pending(), 0);
+}
+
+fn count(dir: &tempfile::TempDir, sql: &str) -> i64 {
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    conn.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+#[test]
+fn an_issue_gone_from_github_leaves_the_mirror_after_a_sweep() {
+    let (dir, mut mirror, api) = seeded();
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    conn.execute(
+        "INSERT INTO comments (id, repo, number, body, created_at)
+         VALUES ('C_2', 'o/r', '2', 'Gone too', '2026-12-02T09:00:00Z')",
+        [],
+    )
+    .unwrap();
+    swept_ago(&dir, "2 days");
+    // #2 was deleted: the listing's second page holds #1 only.
+    refresh_sweeping(&mut mirror, &api, Some(&[&[], &[1]]));
+
+    assert_eq!(titles(&mirror, StateFilter::All), ["First"]);
+    assert!(matches!(
+        mirror.issue(&issue("o/r#2")),
+        Err(Error::NotFound(_)),
+    ));
+    assert!(mirror.issue(&issue("o/r#1")).unwrap().sub_issues.is_empty());
+    let left = count(
+        &dir,
+        "SELECT (SELECT COUNT(*) FROM comments WHERE number = '2')
+             + (SELECT COUNT(*) FROM sub_issues WHERE child_number = '2')",
+    );
+    assert_eq!(left, 0);
+    assert_eq!(mirror.issue(&issue("o/r#1")).unwrap().comments.len(), 1);
+}
+
+#[test]
+fn an_issue_with_a_pending_op_is_kept_by_the_sweep() {
+    let (dir, mut mirror, api) = seeded();
+    // #3 to #6, none of which GitHub still lists.
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    for number in 3..=6 {
+        conn.execute(
+            "INSERT INTO issues (repo, number, title, body, state, labels, assignees, created_at,
+                 updated_at)
+             VALUES ('o/r', ?1, 'Gone', '', 'open', '[]', '[]', '2026-12-01T00:00:00Z',
+                 '2026-12-01T00:00:00Z')",
+            [number.to_string()],
+        )
+        .unwrap();
+    }
+    let edit = github_sync::IssueEdit {
+        title: Some("Mine".to_owned()),
+        ..Default::default()
+    };
+    mirror
+        .edit_issue(&issue("o/r#2"), &edit, None, Origin::Human)
+        .unwrap();
+    // A comment GitHub refused: the op is failed and its local copy taken back out.
+    let refused = mirror
+        .comment(&issue("O/R#3"), "Refused", Origin::Human)
+        .unwrap();
+    conn.execute(
+        "UPDATE outbox SET status = 'failed' WHERE op_id = ?1",
+        [&refused.op_id],
+    )
+    .unwrap();
+    conn.execute("DELETE FROM comments WHERE number = '3'", [])
+        .unwrap();
+    mirror
+        .sub_issue_add(&issue("o/r#1"), &issue("o/r#4"), Origin::Agent)
+        .unwrap();
+    // Sent ops no longer hold their issue.
+    let sent = mirror
+        .comment(&issue("o/r#5"), "Sent", Origin::Human)
+        .unwrap();
+    conn.execute(
+        "UPDATE outbox SET status = 'sent' WHERE op_id = ?1",
+        [&sent.op_id],
+    )
+    .unwrap();
+    conn.execute("DELETE FROM comments WHERE number = '5'", [])
+        .unwrap();
+    let draft = github_sync::IssueDraft {
+        title: "Offline".to_owned(),
+        ..Default::default()
+    };
+    let offline = mirror.create_issue(&repo(), &draft, Origin::Human).unwrap();
+    swept_ago(&dir, "2 days");
+    refresh_sweeping(&mut mirror, &api, Some(&[&[1]]));
+
+    let mut left: Vec<String> = mirror
+        .list_issues(&[repo()], StateFilter::All, None, 20)
+        .unwrap()
+        .into_iter()
+        .map(|summary| summary.issue.to_string())
+        .collect();
+    left.sort();
+    let mut expected = vec![
+        "o/r#1".to_owned(),
+        "o/r#2".to_owned(),
+        "o/r#3".to_owned(),
+        "o/r#4".to_owned(),
+        offline.target.to_string(),
+    ];
+    expected.sort();
+    assert_eq!(left, expected);
+    assert_eq!(mirror.issue(&issue("o/r#2")).unwrap().summary.title, "Mine");
+}
+
+#[test]
+fn an_issue_with_a_queued_comment_is_kept_by_the_sweep() {
+    let (dir, mut mirror, api) = seeded();
+    mirror
+        .comment(&issue("o/r#2"), "Still writing", Origin::Human)
+        .unwrap();
+    // Only the comment holds #2 now, as after its op was dropped.
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    conn.execute("UPDATE outbox SET status = 'sent'", [])
+        .unwrap();
+    swept_ago(&dir, "2 days");
+    refresh_sweeping(&mut mirror, &api, Some(&[&[1]]));
+    assert_eq!(titles(&mirror, StateFilter::All), ["Second", "First"]);
+}
+
+#[test]
+fn the_sweep_runs_at_most_once_a_day() {
+    // The first refresh listed every issue, so it was that day's sweep.
+    let (dir, mut mirror, api) = seeded();
+    refresh_sweeping(&mut mirror, &api, None);
+    swept_ago(&dir, "86340 seconds");
+    refresh_sweeping(&mut mirror, &api, None);
+
+    swept_ago(&dir, "86400 seconds");
+    refresh_sweeping(&mut mirror, &api, Some(&[&[1, 2]]));
+    // The sweep just now counts for the next day.
+    refresh_sweeping(&mut mirror, &api, None);
+    assert_eq!(titles(&mirror, StateFilter::All), ["Second", "First"]);
+    let swept = count(
+        &dir,
+        "SELECT COUNT(*) FROM sync_cursors WHERE scope = 'sweep:o/r'
+         AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')",
+    );
+    assert_eq!(swept, 1);
+}

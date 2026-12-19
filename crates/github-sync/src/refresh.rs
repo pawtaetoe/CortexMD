@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use vault_core::{IssueNumber, IssueRef, RepoName};
 
-use crate::clock::now_secs;
+use crate::clock::{iso, now_secs};
 use crate::error::{ApiError, Error, Result};
 use crate::mirror::{Mirror, keep, remote};
 use crate::model::{IssueState, RefreshReport};
@@ -85,6 +85,19 @@ const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $si
     }
   }
 }";
+
+// Every issue's number, open or closed, for the sweep.
+const REPO_ISSUE_NUMBERS: &str =
+    "query RepoIssueNumbers($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, states: [OPEN, CLOSED]) {
+      pageInfo { hasNextPage endCursor } nodes { number }
+    }
+  }
+}";
+
+// How often a repository's issues are listed in full to find those gone from GitHub.
+const SWEEP_EVERY_SECS: i64 = 24 * 60 * 60;
 
 // Later pages of one issue's lists in REPO_ISSUES.
 const ISSUE_LABELS: &str = "query IssueLabels($id: ID!, $after: String) {
@@ -213,6 +226,11 @@ struct FullIssue {
     node: IssueNode,
     labels: Vec<Named>,
     sub_issues: Vec<IssueLink>,
+}
+
+#[derive(Deserialize)]
+struct NumberNode {
+    number: u64,
 }
 
 #[derive(Deserialize)]
@@ -349,9 +367,48 @@ fn refresh_repo(
             break;
         }
     }
+    // After the issue pass, so an issue it just wrote is in the sweep's listing too.
+    sweep(conn, remote, &canonical, &names, &scope, since.is_none())?;
     for project in projects {
         refresh_project(conn, remote, &project, report)?;
     }
+    Ok(())
+}
+
+// At most once a day, drops the issues GitHub no longer lists: deleted, or moved to another
+// repository. A refresh from no cursor lists every issue, so it counts as that day's sweep.
+fn sweep(
+    conn: &mut Connection,
+    remote: &Remote,
+    repo: &RepoName,
+    names: &Value,
+    issue_scope: &str,
+    listed_every_issue: bool,
+) -> Result<()> {
+    let scope = format!("sweep:{}", repo.as_str().to_ascii_lowercase());
+    let now = now_secs();
+    if listed_every_issue {
+        return set_cursor(conn, &scope, &iso(now));
+    }
+    if cursor(conn, &scope)?.is_some_and(|last| last > iso(now - SWEEP_EVERY_SECS)) {
+        return Ok(());
+    }
+    let data = remote.graphql(REPO_ISSUE_NUMBERS, names.clone())?;
+    let first: Page<NumberNode> = decode(data["repository"]["issues"].clone())?;
+    let listed = rest_of(
+        remote,
+        names,
+        REPO_ISSUE_NUMBERS,
+        ("repository", "issues"),
+        first,
+    )?;
+    let numbers: Vec<u64> = listed.into_iter().map(|node| node.number).collect();
+    let tx = conn.transaction()?;
+    // Issues newer than the cursor came after the issue pass, perhaps after the listing too.
+    let through = cursor(&tx, issue_scope)?;
+    tables::prune_issues(&tx, repo, &numbers, through.as_deref())?;
+    set_cursor(&tx, &scope, &iso(now))?;
+    tx.commit()?;
     Ok(())
 }
 

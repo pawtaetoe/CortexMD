@@ -1889,6 +1889,8 @@ class FakeBackend implements Backend {
   Completer<void>? fileGate;
   Uint8List? clipboardPng;
   final pdfReads = <String>[];
+  // Fails this many PDF page draws before drawing again.
+  int pdfFails = 0;
 
   void _maybeFail() {
     final failing = failNext;
@@ -1939,6 +1941,10 @@ class FakeBackend implements Backend {
   @override
   Future<PdfPage> pdfFirstPage(String file, int width) async {
     pdfReads.add(file);
+    if (pdfFails > 0) {
+      pdfFails--;
+      throw const BridgeError(code: 'INTERNAL', message: 'The PDF can’t be read.');
+    }
     return PdfPage(png: Uint8List(0), width: width, height: width * 4 ~/ 3);
   }
 

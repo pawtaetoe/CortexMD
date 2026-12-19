@@ -4,6 +4,7 @@
 // size; any other file is a card with its name and size. Each file is looked up once per
 // page and name, and a missing one again once the vault's files change.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -20,8 +21,12 @@ const _maxHeight = 480.0;
 // A PDF's first page shows this wide at most, and this tall before it is drawn (A4).
 const _pdfWidth = 360.0;
 const _pdfAspect = 1 / 1.414;
+// A PDF page is drawn a whole number of these pixels wide, for a small resize to keep it.
+const _pdfStep = 160;
+// PDF pages kept drawn; the least recently shown goes first.
+const _pdfKept = 24;
 
-// Files embeds name, and PDF pages drawn, kept for the session.
+// Files embeds name, kept for the session, and the PDF pages drawn last.
 abstract final class EmbedLookups {
   static final _found = <(String, String), Future<Attachment>>{};
   static final _missing = <(String, String)>{};
@@ -43,8 +48,22 @@ abstract final class EmbedLookups {
     });
   }
 
-  static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) =>
-      _pages.putIfAbsent((file, width), () => backend.pdfFirstPage(file, width));
+  // A page that fails to draw is dropped, for the next look to draw it again.
+  static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) {
+    final key = (file, width);
+    final kept = _pages.remove(key);
+    if (kept != null) return _pages[key] = kept;
+    final drawn = backend.pdfFirstPage(file, width);
+    _pages[key] = drawn;
+    if (_pages.length > _pdfKept) _pages.remove(_pages.keys.first);
+    drawn.then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (identical(_pages[key], drawn)) _pages.remove(key);
+      },
+    );
+    return drawn;
+  }
 
   // Another vault opened: what was found was found in the last one.
   static void vaultOpened() {
@@ -161,7 +180,11 @@ class _PdfPreview extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.clamp(0.0, _pdfWidth);
-        final pixels = (width * MediaQuery.devicePixelRatioOf(context)).round();
+        final ratio = MediaQuery.devicePixelRatioOf(context);
+        final pixels = math.min(
+          _pdfStep * (width * ratio / _pdfStep).ceil(),
+          (_pdfWidth * ratio).ceil(),
+        );
         return FutureBuilder<PdfPage>(
           future: EmbedLookups.firstPage(backend, file.path, pixels),
           builder: (context, snapshot) {

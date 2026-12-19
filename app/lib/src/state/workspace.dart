@@ -32,6 +32,7 @@ import 'branches_state.dart';
 import 'code_state.dart';
 import 'calendar_state.dart';
 import 'conflicts.dart';
+import 'day_clock.dart';
 import 'github_links.dart';
 import 'repo_locks.dart';
 import 'issues_state.dart';
@@ -82,6 +83,7 @@ abstract class _WorkspaceCore {
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    dayClock.addListener(_dayChanged);
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
     // Made now, so it hears the first words typed.
@@ -121,6 +123,8 @@ abstract class _WorkspaceCore {
     open: openPage,
     binned: _copyBinned,
   );
+  // Today, so Tasks and the calendar move on at midnight while open.
+  final dayClock = DayClock();
   final CalendarState calendar;
   final TasksState tasks;
   final PageStore pages;
@@ -258,6 +262,9 @@ abstract class _WorkspaceCore {
 
   void dispose() {
     _events?.cancel();
+    dayClock
+      ..removeListener(_dayChanged)
+      ..dispose();
     links.changes.removeListener(_linksChanged);
     repoLocks.dispose();
     _treesSoon?.cancel();
@@ -272,6 +279,11 @@ abstract class _WorkspaceCore {
     tasks.dispose();
     pageSearch.dispose();
     _vaultChanges.close();
+  }
+
+  void _dayChanged() {
+    tasks.changed();
+    calendar.changed();
   }
 
   Stream<List<String>> get vaultChanges => _vaultChanges.stream;

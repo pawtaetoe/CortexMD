@@ -146,7 +146,12 @@ class _BootState extends State<Boot> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: () => _workspace?.backend.foreground());
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _workspace?.backend.foreground();
+        _workspace?.dayClock.check();
+      },
+    );
     _open();
   }
 

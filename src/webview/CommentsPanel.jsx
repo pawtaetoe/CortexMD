@@ -102,6 +102,23 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
       throw error
     }
   }
+  // Delete and Resolve go one at a time: the server deletes by index, so a second Delete sent
+  // before the first lands would remove the next comment. `busy` names the button that runs.
+  const [busy, setBusy] = useState(null)
+  const running = useRef(false)
+  const sendOnce = async (key, operation) => {
+    if (running.current) return
+    running.current = true
+    setBusy(key)
+    try {
+      await send(operation)
+    } catch {
+      // The thread shows why.
+    } finally {
+      running.current = false
+      setBusy(null)
+    }
+  }
   return (
     <article
       data-thread={thread.id}
@@ -123,12 +140,14 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
                 <button
                   type="button"
                   onClick={() =>
-                    send({ op: 'delete', thread: thread.id, comment: index }).catch(() => {})
+                    sendOnce(`delete ${index}`, { op: 'delete', thread: thread.id, comment: index })
                   }
+                  disabled={busy !== null}
+                  aria-busy={busy === `delete ${index}` || undefined}
                   aria-label={`Delete comment by ${comment.writer}`}
                   className={`${QUIET_BUTTON} min-h-8 px-2 text-xs`}
                 >
-                  Delete
+                  {busy === `delete ${index}` ? 'Deleting…' : 'Delete'}
                 </button>
               )}
             </div>
@@ -159,10 +178,12 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
           {canResolve && (
             <button
               type="button"
-              onClick={() => send({ op: 'resolve', thread: thread.id }).catch(() => {})}
+              onClick={() => sendOnce('resolve', { op: 'resolve', thread: thread.id })}
+              disabled={busy !== null}
+              aria-busy={busy === 'resolve' || undefined}
               className={QUIET_BUTTON}
             >
-              Resolve
+              {busy === 'resolve' ? 'Resolving…' : 'Resolve'}
             </button>
           )}
         </Composer>

@@ -59,6 +59,19 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "````\n```\ninner\n```\n````\n",
         ),
         ("`````js\nplain\n`````\n", "```js\nplain\n```\n"),
+        (
+            "Visit https://example.com/path] ok\n",
+            "Visit [https://example.com/path\\]](https://example.com/path]) ok\n",
+        ),
+        (
+            "Link https://example.com/?q=[x] end\n",
+            "Link [https://example.com/?q=\\[x\\]](https://example.com/?q=[x]) end\n",
+        ),
+        (
+            "[a](https://x.y 'say \"hi\"')\n",
+            "[a](https://x.y \"say \\\"hi\\\"\")\n",
+        ),
+        ("[a [b] c](https://x.y)\n", "[a \\[b\\] c](https://x.y)\n"),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

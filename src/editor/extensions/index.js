@@ -3,6 +3,7 @@ import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Callout } from './callout.js'
 import { HighlightedCodeBlock } from './codeBlock.js'
 import { FileEmbed } from './fileEmbed.js'
+import { CanonicalLink } from './link.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
 import { CanonicalParagraph } from './paragraph.js'
 import { ReviewHighlight } from './reviewHighlight.js'
@@ -17,9 +18,11 @@ export function createExtensions() {
     StarterKit.configure({
       paragraph: false,
       codeBlock: false,
+      link: false,
       dropcursor: { color: false, width: 2, class: 'drop-cursor' },
     }),
     CanonicalParagraph,
+    CanonicalLink,
     HighlightedCodeBlock,
     TaskList,
     TaskItem.configure({ nested: true }),

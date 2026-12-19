@@ -22,6 +22,11 @@ static BLOCK_START: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
+// What a backslash escapes in a link destination or title.
+static PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{P}\p{S}]$"));
+// A destination holding any of these needs `<...>`.
+static BREAKS_BARE_DESTINATION: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"[{WS}\x00-\x1f]")));
 
 const DOLLAR_ENTITY: &str = "&#36;";
 
@@ -39,8 +44,8 @@ pub(crate) fn encode_html_entities(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-// `escapeInlineText`.
-pub(crate) fn escape_inline_text(text: &str) -> String {
+// `escapeInlineText`; `in_link` escapes every bracket, so none ends a link label early.
+pub(crate) fn escape_inline_text(text: &str, in_link: bool) -> String {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let has_tilde_pair = text.matches('~').count() > 1;
     let mut out = String::with_capacity(text.len() + 8);
@@ -66,8 +71,9 @@ pub(crate) fn escape_inline_text(text: &str) -> String {
                     out.push_str("\\_");
                 }
             }
+            ']' if in_link => out.push_str("\\]"),
             '[' => {
-                if test(&LINK_LIKE_BRACKET, &text[at..]) {
+                if in_link || test(&LINK_LIKE_BRACKET, &text[at..]) {
                     out.push_str("\\[");
                 } else {
                     out.push(c);
@@ -90,6 +96,51 @@ pub(crate) fn escape_inline_text(text: &str) -> String {
             }
             _ => out.push(c),
         }
+    }
+    out
+}
+
+// A link's href as its `(...)` destination, bracketed when bare would misparse.
+pub(crate) fn link_destination(href: &str) -> String {
+    let mut depth = 0i32;
+    let mut balanced = true;
+    for c in href.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                balanced &= depth >= 0;
+            }
+            _ => {}
+        }
+    }
+    let bare =
+        balanced && depth == 0 && !href.starts_with('<') && !test(&BREAKS_BARE_DESTINATION, href);
+    if bare {
+        escape_link_part(href, &[])
+    } else {
+        format!("<{}>", escape_link_part(href, &['<', '>']))
+    }
+}
+
+// A link title, double-quoted.
+pub(crate) fn link_title(title: &str) -> String {
+    format!("\"{}\"", escape_link_part(title, &['"']))
+}
+
+// Escapes `delimiters`, and each `\` the parser would otherwise drop.
+fn escape_link_part(text: &str, delimiters: &[char]) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let read_as_escape = c == '\\'
+            && chars
+                .peek()
+                .is_none_or(|next| test(&PUNCTUATION, next.encode_utf8(&mut [0; 4])));
+        if read_as_escape || delimiters.contains(&c) {
+            out.push('\\');
+        }
+        out.push(c);
     }
     out
 }
@@ -129,12 +180,15 @@ mod tests {
     #[test]
     fn escapes_only_syntax_lookalikes() {
         assert_eq!(
-            escape_inline_text("snake_case and [decision]"),
+            escape_inline_text("snake_case and [decision]", false),
             "snake_case and [decision]"
         );
-        assert_eq!(escape_inline_text("_x_ [a](b) *"), "\\_x\\_ \\[a](b) \\*");
-        assert_eq!(escape_inline_text("$5 and $x$"), "$5 and &#36;x$");
-        assert_eq!(escape_inline_text("~a"), "\\~a");
+        assert_eq!(
+            escape_inline_text("_x_ [a](b) *", false),
+            "\\_x\\_ \\[a](b) \\*"
+        );
+        assert_eq!(escape_inline_text("$5 and $x$", false), "$5 and &#36;x$");
+        assert_eq!(escape_inline_text("~a", false), "\\~a");
     }
 
     #[test]

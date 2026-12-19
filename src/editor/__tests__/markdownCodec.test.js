@@ -41,6 +41,22 @@ describe.each([
         '````\n```\ninner\n```\n````\n',
       ],
       ['fence longer than needed', '`````js\nplain\n`````\n', '```js\nplain\n```\n'],
+      [
+        'bare URL with a bracket',
+        'Visit https://example.com/path] ok\n',
+        'Visit [https://example.com/path\\]](https://example.com/path]) ok\n',
+      ],
+      [
+        'bare URL with a bracket pair',
+        'Link https://example.com/?q=[x] end\n',
+        'Link [https://example.com/?q=\\[x\\]](https://example.com/?q=[x]) end\n',
+      ],
+      [
+        'single-quoted link title',
+        `[a](https://x.y 'say "hi"')\n`,
+        '[a](https://x.y "say \\"hi\\"")\n',
+      ],
+      ['brackets in link text', '[a [b] c](https://x.y)\n', '[a \\[b\\] c](https://x.y)\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

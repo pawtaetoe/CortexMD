@@ -6,7 +6,9 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use crate::escape::{encode_html_entities, escape_block_starts, escape_inline_text};
+use crate::escape::{
+    encode_html_entities, escape_block_starts, escape_inline_text, link_destination, link_title,
+};
 use crate::js::{self, WS, re, test};
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
 
@@ -115,8 +117,8 @@ fn mark_closing(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
         Mark::Strike => "~~".to_string(),
         Mark::Underline => "</u>".to_string(),
         Mark::Link { attrs } => match attrs.title.as_deref().filter(|t| !t.is_empty()) {
-            Some(title) => format!("]({} \"{title}\")", attrs.href),
-            None => format!("]({})", attrs.href),
+            Some(title) => format!("]({} {})", link_destination(&attrs.href), link_title(title)),
+            None => format!("]({})", link_destination(&attrs.href)),
         },
         Mark::ReviewHighlight { .. } => "</mark>".to_string(),
         Mark::Code => {
@@ -415,7 +417,8 @@ fn encode_text(text: &str, marks: &[Mark], parent: Parent<'_>) -> String {
     if is_code_parent(parent) || marks.iter().any(|mark| matches!(mark, Mark::Code)) {
         return text.to_string();
     }
-    escape_inline_text(&encode_html_entities(text))
+    let in_link = marks.iter().any(|mark| matches!(mark, Mark::Link { .. }));
+    escape_inline_text(&encode_html_entities(text), in_link)
 }
 
 // `renderNodesWithMarkBoundaries`.

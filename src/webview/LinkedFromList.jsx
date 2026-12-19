@@ -9,12 +9,19 @@ export function LinkedFromList({ api, path, change, onOpen }) {
   // `{ hits }`, `{ error }`, or null while the first answer comes.
   const [answer, setAnswer] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  // Try again was pressed and its answer hasn't come: the error stays, its button busy.
+  const [retrying, setRetrying] = useState(false)
 
   useEffect(() => {
     let live = true
+    const settle = (next) => {
+      if (!live) return
+      setAnswer(next)
+      setRetrying(false)
+    }
     api.linkedFrom(path).then(
-      (hits) => live && setAnswer({ hits }),
-      (error) => live && setAnswer({ error }),
+      (hits) => settle({ hits }),
+      (error) => settle({ error }),
     )
     return () => {
       live = false
@@ -36,10 +43,15 @@ export function LinkedFromList({ api, path, change, onOpen }) {
           {problemText(answer.error)}{' '}
           <button
             type="button"
-            onClick={() => setAttempt((count) => count + 1)}
+            onClick={() => {
+              setRetrying(true)
+              setAttempt((count) => count + 1)
+            }}
+            disabled={retrying}
+            aria-busy={retrying || undefined}
             className={`${QUIET_BUTTON} -ml-1`}
           >
-            Try again
+            {retrying ? 'Trying again…' : 'Try again'}
           </button>
         </p>
       ) : (

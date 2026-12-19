@@ -47,7 +47,10 @@ export function PageView(props) {
       <PageMessage title="Couldn’t open this page" text={problemText(state.error)}>
         <button
           type="button"
-          onClick={() => setAttempt((count) => count + 1)}
+          onClick={() => {
+            setState('loading')
+            setAttempt((count) => count + 1)
+          }}
           className={PRIMARY_BUTTON}
         >
           Try again

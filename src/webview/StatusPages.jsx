@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { PRIMARY_BUTTON } from './styles.js'
 
 // A short message alone in the middle of the window, for the states before any page shows.
@@ -26,14 +27,30 @@ export function GonePage() {
   )
 }
 
+// `onRetry` may answer a promise: the button stays busy until it settles, so one press reads once.
 export function LoadFailed({ onRetry }) {
+  const [retrying, setRetrying] = useState(false)
+  const retry = async () => {
+    setRetrying(true)
+    try {
+      await onRetry()
+    } finally {
+      setRetrying(false)
+    }
+  }
   return (
     <Notice title="Couldn’t load this page" role="alert">
       <p className="mt-2 text-base text-stone-600 dark:text-stone-300">
         Check your connection, then try again.
       </p>
-      <button type="button" onClick={onRetry} className={`${PRIMARY_BUTTON} mt-6`}>
-        Try again
+      <button
+        type="button"
+        onClick={retry}
+        disabled={retrying}
+        aria-busy={retrying || undefined}
+        className={`${PRIMARY_BUTTON} mt-6`}
+      >
+        {retrying ? 'Trying again…' : 'Try again'}
       </button>
     </Notice>
   )

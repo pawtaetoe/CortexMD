@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
-import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   blockAt,
   blockRange,
-  blocksMarkdown,
   canMoveBlocks,
   currentBlock,
   deleteBlocks,
   duplicateBlocks,
   moveBlocks,
   removeBlocks,
-  startBlockDrag,
 } from '../blockCommands.js'
 import { BlockSelection } from '../blockSelection.js'
 import { createExtensions } from '../extensions/index.js'
@@ -321,45 +318,6 @@ describe('deleteBlocks', () => {
   })
 })
 
-describe('blocksMarkdown of one block', () => {
-  it('copies a block on its own', () => {
-    open('Intro\n\n## Plan **now**\n')
-    expect(blocksMarkdown(codec, editor.state.doc, rangeAt('Plan'))).toBe('## Plan **now**\n')
-  })
-
-  it('keeps a numbered item’s number', () => {
-    open('1. one\n2. two\n')
-    expect(blocksMarkdown(codec, editor.state.doc, rangeAt('two'))).toBe('2. two\n')
-  })
-
-  it('keeps a to-do item’s checkbox', () => {
-    open('- [x] done\n')
-    expect(blocksMarkdown(codec, editor.state.doc, rangeAt('done'))).toBe('- [x] done\n')
-  })
-})
-
-describe('blocksMarkdown', () => {
-  // From the block holding `first` to the end of the one holding `last`.
-  const rangeOf = (first, last) => ({
-    from: blockOf(first).pos,
-    to: blockRange(blockOf(last)).to,
-  })
-
-  it('writes several blocks apart from the rest of the note', () => {
-    open('Intro\n\n## Plan\n\nStep\n\nEnd\n')
-    expect(blocksMarkdown(codec, editor.state.doc, rangeOf('Plan', 'Step'))).toBe(
-      '## Plan\n\nStep\n',
-    )
-  })
-
-  it('numbers items from where they were in their list', () => {
-    open('1. one\n2. two\n3. three\n')
-    expect(blocksMarkdown(codec, editor.state.doc, rangeOf('two', 'three'))).toBe(
-      '2. two\n3. three\n',
-    )
-  })
-})
-
 describe('removeBlocks', () => {
   it('removes the blocks in one transaction, leaving the caret before them', () => {
     open('Alpha\n\nBeta\n\nGamma\n')
@@ -367,25 +325,5 @@ describe('removeBlocks', () => {
     editor.view.dispatch(removeBlocks(editor.state.tr, range))
     expect(markdown()).toBe('Alpha\n\nGamma\n')
     expect(caretText()).toBe('Alpha')
-  })
-})
-
-describe('startBlockDrag', () => {
-  it('hands the block to ProseMirror as a move, with its Markdown text', () => {
-    open('A\n\nB\n')
-    const block = blockOf('B')
-    const data = {}
-    const transfer = {
-      clearData: () => {},
-      setData: (type, value) => (data[type] = value),
-      effectAllowed: 'none',
-    }
-    startBlockDrag(editor.view, block, transfer)
-    expect(editor.view.dragging.move).toBe(true)
-    expect(editor.view.dragging.node).toBeInstanceOf(NodeSelection)
-    expect(editor.view.dragging.node.from).toBe(block.pos)
-    expect(editor.state.selection.from).toBe(block.pos)
-    expect(data['text/plain']).toBe('B')
-    expect(transfer.effectAllowed).toBe('copyMove')
   })
 })

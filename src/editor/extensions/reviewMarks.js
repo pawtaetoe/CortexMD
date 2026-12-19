@@ -72,11 +72,6 @@ export function reviewRanges(doc) {
   return ranges
 }
 
-// Comment ids in the order their passages first appear.
-export function reviewOrder(doc) {
-  return [...new Set(reviewRanges(doc).map((range) => range.id))]
-}
-
 // Sets each comment's kind from its card: 'suggestion' when it proposes a change. No
 // transaction when nothing changes, as one can make other plugins touch the text.
 export function setReviewKinds(editor, cards) {

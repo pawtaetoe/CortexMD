@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createExtensions } from '../extensions/index.js'
 import {
   ReviewMarks,
-  reviewOrder,
   reviewRanges,
   setReviewKinds,
   showReview,
@@ -43,8 +42,9 @@ const key = (name) =>
 describe('reviewRanges', () => {
   it('lists each passage in page order, by comment id', () => {
     open()
-    expect(reviewOrder(editor.state.doc)).toEqual(['c2', 'c1', 'c3'])
-    const [first] = reviewRanges(editor.state.doc)
+    const ranges = reviewRanges(editor.state.doc)
+    expect(ranges.map((range) => range.id)).toEqual(['c2', 'c1', 'c3'])
+    const [first] = ranges
     expect(editor.state.doc.textBetween(first.from, first.to)).toBe('first')
   })
 

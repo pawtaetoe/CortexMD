@@ -2,11 +2,11 @@
 import { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { afterEach, describe, expect, it } from 'vitest'
+import { BlockSelection } from '../blockSelection.js'
 import { BlockKeys } from '../extensions/blockKeys.js'
 import {
   FOLDS_CHANGED,
   HeadingFolds,
-  foldedSelection,
   headingKeys,
   isFolded,
   sectionRange,
@@ -33,6 +33,15 @@ function open(markdownText, folded = []) {
 }
 
 const markdown = () => codec.serialize(editor.getJSON())
+
+// The folded heading at `pos` selected with its hidden section, as a drag of it selects;
+// null when it is not folded or hides nothing.
+function foldedSelection(state, pos) {
+  const section = isFolded(state, pos) && sectionRange(state.doc, pos)
+  if (!section) return null
+  const last = state.doc.resolve(section.to).nodeBefore
+  return BlockSelection.create(state.doc, pos, section.to - last.nodeSize)
+}
 // Position of the first node whose text is `text`, or the text position inside it.
 function posOf(text, { inside = false } = {}) {
   let found = null

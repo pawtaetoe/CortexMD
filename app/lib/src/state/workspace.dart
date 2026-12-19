@@ -235,6 +235,7 @@ abstract class _WorkspaceCore {
     } on Object catch (error) {
       debugPrint('Couldn’t tell which vault is open: ${failureWords(error)}');
     }
+    sidebar.loadExpanded(_root);
     await refreshTrees();
     final titles = sidebar.pageTitles;
     views.load(_root);

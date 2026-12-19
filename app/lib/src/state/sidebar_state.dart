@@ -145,7 +145,9 @@ class SidebarState {
   final _rows = <String, ValueNotifier<List<VisibleRow>>>{};
   final _foldedOf = <String, ValueNotifier<bool>>{};
   final _trees = <String, SideTree>{};
+  // The unfolded rows' keys, kept per vault on the device.
   final _expanded = <String>{};
+  var _expandedKey = 'expanded:';
   final Set<String> _folded;
   // The sections whose GitHub group is folded; it is open by default.
   final Set<String> _githubFolded;
@@ -240,10 +242,38 @@ class SidebarState {
 
   bool isExpanded(String key) => _expanded.contains(key);
 
+  // Reads the unfolded pages kept for the vault at `root`, before its trees show. A key
+  // whose row isn't listed stays kept, only unshown.
+  void loadExpanded(String? root) {
+    _expandedKey = 'expanded:${root ?? ''}';
+    final kept = _store.read(_expandedKey);
+    _expanded
+      ..clear()
+      ..addAll(kept is List ? kept.whereType<String>() : const <String>[]);
+  }
+
+  // Unfolded pages and folders stay unfolded where `moves` took them.
+  void followMoves(List<MovedPage> moves) {
+    final moved = {for (final key in _expanded) movedKey(key, moves)};
+    if (setEquals(moved, _expanded)) return;
+    _expanded
+      ..clear()
+      ..addAll(moved);
+    _keepExpanded();
+  }
+
+  // Drops `page` and its sub-pages from the unfolded ones, as they went to the Bin.
+  void forget(String page) {
+    final before = _expanded.length;
+    _expanded.removeWhere((key) => isWithin(key, page));
+    if (_expanded.length != before) _keepExpanded();
+  }
+
   // Folds or unfolds the page at `key`; only its section changes. Rows below slide to their
   // new place and sub-pages shown fade in.
   void toggle(String key) {
     if (!_expanded.remove(key)) _expanded.add(key);
+    _keepExpanded();
     _refreshMoving(sideOf(key));
   }
 
@@ -251,13 +281,17 @@ class SidebarState {
   void collapseAll(String id) {
     final before = _expanded.length;
     _expanded.removeWhere((key) => sideOf(key) == id);
-    if (_expanded.length != before) _refreshMoving(id);
+    if (_expanded.length == before) return;
+    _keepExpanded();
+    _refreshMoving(id);
   }
 
   // Unfolds the page at `path`, so a sub-page just made shows under it; `show: false` leaves
   // it for the next showing of the trees.
   void unfold(String path, {bool show = true}) {
-    if (_expanded.add(path.replaceFirst(RegExp(r'\.md$'), '')) && show) _refresh(sideOf(path));
+    if (!_expanded.add(path.replaceFirst(RegExp(r'\.md$'), ''))) return;
+    _keepExpanded();
+    if (show) _refresh(sideOf(path));
   }
 
   // Folds or unfolds a whole section, kept on the device; unfolded rows fade in.
@@ -277,8 +311,12 @@ class SidebarState {
     for (var at = parentOf(path); at != null; at = parentOf(at)) {
       changed |= _expanded.add(at.replaceFirst(RegExp(r'\.md$'), ''));
     }
-    if (changed) _refresh(sideOf(path));
+    if (!changed) return;
+    _keepExpanded();
+    _refresh(sideOf(path));
   }
+
+  void _keepExpanded() => _store.write(_expandedKey, _expanded.toList());
 
   // Shows only the section `id`, folding the other sides' (the palette's switch side).
   void showOnly(String id) {

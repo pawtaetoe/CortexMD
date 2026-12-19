@@ -3,6 +3,7 @@ import { GonePage, LoadFailed, LoadingView } from './StatusPages.jsx'
 import { PasswordForm } from './PasswordForm.jsx'
 import { PageTree } from './pageTree.js'
 import { SharedView } from './SharedView.jsx'
+import { READ_TIMEOUT_MS, withinTime } from './withinTime.js'
 
 // What the link's first answer decides: the password form (401), "This link no longer
 // works" (404, nothing more said), or the shared pages.
@@ -13,16 +14,7 @@ export function stateAfter(error) {
 }
 
 // How long a tree read may take before the view treats it as failed.
-export const TREE_TIMEOUT_MS = 20_000
-
-// `promise`, or a rejection once `ms` pass with no answer.
-function withinTime(promise, ms) {
-  let timer
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('The tree read took too long.')), ms)
-  })
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
-}
+export const TREE_TIMEOUT_MS = READ_TIMEOUT_MS
 
 // The view's state after reading the link's page tree.
 const readTree = (api) =>

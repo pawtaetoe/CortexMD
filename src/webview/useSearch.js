@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { withinTime } from './withinTime.js'
 
 // Pause after typing before searching.
 const SEARCH_DELAY_MS = 250
@@ -18,7 +19,7 @@ export function useSearch(api, onLost) {
     let live = true
     const timer = setTimeout(async () => {
       try {
-        const hits = await api.search(wanted)
+        const hits = await withinTime(api.search(wanted))
         if (live) setAnswer({ query: wanted, hits })
       } catch (error) {
         if (!live) return
@@ -32,6 +33,10 @@ export function useSearch(api, onLost) {
     }
   }, [api, wanted, attempt, onLost])
 
-  const retry = () => setAttempt((count) => count + 1)
+  // The old error goes, so "Searching…" shows and Try again can't be pressed twice.
+  const retry = () => {
+    setAnswer(null)
+    setAttempt((count) => count + 1)
+  }
   return { query, setQuery, wanted, answer, retry }
 }

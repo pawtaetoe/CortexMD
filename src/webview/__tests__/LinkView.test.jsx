@@ -511,6 +511,44 @@ describe('LinkView', () => {
     expect(text()).toContain('Shared by Alice Moreau from CortexMD')
   })
 
+  it('a page read that never answers shows Try again, which opens it', async () => {
+    serve()
+    const page = routes['GET api/page']
+    routes['GET api/page'] = () => new Promise(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await render()
+      expect(text()).not.toContain('Couldn’t open this page')
+      await act(async () => vi.advanceTimersByTimeAsync(TREE_TIMEOUT_MS))
+      await settle()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(text()).toContain('Couldn’t open this page')
+
+    routes['GET api/page'] = page
+    await act(async () => button('Try again').click())
+    await settle()
+    expect(text()).not.toContain('Couldn’t open this page')
+    expect(container.querySelector('[aria-label="Loading page"]')).toBeNull()
+  })
+
+  it('a search that never answers shows Try again', async () => {
+    serve()
+    routes['GET api/search'] = () => new Promise(() => {})
+    await render()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => type(container.querySelector('aside input[type="search"]'), 'numbers'))
+      await act(async () => vi.advanceTimersByTimeAsync(300 + TREE_TIMEOUT_MS))
+      await settle()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(container.querySelector('aside [role="alert"]')).not.toBeNull()
+    expect(button('Try again')).toBeDefined()
+  })
+
   it('leaves the view when a background tree read finds the link locked', async () => {
     serve()
     await render()
@@ -601,6 +639,73 @@ describe('LinkView', () => {
     expect(sheet.querySelector('input[type="search"]').value).toBe('numbers')
     expect(sheet.textContent).toContain('Numbers.')
     expect(sheet.querySelector('nav[aria-label="Pages"]')).toBeNull()
+  })
+
+  it('search Try again shows Searching and sends one request until the answer comes', async () => {
+    serve()
+    let answer = () => json(500, { code: 'INTERNAL' })
+    routes['GET api/search'] = () => answer()
+    await render()
+    await act(async () => type(container.querySelector('aside input[type="search"]'), 'numbers'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    const retry = button('Try again')
+    expect(retry).toBeDefined()
+
+    let reply
+    answer = () => new Promise((resolve) => (reply = resolve))
+    await act(async () => retry.click())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    const searches = () => calls.filter((call) => call.path.endsWith('api/search')).length
+    expect(searches()).toBe(2)
+    expect(button('Try again')).toBeUndefined()
+    expect(container.querySelector('aside [role="alert"]')).toBeNull()
+    expect(container.querySelector('aside').textContent).toContain('Searching…')
+
+    await act(async () =>
+      reply(json(200, [{ path: 'plan/budget.md', title: 'Budget', snippet: 'Numbers.' }])),
+    )
+    await settle()
+    expect(container.querySelector('aside').textContent).toContain('Numbers.')
+    expect(searches()).toBe(2)
+  })
+
+  it('a search with no hits names the query', async () => {
+    serve()
+    routes['GET api/search'] = () => json(200, [])
+    await render()
+    await act(async () => type(container.querySelector('aside input[type="search"]'), ' zebra '))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    expect(container.querySelector('aside').textContent).toContain('No pages match “zebra”')
+  })
+
+  it('clearing the query drops a late answer and shows the tree', async () => {
+    serve()
+    let reply
+    routes['GET api/search'] = () => new Promise((resolve) => (reply = resolve))
+    await render()
+    const field = container.querySelector('aside input[type="search"]')
+    await act(async () => type(field, 'numbers'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    await act(async () => type(field, ''))
+    await act(async () =>
+      reply(json(200, [{ path: 'plan/budget.md', title: 'Budget', snippet: 'Numbers.' }])),
+    )
+    await settle()
+    expect(container.querySelector('aside').textContent).not.toContain('Numbers.')
+    expect(treeLink('Budget')).toBeDefined()
+  })
+
+  it('a malformed hash at load shows the root page', async () => {
+    serve()
+    window.location.hash = '#%'
+    await render()
+    expect(container.querySelector('h1')?.textContent).toBeTruthy()
+    expect(text()).not.toContain('Couldn’t open this page')
+    expect(treeLink('Q4 plan')?.getAttribute('aria-current')).toBe('page')
   })
 
   it('the phone sheet keeps folded sections', async () => {

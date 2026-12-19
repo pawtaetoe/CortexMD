@@ -24,9 +24,9 @@ class _Members extends StatefulWidget {
 
 class _MembersState extends State<_Members> with RunsBusy<_Members> {
   late Future<List<SpaceMember>> _members = _read();
-  late final Future<List<PickPerson>> _people = widget.workspace.backend.peopleToPick().catchError(
-    (Object _) => const <PickPerson>[],
-  );
+  late var _people = _readPeople();
+  // Why the people on the server couldn't be read; Add then asks for an email and reads again.
+  Object? _peopleError;
   final _who = TextEditingController();
   var _role = 'editor';
   SentInvite? _invite;
@@ -34,6 +34,17 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
   bool get _owner => widget.space.role == 'owner';
 
   Future<List<SpaceMember>> _read() => widget.workspace.backend.spaceMembers(widget.space.slug);
+
+  Future<List<PickPerson>> _readPeople() => widget.workspace.backend.peopleToPick().then(
+    (people) {
+      _peopleError = null;
+      return people;
+    },
+    onError: (Object error) {
+      _peopleError = error;
+      return const <PickPerson>[];
+    },
+  );
 
   @override
   void dispose() {
@@ -44,13 +55,18 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
   Future<void> _run(String doing, Future<void> Function() change) async {
     await runBusy(() async {
       await change();
-      if (mounted) setState(() => _members = _read());
+      if (!mounted) return;
+      setState(() {
+        _members = _read();
+      });
     }, doing: doing);
   }
 
   Future<void> _add() async {
     final typed = _who.text.trim();
+    if (_peopleError != null) _people = _readPeople();
     final people = await _people;
+    if (!mounted) return;
     final known = people
         .where(
           (person) =>
@@ -60,7 +76,13 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
         )
         .firstOrNull;
     if (known == null && !isEmail(typed)) {
-      setState(() => failure = 'Type the name of someone on the server, or an email address.');
+      final error = _peopleError;
+      setState(
+        () => failure = error == null
+            ? 'Type the name of someone on the server, or an email address.'
+            : 'Couldn’t look up people on the server. ${failureWords(error)} '
+                  'Type their email address instead.',
+      );
       return;
     }
     await _run('add $typed', () async {
@@ -132,9 +154,20 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
               future: _members,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
-                  return Text(
-                    'Couldn’t list the members. ${failureWords(snapshot.error!)}',
-                    style: TextStyle(fontSize: Font.ui, color: palette.error),
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: FailureLine(
+                          'Couldn’t list the members. ${failureWords(snapshot.error!)}',
+                        ),
+                      ),
+                      LabelButton(
+                        'Try again',
+                        onPressed: () => setState(() {
+                          _members = _read();
+                        }),
+                      ),
+                    ],
                   );
                 }
                 final members = snapshot.data;

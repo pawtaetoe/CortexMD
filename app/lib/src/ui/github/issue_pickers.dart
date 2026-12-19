@@ -236,11 +236,13 @@ class _AssigneePicker extends StatefulWidget {
 }
 
 class _AssigneePickerState extends State<_AssigneePicker> {
-  // Peers with a login, and logins seen on the repository; either left empty when it can't be read.
+  // Peers with a login, and logins seen on the repository; either left empty when it can't be
+  // read, and `_unread` set so the picker says so rather than look like nobody to assign.
   late final _loaded = Future.wait<Object>([
-    widget.peers().then<Object>((peers) => peers, onError: (Object _) => <Peer>[]),
-    widget.seen().then<Object>((seen) => seen, onError: (Object _) => <String>[]),
+    widget.peers().then<Object>((peers) => peers, onError: (Object _) => _missing(<Peer>[])),
+    widget.seen().then<Object>((seen) => seen, onError: (Object _) => _missing(<String>[])),
   ]);
+  var _unread = false;
   final _typed = TextEditingController();
   // Logins by their lower case, as GitHub ignores case; each keeps the spelling it came with.
   late final _picked = {for (final login in widget.current) login.toLowerCase(): login};
@@ -252,6 +254,11 @@ class _AssigneePickerState extends State<_AssigneePicker> {
   void dispose() {
     _typed.dispose();
     super.dispose();
+  }
+
+  Object _missing(Object empty) {
+    _unread = true;
+    return empty;
   }
 
   bool _has(String login) => _picked.containsKey(login.toLowerCase());
@@ -323,56 +330,67 @@ class _AssigneePickerState extends State<_AssigneePicker> {
                     others.add(login);
                   }
                 }
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 320),
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      if (peers.isNotEmpty) ...[
-                        _Heading('People you work with'),
-                        for (final peer in peers)
-                          PickRow(
-                            label: '${peer.name}, @${peer.githubLogin}',
-                            picked: _has(peer.githubLogin!),
-                            onToggle: () => _toggle(peer.githubLogin!),
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    peer.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: Font.ui, color: palette.text),
-                                  ),
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_unread)
+                      _Note(
+                        'Couldn’t read the people on this repository. '
+                        'You can still type a GitHub username below.',
+                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          if (peers.isNotEmpty) ...[
+                            _Heading('People you work with'),
+                            for (final peer in peers)
+                              PickRow(
+                                label: '${peer.name}, @${peer.githubLogin}',
+                                picked: _has(peer.githubLogin!),
+                                onToggle: () => _toggle(peer.githubLogin!),
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        peer.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: Font.ui, color: palette.text),
+                                      ),
+                                    ),
+                                    const SizedBox(width: Space.sm),
+                                    Text(
+                                      '@${peer.githubLogin}',
+                                      style: TextStyle(fontSize: Font.small, color: palette.muted),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: Space.sm),
-                                Text(
-                                  '@${peer.githubLogin}',
-                                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                              ),
+                          ],
+                          if (others.isNotEmpty) ...[
+                            _Heading(
+                              peers.isEmpty ? 'On this repository' : 'Others on this repository',
+                            ),
+                            for (final login in others)
+                              PickRow(
+                                label: '@$login',
+                                picked: _has(login),
+                                onToggle: () => _toggle(login),
+                                child: Text(
+                                  '@$login',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: Font.ui, color: palette.text),
                                 ),
-                              ],
-                            ),
-                          ),
-                      ],
-                      if (others.isNotEmpty) ...[
-                        _Heading(
-                          peers.isEmpty ? 'On this repository' : 'Others on this repository',
-                        ),
-                        for (final login in others)
-                          PickRow(
-                            label: '@$login',
-                            picked: _has(login),
-                            onToggle: () => _toggle(login),
-                            child: Text(
-                              '@$login',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: Font.ui, color: palette.text),
-                            ),
-                          ),
-                      ],
-                    ],
-                  ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 );
               },
             ),

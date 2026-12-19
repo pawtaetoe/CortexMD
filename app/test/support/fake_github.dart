@@ -1512,8 +1512,15 @@ class FakePeople implements PeopleCalls {
     serverList.removeWhere((each) => each.user == user);
   }
 
+  // What reading the Peers throws, when set.
+  BridgeError? peersFailure;
+
   @override
-  Future<PeerList> peers() async => PeerList(peers: [...peerList], kept: kept);
+  Future<PeerList> peers() async {
+    final failure = peersFailure;
+    if (failure != null) throw failure;
+    return PeerList(peers: [...peerList], kept: kept);
+  }
 
   @override
   Future<Peer> addPeer(String name, String email, {String? githubLogin}) async {

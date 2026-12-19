@@ -126,6 +126,49 @@ void main() {
     expect(find.text('new@example.org (guest)'), findsOneWidget);
   });
 
+  testWidgets('Members that can’t be listed say why, and Try again lists them', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    backend.memberFailures.add(
+      const BridgeError(code: 'SERVER_OFFLINE', message: 'The server can’t be reached.'),
+    );
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Members…'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Couldn’t list the members. The server can’t be reached.'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Couldn’t list the members'), findsNothing);
+    expect(find.text('Grace'), findsOneWidget);
+  });
+
+  testWidgets('a name typed while people can’t be read asks for an email instead', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    backend.pickFailures.addAll(const [
+      BridgeError(code: 'SERVER_OFFLINE', message: 'The server can’t be reached.'),
+      BridgeError(code: 'SERVER_OFFLINE', message: 'The server can’t be reached.'),
+    ]);
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Members…'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).last, 'Linus');
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Couldn’t look up people on the server. The server can’t be reached. '
+        'Type their email address instead.',
+      ),
+      findsOneWidget,
+    );
+    expect(backend.members['team'], hasLength(2));
+    // Each Add reads the people again while they can't be read.
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(backend.pickFailures, isEmpty);
+  });
+
   testWidgets('Move back to personal asks first, then archives through the backend', (
     tester,
   ) async {
@@ -244,6 +287,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.spaceEdits.single, ('transfer', 'team', 'grace'));
     expect(find.text('Grace now owns Team. You’re an editor.'), findsOneWidget);
+  });
+
+  testWidgets('Transfer ownership… lists the members again on Try again', (tester) async {
+    final backend = await pumpShell(tester, backend: _withTeam());
+    backend.memberFailures.add(
+      const BridgeError(code: 'SERVER_OFFLINE', message: 'The server can’t be reached.'),
+    );
+    await _spaceMenu(tester);
+    await tester.tap(find.text('Transfer ownership…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t read its members. The server can’t be reached.'), findsOneWidget);
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Grace'), findsOneWidget);
   });
 
   testWidgets('Delete space… needs its name typed, then deletes it', (tester) async {

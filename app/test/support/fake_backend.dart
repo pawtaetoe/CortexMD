@@ -1519,8 +1519,14 @@ class FakeBackend implements Backend {
   @override
   Future<AccessImpact> shareImpact(String path, String to) async => impact;
 
+  // Failures the next people lookups throw, one each, in order.
+  final pickFailures = <BridgeError>[];
+
   @override
-  Future<List<PickPerson>> peopleToPick() async => pickable;
+  Future<List<PickPerson>> peopleToPick() async {
+    if (pickFailures.isNotEmpty) throw pickFailures.removeAt(0);
+    return pickable;
+  }
 
   @override
   Future<PageLinkList> pageLinks(String path) async =>
@@ -1622,8 +1628,14 @@ class FakeBackend implements Backend {
     return space;
   }
 
+  // Failures the next member lists throw, one each, in order.
+  final memberFailures = <BridgeError>[];
+
   @override
-  Future<List<SpaceMember>> spaceMembers(String slug) async => [...?members[slug]];
+  Future<List<SpaceMember>> spaceMembers(String slug) async {
+    if (memberFailures.isNotEmpty) throw memberFailures.removeAt(0);
+    return [...?members[slug]];
+  }
 
   @override
   Future<AddedMember> addSpaceMember(

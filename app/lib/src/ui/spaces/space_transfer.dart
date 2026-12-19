@@ -69,7 +69,9 @@ class _TransferState extends State<_Transfer> {
                         ),
                         LabelButton(
                           'Try again',
-                          onPressed: () => setState(() => _members = _read()),
+                          onPressed: () => setState(() {
+                            _members = _read();
+                          }),
                         ),
                       ],
                     );

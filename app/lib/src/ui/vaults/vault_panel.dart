@@ -134,11 +134,13 @@ class _VaultPanelState extends State<VaultPanel> {
   Future<void> _forget(KnownVault vault) async {
     try {
       await _backend.forgetVault(vault.root);
+      if (!mounted) return;
       setState(() {
         _problem = null;
         _vaults = _backend.listVaults();
       });
     } on Object catch (error) {
+      if (!mounted) return;
       setState(() => _problem = 'Couldn’t remove “${vault.name}”. ${failureWords(error)}');
     }
   }

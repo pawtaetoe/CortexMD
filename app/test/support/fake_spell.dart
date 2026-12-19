@@ -18,10 +18,17 @@ class FakeSpellCalls implements SpellCalls {
 
   final FakeSpeller speller;
   final opened = <String?>[];
+  // Thrown by the next listing of the dictionaries, then cleared.
+  Object? languagesFailure;
 
   @override
-  Future<SpellLanguages?> languages() async =>
-      const SpellLanguages(available: ['en_GB', 'en_US'], system: 'en_US');
+  Future<SpellLanguages?> languages() async {
+    if (languagesFailure case final failure?) {
+      languagesFailure = null;
+      throw failure;
+    }
+    return const SpellLanguages(available: ['en_GB', 'en_US'], system: 'en_US');
+  }
 
   @override
   Future<Speller> open(String? language) async {

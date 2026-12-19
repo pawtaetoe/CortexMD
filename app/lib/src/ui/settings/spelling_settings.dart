@@ -47,6 +47,12 @@ class SpellingSection extends StatelessWidget {
           },
         ),
         ValueListenableBuilder<String?>(
+          valueListenable: spelling.listProblem,
+          builder: (context, problem, _) => problem == null
+              ? const SizedBox.shrink()
+              : FailureRetry(problem, onRetry: spelling.listLanguages),
+        ),
+        ValueListenableBuilder<String?>(
           valueListenable: spelling.problem,
           builder: (context, problem, _) =>
               problem == null ? const SizedBox.shrink() : FailureLine(problem),

@@ -8,6 +8,7 @@ import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/calendar_state.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
 import 'package:cortexmd/src/ui/calendar/day_cell.dart';
+import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
 import 'package:cortexmd/src/ui/calendar/week_columns.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/selector.dart';
@@ -662,6 +663,55 @@ void main() {
     await tester.tap(find.text('Make event'));
     await tester.pumpAndSettle();
     expect(backend.properties['Lunch.md'], {'date': todayDay(), 'time': '14:00'});
+  });
+
+  group('a new event opened at a one-digit hour', () {
+    // Opens New event on today at `start`, titled Call, with `end` picked as its end.
+    Future<FakeBackend> openWith(WidgetTester tester, String start, String end) async {
+      final backend = await pumpShell(tester, backend: _dated());
+      await _openCalendar(tester);
+      final workspace = shellWorkspace(tester);
+      showNewEvent(
+        tester.element(find.byType(CalendarView)),
+        day: todayDay(),
+        calendar: workspace.calendar,
+        workspace: workspace,
+        time: start,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)),
+        'Call',
+      );
+      await tester.tap(find.bySemanticsLabel('Ends: empty. Change Ends'));
+      await tester.pumpAndSettle();
+      await _pickTime(tester, end);
+      await tester.tap(find.text('Make event'));
+      await tester.pumpAndSettle();
+      return backend;
+    }
+
+    testWidgets('a 9:30 start with a 10:00 end is made', (tester) async {
+      final backend = await openWith(tester, '9:30', '10:00');
+      expect(find.text('The end time must be after the start.'), findsNothing);
+      expect(backend.properties['Call.md'], {
+        'date': todayDay(),
+        'time': '9:30',
+        'end_time': '10:00',
+      });
+    });
+
+    testWidgets('a 10:00 start with a 9:30 end is refused', (tester) async {
+      final backend = await openWith(tester, '10:00', '9:30');
+      expect(find.text('The end time must be after the start.'), findsOneWidget);
+      expect(backend.properties['Call.md'], isNull);
+    });
+
+    testWidgets('an end equal to a 9:30 start is refused', (tester) async {
+      final backend = await openWith(tester, '9:30', '9:30');
+      expect(find.text('The end time must be after the start.'), findsOneWidget);
+      expect(backend.properties['Call.md'], isNull);
+    });
   });
 
   testWidgets('an event dragged to another day moves there', (tester) async {

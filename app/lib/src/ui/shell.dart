@@ -30,6 +30,7 @@ import 'keys.dart';
 import 'layout.dart';
 import 'kit/motion.dart';
 import 'page/breadcrumbs.dart';
+import 'page/look_names.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_access.dart';
@@ -76,6 +77,11 @@ const _digits = [
   LogicalKeyboardKey.digit9,
 ];
 
+// Ctrl (⌘) with these make the text larger, smaller, or the default size.
+const _larger = [LogicalKeyboardKey.equal, LogicalKeyboardKey.add, LogicalKeyboardKey.numpadAdd];
+const _smaller = [LogicalKeyboardKey.minus, LogicalKeyboardKey.numpadSubtract];
+const _reset = [LogicalKeyboardKey.digit0, LogicalKeyboardKey.numpad0];
+
 // Opens a page, its title flying from where it was clicked; a new tab opens as asked.
 void openFromClick(Workspace workspace, String path, String title, [OpenIn where = OpenIn.here]) {
   if (where != OpenIn.here) {
@@ -117,6 +123,13 @@ class Shell extends StatelessWidget {
         command(LogicalKeyboardKey.keyT, shift: true): workspace.reopenTab,
         command(LogicalKeyboardKey.keyW): () => tabs.close(tabs.activeId.value),
         if (!isPhone(context)) command(LogicalKeyboardKey.backslash): workspace.sidebar.toggleShown,
+        // Text size, as a browser's zoom: = or + larger, - smaller, 0 back to the default.
+        for (final key in _larger) ...{
+          command(key): () => _stepTextSize(1),
+          command(key, shift: true): () => _stepTextSize(1),
+        },
+        for (final key in _smaller) command(key): () => _stepTextSize(-1),
+        for (final key in _reset) command(key): _resetTextSize,
         // Ctrl+Tab on every platform, as browsers have it.
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => tabs.step(1),
         const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true): () =>
@@ -195,6 +208,18 @@ class Shell extends StatelessWidget {
       Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
     ],
   );
+
+  void _stepTextSize(int by) {
+    final appearance = workspace.appearance;
+    final changed = appearance.stepSize(by);
+    final size = sizeSpoken(appearance.size.value);
+    workspace.notices.say(changed ? size : '$size is the ${by > 0 ? 'largest' : 'smallest'}');
+  }
+
+  void _resetTextSize() {
+    workspace.appearance.setSize(defaultTextSize);
+    workspace.notices.say(sizeSpoken(defaultTextSize));
+  }
 
   void _togglePalette() {
     final palette = workspace.palette;

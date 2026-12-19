@@ -1,7 +1,9 @@
 // The shell end to end over an in-memory app-core.
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/sidebar_search.dart';
+import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
@@ -316,6 +318,72 @@ void main() {
     expect(find.byType(Sidebar), findsNothing);
     await press(tester, LogicalKeyboardKey.backslash);
     expect(find.byType(Sidebar), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+= makes the text larger, kept as Settings\' size for the next launch', (
+    tester,
+  ) async {
+    final device = MemoryDeviceStore();
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    double bodyPixels() =>
+        MediaQuery.textScalerOf(tester.element(find.text('Body of Journal.'))).scale(16);
+    expect(bodyPixels(), 16);
+
+    await press(tester, LogicalKeyboardKey.equal);
+    expect(shellWorkspace(tester).appearance.size.value, TextSize.large);
+    expect(find.text('Large text'), findsOneWidget);
+    expect(bodyPixels(), 18);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpShell(tester, backend: FakeBackend(device: device));
+    expect(shellWorkspace(tester).appearance.size.value, TextSize.large);
+  });
+
+  testWidgets('Ctrl++ (Shift and =) makes the text larger too', (tester) async {
+    await pumpShell(tester);
+    await press(tester, LogicalKeyboardKey.equal, shift: true);
+    expect(shellWorkspace(tester).appearance.size.value, TextSize.large);
+  });
+
+  testWidgets('Ctrl+- makes the text smaller and stops at the smallest', (tester) async {
+    await pumpShell(tester);
+    final appearance = shellWorkspace(tester).appearance;
+
+    await press(tester, LogicalKeyboardKey.minus);
+    expect(appearance.size.value, TextSize.small);
+    await press(tester, LogicalKeyboardKey.minus);
+    expect(appearance.size.value, TextSize.small);
+    expect(find.text('Small text is the smallest'), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+= stops at the largest', (tester) async {
+    await pumpShell(tester);
+    final appearance = shellWorkspace(tester).appearance..setSize(TextSize.large);
+
+    await press(tester, LogicalKeyboardKey.equal);
+    expect(appearance.size.value, TextSize.large);
+    expect(find.text('Large text is the largest'), findsOneWidget);
+  });
+
+  testWidgets('Ctrl+0 puts the text back to the default size', (tester) async {
+    await pumpShell(tester);
+    final appearance = shellWorkspace(tester).appearance..setSize(TextSize.small);
+
+    await press(tester, LogicalKeyboardKey.digit0);
+    expect(appearance.size.value, TextSize.medium);
+    expect(find.text('Medium text'), findsOneWidget);
+  });
+
+  testWidgets('the shortcuts move the Text size choice in Settings', (tester) async {
+    await pumpShell(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    await press(tester, LogicalKeyboardKey.equal);
+    final strip = tester.widget<ChoiceStrip<TextSize>>(find.byType(ChoiceStrip<TextSize>));
+    expect(strip.chosen, TextSize.large);
   });
 
   testWidgets('the Bin restores a page, and deletes forever after asking', (tester) async {

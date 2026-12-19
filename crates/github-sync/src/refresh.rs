@@ -72,15 +72,33 @@ const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $si
       nodes {
         id number title body state createdAt updatedAt
         author { login }
-        labels(first: 50) { nodes { name } }
+        labels(first: 100) { pageInfo { hasNextPage endCursor } nodes { name } }
+        # GitHub allows at most 10 assignees per issue.
         assignees(first: 20) { nodes { login } }
         milestone { title }
         issueType { name }
-        subIssues(first: 50) { nodes { number repository { nameWithOwner } } }
+        subIssues(first: 100) {
+          pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } }
+        }
         comments(last: 10) { nodes { id body createdAt author { login } } }
       }
     }
   }
+}";
+
+// Later pages of one issue's lists in REPO_ISSUES.
+const ISSUE_LABELS: &str = "query IssueLabels($id: ID!, $after: String) {
+  node(id: $id) { ... on Issue {
+    labels(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { name } }
+  } }
+}";
+
+const ISSUE_SUB_ISSUES: &str = "query IssueSubIssues($id: ID!, $after: String) {
+  node(id: $id) { ... on Issue {
+    subIssues(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } }
+    }
+  } }
 }";
 
 #[derive(Deserialize)]
@@ -182,12 +200,19 @@ struct IssueNode {
     created_at: String,
     updated_at: String,
     author: Option<Login>,
-    labels: Option<Nodes<Named>>,
+    labels: Option<Page<Named>>,
     assignees: Option<Nodes<Login>>,
     milestone: Option<Titled>,
     issue_type: Option<Named>,
-    sub_issues: Option<Nodes<IssueLink>>,
+    sub_issues: Option<Page<IssueLink>>,
     comments: Option<Nodes<CommentNode>>,
+}
+
+// An issue with every page of its labels and sub-issues fetched.
+struct FullIssue {
+    node: IssueNode,
+    labels: Vec<Named>,
+    sub_issues: Vec<IssueLink>,
 }
 
 #[derive(Deserialize)]
@@ -256,12 +281,18 @@ fn refresh_repo(
     // Every page is fetched before the stored lists are replaced, so a failed page keeps them.
     let meta = Meta {
         id: first.id,
-        labels: rest_of(remote, &names, REPO_LABELS, "labels", first.labels)?,
+        labels: rest_of(
+            remote,
+            &names,
+            REPO_LABELS,
+            ("repository", "labels"),
+            first.labels,
+        )?,
         milestones: rest_of(
             remote,
             &names,
             REPO_MILESTONES,
-            "milestones",
+            ("repository", "milestones"),
             first.milestones,
         )?,
         issue_types: first
@@ -272,7 +303,7 @@ fn refresh_repo(
             remote,
             &names,
             REPO_PROJECTS,
-            "projectsV2",
+            ("repository", "projectsV2"),
             first.projects_v2,
         )?,
     };
@@ -295,11 +326,17 @@ fn refresh_repo(
         variables["after"] = json!(after);
         let data = remote.graphql(REPO_ISSUES, variables)?;
         let page: Page<IssueNode> = decode(data["repository"]["issues"].clone())?;
+        // Fetched before the transaction, so no write waits on GitHub.
+        let issues = page
+            .nodes
+            .into_iter()
+            .map(|node| full_issue(remote, node))
+            .collect::<Result<Vec<_>>>()?;
         let tx = conn.transaction()?;
         let mut newest = None;
-        for node in page.nodes {
-            newest = Some(node.updated_at.clone());
-            store_issue(&tx, &canonical, node)?;
+        for issue in issues {
+            newest = Some(issue.node.updated_at.clone());
+            store_issue(&tx, &canonical, issue)?;
             report.issues += 1;
         }
         // Ordered by `updatedAt`, so a page's last issue is the newest yet.
@@ -318,12 +355,13 @@ fn refresh_repo(
     Ok(())
 }
 
-// `first`'s nodes followed by those of every later page `query` lists under `connection`.
+// `first`'s nodes followed by those of every later page `query` lists under
+// `root`.`connection`.
 fn rest_of<T: DeserializeOwned>(
     remote: &Remote,
     names: &Value,
     query: &str,
-    connection: &str,
+    (root, connection): (&str, &str),
     first: Page<T>,
 ) -> Result<Vec<T>> {
     let mut nodes = first.nodes;
@@ -332,11 +370,29 @@ fn rest_of<T: DeserializeOwned>(
         let mut variables = names.clone();
         variables["after"] = json!(cursor);
         let data = remote.graphql(query, variables)?;
-        let page: Page<T> = decode(data["repository"][connection].clone())?;
+        let page: Page<T> = decode(data[root][connection].clone())?;
         nodes.extend(page.nodes);
         after = page.page_info.next();
     }
     Ok(nodes)
+}
+
+// `node` with the later pages of its labels and sub-issues, if it has any.
+fn full_issue(remote: &Remote, mut node: IssueNode) -> Result<FullIssue> {
+    let id = json!({ "id": node.id });
+    let labels = match node.labels.take() {
+        Some(first) => rest_of(remote, &id, ISSUE_LABELS, ("node", "labels"), first)?,
+        None => Vec::new(),
+    };
+    let sub_issues = match node.sub_issues.take() {
+        Some(first) => rest_of(remote, &id, ISSUE_SUB_ISSUES, ("node", "subIssues"), first)?,
+        None => Vec::new(),
+    };
+    Ok(FullIssue {
+        node,
+        labels,
+        sub_issues,
+    })
 }
 
 fn store_meta(conn: &Connection, repo: &RepoName, meta: Meta) -> Result<()> {
@@ -424,7 +480,12 @@ fn store_fields(conn: &Connection, project: &str, fields: Vec<FieldNode>) -> Res
     Ok(())
 }
 
-fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()> {
+fn store_issue(conn: &Connection, repo: &RepoName, issue: FullIssue) -> Result<()> {
+    let FullIssue {
+        node,
+        labels,
+        sub_issues,
+    } = issue;
     let state = IssueState::parse(&node.state)
         .ok_or_else(|| ApiError::Invalid(format!("issue state {}", node.state)))?;
     let issue = RemoteIssue {
@@ -435,7 +496,7 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
         body: node.body,
         state,
         author: node.author.map(|author| author.login),
-        labels: names(node.labels),
+        labels: labels.into_iter().map(|label| label.name).collect(),
         assignees: node
             .assignees
             .map(|users| users.nodes.into_iter().map(|user| user.login).collect())
@@ -455,13 +516,7 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
         .map(CommentNode::into_comment)
         .collect();
     tables::replace_comments(conn, &target, &comments)?;
-    let children: Vec<IssueRef> = node
-        .sub_issues
-        .map(|links| links.nodes)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(linked_issue)
-        .collect();
+    let children: Vec<IssueRef> = sub_issues.into_iter().filter_map(linked_issue).collect();
     tables::replace_sub_issues(conn, &target, &children)?;
     tables::reapply_pending(conn, Some(&target))
 }
@@ -577,12 +632,6 @@ pub(crate) fn set_cursor(conn: &Connection, scope: &str, updated_at: &str) -> Re
         [scope, updated_at],
     )?;
     Ok(())
-}
-
-fn names(labels: Option<Nodes<Named>>) -> Vec<String> {
-    labels
-        .map(|labels| labels.nodes.into_iter().map(|label| label.name).collect())
-        .unwrap_or_default()
 }
 
 fn linked_issue(link: IssueLink) -> Option<IssueRef> {

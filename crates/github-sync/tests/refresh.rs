@@ -390,3 +390,104 @@ fn without_a_token_reads_and_queued_writes_work_but_nothing_is_sent() {
     assert_eq!(titles(&mirror, StateFilter::Open), ["Offline"]);
     assert!(!mirror.capabilities().unwrap().status_moves);
 }
+
+// Queues one page listing issue #1 whose `list` has a further page after the cursor
+// "<list>-1", then that last page holding `rest`, asked for by `query`.
+fn issue_with_more_of(api: &FixtureApi, list: &str, first: Value, query: &str, rest: Value) {
+    let done = json!({ "hasNextPage": false, "endCursor": null });
+    let mut node = json!({
+        "id": "I_1",
+        "number": 1,
+        "title": "First",
+        "body": "",
+        "state": "OPEN",
+        "createdAt": "2026-11-30T09:00:00Z",
+        "updatedAt": "2026-12-01T10:00:00Z",
+        "author": null,
+        "labels": { "pageInfo": done, "nodes": [] },
+        "assignees": { "nodes": [] },
+        "milestone": null,
+        "issueType": null,
+        "subIssues": { "pageInfo": done, "nodes": [] },
+        "comments": { "nodes": [] },
+    });
+    node[list] = json!({
+        "pageInfo": { "hasNextPage": true, "endCursor": format!("{list}-1") },
+        "nodes": first,
+    });
+    let issues = json!({ "pageInfo": done, "nodes": [node] });
+    answer(
+        api,
+        "POST",
+        "/graphql",
+        200,
+        json!({ "data": { "repository": { "issues": issues } } }),
+    );
+    let page = json!({ "pageInfo": done, "nodes": rest });
+    let exchange = json!([{
+        "method": "POST",
+        "path": "/graphql",
+        "body_contains": [
+            format!("query {query}"),
+            "\"id\":\"I_1\"",
+            format!("\"after\":\"{list}-1\""),
+        ],
+        "response": { "status": 200, "body": { "data": { "node": { list: page } } } },
+    }]);
+    api.push_json(&exchange.to_string()).unwrap();
+}
+
+// Refreshes `o/r` once, with the issue listing `queue_issues` queues.
+fn refresh_with(queue_issues: impl FnOnce(&FixtureApi)) -> (tempfile::TempDir, Mirror) {
+    let api = FixtureApi::new();
+    let (dir, mut mirror) = open(&api);
+    push(&api, "repo_meta", &[]);
+    queue_issues(&api);
+    push(&api, "items_first", &[]);
+    let report = mirror.refresh(&[repo()]).unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert_eq!(api.pending(), 0);
+    (dir, mirror)
+}
+
+#[test]
+fn an_issue_with_more_than_a_page_of_labels_is_mirrored_in_full() {
+    let (_dir, mirror) = refresh_with(|api| {
+        issue_with_more_of(
+            api,
+            "labels",
+            json!([{ "name": "bug" }]),
+            "IssueLabels",
+            json!([{ "name": "docs" }, { "name": "wontfix" }]),
+        )
+    });
+    let first = mirror.issue(&issue("o/r#1")).unwrap();
+    assert_eq!(first.summary.labels, ["bug", "docs", "wontfix"]);
+}
+
+#[test]
+fn an_issue_with_more_than_a_page_of_sub_issues_is_mirrored_in_full() {
+    let (dir, _mirror) = refresh_with(|api| {
+        issue_with_more_of(
+            api,
+            "subIssues",
+            json!([{ "number": 2, "repository": { "nameWithOwner": "o/r" } }]),
+            "IssueSubIssues",
+            json!([{ "number": 3, "repository": { "nameWithOwner": "o/r" } }]),
+        )
+    });
+    // Neither child is mirrored, so the issue view would hide them; read the links.
+    let conn = rusqlite::Connection::open(dir.path().join("github.db")).unwrap();
+    let mut select = conn
+        .prepare(
+            "SELECT child_repo || '#' || child_number FROM sub_issues
+             WHERE parent_repo = 'o/r' AND parent_number = '1' ORDER BY child_number",
+        )
+        .unwrap();
+    let children: Vec<String> = select
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(children, ["o/r#2", "o/r#3"]);
+}

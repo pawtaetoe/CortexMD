@@ -1053,3 +1053,46 @@ async fn a_guest_in_a_space_has_an_agent_for_it() {
     assert!(!failed, "{created}");
     assert_eq!(created["path"], "@team/hello.md");
 }
+
+#[tokio::test]
+async fn a_comment_operation_sent_after_removal_from_the_space_is_refused() {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.paired_token("bob", "Phone").await;
+    let vault_id = create_space(&server, &alice, "Team").await;
+    add_member(
+        &server,
+        &alice,
+        &vault_id,
+        json!({ "user": "bob", "role": "editor" }),
+    )
+    .await;
+    assert_eq!(
+        push(
+            &server,
+            &alice,
+            &vault_id,
+            "plan.md",
+            "# Plan\n\nShip it.\n"
+        )
+        .await,
+        StatusCode::OK
+    );
+    let comments = format!("{VAULTS}/{vault_id}/comments?path=plan.md");
+    let start = json!({ "op": "start", "anchor": "Ship", "text": "When?", "opId": "op-1" });
+    let response = server
+        .call(Method::POST, &comments, Some(&bob), Some(start.clone()))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = server
+        .call(
+            Method::DELETE,
+            &format!("{VAULTS}/{vault_id}/members/bob"),
+            Some(&alice),
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let (status, body) = refused(&server, Method::POST, &comments, &bob, Some(start)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}

@@ -322,6 +322,11 @@ async fn sign_in_answers_alike_and_mails_only_known_addresses() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].to, "alice@example.com");
     assert!(sent[0].body.contains("15 minutes"), "{}", sent[0].body);
+    assert!(
+        sent[0].body.contains("earlier reset emails no longer work"),
+        "{}",
+        sent[0].body
+    );
     let code = code_in(&sent[0].body);
     let token = pair_with(&server, &code).await.unwrap();
     let me = json(server.get("/api/v1/me", Some(&token)).await).await;

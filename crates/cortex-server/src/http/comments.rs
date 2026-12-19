@@ -121,6 +121,8 @@ pub async fn post(
         id => id,
     };
     if let Some(op_id) = op_id.clone() {
+        // A caller who lost access gets no cached answer either.
+        reachable(&state, &session, &vault_id).await?;
         let directory = Arc::clone(&state.directory);
         let (user_id, vault) = (session.user.id, vault_id.clone());
         let done = blocking(move || Ok(directory.comment_reply(user_id, &vault, &op_id)?)).await?;
@@ -138,6 +140,20 @@ pub async fn post(
             .await?;
     }
     Ok(Json(reply))
+}
+
+// NOT_FOUND unless the caller can still open `vault_id`, as a member or through a share.
+async fn reachable(
+    state: &AppState,
+    session: &DeviceSession,
+    vault_id: &str,
+) -> Result<(), ApiError> {
+    match is_share_root(vault_id) {
+        true => share_root::open(state, &session.user, vault_id)
+            .await
+            .map(drop),
+        false => accessible(state, session, vault_id).await.map(drop),
+    }
 }
 
 async fn apply(

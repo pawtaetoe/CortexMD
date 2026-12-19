@@ -1206,6 +1206,28 @@ async fn a_comment_operation_sent_again_is_applied_once() {
 }
 
 #[tokio::test]
+async fn a_comment_operation_sent_after_the_share_ends_is_refused() {
+    let s = setup().await;
+    let root = share_acme(&s, "comment").await;
+    let comments = format!("{VAULTS}/{root}/comments?path=acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "opId": "op-1" });
+    let (status, first) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(start.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let remove = format!("{VAULTS}/{}/shares?path={ACME}&user=bob", s.vault);
+    let (status, _) = call(&s.server, Method::DELETE, &remove, &s.alice, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, again) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{again}");
+}
+
+#[tokio::test]
 async fn a_guest_comments_on_the_whole_page_with_no_anchor() {
     let s = setup().await;
     let root = share_acme(&s, "comment").await;

@@ -5510,6 +5510,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn edits_properties_of_a_crlf_note_with_one_line_ending() {
+        let (dir, mut vault) = setup();
+        let crlf = "---\r\ntags: [a]\r\n---\r\nLine one\r\nLine two\r\n";
+        outside(dir.path(), "win.md", crlf);
+        vault.rescan().unwrap();
+        let tags = Value::Sequence(vec![Value::from("a"), Value::from("b")]);
+        vault
+            .edit_properties(&note("win.md"), &[("tags", Some(tags))], &human())
+            .unwrap();
+        let saved = fs::read_to_string(dir.path().join("win.md")).unwrap();
+        assert_eq!(saved, "---\ntags:\n- a\n- b\n---\nLine one\nLine two\n");
+    }
+
+    #[test]
+    fn edits_properties_of_a_note_whose_fence_has_trailing_spaces() {
+        let (dir, mut vault) = setup();
+        outside(dir.path(), "spaced.md", "---\ntitle: Kept\n--- \nBody\n");
+        vault.rescan().unwrap();
+        vault
+            .edit_properties(
+                &note("spaced.md"),
+                &[("status", Some(Value::from("done")))],
+                &human(),
+            )
+            .unwrap();
+        let saved = fs::read_to_string(dir.path().join("spaced.md")).unwrap();
+        assert_eq!(saved, "---\ntitle: Kept\nstatus: done\n---\nBody\n");
+    }
+
     fn rejected<T: std::fmt::Debug>(result: Result<T>) -> bool {
         matches!(result, Err(VaultError::FrontmatterRejected { .. }))
     }

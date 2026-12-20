@@ -37,8 +37,10 @@ impl<'a> Envelope<'a> {
     // YAML between the fences, without them.
     pub fn frontmatter_yaml(&self) -> Option<&'a str> {
         let block = self.frontmatter?;
-        let inner = block.strip_prefix(FENCE)?.trim_start_matches('\r');
-        let inner = inner.strip_prefix('\n')?;
+        let inner = block.strip_prefix(FENCE)?;
+        let inner = inner
+            .trim_start_matches([' ', '\t', '\r'])
+            .strip_prefix('\n')?;
         let close = inner.rfind(FENCE)?;
         Some(&inner[..close])
     }
@@ -83,6 +85,16 @@ pub(crate) fn frontmatter_str<'m>(map: &'m Mapping, key: &str) -> Option<&'m str
 // - The result is re-parsed, and anything but the requested change is refused.
 pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<String> {
     let invalid = || VaultError::FrontmatterInvalid;
+    // An edit keeps the block's line ending, so a CRLF note stays CRLF.
+    let eol = if block
+        .split('\n')
+        .next()
+        .is_some_and(|line| line.ends_with('\r'))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let (mut lines, mut expected): (Vec<String>, Mapping) = if block.is_empty() {
         (Vec::new(), Mapping::new())
     } else {
@@ -132,7 +144,7 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
     if lines.is_empty() {
         return Ok(String::new());
     }
-    let edited = format!("{FENCE}\n{}\n{FENCE}\n", lines.join("\n"));
+    let edited = format!("{FENCE}{eol}{}{eol}{FENCE}{eol}", lines.join(eol));
     let parsed = Envelope::split(&edited).frontmatter_map();
     match parsed {
         Some(map) if map == expected => Ok(edited),
@@ -198,17 +210,22 @@ fn continues_value(line: &str) -> bool {
 // Length of the leading `---` block, including the closing fence's line break.
 fn frontmatter_len(text: &str) -> Option<usize> {
     let mut lines = text.split_inclusive('\n');
-    if lines.next()?.trim_end_matches(['\r', '\n']) != FENCE {
+    if !is_fence(lines.next()?) {
         return None;
     }
     let mut offset = text.find('\n')? + 1;
     for line in lines {
         offset += line.len();
-        if line.trim_end_matches(['\r', '\n']) == FENCE {
+        if is_fence(line) {
             return Some(offset);
         }
     }
     None
+}
+
+// `---` alone on a line; trailing spaces and tabs are allowed, as YAML tools allow them.
+fn is_fence(line: &str) -> bool {
+    line.trim_end_matches([' ', '\t', '\r', '\n']) == FENCE
 }
 
 // Start of a review block that begins a line and runs to the end of the file.
@@ -360,6 +377,64 @@ mod tests {
                 "{block}"
             );
         }
+    }
+
+    #[test]
+    fn fences_with_trailing_spaces_or_tabs_open_and_close_frontmatter() {
+        for (text, block, yaml) in [
+            (
+                "---\ntitle: x\n--- \nbody",
+                "---\ntitle: x\n--- \n",
+                "title: x\n",
+            ),
+            (
+                "---\t\ntitle: x\n---\t \nbody",
+                "---\t\ntitle: x\n---\t \n",
+                "title: x\n",
+            ),
+            (
+                "--- \r\ntitle: x\r\n---  \r\nbody",
+                "--- \r\ntitle: x\r\n---  \r\n",
+                "title: x\r\n",
+            ),
+        ] {
+            let envelope = Envelope::split(text);
+            assert_eq!(envelope.frontmatter, Some(block), "{text:?}");
+            assert_eq!(envelope.body, "body", "{text:?}");
+            assert_eq!(envelope.frontmatter_yaml(), Some(yaml), "{text:?}");
+            assert!(!envelope.has_unreadable_frontmatter(), "{text:?}");
+            assert_eq!(envelope.assemble(), text);
+        }
+    }
+
+    #[test]
+    fn a_fence_with_other_text_after_it_is_not_a_fence() {
+        for text in ["---x\ntitle: x\n---\nbody", "---\ntitle: x\n--- x\nbody\n"] {
+            assert_eq!(Envelope::split(text).frontmatter, None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn crlf_frontmatter_is_read_and_edited_with_crlf() {
+        let block = "---\r\ntags: [a]\r\n---\r\n";
+        let envelope = Envelope::split("---\r\ntags: [a]\r\n---\r\nbody\r\n");
+        assert_eq!(envelope.frontmatter, Some(block));
+        let map = envelope.frontmatter_map().unwrap();
+        assert_eq!(
+            map.get("tags"),
+            Some(&Value::Sequence(vec![Value::from("a")]))
+        );
+
+        let edited = edit_frontmatter(block, &[set("title", "X")]).unwrap();
+        assert_eq!(edited, "---\r\ntags: [a]\r\ntitle: X\r\n---\r\n");
+        let removed = edit_frontmatter(block, &[("tags", None), set("title", "X")]).unwrap();
+        assert_eq!(removed, "---\r\ntitle: X\r\n---\r\n");
+    }
+
+    #[test]
+    fn edit_rewrites_a_fence_with_trailing_spaces_plainly() {
+        let edited = edit_frontmatter("--- \ntitle: T\n---\t\n", &[set("status", "done")]);
+        assert_eq!(edited.unwrap(), "---\ntitle: T\nstatus: done\n---\n");
     }
 
     #[test]

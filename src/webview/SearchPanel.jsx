@@ -15,17 +15,27 @@ export function SearchPanel({ search, onOpen, inputRef, children }) {
       <label htmlFor={field} className="sr-only">
         Search these pages
       </label>
-      <input
-        ref={inputRef}
-        id={field}
-        type="search"
-        enterKeyHint="search"
-        autoComplete="off"
-        placeholder="Search these pages"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        className={INPUT}
-      />
+      {/* The "/" hint shows on wider screens until the field is in use. */}
+      <div className="relative">
+        <input
+          ref={inputRef}
+          id={field}
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          placeholder="Search these pages"
+          aria-keyshortcuts="/"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className={`peer ${INPUT} md:pr-9`}
+        />
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 rounded border border-stone-300 px-1.5 font-sans text-xs text-stone-500 peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden md:block dark:border-stone-700 dark:text-stone-400"
+        >
+          /
+        </kbd>
+      </div>
       {!wanted ? (
         children
       ) : (

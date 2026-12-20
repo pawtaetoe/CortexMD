@@ -1097,4 +1097,188 @@ describe('LinkView', () => {
       expect(document.activeElement).toBe(pageHeading('Risks'))
     })
   })
+
+  describe('the page behind an overlay', () => {
+    const styles = () => ({
+      html: document.documentElement.style.overflow,
+      body: document.body.style.overflow,
+    })
+
+    afterEach(() => {
+      document.body.style.overflow = ''
+    })
+
+    it('doesn’t scroll while the Pages sheet is open, then keeps its own style again', async () => {
+      serve()
+      document.body.style.overflow = 'scroll'
+      await render()
+      await act(async () => button('Pages').click())
+      expect(styles()).toEqual({ html: 'hidden', body: 'hidden' })
+      expect(document.documentElement.style.overscrollBehavior).toBe('none')
+
+      await act(async () => press(document.body, 'Escape'))
+      expect(styles()).toEqual({ html: '', body: 'scroll' })
+      expect(document.documentElement.style.overscrollBehavior).toBe('')
+    })
+
+    it('doesn’t scroll while a dialog is open, and scrolls again on Cancel', async () => {
+      serve({ level: 'write' })
+      await render()
+      await act(async () => button('New page').click())
+      expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+      expect(styles()).toEqual({ html: 'hidden', body: 'hidden' })
+
+      await act(async () => button('Cancel').click())
+      expect(container.querySelector('[role="dialog"]')).toBeNull()
+      expect(styles()).toEqual({ html: '', body: '' })
+    })
+
+    it('closes the Pages sheet, unlocking the page, once the window is wide', async () => {
+      const wide = { matches: false, listeners: [] }
+      wide.addEventListener = (_, listener) => wide.listeners.push(listener)
+      wide.removeEventListener = (_, listener) =>
+        wide.listeners.splice(wide.listeners.indexOf(listener), 1)
+      window.matchMedia = vi.fn(() => wide)
+      try {
+        serve()
+        await render()
+        await act(async () => button('Pages').click())
+        expect(styles().body).toBe('hidden')
+
+        wide.matches = true
+        await act(async () => wide.listeners.forEach((listener) => listener({ matches: true })))
+        expect(container.querySelector('[role="dialog"]')).toBeNull()
+        expect(styles()).toEqual({ html: '', body: '' })
+        expect(wide.listeners).toEqual([])
+      } finally {
+        delete window.matchMedia
+      }
+    })
+  })
+
+  describe('"/" for search', () => {
+    // A screen as wide as the aside's, or a phone's.
+    const screen = (wide) => {
+      window.matchMedia = vi.fn(() => ({
+        matches: wide,
+        addEventListener() {},
+        removeEventListener() {},
+      }))
+    }
+    const asideSearch = () => container.querySelector('aside input[type="search"]')
+    const slash = (target, options) => {
+      const event = new KeyboardEvent('keydown', {
+        key: '/',
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      })
+      target.dispatchEvent(event)
+      return event
+    }
+
+    afterEach(() => {
+      delete window.matchMedia
+    })
+
+    it('says so on the search field', async () => {
+      serve()
+      await render()
+      expect(asideSearch().getAttribute('aria-keyshortcuts')).toBe('/')
+    })
+
+    it('focuses the aside’s search on a wide screen, typing no "/"', async () => {
+      screen(true)
+      serve()
+      await render()
+      let event
+      await act(async () => (event = slash(document.body)))
+      expect(document.activeElement).toBe(asideSearch())
+      expect(event.defaultPrevented).toBe(true)
+    })
+
+    it('works with Shift, which some keyboards need for "/"', async () => {
+      screen(true)
+      serve()
+      await render()
+      await act(async () => slash(document.body, { shiftKey: true }))
+      expect(document.activeElement).toBe(asideSearch())
+    })
+
+    it('opens the sheet’s search on a phone', async () => {
+      screen(false)
+      serve()
+      await render()
+      await act(async () => slash(document.body))
+      await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+      const sheet = container.querySelector('[role="dialog"]')
+      expect(document.activeElement).toBe(sheet.querySelector('input[type="search"]'))
+    })
+
+    it('reaches the read-only page text, which isn’t a field', async () => {
+      screen(true)
+      serve()
+      await render()
+      await act(async () => slash(container.querySelector('.note-content')))
+      expect(document.activeElement).toBe(asideSearch())
+    })
+
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+      it(`leaves "/" with ${modifier} alone`, async () => {
+        screen(true)
+        serve()
+        await render()
+        let event
+        await act(async () => (event = slash(document.body, { [modifier]: true })))
+        expect(document.activeElement).toBe(document.body)
+        expect(event.defaultPrevented).toBe(false)
+      })
+    }
+
+    it('types a "/" in the editor of a write link', async () => {
+      screen(true)
+      serve({ level: 'write' })
+      await render()
+      const editor = container.querySelector('.note-content')
+      editor.focus()
+      // The editor measures the caret on a key, which jsdom can't lay out.
+      const rects = { getClientRects: () => [], getBoundingClientRect: () => new DOMRect() }
+      Object.assign(Range.prototype, rects)
+      try {
+        let event
+        await act(async () => (event = slash(editor)))
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).not.toBe(asideSearch())
+      } finally {
+        delete Range.prototype.getClientRects
+        delete Range.prototype.getBoundingClientRect
+      }
+    })
+
+    it('types a "/" in the comment box', async () => {
+      screen(true)
+      serve({ level: 'comment' })
+      await render()
+      await act(async () => button('Comments 1').click())
+      const field = container.querySelector('aside[aria-label="Comments"] textarea')
+      field.focus()
+      let event
+      await act(async () => (event = slash(field)))
+      expect(event.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(field)
+    })
+
+    it('leaves a dialog over the page alone', async () => {
+      screen(true)
+      serve({ level: 'write' })
+      await render()
+      await act(async () => button('New page').click())
+      const cancel = button('Cancel')
+      cancel.focus()
+      let event
+      await act(async () => (event = slash(cancel)))
+      expect(event.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe(cancel)
+    })
+  })
 })

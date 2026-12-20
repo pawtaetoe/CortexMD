@@ -1,10 +1,12 @@
 import { useId, useRef, useState } from 'react'
 import { trapTab } from '../ui/trapTab.js'
+import { useScrollLock } from '../ui/useScrollLock.js'
 import { problemText } from './problems.js'
 import { DANGER_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
 
 // A small question over the page, as the app's sheets: a bottom sheet on a phone, a dialog
-// otherwise. Tab stays inside, Esc cancels, and focus goes back to what opened it.
+// otherwise. Tab stays inside, Esc cancels, focus goes back to what opened it, and the
+// page behind doesn't scroll.
 // - `onConfirm()`: does it; a rejection keeps the dialog open, saying why.
 // - `tone`: 'danger' for what takes a page away, else 'primary'.
 // - `children`: a field the action needs; without one, Cancel takes the focus.
@@ -22,6 +24,7 @@ export function LinkDialog({
   const [returnTo] = useState(() => document.activeElement)
   const id = useId()
   const pending = state === 'pending'
+  useScrollLock()
 
   const close = () => {
     onClose()

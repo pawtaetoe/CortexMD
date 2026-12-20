@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { trapTab } from '../ui/trapTab.js'
 import { useEscapeKey } from '../ui/useEscapeKey.js'
+import { useScrollLock } from '../ui/useScrollLock.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { hashFor, pageFor } from './pageAddress.js'
 import { PageOutline } from './PageOutline.jsx'
@@ -31,7 +32,9 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
   const [sheetOpen, setSheetOpen] = useState(false)
   // The last live update: `{ paths }` (null: anything), counted so each one is new.
   const [change, setChange] = useState(null)
-  const searchField = useRef(null)
+  // The aside's search field on wider screens, and the sheet's while it is open.
+  const asideSearch = useRef(null)
+  const sheetSearch = useRef(null)
   // The open page's "On this page" headings, `{ headings, go(index) }`, from its editor.
   const [outline, setOutline] = useState(null)
   // Held here, not in the panels: the phone sheet unmounts them on closing.
@@ -69,11 +72,25 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
 
   const openSheet = (focusSearch) => {
     setSheetOpen(true)
-    if (focusSearch) requestAnimationFrame(() => searchField.current?.focus())
+    if (focusSearch) requestAnimationFrame(() => sheetSearch.current?.focus())
   }
 
-  const navigation = (
-    <SearchPanel search={search} onOpen={openPage} inputRef={searchField}>
+  // "/" goes to search, as on docs sites: the aside's field, or the sheet's on a phone.
+  const searchKey = useStableCallback((event) => {
+    if (!isSearchKey(event)) return
+    // Another dialog over the page keeps its keys.
+    if (!sheetOpen && event.target.closest?.('[aria-modal="true"]')) return
+    event.preventDefault()
+    if (window.matchMedia?.(WIDE).matches) asideSearch.current?.focus()
+    else openSheet(true)
+  })
+  useEffect(() => {
+    document.addEventListener('keydown', searchKey)
+    return () => document.removeEventListener('keydown', searchKey)
+  }, [searchKey])
+
+  const navigation = (inputRef) => (
+    <SearchPanel search={search} onOpen={openPage} inputRef={inputRef}>
       <TreeNav tree={tree} current={current} folds={folds} onFold={fold} onOpen={openPage} />
     </SearchPanel>
   )
@@ -106,7 +123,9 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
       <div className="flex flex-1">
         {/* The outline keeps its own scroll at the bottom, so the tree above never moves. */}
         <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 flex-col border-r border-stone-200/80 bg-stone-50 md:flex dark:border-stone-800 dark:bg-stone-900">
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">{navigation}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+            {navigation(asideSearch)}
+          </div>
           <PageOutline
             headings={headings}
             onGo={goToHeading}
@@ -144,7 +163,7 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
       </nav>
       {sheetOpen && (
         <NavigationSheet onClose={() => setSheetOpen(false)}>
-          {navigation}
+          {navigation(sheetSearch)}
           <PageOutline
             headings={headings}
             onGo={goToHeading}
@@ -154,6 +173,17 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
       )}
     </div>
   )
+}
+
+// Tailwind's `md`: the aside shows and the phone sheet hides from this width.
+const WIDE = '(min-width: 48rem)'
+
+// A plain "/" typed outside any field. Shift is allowed: some layouts need it for "/".
+function isSearchKey(event) {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing) return false
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  const typing = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'
+  return !event.target.closest?.(typing)
 }
 
 // Over the view, below its header: the page list couldn't be read again, the page stays.
@@ -173,7 +203,8 @@ function StaleTreeNotice({ onRetry }) {
 }
 
 // The tree and search over the page on a phone, closed by Close, Esc or a tap outside, then
-// focus goes back to what opened it. Tab stays inside while it is open.
+// focus goes back to what opened it. Tab stays inside and the page behind doesn't scroll
+// while it is open; widening the window past the phone layout closes it.
 // - `onClose()`: closes it with no page opened; opening a page closes it from outside.
 function NavigationSheet({ onClose, children }) {
   const panel = useRef(null)
@@ -193,6 +224,18 @@ function NavigationSheet({ onClose, children }) {
 
   // Esc works wherever focus is while the sheet is open.
   useEscapeKey(close)
+  useScrollLock()
+
+  // Hidden from this width on, so it mustn't keep the page locked.
+  const closeHidden = useStableCallback(onClose)
+  useEffect(() => {
+    const wide = window.matchMedia?.(WIDE)
+    if (!wide) return
+    if (wide.matches) closeHidden()
+    const follow = (event) => event.matches && closeHidden()
+    wide.addEventListener('change', follow)
+    return () => wide.removeEventListener('change', follow)
+  }, [closeHidden])
 
   return (
     <div

@@ -151,6 +151,12 @@ impl Indexer {
         Ok(())
     }
 
+    // Drops a note from the index without reading its file, for one renamed in case only:
+    // a case-insensitive filesystem would still read the new file at the old path.
+    pub(crate) fn forget(&mut self, path: &VaultPath) -> Result<()> {
+        self.db.remove(path.as_str())
+    }
+
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         self.db.search(query, limit)
     }

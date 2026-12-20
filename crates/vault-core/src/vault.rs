@@ -24,7 +24,7 @@ use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
 use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VIEWS_SUFFIX, VaultPath, fold};
-use crate::notes::policy::{AgentOp, WritePolicy, authorize};
+use crate::notes::policy::{AgentOp, WritePolicy, authorize, authorize_change};
 use crate::notes::portable::{self, Pass, Renames, SlugRename};
 use crate::notes::schema::check_frontmatter;
 use crate::notes::tasks::{set_task_done, task_line, with_task};
@@ -860,7 +860,13 @@ impl Vault {
         if !from.is_note() || !to.is_note() {
             return Err(invalid("only notes can be moved"));
         }
+        if from == to {
+            return self.unmoved(from, expected);
+        }
         let (from_slug, to_slug) = (slug_of(from), slug_of(to));
+        if fold(from_slug) == fold(to_slug) {
+            return self.rename_case(from, to, expected, actor);
+        }
         if fold(to_slug).starts_with(&format!("{}/", fold(from_slug))) {
             return Err(invalid("a page cannot move into its own sub-pages"));
         }
@@ -912,6 +918,77 @@ impl Vault {
             bases: Vec::new(),
         };
         self.commit_synced(changes, &effects, actor)?;
+        Ok(moved)
+    }
+
+    // A move of a note to where it is: no moves, once its rev is checked.
+    fn unmoved(&self, path: &VaultPath, expected: &RevHash) -> Result<Vec<Moved>> {
+        let (_, rev) = self.read(path)?;
+        if &rev != expected {
+            return Err(VaultError::StaleRev {
+                path: path.as_str().to_owned(),
+                current: rev,
+            });
+        }
+        Ok(Vec::new())
+    }
+
+    // A note renamed only in case (or normalization) with its sub-page folder and views file,
+    // each moved whole by way of a stop-over name, so a case-insensitive filesystem takes the
+    // new name. Links stay as written: they ignore case, so still reach it.
+    fn rename_case(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<Vec<Moved>> {
+        let (from_slug, to_slug) = (slug_of(from), slug_of(to));
+        let folder = |slug: &str| slug.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+        if folder(from_slug) != folder(to_slug) {
+            return Err(VaultError::PathInvalid {
+                path: to.as_str().to_owned(),
+                reason: "only a folder's capitalisation changed; a move renames only the page",
+            });
+        }
+        let moved = self.moved_pages(from_slug, to_slug)?;
+        let mut renames = vec![Move::new(from.as_str(), to.as_str())];
+        match fs::symlink_metadata(self.root.join(from_slug)) {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(VaultError::PathInvalid {
+                    path: from.as_str().to_owned(),
+                    reason: "path goes through a symlink",
+                });
+            }
+            Ok(meta) if meta.is_dir() => renames.push(Move::new(from_slug, to_slug)),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        if let (Some(from_views), Some(to_views)) = (from.views_file(), to.views_file())
+            && from_views.to_fs_path(&self.root).is_file()
+        {
+            renames.push(Move::new(from_views.as_str(), to_views.as_str()));
+        }
+        self.writer_mut()?.locked(|locked| {
+            for page in &moved {
+                let current = locked
+                    .read(&page.from)?
+                    .ok_or_else(|| VaultError::NotFound(page.from.as_str().to_owned()))?;
+                let rev = RevHash::of(&current);
+                if &page.from == from && &rev != expected {
+                    return Err(VaultError::StaleRev {
+                        path: from.as_str().to_owned(),
+                        current: rev,
+                    });
+                }
+                let op = Some(AgentOp::MoveSubject);
+                authorize_change(actor, op, &page.from, Some(&current))?;
+                authorize_change(actor, op, &page.to, None)?;
+            }
+            locked.rename(&renames, None, actor)
+        })?;
+        self.index().renamed(&moved)?;
         Ok(moved)
     }
 
@@ -1682,6 +1759,16 @@ impl IndexParts<'_> {
         }
         self.enqueue(attachments);
         Ok(())
+    }
+
+    // As `refresh` for notes renamed in case only, whose old paths are dropped unread.
+    fn renamed(&mut self, moved: &[Moved]) -> Result<()> {
+        let mut paths: Vec<VaultPath> = moved.iter().map(|page| page.to.clone()).collect();
+        for page in moved {
+            paths.extend(self.indexer.embedded_attachments(&page.from)?);
+            self.indexer.forget(&page.from)?;
+        }
+        self.refresh(paths)
     }
 
     // Queues each attachment once for the worker to retitle.
@@ -4122,6 +4209,160 @@ mod tests {
             text(&vault, "b/X.md").lines().last(),
             Some("Taken, in another case")
         );
+    }
+
+    // Visible entry names in `folder` on disk, sorted.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with('.'))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn listed(vault: &Vault) -> Vec<String> {
+        vault
+            .notes()
+            .unwrap()
+            .into_iter()
+            .map(|listing| listing.path)
+            .collect()
+    }
+
+    #[test]
+    fn move_to_where_a_note_is_changes_nothing() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Body\n", "hybrid");
+        let moved = vault
+            .move_note(&note("notes/a.md"), &note("notes/a.md"), &rev, &human())
+            .unwrap();
+        assert!(moved.is_empty());
+        assert_eq!(vault.read(&note("notes/a.md")).unwrap().1, rev);
+    }
+
+    #[test]
+    fn move_to_where_a_note_is_with_a_stale_rev_is_refused() {
+        let (_dir, mut vault) = setup();
+        let old = put(&mut vault, "notes/a.md", "Body\n", "hybrid");
+        vault
+            .save(&note("notes/a.md"), b"Changed\n", Some(&old), &human())
+            .unwrap();
+        let result = vault.move_note(&note("notes/a.md"), &note("notes/a.md"), &old, &human());
+        assert!(matches!(result, Err(VaultError::StaleRev { .. })));
+    }
+
+    #[test]
+    fn move_of_an_unnormalized_name_to_its_nfc_form_changes_nothing() {
+        let (dir, mut vault) = setup();
+        // "Café" spelt with a combining accent, parsed to the composed form.
+        let rev = put(&mut vault, "Cafe\u{301}.md", "Body\n", "hybrid");
+        let moved = vault
+            .move_note(
+                &note("Cafe\u{301}.md"),
+                &note("Caf\u{e9}.md"),
+                &rev,
+                &human(),
+            )
+            .unwrap();
+        assert!(moved.is_empty());
+        assert_eq!(names_in(dir.path()), vec!["Caf\u{e9}.md"]);
+    }
+
+    #[test]
+    fn move_changing_only_case_renames_the_page_its_sub_pages_and_views() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Body\n", "hybrid");
+        put(&mut vault, "notes/a/child.md", "Kid\n", "hybrid");
+        put(&mut vault, "ref.md", "See [[notes/a]]\n", "hybrid");
+        vault
+            .save(&note("notes/a.views.yaml"), b"views: []\n", None, &human())
+            .unwrap();
+
+        let moved = vault
+            .move_note(&note("notes/a.md"), &note("notes/A.md"), &rev, &agent())
+            .unwrap();
+        let destinations: Vec<&str> = moved.iter().map(|page| page.to.as_str()).collect();
+        assert_eq!(destinations, vec!["notes/A.md", "notes/A/child.md"]);
+
+        assert_eq!(
+            names_in(&dir.path().join("notes")),
+            vec!["A", "A.md", "A.views.yaml"],
+        );
+        assert_eq!(names_in(&dir.path().join("notes/A")), vec!["child.md"]);
+        assert!(text(&vault, "notes/A.md").ends_with("Body\n"));
+        assert!(text(&vault, "notes/A/child.md").ends_with("Kid\n"));
+        // Links ignore case, so the referrer is left as written and still reaches it.
+        assert!(text(&vault, "ref.md").ends_with("See [[notes/a]]\n"));
+        assert_eq!(
+            vault.backlinks(&note("notes/A.md")).unwrap(),
+            vec!["ref.md"]
+        );
+        assert_eq!(
+            listed(&vault),
+            vec!["notes/A.md", "notes/A/child.md", "ref.md"],
+        );
+    }
+
+    #[test]
+    fn move_changing_only_a_folders_case_is_refused() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Body\n", "hybrid");
+        let result = vault.move_note(&note("notes/a.md"), &note("Notes/a.md"), &rev, &human());
+        assert!(matches!(result, Err(VaultError::PathInvalid { .. })));
+        assert_eq!(names_in(&dir.path().join("notes")), vec!["a.md"]);
+    }
+
+    #[test]
+    fn move_changing_only_case_keeps_to_the_write_policy() {
+        let (dir, mut vault) = setup();
+        let rev = put(&mut vault, "notes/a.md", "Body\n", "review_only");
+        let result = vault.move_note(&note("notes/a.md"), &note("notes/A.md"), &rev, &agent());
+        assert!(matches!(result, Err(VaultError::PolicyDenied { .. })));
+        assert_eq!(names_in(&dir.path().join("notes")), vec!["a.md"]);
+    }
+
+    #[test]
+    fn move_of_an_emoji_title_keeps_its_content_and_backlinks() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "\u{1f680} Launch.md", "Countdown\n", "hybrid");
+        put(&mut vault, "ref.md", "Go [[\u{1f680} Launch]]\n", "hybrid");
+
+        vault
+            .move_note(
+                &note("\u{1f680} Launch.md"),
+                &note("\u{1f680} Launched.md"),
+                &rev,
+                &human(),
+            )
+            .unwrap();
+        assert!(text(&vault, "\u{1f680} Launched.md").ends_with("Countdown\n"));
+        assert!(text(&vault, "ref.md").ends_with("Go [[\u{1f680} Launched]]\n"));
+        assert_eq!(
+            vault.backlinks(&note("\u{1f680} Launched.md")).unwrap(),
+            vec!["ref.md"],
+        );
+        assert!(vault.read(&note("\u{1f680} Launch.md")).is_err());
+    }
+
+    #[test]
+    fn a_name_with_a_leading_space_round_trips_through_the_index_and_a_move() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, " lead.md", "Body\n", "hybrid");
+        assert_eq!(listed(&vault), vec![" lead.md"]);
+
+        let rev = vault
+            .move_note(&note(" lead.md"), &note(" led.md"), &rev, &human())
+            .map(|_| vault.read(&note(" led.md")).unwrap().1)
+            .unwrap();
+        assert_eq!(listed(&vault), vec![" led.md"]);
+
+        vault
+            .move_note(&note(" led.md"), &note(" lead.md"), &rev, &human())
+            .unwrap();
+        assert_eq!(listed(&vault), vec![" lead.md"]);
+        assert!(text(&vault, " lead.md").ends_with("Body\n"));
     }
 
     #[test]

@@ -523,6 +523,43 @@ async fn move_note_rewrites_links_or_changes_nothing() {
 }
 
 #[tokio::test]
+async fn move_note_onto_itself_does_nothing_and_a_case_change_renames_the_file() {
+    let page = note("hybrid", "Page\n");
+    let referrer = note("hybrid", "See [[old]]\n");
+    let harness = connect(&[("old.md", &page), ("ref.md", &referrer)]).await;
+
+    let rev = harness.rev("old.md");
+    let unmoved = harness
+        .call(
+            "kb_move_note",
+            json!({ "path": "old", "new_path": "old", "rev_hash": rev }),
+        )
+        .await
+        .ok();
+    assert_eq!(unmoved["moved"], json!([]));
+
+    let renamed = harness
+        .call(
+            "kb_move_note",
+            json!({ "path": "old", "new_path": "Old", "rev_hash": rev }),
+        )
+        .await
+        .ok();
+    assert_eq!(
+        renamed["moved"],
+        json!([{ "from": "old.md", "to": "Old.md" }])
+    );
+    let names: Vec<String> = std::fs::read_dir(&harness.root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    assert!(names.contains(&"Old.md".to_owned()));
+    assert!(!names.contains(&"old.md".to_owned()));
+    assert!(harness.file("ref.md").contains("See [[old]]"));
+}
+
+#[tokio::test]
 async fn log_session_then_briefing_carries_it() {
     let project = note("append_only", "# CortexMD\n\n- [decision] Use Rust\n");
     let harness = connect(&[("projects/cortexmd.md", &project)]).await;

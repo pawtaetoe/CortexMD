@@ -124,6 +124,30 @@ void main() {
     expect(find.text('and 2 more'), findsNothing);
   });
 
+  testWidgets('a page whose name ends in .MD is left out with a reason to rename it', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..keptNames = [
+        const KeptName(path: 'README.MD', reason: 'miscasedExtension'),
+        const KeptName(path: 'Locked.md', reason: 'inUse'),
+      ];
+    await pumpShell(tester, backend: backend);
+    expect(
+      find.text(
+        'A page is left out because its name ends in .md with capital letters. Rename it to '
+        'end in a lowercase .md to open it. A page keeps a name some systems don’t allow, for '
+        'the reason beside it. It’s tried again each time the folder opens.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('README.MD: its name doesn’t end in a lowercase .md; rename it to open it'),
+      findsOneWidget,
+    );
+    expect(find.text('Locked: open in another app'), findsOneWidget);
+  });
+
   testWidgets('a space taken away says so, with its kept edits, without redrawing the sidebar', (
     tester,
   ) async {

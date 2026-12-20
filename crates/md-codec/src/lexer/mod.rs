@@ -125,9 +125,15 @@ pub(crate) struct LinkDef {
     pub title: Option<String>,
 }
 
+// Nesting levels lexed as containers; deeper content stays plain text.
+// Bounds recursion so hostile files cannot overflow the stack.
+pub(crate) const MAX_NESTING: usize = 100;
+
 // Lexer state, one per parse, as marked keeps it.
 pub(crate) struct Lexer {
     pub top: bool,
+    // Container levels currently open (block passes and nested lists).
+    depth: usize,
     in_link: bool,
     use_extensions: bool,
     queue: Vec<(String, Shared)>,
@@ -142,6 +148,7 @@ impl Lexer {
     fn with_extensions(use_extensions: bool) -> Self {
         Self {
             top: true,
+            depth: 0,
             in_link: false,
             use_extensions,
             queue: Vec::new(),
@@ -170,6 +177,11 @@ impl Lexer {
         let tokens = shared(Vec::new());
         self.queue.push((src.to_string(), tokens.clone()));
         tokens
+    }
+
+    // Past `MAX_NESTING`, containers are not opened.
+    fn too_deep(&self) -> bool {
+        self.depth > MAX_NESTING
     }
 
     // The block helper extensions get: keeps `top` as it was.

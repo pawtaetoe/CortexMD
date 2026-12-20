@@ -15,6 +15,8 @@ mod serialize;
 #[cfg(feature = "wasm")]
 mod wasm;
 
+use serde::Deserialize;
+
 pub use model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -36,8 +38,48 @@ pub fn parse_to_json(markdown: &str) -> String {
     serde_json::to_string(&parse(markdown)).unwrap_or_default()
 }
 
+// JSON nesting `serialize_json` accepts, past serde_json's default of 128.
+// - Every document `parse` makes fits: lexer nesting stops at 100 levels.
+// - Deserializing stays within a 2 MiB stack in debug builds at this depth.
+const MAX_JSON_DEPTH: usize = 512;
+
 // `serialize` from Tiptap JSON.
 pub fn serialize_json(json: &str) -> Result<String, serde_json::Error> {
-    let doc: Document = serde_json::from_str(json)?;
+    if json_depth(json) > MAX_JSON_DEPTH {
+        return Err(serde::de::Error::custom(format!(
+            "document nests deeper than {MAX_JSON_DEPTH} levels",
+        )));
+    }
+    let mut deserializer = serde_json::Deserializer::from_str(json);
+    deserializer.disable_recursion_limit();
+    let doc = Document::deserialize(&mut deserializer)?;
+    deserializer.end()?;
     Ok(serialize(&doc))
+}
+
+// Deepest `[`/`{` nesting in `json`, ignoring brackets inside strings.
+fn json_depth(json: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for byte in json.bytes() {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
 }

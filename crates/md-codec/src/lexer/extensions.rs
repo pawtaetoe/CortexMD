@@ -780,7 +780,19 @@ impl Lexer {
     }
 
     fn parse_task_list_content(&mut self, content: &str) -> Vec<Token> {
-        let Some(nested) = self.parse_indented_blocks(content) else {
+        self.depth += 1;
+        let tokens = self.nested_task_tokens(content);
+        self.depth -= 1;
+        tokens
+    }
+
+    fn nested_task_tokens(&mut self, content: &str) -> Vec<Token> {
+        let nested = if self.too_deep() {
+            None
+        } else {
+            self.parse_indented_blocks(content)
+        };
+        let Some(nested) = nested else {
             return self.helper_block_tokens(content);
         };
         let remainder = advance(content, nested.raw.len());
@@ -978,7 +990,15 @@ impl Lexer {
                 look += 1;
             }
             let nested = &items[current + 1..look];
-            if !nested.is_empty() {
+            self.depth += 1;
+            if !nested.is_empty() && self.too_deep() {
+                let text = nested
+                    .iter()
+                    .flat_map(|n| n.raw.split('\n').map(js::trim_start))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                tokens.extend(self.helper_block_tokens(&text));
+            } else if !nested.is_empty() {
                 let next_indent = nested.iter().map(|n| n.indent).min().unwrap_or(base);
                 let mut list = Token::new(
                     Kind::List,
@@ -994,6 +1014,7 @@ impl Lexer {
                 list.items = self.build_nested_structure(nested, next_indent);
                 tokens.push(list);
             }
+            self.depth -= 1;
             let mut list_item = Token::new(Kind::ListItem, item.raw.clone());
             list_item.tokens = shared(tokens);
             result.push(list_item);

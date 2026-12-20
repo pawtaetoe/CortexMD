@@ -264,3 +264,38 @@ describe('the WASM codec matches the JS codec through the editor', () => {
     expect(js.serialize(wasmCodec.parse(markdown))).toBe(markdown)
   })
 })
+
+// md-codec opens 100 containers inside each other and keeps deeper ones as text; the JS
+// codec must read such files the same, or the editor and the vault disagree on save.
+describe('both codecs stop nesting at 100 levels', () => {
+  const js = new MarkdownCodec()
+  const quotes = (levels) => `${'>'.repeat(levels)} x\n`
+  const list = (levels, marker, indent) =>
+    Array.from({ length: levels }, (_, i) => `${' '.repeat(indent * i)}${marker} x${i}\n`).join('')
+  const depthOf = (node, type) =>
+    Number(node.type === type) + Math.max(0, ...(node.content ?? []).map((n) => depthOf(n, type)))
+  const lastText = (node) => node.text ?? lastText(node.content.at(-1))
+
+  it.each([
+    ['100 quotes', quotes(100), 'blockquote', 100, 'x'],
+    ['101 quotes', quotes(101), 'blockquote', 100, '> x'],
+    ['100 bullet items', list(100, '-', 2), 'bulletList', 100, 'x99'],
+    ['101 bullet items', list(101, '-', 2), 'bulletList', 100, 'x99\n- x100'],
+  ])('%s', (_name, markdown, type, depth, text) => {
+    const doc = wasmCodec.parse(markdown)
+    expect(depthOf(doc, type)).toBe(depth)
+    expect(lastText(doc)).toBe(text)
+    expect(js.parse(markdown)).toEqual(doc)
+    expect(js.serialize(doc)).toBe(wasmCodec.serialize(doc))
+  })
+
+  it('counts quotes and lists together', () => {
+    const markdown = `${'> '.repeat(60)}${list(41, '-', 2).replaceAll('\n', `\n${'> '.repeat(60)}`)}`
+    const doc = wasmCodec.parse(markdown)
+    expect(depthOf(doc, 'blockquote') + depthOf(doc, 'bulletList')).toBe(100)
+    expect(js.parse(markdown)).toEqual(doc)
+  })
+
+  // Upstream's ordered and task list tokenizers nest items themselves, not through the lexer.
+  it.todo('101 ordered or task list items: the JS codec still opens the 101st list')
+})

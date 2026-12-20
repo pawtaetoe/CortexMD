@@ -5001,6 +5001,7 @@ version = "0.1.0"
 dependencies = [
  "spellbook",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

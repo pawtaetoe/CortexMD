@@ -10,6 +10,9 @@ license.workspace = true
 [dependencies]
 # Hunspell-compatible checking and suggestions in pure Rust (MPL-2.0; used unmodified).
 spellbook = "0.4.2"
+# Combining marks and NFC, so decomposed accents check like composed ones (already in the
+# workspace through vault-core).
+unicode-normalization = "0.1.26"
 
 [dev-dependencies]
 tempfile = "3.27.0"

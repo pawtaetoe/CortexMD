@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
 
 use spellbook::Dictionary;
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{SpellError, dictionaries, personal, words};
 
@@ -19,7 +20,7 @@ pub struct Speller {
     language: Option<String>,
     dictionary: Option<Dictionary>,
     personal_file: PathBuf,
-    personal: RwLock<HashSet<String>>,
+    personal: RwLock<Personal>,
     ignored: RwLock<HashSet<String>>,
 }
 
@@ -52,12 +53,7 @@ impl Speller {
         Ok(Self {
             language,
             dictionary,
-            personal: RwLock::new(
-                personal::load(&personal_file)?
-                    .iter()
-                    .map(|word| key(word).into_owned())
-                    .collect(),
-            ),
+            personal: RwLock::new(Personal::from(personal::load(&personal_file)?)),
             personal_file,
             ignored: RwLock::new(HashSet::new()),
         })
@@ -86,12 +82,10 @@ impl Speller {
             .into_iter()
             .filter(|word| {
                 let key = key(word.text);
-                let known = ignored.contains(key.as_ref())
-                    || personal.contains(key.as_ref())
-                    || personal.contains(&key.to_lowercase());
+                let known = ignored.contains(key.as_ref()) || personal.knows(&key);
                 !known
                     && match (&self.dictionary, flagged) {
-                        (Some(dictionary), _) => !dictionary.check(word.text),
+                        (Some(dictionary), _) => !dictionary.check(&nfc(word.text)),
                         (None, Some(flagged)) => flagged.contains(&word.range),
                         (None, None) => false,
                     }
@@ -106,7 +100,7 @@ impl Speller {
             return Vec::new();
         };
         let mut out = Vec::new();
-        dictionary.suggest(word, &mut out);
+        dictionary.suggest(&nfc(word), &mut out);
         out.truncate(MAX_SUGGESTIONS);
         out
     }
@@ -119,6 +113,7 @@ impl Speller {
             .personal
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .words
             .contains(key.as_ref());
         if known {
             return Ok(());
@@ -140,13 +135,60 @@ impl Speller {
     }
 }
 
-// How a word is kept in and looked up in the word sets: a word may be written with either
-// apostrophe, so the curly one counts as straight.
+// The personal words as keys, and the same in capitals for words written in all caps.
+struct Personal {
+    words: HashSet<String>,
+    capitals: HashSet<String>,
+}
+
+impl Personal {
+    fn from(words: HashSet<String>) -> Self {
+        let mut personal = Self {
+            words: HashSet::new(),
+            capitals: HashSet::new(),
+        };
+        for word in &words {
+            personal.insert(key(word).into_owned());
+        }
+        personal
+    }
+
+    fn insert(&mut self, key: String) {
+        self.capitals.insert(key.to_uppercase());
+        self.words.insert(key);
+    }
+
+    // As a dictionary word: "tiptap" passes as "Tiptap" and "TIPTAP"; "Kubernetes" as
+    // "KUBERNETES" but not "kubernetes".
+    fn knows(&self, key: &str) -> bool {
+        self.words.contains(key)
+            || self.words.contains(&key.to_lowercase())
+            || (is_all_caps(key) && self.capitals.contains(key))
+    }
+}
+
+fn is_all_caps(word: &str) -> bool {
+    word.chars().any(char::is_uppercase) && !word.chars().any(char::is_lowercase)
+}
+
+// How a word is kept in and looked up in the word sets:
+// - In NFC, so decomposed accents match composed ones.
+// - With the curly apostrophe counted as straight, so either may be written.
 fn key(word: &str) -> Cow<'_, str> {
+    let word = nfc(word);
     if word.contains('\u{2019}') {
         Cow::Owned(word.replace('\u{2019}', "'"))
     } else {
+        word
+    }
+}
+
+// `word` in NFC, as the dictionaries are written.
+fn nfc(word: &str) -> Cow<'_, str> {
+    if is_nfc(word) {
         Cow::Borrowed(word)
+    } else {
+        Cow::Owned(word.nfc().collect())
     }
 }
 
@@ -239,6 +281,54 @@ mod tests {
         speller.add("tiptap").unwrap();
         assert!(speller.check("Tiptap and tiptap", &[], None).is_empty());
         assert_eq!(speller.check("TIPTAPX", &[], None), [0..7]);
+    }
+
+    #[test]
+    fn decomposed_accents_check_the_same_as_composed_ones() {
+        // en_US has no accented words, so a two-word dictionary written in NFC.
+        let dictionary = Dictionary::new("SET UTF-8\n", "2\ncafé\nnaïve\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let speller =
+            Speller::with(None, Some(dictionary), dir.path().join("personal.txt")).unwrap();
+        assert!(speller.check("café naïve", &[], None).is_empty());
+        assert!(
+            speller
+                .check("cafe\u{301} nai\u{308}ve", &[], None)
+                .is_empty()
+        );
+        assert_eq!(speller.check("cafe\u{301}x", &[], None), [0..6]);
+        assert!(
+            speller
+                .suggest("cafe\u{301}x")
+                .iter()
+                .any(|word| word == "café")
+        );
+    }
+
+    #[test]
+    fn a_personal_word_matches_its_composed_or_decomposed_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let speller = english(dir.path().join("personal.txt"));
+        speller.add("Zorbé").unwrap();
+        speller.add("Quuxe\u{301}").unwrap();
+        let text = "Zorbe\u{301} Zorbé Quuxé Quuxe\u{301}";
+        assert!(speller.check(text, &[], None).is_empty());
+    }
+
+    #[test]
+    fn a_capitalised_personal_word_passes_in_all_caps_but_not_lower_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let speller = english(dir.path().join("personal.txt"));
+        speller.add("Kubernetes").unwrap();
+        speller.add("CortexMD").unwrap();
+        let text = "Kubernetes KUBERNETES CortexMD CORTEXMD";
+        assert!(speller.check(text, &[], None).is_empty());
+        // As with dictionary names ("Paris" but not "paris"), lower case stays flagged.
+        let text = "kubernetes cortexmd KUBERNETESX";
+        assert_eq!(speller.check(text, &[], None), [0..10, 11..19, 20..31]);
+        // Dictionary words behave the same way.
+        assert!(speller.check("Paris PARIS", &[], None).is_empty());
+        assert_eq!(speller.check("paris", &[], None), [0..5]);
     }
 
     #[test]

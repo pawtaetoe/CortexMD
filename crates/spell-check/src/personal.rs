@@ -11,13 +11,15 @@ use crate::SpellError;
 // Longer "words" are refused: nothing real is this long, and the file stays one per line.
 const MAX_WORD: usize = 100;
 
-// The words in `file`; none when it isn't there yet. Blank lines and spaces around words
-// are dropped, so a hand edit can't break it.
+// The words in `file`; none when it isn't there yet. So a hand edit can't break it:
+// - Blank lines, spaces around words and a byte order mark are dropped.
+// - A line that isn't UTF-8 is skipped; the other lines still load.
 pub fn load(file: &Path) -> Result<HashSet<String>, SpellError> {
-    match fs::read_to_string(file) {
-        Ok(text) => Ok(text
+    match fs::read(file) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)
             .lines()
-            .map(str::trim)
+            .filter(|line| !line.contains(char::REPLACEMENT_CHARACTER))
+            .map(trim)
             .filter(|word| !word.is_empty())
             .map(str::to_owned)
             .collect()),
@@ -27,12 +29,21 @@ pub fn load(file: &Path) -> Result<HashSet<String>, SpellError> {
 }
 
 // `word` trimmed, if it can go in the file: one line, not empty, not too long.
+// A word with U+FFFD is refused, as `load` would skip it.
 pub fn checked_word(word: &str) -> Result<&str, SpellError> {
-    let word = word.trim();
-    if word.is_empty() || word.chars().count() > MAX_WORD || word.contains(['\n', '\r']) {
+    let word = trim(word);
+    if word.is_empty()
+        || word.chars().count() > MAX_WORD
+        || word.contains(['\n', '\r', char::REPLACEMENT_CHARACTER])
+    {
         return Err(SpellError::BadWord);
     }
     Ok(word)
+}
+
+// Whitespace and byte order marks around a word.
+fn trim(word: &str) -> &str {
+    word.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
 }
 
 // Adds `word` as a line at the end of `file`, making it and its folder when new.
@@ -79,6 +90,40 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("personal.txt");
+        fs::write(&file, "\u{feff}foo\r\nbar\r\n").unwrap();
+        let words = load(&file).unwrap();
+        assert_eq!(words.len(), 2);
+        assert!(words.contains("foo") && words.contains("bar"));
+    }
+
+    #[test]
+    fn a_line_with_invalid_utf8_is_skipped_and_the_rest_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("personal.txt");
+        fs::write(&file, b"foo\nb\xffad\n\xc3\nbar\n").unwrap();
+        let words = load(&file).unwrap();
+        assert_eq!(words.len(), 2);
+        assert!(words.contains("foo") && words.contains("bar"));
+    }
+
+    #[test]
+    fn appending_to_a_file_with_a_bom_or_bad_bytes_keeps_them_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("personal.txt");
+        let before: &[u8] = b"\xef\xbb\xbffoo\nb\xffad";
+        fs::write(&file, before).unwrap();
+        append(&file, "Tiptap").unwrap();
+        let after = fs::read(&file).unwrap();
+        assert_eq!(after, [before, b"\nTiptap\n"].concat());
+        let words = load(&file).unwrap();
+        assert_eq!(words.len(), 2);
+        assert!(words.contains("foo") && words.contains("Tiptap"));
+    }
+
+    #[test]
     fn appending_makes_the_folder_and_file_and_adds_a_line() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("spelling").join("personal.txt");
@@ -101,6 +146,8 @@ mod tests {
         assert_eq!(checked_word("  Tiptap ").unwrap(), "Tiptap");
         assert!(checked_word("   ").is_err());
         assert!(checked_word("two\nlines").is_err());
+        assert!(checked_word("bro\u{fffd}ken").is_err());
+        assert_eq!(checked_word("\u{feff}Tiptap").unwrap(), "Tiptap");
         assert!(checked_word(&"a".repeat(MAX_WORD)).is_ok());
         assert!(checked_word(&"a".repeat(MAX_WORD + 1)).is_err());
     }

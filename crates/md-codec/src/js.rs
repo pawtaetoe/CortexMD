@@ -2,7 +2,7 @@
 // - `\s` and `trim()` use ECMAScript's whitespace set, not Rust's.
 // - Lengths and slices count UTF-16 code units.
 
-use fancy_regex::Regex;
+use fancy_regex::{Regex, RegexBuilder};
 
 // ECMAScript WhiteSpace and LineTerminator, as a regex class body.
 pub(crate) const WS: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}";
@@ -43,6 +43,17 @@ pub(crate) fn is_blank(s: &str) -> bool {
 // Compiles a pattern that is known to be valid.
 pub(crate) fn re(pattern: &str) -> Regex {
     match Regex::new(pattern) {
+        Ok(regex) => regex,
+        Err(error) => panic!("invalid built-in pattern {pattern}: {error}"),
+    }
+}
+
+// As `re`, without the backtrack limit, for patterns linear in their match.
+pub(crate) fn re_unlimited(pattern: &str) -> Regex {
+    match RegexBuilder::new(pattern)
+        .backtrack_limit(usize::MAX)
+        .build()
+    {
         Ok(regex) => regex,
         Err(error) => panic!("invalid built-in pattern {pattern}: {error}"),
     }

@@ -8,6 +8,9 @@ use serde_json::Value;
 // Debug-build budget for one parse and save.
 const BUDGET: Duration = Duration::from_secs(2);
 
+// Generous, so a busy machine does not fail it; quadratic lexing needs hours here.
+const OPEN_BRACKETS_BUDGET: Duration = Duration::from_secs(60);
+
 // Text of the parsed document in order, inline math included.
 fn text_of(markdown: &str) -> String {
     let doc: Value = serde_json::from_str(&parse_to_json(markdown)).unwrap();
@@ -41,6 +44,13 @@ fn assert_fast_and_stable(markdown: &str) {
 fn long_line_of_plain_text() {
     let markdown = "a".repeat(100_000);
     assert_fast_and_stable(&markdown);
+    assert_eq!(text_of(&markdown), markdown);
+}
+
+// Past the regex backtrack limit, which once dropped the whole run.
+#[test]
+fn very_long_line_of_plain_text() {
+    let markdown = "a".repeat(400_000);
     assert_eq!(text_of(&markdown), markdown);
 }
 
@@ -88,11 +98,16 @@ fn long_line_of_delimiters_keeps_letters() {
     }
 }
 
+// Pasted minified data. Quadratic lexing would take minutes in release, hours in debug.
 #[test]
 fn long_line_of_open_brackets() {
     for unit in ["[", "<"] {
-        let markdown = unit.repeat(2_000);
-        assert_fast_and_stable(&markdown);
+        let markdown = unit.repeat(100_000);
+        let start = Instant::now();
+        let saved = serialize(&parse(&markdown));
+        let elapsed = start.elapsed();
+        assert!(elapsed < OPEN_BRACKETS_BUDGET, "{unit:?} took {elapsed:?}");
+        assert_eq!(serialize(&parse(&saved)), saved, "{unit:?}");
         assert_eq!(text_of(&markdown), markdown, "{unit:?}");
     }
 }

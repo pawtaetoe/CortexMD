@@ -42,7 +42,6 @@ static HEADING_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^#{{1,6}}
 static BULLET_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[-+*][{WS}]+")));
 static REVIEW_MARK: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^<mark data-c="(c[0-9]+)">([\s\S]*?)</mark>"#));
-static WIKILINK: LazyLock<Regex> = LazyLock::new(|| re(r"^\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]"));
 static UNDERLINE_CODE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"));
 
@@ -542,6 +541,65 @@ fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
     (items, consumed)
 }
 
+// The next match of a search at or after a position in one inline source.
+// Positions only grow while a line is lexed, so a remembered match at or past the
+// position, or a remembered miss, still holds and each line is scanned about once.
+#[derive(Default)]
+pub(super) struct NextMatch {
+    from: usize,
+    found: Option<Option<usize>>,
+}
+
+impl NextMatch {
+    fn next_by(
+        &mut self,
+        src: &str,
+        from: usize,
+        search: impl Fn(&str, usize) -> Option<usize>,
+    ) -> Option<usize> {
+        if let Some(found) = self.found
+            && self.from <= from
+            && found.is_none_or(|index| index >= from)
+        {
+            return found;
+        }
+        let found = search(src, from);
+        self.from = from;
+        self.found = Some(found);
+        found
+    }
+
+    fn next(&mut self, src: &str, from: usize, chars: &[char]) -> Option<usize> {
+        self.next_by(src, from, |src, from| {
+            src.get(from..)?.find(chars).map(|index| from + index)
+        })
+    }
+}
+
+// Remembered searches over one `inline_tokens` source, so long lines stay linear.
+pub(super) struct Ahead<'s> {
+    src: &'s str,
+    extension_starts: [NextMatch; 4],
+    target_stop: NextMatch,
+    alias_stop: NextMatch,
+}
+
+impl<'s> Ahead<'s> {
+    pub(super) fn new(src: &'s str) -> Self {
+        Self {
+            src,
+            extension_starts: Default::default(),
+            target_stop: NextMatch::default(),
+            alias_stop: NextMatch::default(),
+        }
+    }
+
+    // Byte offset of `rest`, a suffix of the source.
+    pub(super) fn offset_of(&self, rest: &str) -> usize {
+        self.src.len() - rest.len()
+    }
+}
+
 impl Lexer {
     pub(super) fn block_extension(&mut self, src: &str) -> Option<Token> {
         Self::file_embed(src)
@@ -553,17 +611,14 @@ impl Lexer {
             .or_else(|| self.ordered_list(src))
     }
 
-    pub(super) fn inline_extension(&mut self, src: &str) -> Option<Token> {
+    pub(super) fn inline_extension(&mut self, src: &str, ahead: &mut Ahead) -> Option<Token> {
         if let Some(caps) = captures(&REVIEW_MARK, src) {
             let mut token = Token::new(Kind::ReviewHighlight, group(&caps, 0)?);
             token.comment_id = group(&caps, 1)?.to_string();
             token.tokens = shared(self.inline_tokens(group(&caps, 2).unwrap_or("")));
             return Some(token);
         }
-        if let Some(caps) = captures(&WIKILINK, src) {
-            let mut token = Token::new(Kind::Wikilink, group(&caps, 0)?);
-            token.target = js::trim(group(&caps, 1)?).to_string();
-            token.alias = group(&caps, 2).map(|alias| js::trim(alias).to_string());
+        if let Some(token) = Self::wikilink(src, ahead) {
             return Some(token);
         }
         if let Some(caps) = captures(&INLINE_MATH, src) {
@@ -574,15 +629,58 @@ impl Lexer {
         self.underline(src)
     }
 
-    // Smallest index where an inline extension may start, as marked's `startInline`.
-    pub(super) fn inline_start(tmp: &str) -> Option<usize> {
-        [
-            tmp.find("<mark data-c="),
-            tmp.find("[["),
-            tmp.find('$'),
+    // `^\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]`, finding each stop through `ahead`.
+    // The target and alias always run to their first stop, so no backtracking is needed.
+    fn wikilink(src: &str, ahead: &mut Ahead) -> Option<Token> {
+        if !src.starts_with("[[") {
+            return None;
+        }
+        let base = ahead.offset_of(src);
+        let target_end = ahead
+            .target_stop
+            .next(ahead.src, base + 2, &[']', '|', '\n'])?
+            - base;
+        if target_end == 2 {
+            return None;
+        }
+        let mut close = target_end;
+        let mut alias = None;
+        if src[target_end..].starts_with('|') {
+            close = ahead
+                .alias_stop
+                .next(ahead.src, base + target_end + 1, &[']', '\n'])?
+                - base;
+            if close == target_end + 1 {
+                return None;
+            }
+            alias = Some(js::trim(&src[target_end + 1..close]).to_string());
+        }
+        if !src[close..].starts_with("]]") {
+            return None;
+        }
+        let mut token = Token::new(Kind::Wikilink, &src[..close + 2]);
+        token.target = js::trim(&src[2..target_end]).to_string();
+        token.alias = alias;
+        Some(token)
+    }
+
+    // Smallest index in `src` at or after `from` where an inline extension may start, as
+    // marked's `startInline`. Each needle is remembered on its own, so a near one does
+    // not force rescans for the far ones.
+    pub(super) fn inline_start(ahead: &mut Ahead, from: usize) -> Option<usize> {
+        let src = ahead.src;
+        let [mark, wikilink, math, underline] = &mut ahead.extension_starts;
+        let after = |from: usize, index: Option<usize>| index.map(|index| from + index);
+        let underline_at = |tmp: &str| {
             tmp.as_bytes()
                 .windows(3)
-                .position(|w| w.eq_ignore_ascii_case(b"<u>")),
+                .position(|w| w.eq_ignore_ascii_case(b"<u>"))
+        };
+        [
+            mark.next_by(src, from, |s, at| after(at, s[at..].find("<mark data-c="))),
+            wikilink.next_by(src, from, |s, at| after(at, s[at..].find("[["))),
+            math.next_by(src, from, |s, at| after(at, s[at..].find('$'))),
+            underline.next_by(src, from, |s, at| after(at, underline_at(&s[at..]))),
         ]
         .into_iter()
         .flatten()

@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::block::{advance, collapse_ws, remove_escapes};
+use super::extensions::Ahead;
 use super::rules::{
     ANY_PUNCTUATION, AUTOLINK, BACKPEDAL, BLOCK_SKIP, BR, CODESPAN, DEL_LDELIM, DEL_RDELIM,
     EM_STRONG_LDELIM, EM_STRONG_RDELIM_AST, EM_STRONG_RDELIM_UND, ESCAPE, INLINE_TEXT, LINK,
@@ -94,6 +95,7 @@ impl Lexer {
         let mut rest = src;
         let mut keep_prev = false;
         let mut prev = Prev::None;
+        let mut ahead = Ahead::new(src);
 
         while !rest.is_empty() {
             if !keep_prev {
@@ -102,7 +104,7 @@ impl Lexer {
             keep_prev = false;
 
             if self.use_extensions
-                && let Some(token) = self.inline_extension(rest)
+                && let Some(token) = self.inline_extension(rest, &mut ahead)
             {
                 rest = advance(rest, token.raw.len());
                 tokens.push(token);
@@ -169,11 +171,12 @@ impl Lexer {
             }
 
             let mut cut = rest;
+            let offset = ahead.offset_of(rest);
             if self.use_extensions
                 && let Some(first) = rest.chars().next()
-                && let Some(index) = Self::inline_start(&rest[first.len_utf8()..])
+                && let Some(index) = Self::inline_start(&mut ahead, offset + first.len_utf8())
             {
-                cut = &rest[..first.len_utf8() + index];
+                cut = &rest[..index - offset];
             }
             if let Some(caps) = captures(&INLINE_TEXT, cut) {
                 let raw = group(&caps, 0).unwrap_or("");

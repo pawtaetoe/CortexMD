@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use crate::js::{DOT, WS, re};
+use crate::js::{DOT, WS, re, re_unlimited};
 
 const TAG: &str = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 
@@ -113,6 +113,7 @@ pub(crate) static TABLE: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{}", g
 pub(crate) static TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\n]+"));
 
 // Inline grammar.
+// Alternatives share one leading `^`: fancy_regex searches `^a|^b` from every position.
 
 const PUNCT: &str = r"[\p{P}\p{S}]";
 const GFM_PUNCT: &str = r"(?!~)[\p{P}\p{S}]";
@@ -128,7 +129,7 @@ pub(crate) static TAG_RULE: LazyLock<Regex> = LazyLock::new(|| {
         r#"[{WS}]+[a-zA-Z:_][A-Za-z0-9_.:-]*(?:[{WS}]*=[{WS}]*"[^"]*"|[{WS}]*=[{WS}]*'[^']*'|[{WS}]*=[{WS}]*[^{WS}"'=<>`]+)?"#
     );
     re(&format!(
-        r"^<!--(?:-?>|[\s\S]*?-->)|^</[a-zA-Z][A-Za-z0-9_:-]*[{WS}]*>|^<[a-zA-Z][A-Za-z0-9_-]*(?:{attribute})*?[{WS}]*/?>|^<\?[\s\S]*?\?>|^<![a-zA-Z]+[{WS}][\s\S]*?>|^<!\[CDATA\[[\s\S]*?\]\]>"
+        r"^(?:<!--(?:-?>|[\s\S]*?-->)|</[a-zA-Z][A-Za-z0-9_:-]*[{WS}]*>|<[a-zA-Z][A-Za-z0-9_-]*(?:{attribute})*?[{WS}]*/?>|<\?[\s\S]*?\?>|<![a-zA-Z]+[{WS}][\s\S]*?>|<!\[CDATA\[[\s\S]*?\]\]>)"
     ))
 });
 pub(crate) static LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -155,7 +156,7 @@ pub(crate) static REFLINK_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static EM_STRONG_LDELIM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:\*+(?:((?!\*){GFM_PUNCT})|([^{WS}*]))?)|^_+(?:((?!_){GFM_PUNCT})|([^{WS}_]))?"
+        r"^(?:\*+(?:((?!\*){GFM_PUNCT})|([^{WS}*]))?|_+(?:((?!_){GFM_PUNCT})|([^{WS}_]))?)"
     ))
 });
 pub(crate) static EM_STRONG_RDELIM_AST: LazyLock<Regex> = LazyLock::new(|| {
@@ -205,7 +206,7 @@ pub(crate) static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|^[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_])"
+        r"^(?:((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_]))"
     ))
 });
 pub(crate) static BACKPEDAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -215,10 +216,11 @@ pub(crate) static BR: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^( {{2,}}|\\)\n(?![{WS}]*$)")));
 pub(crate) static CODESPAN: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"));
-// `\b_` is left out: `_` is already in the stop class beside it.
+// - `\b_` is left out: `_` is already in the stop class beside it.
+// - Unlimited: the default limit dropped text runs over about 300 KB.
 pub(crate) static INLINE_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     let email = r"[a-zA-Z0-9.!#$%&'*+/=?_`{|}~\-]";
-    re(&format!(
+    re_unlimited(&format!(
         r"^([`~]+|[^`~])(?:(?= {{2,}}\n)|(?={email}+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|[hH][tT][tT][pP][sS]?|[fF][tT][pP]://|www\.|$)|[^ ](?= {{2,}}\n)|[^a-zA-Z0-9.!#$%&'*+/=?_`{{|}}~\-](?={email}+@)))"
     ))
 });

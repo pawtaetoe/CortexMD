@@ -12,7 +12,7 @@ use crate::index::index_db::{
     ListedTask, NoteListing, NotePreview, SearchFilter, SearchHit, TaskQuery,
 };
 use crate::notes::gh_ref::{IssueRef, RepoName};
-use crate::notes::path::{VaultPath, fold};
+use crate::notes::path::{VaultPath, fold, is_miscased_note};
 use crate::store::hash::RevHash;
 
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
@@ -23,20 +23,24 @@ const ATTACHMENTS_PREFIX: &str = ".attachments/";
 // - `embeds`: attachments those notes embedded before the scan, whose titles may follow
 //   an embed that is now gone.
 // - `non_portable`: whether a page's name needs `Vault::rename_non_portable`.
+// - `miscased`: files left out as they end in `.MD` or another case of `.md`, sorted.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ScanReport {
     pub indexed: Vec<String>,
     pub removed: Vec<String>,
     pub embeds: Vec<String>,
     pub non_portable: bool,
+    pub miscased: Vec<String>,
 }
 
-// The notes and pages' views files under a folder, and whether any page there has a name
-// that isn't portable or differs from another page's or folder's only in case.
+// The notes and pages' views files under a folder, whether any page there has a name
+// that isn't portable or differs from another page's or folder's only in case, and the
+// files left out as they end in `.MD` or another case of `.md` (paths from the root).
 pub(crate) struct NoteFiles {
     pub notes: Vec<(VaultPath, PathBuf)>,
     pub views: Vec<VaultPath>,
     pub non_portable: bool,
+    pub miscased: Vec<String>,
 }
 
 // Keeps `index.db` in step with the notes on disk for one vault root.
@@ -69,6 +73,7 @@ impl Indexer {
         let files = note_files(&self.root, &self.root)?;
         let mut report = ScanReport {
             non_portable: files.non_portable,
+            miscased: files.miscased,
             ..ScanReport::default()
         };
         for (path, file) in files.notes {
@@ -309,6 +314,7 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
     let mut found = Vec::new();
     let mut views = Vec::new();
     let mut non_portable = false;
+    let mut miscased = Vec::new();
     let mut pending = vec![start.to_path_buf()];
     while let Some(dir) = pending.pop() {
         let entries = match fs::read_dir(&dir) {
@@ -334,15 +340,23 @@ pub(crate) fn note_files(root: &Path, start: &Path) -> Result<NoteFiles> {
                     non_portable |= !exact;
                     found.push((path, entry.path()));
                 }
+                None if is_miscased_note(&name.to_string_lossy()) => {
+                    let file = entry.path();
+                    let relative = file.strip_prefix(root).unwrap_or(&file);
+                    let parts: Vec<_> = relative.iter().map(OsStr::to_string_lossy).collect();
+                    miscased.push(parts.join("/"));
+                }
                 None => non_portable |= Path::new(&name).extension() == Some(OsStr::new("md")),
             }
         }
     }
     non_portable |= has_case_twins(&found);
+    miscased.sort();
     Ok(NoteFiles {
         notes: found,
         views,
         non_portable,
+        miscased,
     })
 }
 
@@ -444,6 +458,7 @@ mod tests {
                 removed: vec!["projects/a.md".to_owned()],
                 embeds: Vec::new(),
                 non_portable: false,
+                miscased: Vec::new(),
             }
         );
         assert!(indexer.search("alpha", 5).unwrap().is_empty());

@@ -164,6 +164,14 @@ pub(crate) fn portable_stem(name: &str, chars: usize) -> String {
     stem
 }
 
+// Whether the file `name` ends in `.md` in another case (`README.MD`, `a.Md`): only a
+// lowercase `.md` makes a note, so the scan lists these as left out instead.
+pub(crate) fn is_miscased_note(name: &str) -> bool {
+    let at = name.len().saturating_sub(NOTE_SUFFIX.len());
+    let suffix = name.get(at..).unwrap_or_default();
+    at > 0 && suffix != NOTE_SUFFIX && suffix.eq_ignore_ascii_case(NOTE_SUFFIX)
+}
+
 // Notes are `.md` files outside hidden folders, each page's saved views a `.views.yaml`
 // file beside it; attachments sit flat in `.attachments/`.
 fn check_location(segments: &[&str]) -> std::result::Result<(), &'static str> {
@@ -197,6 +205,28 @@ mod tests {
             "entities/café notes.md",
         ] {
             assert_eq!(VaultPath::parse(input).unwrap().as_str(), input);
+        }
+    }
+
+    // Only a lowercase `.md` makes a note (I0a-12): accepting `.MD` would change what
+    // counts as a note, and on a disk that ignores case `a.md` and `a.MD` would collide.
+    #[test]
+    fn only_a_lowercase_md_ending_makes_a_note() {
+        for input in ["README.MD", "notes/Plan.Md", "a.mD"] {
+            assert!(VaultPath::parse(input).is_err(), "accepted {input:?}");
+            let name = input.rsplit('/').next().unwrap();
+            assert!(is_miscased_note(name), "{name:?} not seen as miscased");
+        }
+        for name in [
+            "a.md",
+            ".MD",
+            "MD",
+            "a.txt",
+            "a.views.yaml",
+            "a.MDX",
+            "é.MD",
+        ] {
+            assert_eq!(is_miscased_note(name), name == "é.MD", "{name:?}");
         }
     }
 

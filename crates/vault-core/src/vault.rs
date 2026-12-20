@@ -25,7 +25,7 @@ use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
 use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VIEWS_SUFFIX, VaultPath, fold};
 use crate::notes::policy::{AgentOp, WritePolicy, authorize, authorize_change};
-use crate::notes::portable::{self, Pass, Renames, SlugRename};
+use crate::notes::portable::{self, Kept, KeptReason, Pass, Renames, SlugRename};
 use crate::notes::schema::check_frontmatter;
 use crate::notes::tasks::{set_task_done, task_line, with_task};
 use crate::store::atomic_fs::check_folder_writable;
@@ -193,7 +193,10 @@ impl Vault {
             indexer,
             attachments,
             non_portable: scanned.non_portable,
-            renamed: Renames::default(),
+            renamed: Renames {
+                kept: miscased_kept(scanned.miscased),
+                ..Renames::default()
+            },
         })
     }
 
@@ -1715,6 +1718,16 @@ impl Vault {
     }
 }
 
+// Files left out for ending in `.MD` or another case of `.md`, listed with the pages that
+// kept their names so the window tells the user how to bring them in.
+fn miscased_kept(paths: Vec<String>) -> Vec<Kept> {
+    let reason = KeptReason::MiscasedExtension;
+    paths
+        .into_iter()
+        .map(|path| Kept { path, reason })
+        .collect()
+}
+
 // The index and the attachment queue, borrowed apart from the writer.
 struct IndexParts<'a> {
     indexer: &'a mut Indexer,
@@ -2397,7 +2410,7 @@ mod tests {
     use super::*;
     use crate::attachments::attachment_text::tests::pdf_with_pages;
     use crate::notes::diff::DiffKind;
-    use crate::notes::portable::{Kept, KeptReason, Renamed};
+    use crate::notes::portable::Renamed;
 
     fn open(root: &Path) -> Vault {
         Vault::open_with(root, TextExtractor::InProcess, &index_cache(root)).unwrap()
@@ -2557,6 +2570,37 @@ mod tests {
         let sensitive = !dir.join("probe").exists();
         fs::remove_file(dir.join("Probe")).unwrap();
         sensitive
+    }
+
+    // Only a lowercase `.md` makes a note (I0a-12); others are listed, not renamed.
+    #[test]
+    fn files_ending_in_another_case_of_md_are_listed_as_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "README.MD", "Read me\n");
+        outside(root, "notes/Plan.Md", "Plan\n");
+        outside(root, "notes/ok.md", "Ok\n");
+        outside(root, ".hidden/x.MD", "Hidden\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        let miscased = |path: &str| Kept {
+            path: path.to_owned(),
+            reason: KeptReason::MiscasedExtension,
+        };
+        assert_eq!(
+            vault.take_renamed(),
+            Renames {
+                kept: vec![miscased("README.MD"), miscased("notes/Plan.Md")],
+                ..Renames::default()
+            },
+        );
+        assert_eq!(
+            files(root),
+            vec![".hidden/x.MD", "README.MD", "notes/Plan.Md", "notes/ok.md"]
+        );
+        let listed: Vec<_> = vault.notes().unwrap().into_iter().map(|n| n.path).collect();
+        assert_eq!(listed, vec!["notes/ok.md"]);
     }
 
     // Characters Windows forbids can't be written there, so this runs on Unix.

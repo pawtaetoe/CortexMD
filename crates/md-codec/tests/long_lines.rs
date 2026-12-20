@@ -111,3 +111,45 @@ fn long_line_of_open_brackets() {
         assert_eq!(text_of(&markdown), markdown, "{unit:?}");
     }
 }
+
+// The saved form of `<`×400,000. Past the regex stack and backtrack limits,
+// it once came back as bare text with its entities left encoded.
+#[test]
+fn very_long_line_of_entities() {
+    let markdown = "&lt;".repeat(400_000);
+    let start = Instant::now();
+    let doc: Value = serde_json::from_str(&parse_to_json(&markdown)).unwrap();
+    let saved = serialize(&parse(&markdown));
+    let elapsed = start.elapsed();
+    assert!(elapsed < OPEN_BRACKETS_BUDGET, "took {elapsed:?}");
+    assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
+    assert_eq!(doc["content"][0]["type"], "paragraph");
+    // Plain `assert!`: a failed `assert_eq!` would print megabytes.
+    assert!(text_of(&markdown) == "<".repeat(400_000));
+    // Same as a short line, which saves as `&lt;\n`.
+    assert_eq!(serialize(&parse("&lt;")), "&lt;\n");
+    assert!(
+        saved == format!("{markdown}\n"),
+        "saved {} bytes",
+        saved.len()
+    );
+}
+
+// Past about 70,000 lines the backtrack limit once split the block line by line.
+#[test]
+fn paragraph_of_many_lines() {
+    let markdown = "a\n".repeat(100_000);
+    let doc: Value = serde_json::from_str(&parse_to_json(&markdown)).unwrap();
+    assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
+    assert_eq!(doc["content"][0]["type"], "paragraph");
+    assert!(text_of(&markdown) == markdown.trim_end());
+}
+
+#[test]
+fn table_of_many_rows() {
+    let markdown = format!("|a|b|\n|-|-|\n{}", "|c|d|\n".repeat(100_000));
+    let doc: Value = serde_json::from_str(&parse_to_json(&markdown)).unwrap();
+    assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
+    let rows = doc["content"][0]["content"].as_array().map(Vec::len);
+    assert_eq!(rows, Some(100_001));
+}

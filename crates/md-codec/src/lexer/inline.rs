@@ -13,7 +13,7 @@ use super::rules::{
     NOLINK, PUNCTUATION, REFLINK, REFLINK_SEARCH, TAG_RULE,
 };
 use super::{Kind, Lexer, LinkDef, Token, shared};
-use crate::js::{self, Captures, captures, find_at, group, re, test};
+use crate::js::{self, Captures, captures, find_at, find_at_starts, group, re, test};
 
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
 
@@ -207,7 +207,7 @@ impl Lexer {
 
         if !self.links.is_empty() {
             let mut pos = 0;
-            while let Some(caps) = find_at(&REFLINK_SEARCH, &masked, pos) {
+            while let Some(caps) = find_at_starts(&REFLINK_SEARCH, &masked, pos, &['!', '[']) {
                 let whole = caps
                     .get(0)
                     .map(|m| (m.start(), m.end(), m.as_str().to_string()));
@@ -242,7 +242,7 @@ impl Lexer {
         }
 
         let mut pos = 0;
-        while let Some(caps) = find_at(&BLOCK_SKIP, &masked, pos) {
+        while let Some(caps) = find_at_starts(&BLOCK_SKIP, &masked, pos, &['[', '`', '<']) {
             let Some(m) = caps.get(0) else { break };
             let (start, end) = (m.start(), m.end());
             let replacement = bracket_mask(js::utf16_len(m.as_str()));

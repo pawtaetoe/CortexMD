@@ -1,6 +1,8 @@
 // marked v17's GFM rules (lib/rules.ts), written out with JS class semantics.
 // - `\s` is the ECMAScript whitespace set and `.` stops at line terminators.
 // - `\d` and `\w` stay ASCII, as in JS.
+// - Atomic `(?>...)` wraps line runs that never need backtracking.
+//   fancy_regex stacks one entry per character otherwise, and gives up past 1M.
 
 use std::sync::LazyLock;
 
@@ -29,7 +31,7 @@ fn html_interrupt() -> String {
 // GFM table, without its leading caret.
 fn gfm_table_body() -> String {
     format!(
-        r" *([^\n ]{DOT}*)\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html}){DOT}*(?:\n|$))*)\n*|$)",
+        r" *([^\n ](?>{DOT}*))\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html})(?>{DOT}*)(?:\n|$))*)\n*|$)",
         hr = hr_body(),
         heading = heading_interrupt(),
         bq = BLOCKQUOTE_INTERRUPT,
@@ -47,7 +49,7 @@ fn paragraph_body(with_table: bool) -> String {
         String::new()
     };
     format!(
-        r"([^\n]+(?:\n(?!{hr}|{heading}|{bq}|{fences}|{list}|{html}{table}| +\n)[^\n]+)*)",
+        r"((?>[^\n]+)(?:\n(?!{hr}|{heading}|{bq}|{fences}|{list}|{html}{table}| +\n)(?>[^\n]+))*)",
         hr = hr_body(),
         heading = heading_interrupt(),
         bq = BLOCKQUOTE_INTERRUPT,
@@ -71,17 +73,19 @@ pub(crate) static HEADING: LazyLock<Regex> = LazyLock::new(|| {
         r"^ {{0,3}}(#{{1,6}})(?=[{WS}]|$)({DOT}*)(?:\n+|$)"
     ))
 });
+// Unlimited, as are PARAGRAPH and TABLE: each line's lookahead counts as backtracks.
+// The default limit gave up near 70,000 lines, splitting the block slowly.
 pub(crate) static LHEADING: LazyLock<Regex> = LazyLock::new(|| {
     let interrupts = format!(
         r"{bull} |(?: {{4}}| {{0,3}}\t)| {{0,3}}(?:`{{3,}}|~{{3,}})| {{0,3}}>| {{0,3}}#{{1,6}}| {{0,3}}<[^\n>]+>\n| {{0,3}}\|?(?:[:\- ]*\|)+[:\- ]*\n",
         bull = r" {0,3}(?:[*+-]|[0-9]{1,9}[.)])",
     );
-    re(&format!(
-        r"^(?!{interrupts})((?:{DOT}|\n(?![{WS}]*?\n|{interrupts}))+?)\n {{0,3}}(=+|-+) *(?:\n+|$)"
+    re_unlimited(&format!(
+        r"^(?!{interrupts})((?:(?>{DOT}+)|\n(?![{WS}]*?\n|{interrupts}))+?)\n {{0,3}}(=+|-+) *(?:\n+|$)"
     ))
 });
 pub(crate) static PARAGRAPH: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!("^{}", paragraph_body(true))));
+    LazyLock::new(|| re_unlimited(&format!("^{}", paragraph_body(true))));
 pub(crate) static BLOCKQUOTE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
         r"^( {{0,3}}> ?({}|[^\n]*)(?:\n|$))+",
@@ -109,7 +113,8 @@ pub(crate) static DEF: LazyLock<Regex> = LazyLock::new(|| {
         label = block_label(),
     ))
 });
-pub(crate) static TABLE: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{}", gfm_table_body())));
+pub(crate) static TABLE: LazyLock<Regex> =
+    LazyLock::new(|| re_unlimited(&format!("^{}", gfm_table_body())));
 pub(crate) static TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\n]+"));
 
 // Inline grammar.

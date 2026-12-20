@@ -102,7 +102,7 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
           {LEVEL_LABELS[level] ?? LEVEL_LABELS.read}
         </span>
       </header>
-      {treeStale && <StaleTreeNotice onRetry={reloadTree} />}
+      {treeStale && <StaleTreeNotice onRetry={() => reloadTree()} />}
       <div className="flex flex-1">
         {/* The outline keeps its own scroll at the bottom, so the tree above never moves. */}
         <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-72 shrink-0 flex-col border-r border-stone-200/80 bg-stone-50 md:flex dark:border-stone-800 dark:bg-stone-900">

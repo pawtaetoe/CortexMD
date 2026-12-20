@@ -62,6 +62,8 @@ function TreeRow({ page, tree, depth, current, isOpen, onToggle, onOpen }) {
           path={page.path}
           onOpen={onOpen}
           aria-current={here ? 'page' : undefined}
+          // Full title on hover; it equals the name, so it's read once.
+          title={page.title}
           className={`min-w-0 flex-1 truncate rounded-md px-1 text-[0.9375rem] leading-9 focus-visible:outline-2 focus-visible:outline-indigo-500 ${here ? 'font-medium' : ''}`}
         >
           {icon && (

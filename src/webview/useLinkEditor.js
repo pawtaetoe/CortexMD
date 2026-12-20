@@ -29,7 +29,7 @@ export function findPages(tree, query) {
 // uploads, and the others read.
 // - `body`: the page's body Markdown as loaded.
 // - `onOpen(path)`, `onThread(id)`: a page link or a comment's passage was clicked.
-// - `onCreated(path)`: the page picker made a sub-page.
+// - `onCreated({ path, title, parent })`: the page picker made a sub-page.
 // - `onError(error)`: an upload or page create failed.
 export function useLinkEditor({
   api,
@@ -70,8 +70,9 @@ export function useLinkEditor({
                 currentPath: path,
                 findNotes,
                 createPage: async (title) => {
-                  const page = await api.createPage(path, title.trim() || 'Untitled')
-                  onCreated(page.path)
+                  const pageTitle = title.trim() || 'Untitled'
+                  const page = await api.createPage(path, pageTitle)
+                  onCreated({ path: page.path, title: pageTitle, parent: path })
                   return page
                 },
                 openPage: (made) => onOpen(made),

@@ -11,6 +11,7 @@ import { ConflictNotice } from './ConflictNotice.jsx'
 import { CopyLinkButton } from './CopyLinkButton.jsx'
 import { LinkDialog } from './LinkDialog.jsx'
 import { LinkedFromList } from './LinkedFromList.jsx'
+import { MoreMenu } from './MoreMenu.jsx'
 import { PageLink } from './PageLink.jsx'
 import { headingsOf, sameHeadings } from './pageOutline.js'
 import { splitNote, threadsOf } from './noteText.js'
@@ -19,6 +20,10 @@ import { problemText } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
 import { useSelectedPassage } from './useSelectedPassage.js'
+
+// What More holds on a narrow bar; each id names the dialog it opens.
+const NEW_PAGE = { id: 'new', label: 'New page' }
+const MOVE_TO_BIN = { id: 'bin', label: 'Move to Bin' }
 
 const SAVE_TEXT = { saving: 'Saving…', saved: 'Saved', conflict: 'Saved' }
 
@@ -234,6 +239,7 @@ export function PageContent({
   const title = tree.titles.get(path) ?? 'Untitled'
   const icon = tree.icons.get(path)
   const trail = tree.ancestors(path)
+  const pageActions = isRoot ? [NEW_PAGE] : [NEW_PAGE, MOVE_TO_BIN]
 
   // The tab names the open page; the shell's title comes back when it closes.
   useEffect(() => {
@@ -246,59 +252,83 @@ export function PageContent({
 
   return (
     <div className={panelOpen ? 'md:pr-96' : ''}>
-      <div className="sticky top-14 z-10 flex min-h-12 items-center gap-1 overflow-x-auto bg-white/95 px-3 dark:bg-stone-950/95">
-        <nav aria-label="Where this page is" className="flex min-w-0 flex-1 items-center">
-          {trail.map((crumb) => (
-            <span key={crumb} className="flex min-w-0 shrink items-center">
-              <PageLink
-                path={crumb}
-                onOpen={onOpen}
-                className="truncate rounded-md px-1.5 text-sm leading-9 text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+      {/* Below the bar's wide layout the trail gets its own row, and below that New page and
+          Move to Bin fold into More, so the actions never squeeze the trail out. */}
+      <div className="@container sticky top-14 z-10 bg-white/95 dark:bg-stone-950/95">
+        <div className="flex flex-wrap items-center gap-x-1 px-3 @2xl:min-h-12 @2xl:flex-nowrap">
+          <nav
+            aria-label="Where this page is"
+            className="flex min-w-0 flex-1 basis-[calc(100%-4.5rem)] items-center @2xl:basis-auto"
+          >
+            {trail.map((crumb, index) => (
+              <span
+                key={crumb}
+                // Far crumbs shrink first, to an ellipsis; the nearest parent keeps a readable width.
+                className={`flex items-center ${index === trail.length - 1 ? 'min-w-24 shrink' : 'min-w-8 shrink-4'}`}
               >
-                {tree.titles.get(crumb)}
-              </PageLink>
-              <span aria-hidden="true" className="px-0.5 text-stone-300 dark:text-stone-600">
-                /
+                <PageLink
+                  path={crumb}
+                  onOpen={onOpen}
+                  title={tree.titles.get(crumb)}
+                  className="truncate rounded-md px-1.5 text-sm leading-9 text-stone-500 transition-colors duration-[120ms] hover:bg-stone-100 hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+                >
+                  {tree.titles.get(crumb)}
+                </PageLink>
+                <span aria-hidden="true" className="px-0.5 text-stone-300 dark:text-stone-600">
+                  /
+                </span>
               </span>
-            </span>
-          ))}
-        </nav>
-        {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
-        <CopyLinkButton
-          onFailed={() =>
-            setProblem('Couldn’t copy the link. Copy it from the address bar instead.')
-          }
-        />
-        {/* A reader can't add one, so with none there is nothing to open. */}
-        {(canComment || threads.length > 0) && (
-          <button
-            ref={commentsButton}
-            type="button"
-            onClick={() => setPanelOpen((open) => !open)}
-            aria-expanded={panelOpen}
-            className={`${QUIET_BUTTON} shrink-0 tabular-nums`}
-          >
-            Comments{threads.length > 0 ? ` ${threads.length}` : ''}
-          </button>
-        )}
-        {writable && (
-          <button
-            type="button"
-            onClick={() => setDialog('new')}
-            className={`${QUIET_BUTTON} shrink-0`}
-          >
-            New page
-          </button>
-        )}
-        {writable && !isRoot && (
-          <button
-            type="button"
-            onClick={() => setDialog('bin')}
-            className={`${QUIET_BUTTON} shrink-0`}
-          >
-            Move to Bin
-          </button>
-        )}
+            ))}
+          </nav>
+          {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
+          <div className="flex basis-full items-center gap-1 overflow-x-auto @2xl:basis-auto @2xl:shrink-0">
+            <CopyLinkButton
+              onFailed={() =>
+                setProblem('Couldn’t copy the link. Copy it from the address bar instead.')
+              }
+            />
+            {/* A reader can't add one, so with none there is nothing to open. */}
+            {(canComment || threads.length > 0) && (
+              <button
+                ref={commentsButton}
+                type="button"
+                onClick={() => setPanelOpen((open) => !open)}
+                aria-expanded={panelOpen}
+                className={`${QUIET_BUTTON} shrink-0 tabular-nums`}
+              >
+                Comments{threads.length > 0 ? ` ${threads.length}` : ''}
+              </button>
+            )}
+            {writable && (
+              <>
+                <span className="hidden @md:contents">
+                  <button
+                    type="button"
+                    onClick={() => setDialog('new')}
+                    className={`${QUIET_BUTTON} shrink-0`}
+                  >
+                    New page
+                  </button>
+                  {!isRoot && (
+                    <button
+                      type="button"
+                      onClick={() => setDialog('bin')}
+                      className={`${QUIET_BUTTON} shrink-0`}
+                    >
+                      Move to Bin
+                    </button>
+                  )}
+                </span>
+                <MoreMenu
+                  label="More page actions"
+                  items={pageActions}
+                  onRun={setDialog}
+                  className="@md:hidden"
+                />
+              </>
+            )}
+          </div>
+        </div>
       </div>
       <article className="mx-auto max-w-(--note-width) px-6 pt-8 pb-24">
         {problem && (
@@ -366,7 +396,7 @@ export function PageContent({
           parentTitle={title}
           onCreate={async (pageTitle) => {
             const made = await api.createPage(path, pageTitle)
-            await reloadTree()
+            await reloadTree({ path: made.path, title: pageTitle, parent: path })
             onOpen(made.path)
           }}
           onClose={() => setDialog(null)}

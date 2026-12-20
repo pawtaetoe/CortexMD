@@ -23,6 +23,13 @@ const readTree = (api) =>
     stateAfter,
   )
 
+// `state` with the page `made` in its tree, unless the tree already has it.
+function withPage(state, made) {
+  if (state.kind !== 'ready' || state.tree.has(made.path)) return state
+  const answer = { ...state.answer, pages: [...state.answer.pages, { icon: null, ...made }] }
+  return { ...state, answer, tree: new PageTree(answer) }
+}
+
 // The whole page for one link, `api` null when the address names none.
 export function LinkView({ api, identity }) {
   const [state, setState] = useState(() => (api ? { kind: 'loading' } : { kind: 'gone' }))
@@ -60,12 +67,19 @@ export function LinkView({ api, identity }) {
 
   // Read again from the open view, after a page is made, binned or changed elsewhere. Only a
   // locked or gone link leaves the view, so a server blip can't lose the open page's edits.
-  const refreshTree = useCallback(async () => {
-    const next = await readLatest()
-    if (!next) return
-    setTreeStale(next.kind === 'failed')
-    if (next.kind !== 'failed') setState(next)
-  }, [readLatest])
+  // - `made`: a page just made, `{ path, title, parent }`. It joins the tree shown even when
+  //   this read fails or a newer one is still under way, so opening it never shows the root.
+  const refreshTree = useCallback(
+    async (made) => {
+      const next = await readLatest()
+      if (next) {
+        setTreeStale(next.kind === 'failed')
+        if (next.kind !== 'failed') setState(next)
+      }
+      if (made) setState((now) => withPage(now, made))
+    },
+    [readLatest],
+  )
 
   // A call from the open view found the session over or the link gone; a read still under way
   // started before that, so its answer is dropped.

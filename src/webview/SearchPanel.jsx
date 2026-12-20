@@ -78,7 +78,11 @@ function SearchResults({ answer, query, onOpen, onRetry }) {
               onOpen={onOpen}
               className="block min-h-11 w-full rounded-lg px-2 py-2 transition-colors duration-[120ms] hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-stone-800/60"
             >
-              <span className="block truncate text-[0.9375rem] font-medium text-stone-800 dark:text-stone-100">
+              {/* On the title, not the link, so the tooltip isn't read out after the snippet. */}
+              <span
+                title={hit.title}
+                className="block truncate text-[0.9375rem] font-medium text-stone-800 dark:text-stone-100"
+              >
                 {hit.title}
               </span>
               {hit.snippet && (

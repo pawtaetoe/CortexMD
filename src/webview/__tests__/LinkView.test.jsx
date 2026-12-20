@@ -491,6 +491,139 @@ describe('LinkView', () => {
     expect(treeLink('Older page')).toBeUndefined()
   })
 
+  describe('a page made from New page', () => {
+    const MADE = 'plan/notes.md'
+    const withMade = () => ({
+      ...TREE,
+      level: 'write',
+      pages: [...TREE.pages, { path: MADE, title: 'Meeting notes', icon: null, parent: 'plan.md' }],
+    })
+
+    // Makes "Meeting notes" below the open page through the New page dialog.
+    async function makePage() {
+      await act(async () => button('New page').click())
+      await act(async () => type(document.querySelector('[role="dialog"] input'), 'Meeting notes'))
+      await act(async () => button('Create page').click())
+      await settle()
+      await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+      await settle()
+    }
+
+    beforeEach(() => {
+      serve({ level: 'write' })
+      routes['POST api/page/create'] = () => json(200, { path: MADE })
+      PAGES[MADE] = 'Agenda.\n'
+    })
+    afterEach(() => {
+      delete PAGES[MADE]
+    })
+
+    it('opens even when the tree read after it fails', async () => {
+      await render()
+      routes['GET api/tree'] = () => json(503)
+      await makePage()
+      expect(decodeURIComponent(window.location.hash)).toBe(`#${MADE}`)
+      expect(container.querySelector('h1').textContent).toBe('Meeting notes')
+      expect(container.querySelector('.note-content').textContent).toBe('Agenda.')
+      expect(treeLink('Meeting notes').getAttribute('aria-current')).toBe('page')
+      expect(text()).toContain('Couldn’t refresh the page list.')
+    })
+
+    it('opens even when a newer tree read overtakes the one after it', async () => {
+      await render()
+      const answers = []
+      routes['GET api/tree'] = () => new Promise((resolve) => answers.push(resolve))
+      await act(async () => button('New page').click())
+      await act(async () => type(document.querySelector('[role="dialog"] input'), 'Meeting notes'))
+      await act(async () => button('Create page').click())
+      await settle()
+      await act(async () => streams[0].emit('change', { paths: [MADE] }))
+      await settle()
+      expect(answers).toHaveLength(2)
+
+      // The first read answers from before the page, and is dropped for the newer one.
+      await act(async () => answers[0](json(200, { ...TREE, level: 'write' })))
+      await settle()
+      await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+      await settle()
+      expect(container.querySelector('h1').textContent).toBe('Meeting notes')
+
+      await act(async () => answers[1](json(200, withMade())))
+      await settle()
+      expect(container.querySelector('h1').textContent).toBe('Meeting notes')
+      expect(treeLink('Meeting notes')).toBeDefined()
+    })
+
+    it('opens from More, where a narrow bar keeps New page', async () => {
+      let made = false
+      routes['POST api/page/create'] = () => {
+        made = true
+        return json(200, { path: MADE })
+      }
+      routes['GET api/tree'] = () => json(200, made ? withMade() : { ...TREE, level: 'write' })
+      await render()
+      const more = button('More ▾')
+      expect(more.getAttribute('aria-expanded')).toBe('false')
+      await act(async () => more.click())
+      const menu = document.querySelector('[role="menu"][aria-label="More page actions"]')
+      expect(
+        [...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent),
+      ).toEqual(['New page'])
+      await act(async () => menu.querySelector('[role="menuitem"]').click())
+      expect(document.querySelector('[role="menu"]')).toBeNull()
+      await act(async () => type(document.querySelector('[role="dialog"] input'), 'Meeting notes'))
+      await act(async () => button('Create page').click())
+      await settle()
+      await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+      await settle()
+      expect(container.querySelector('h1').textContent).toBe('Meeting notes')
+      expect(document.activeElement).not.toBe(document.body)
+    })
+  })
+
+  it('shows the whole of a long title on hover in the tree, the trail and search', async () => {
+    const long = `Budget ${'and forecast '.repeat(16)}for Q4`.trim()
+    serve()
+    const answer = {
+      ...TREE,
+      pages: [
+        TREE.pages[0],
+        { ...TREE.pages[1], title: long },
+        {
+          path: 'plan/budget/march.md',
+          title: 'March',
+          icon: null,
+          parent: 'plan/budget.md',
+        },
+      ],
+    }
+    routes['GET api/tree'] = () => json(200, { ...answer, level: 'read' })
+    routes['GET api/search'] = () =>
+      json(200, [{ path: 'plan/budget.md', title: long, snippet: 'Numbers.' }])
+    PAGES['plan/budget/march.md'] = 'Spend.\n'
+    window.location.hash = encodeURIComponent('plan/budget/march.md')
+    await render()
+    delete PAGES['plan/budget/march.md']
+
+    expect(long.length).toBeGreaterThan(200)
+    expect(treeLink('March').getAttribute('title')).toBe('March')
+    expect(treeLink('Budget').getAttribute('title')).toBe(long)
+    const trail = container.querySelector('nav[aria-label="Where this page is"]')
+    expect([...trail.querySelectorAll('a')].map((crumb) => crumb.getAttribute('title'))).toEqual([
+      'Q4 plan',
+      long,
+    ])
+
+    await act(async () => type(container.querySelector('aside input[type="search"]'), 'numbers'))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    await settle()
+    const hit = container.querySelector('aside a[href="#plan%2Fbudget.md"]')
+    // The tooltip sits on the title alone, so the link's name isn't followed by it again.
+    expect(hit.hasAttribute('title')).toBe(false)
+    expect(hit.querySelector('[title]').getAttribute('title')).toBe(long)
+    expect(hit.querySelector('[title]').textContent).toBe(long)
+  })
+
   it('a tree read that never answers shows the failed view, which can load again', async () => {
     serve()
     routes['GET api/tree'] = () => new Promise(() => {})

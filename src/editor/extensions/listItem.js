@@ -15,33 +15,56 @@ const BLANK_LINE_AFTER = {
   fileEmbed: ['blockquote', 'table', 'bulletList', 'orderedList'],
   table: ['blockquote', 'table', 'bulletList', 'orderedList'],
   blockMath: ['blockquote', 'table', 'bulletList'],
-  orderedList: ['blockquote', 'table'],
 }
+
+// Blocks no line can continue.
+const WHOLE_BLOCKS = new Set(['heading', 'codeBlock', 'horizontalRule'])
 
 function needsBlankLine(previous, block) {
   if (block.type === 'paragraph') return true
-  // A list from `1.` ends a quote's or a table's text.
-  const { start, type } = block.attrs ?? {}
-  if (block.type === 'orderedList' && (start ?? 1) === 1 && !type) return false
+  if (block.type === 'orderedList') return orderedNeedsBlankLine(previous, block.attrs)
   return BLANK_LINE_AFTER[block.type]?.includes(previous.type) ?? false
 }
 
+// - Only a list from `1.` ends a quote's or a table's text.
+// - A lettered list right under a bullet item's text is part of it.
+// - A blank line and another delimiter keep two ordered lists apart.
+function orderedNeedsBlankLine(previous, { start, type } = {}) {
+  switch (previous.type) {
+    case 'blockquote':
+    case 'table':
+      return (start ?? 1) !== 1 || Boolean(type)
+    case 'bulletList':
+      return Boolean(type) && !WHOLE_BLOCKS.has(previous.content?.at(-1)?.content?.at(-1)?.type)
+    default:
+      return previous.type === 'orderedList'
+  }
+}
+
+// Whether a block written as `markdown` reads back as nothing, so its indent would drift: an
+// empty quote, or an empty paragraph in an ordered item. Between bullet items it is kept.
+const readsBackEmpty = (block, markdown, ordered) =>
+  isEmptyParagraph(block) ? ordered : /^[>\s]*$/.test(markdown)
+
 // A list item's blocks behind `prefix`, lines after the first indented by `indent`; the
-// first block's only if `indentFirst`.
+// first block's only if `indentFirst`, which bullet and task items set.
 export function renderItem(node, h, prefix, { indent = h.indent(''), indentFirst = true } = {}) {
   const [first, ...blocks] = node.content
   const indented = (markdown) => markdown.replaceAll('\n', `\n${indent}`)
   const main = h.renderChildren([first])
-  return blocks.reduce(
-    (output, block, index) => {
-      // A task's own text is one line to the reader, so a divider under it stays one.
-      const underTaskText =
-        index === 0 && node.type === 'taskItem' && block.type === 'horizontalRule'
-      const gap = !underTaskText && needsBlankLine(node.content[index], block) ? '\n\n' : '\n'
-      return `${output}${gap}${indent}${indented(h.renderChild(block, index + 1))}`
-    },
-    `${prefix}${indentFirst ? indented(main) : main}`,
-  )
+  let output = `${prefix}${indentFirst ? indented(main) : main}`
+  let previous = first
+  blocks.forEach((block, index) => {
+    const markdown = h.renderChild(block, index + 1)
+    if (readsBackEmpty(block, markdown, !indentFirst)) return
+    // A task's own text is one line to the reader, so a divider under it stays one.
+    const underTaskText =
+      previous === first && node.type === 'taskItem' && block.type === 'horizontalRule'
+    const gap = !underTaskText && needsBlankLine(previous, block) ? '\n\n' : '\n'
+    output += `${gap}${indent}${indented(markdown)}`
+    previous = block
+  })
+  return output
 }
 
 // List item that keeps every block it holds, and whose lines stay in the item.
@@ -56,8 +79,10 @@ export const CanonicalListItem = ListItem.extend({
   renderMarkdown(node, h, ctx) {
     if (!node.content?.length) return ''
     const ordered = ctx?.parentType === 'orderedList'
-    const { start, type } = ctx?.meta?.parentAttrs ?? {}
-    const prefix = ordered ? getListMarker(type, (start || 1) - 1 + (ctx.index || 0)) : '- '
+    const { start, type, delimiter = '.' } = ctx?.meta?.parentAttrs ?? {}
+    const prefix = ordered
+      ? getListMarker(type, (start || 1) - 1 + (ctx.index || 0)).replace('.', delimiter)
+      : '- '
     // A bullet item's lazy lines can end it (after a line holding `#`), so its first block is
     // indented. Ordered items keep lazy lines in the item.
     const output = renderItem(node, h, prefix, {
@@ -70,7 +95,7 @@ export const CanonicalListItem = ListItem.extend({
       const blocks = output.slice(output.indexOf('\n')).trimStart()
       if (second?.type === 'heading' && HEADING_LINE.test(blocks)) return `${prefix}${blocks}`
       // A lone `- ` line reads back as text and drops the item.
-      if (second || (ctx?.level ?? 1) > 1) {
+      if (output !== prefix || (ctx?.level ?? 1) > 1) {
         return `${prefix}${EMPTY_ITEM_TEXT}${output.slice(prefix.length)}`
       }
     }

@@ -1,11 +1,12 @@
 // Drops edge whitespace the parser strips, so it cannot drift over two saves:
 // - both ends of a heading;
+// - blank lines at both ends of a paragraph, left by a link definition;
 // - the start of a list item's first paragraph;
 // - the end of a bullet or task list's last line, however deeply nested;
 // - the end of a task item's blocks, in a task list beside a bullet list;
 // - in an ordered item (its own tokenizer trims each part), both ends of the
-//   first paragraph, the start of the next block, and the end of its last
-//   line before any nested ordered list.
+//   first paragraph and the start of its lines, the start of the next block,
+//   and the end of its last line before any nested ordered list.
 // Mirrors crates/md-codec/src/edge_whitespace.rs.
 
 const ITEM_TYPES = new Set(['listItem', 'taskItem'])
@@ -22,6 +23,8 @@ function trimNode(node) {
   let content = node.content.map(trimNode).map(trimMixedTasks)
   if (node.type === 'heading') {
     content = trimEnd(trimStart(content))
+  } else if (node.type === 'paragraph') {
+    content = content.map(trimBlankLines)
   } else if (ITEM_TYPES.has(node.type)) {
     content = withTextblock(content, 0, 'paragraph', trimStart)
   } else if (node.type === 'orderedList') {
@@ -48,7 +51,7 @@ function trimOrderedItem(item) {
   }
   let blocks = item.content
   if (blocks[0]?.type === 'paragraph' && blocks[0].content) {
-    blocks = withTextblock(blocks, 0, 'paragraph', trimEnd)
+    blocks = withTextblock(blocks, 0, 'paragraph', (text) => trimEnd(text).map(trimLineStarts))
     blocks = withTextblock(blocks, 1, 'paragraph', trimStart)
   }
   const last = blocks.findLastIndex((block) => block.type !== 'orderedList')
@@ -82,6 +85,22 @@ function withTextblock(nodes, index, type, trim) {
     return nodes
   }
   return nodes.with(index, { ...node, content: trim(node.content) })
+}
+
+function trimBlankLines(node, index, siblings) {
+  if (node.type !== 'text') {
+    return node
+  }
+  const text = index === 0 ? node.text.replace(/^(?:[ \t]*\n)+/, '') : node.text
+  const isLast = index === siblings.length - 1
+  return { ...node, text: isLast ? text.replace(/(?:\n[ \t]*)+$/, '') : text }
+}
+
+function trimLineStarts(node) {
+  if (node.type !== 'text' || node.marks?.some(({ type }) => type === 'code')) {
+    return node
+  }
+  return { ...node, text: node.text.replace(/\n[ \t]+/g, '\n') }
 }
 
 function trimStart(content) {

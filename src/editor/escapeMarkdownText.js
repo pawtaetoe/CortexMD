@@ -44,10 +44,19 @@ export class OpenBrackets {
 // - Keeps agent-readable text like `[decision]` and `snake_case` clean.
 // - `inLink` escapes every bracket, so none ends a link label early.
 // - `brackets` carries over to the block's next text node.
-export function escapeInlineText(text, inLink = false, brackets = new OpenBrackets()) {
+// - `beforeWikilink` escapes a last `[`, which would join a wikilink right after the text.
+export function escapeInlineText(
+  text,
+  inLink = false,
+  brackets = new OpenBrackets(),
+  beforeWikilink = false,
+) {
   let escaped = ''
   for (let i = 0; i < text.length; i += 1) {
-    escaped += escapeCharAt(text, i, inLink, brackets)
+    escaped +=
+      beforeWikilink && i === text.length - 1 && text[i] === '['
+        ? '\\['
+        : escapeCharAt(text, i, inLink, brackets)
   }
   brackets.leave(text)
   return escaped
@@ -116,7 +125,8 @@ function escapeCharAt(text, i, inLink, brackets) {
     case '`':
       return `\\${char}`
     case '\\':
-      return next === '' || ASCII_PUNCTUATION.test(next) ? '\\\\' : char
+      // Before a line end it would be a hard break.
+      return next === '' || next === '\n' || ASCII_PUNCTUATION.test(next) ? '\\\\' : char
     case '_':
       return ALPHANUMERIC.test(prev) && ALPHANUMERIC.test(next) ? char : '\\_'
     case ']':

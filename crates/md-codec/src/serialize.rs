@@ -377,16 +377,36 @@ fn to_alpha(position: i64) -> String {
     }
 }
 
-// `getListMarker`.
-fn list_marker(marker: Option<&str>, index: i64) -> String {
+// `getListMarker`, with the list's `delimiter`.
+fn list_marker(marker: Option<&str>, index: i64, delimiter: char) -> String {
     let position = index + 1;
-    match marker {
-        Some("a") => format!("{}. ", to_alpha(position)),
-        Some("A") => format!("{}. ", to_alpha(position).to_uppercase()),
-        Some("i") => format!("{}. ", crate::lexer::to_roman(position)),
-        Some("I") => format!("{}. ", crate::lexer::to_roman(position).to_uppercase()),
-        _ => format!("{position}. "),
-    }
+    let number = match marker {
+        Some("a") => to_alpha(position),
+        Some("A") => to_alpha(position).to_uppercase(),
+        Some("i") => crate::lexer::to_roman(position),
+        Some("I") => crate::lexer::to_roman(position).to_uppercase(),
+        _ => position.to_string(),
+    };
+    format!("{number}{delimiter} ")
+}
+
+// Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
+// one list. Empty paragraphs between them read back as nothing.
+fn list_delimiter(parent: Parent<'_>, index: usize) -> char {
+    let siblings = match parent.kind() {
+        // A toggle's blocks render under the toggle itself.
+        Some(NodeKind::Details { .. }) => parent.content().get(1).and_then(|c| c.kind.content()),
+        _ => None,
+    };
+    let siblings = siblings.map_or(parent.content(), Vec::as_slice);
+    let before = siblings
+        .iter()
+        .take(index)
+        .rev()
+        .filter(|node| !is_empty_paragraph(node))
+        .take_while(|node| matches!(node.kind, NodeKind::OrderedList { .. }))
+        .count();
+    if before % 2 == 0 { '.' } else { ')' }
 }
 
 // JS `Math.round` printed as JS prints whole numbers.
@@ -422,6 +442,7 @@ fn encode_text(
     text: &str,
     marks: &[Mark],
     parent: Parent<'_>,
+    next: Option<&Node>,
     brackets: &mut OpenBrackets,
 ) -> String {
     if is_code_parent(parent) || marks.iter().any(|mark| matches!(mark, Mark::Code)) {
@@ -433,7 +454,15 @@ fn encode_text(
         Some(NodeKind::Heading { .. }) => LINE_BREAK.replace_all(text, " "),
         _ => Cow::Borrowed(text),
     };
-    escape_inline_text(&encode_html_entities(&one_line), in_link, brackets)
+    // A mark's closing delimiter would stand between.
+    let before_wikilink =
+        marks.is_empty() && next.is_some_and(|node| matches!(node.kind, NodeKind::Wikilink { .. }));
+    escape_inline_text(
+        &encode_html_entities(&one_line),
+        in_link,
+        before_wikilink,
+        brackets,
+    )
 }
 
 // `renderNodesWithMarkBoundaries`.
@@ -499,7 +528,7 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         };
 
         let marks = node.kind.marks();
-        let mut content = encode_text(text, marks, parent, &mut brackets);
+        let mut content = encode_text(text, marks, parent, next, &mut brackets);
         let current = MarkMap::<Mark>::from_marks(marks);
 
         // Marks to open: ending here first, then continuing, inner first within each.
@@ -678,6 +707,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             text,
             marks.as_deref().unwrap_or(&[]),
             parent,
+            None,
             &mut OpenBrackets::default(),
         ),
         NodeKind::Paragraph {
@@ -762,56 +792,27 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 children(title, "", level)
             )
         }
-        NodeKind::BulletList { content }
-        | NodeKind::OrderedList { content, .. }
-        | NodeKind::TaskList { content } => content
+        NodeKind::BulletList { content } | NodeKind::TaskList { content } => content
             .as_ref()
             .map_or_else(String::new, |content| children(content, "\n", level + 1)),
-        NodeKind::ListItem { content } => {
-            let Some(content) = content else {
-                return String::new();
-            };
-            let prefix = match parent.kind() {
-                Some(NodeKind::OrderedList { attrs, .. }) => {
-                    let start = attrs
-                        .as_ref()
-                        .and_then(|a| a.start)
-                        .filter(|s| *s != 0)
-                        .unwrap_or(1);
-                    let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
-                    list_marker(marker, start - 1 + index as i64)
-                }
-                _ => "- ".to_string(),
-            };
-            // A bullet item's lazy lines can end it (after a line holding `#`), so its
-            // first block is indented. Ordered items keep lazy lines in the item.
-            let ordered = matches!(parent.kind(), Some(NodeKind::OrderedList { .. }));
-            let output = render_nested(content, me, &prefix, level, ordered, !ordered);
-            // An empty first paragraph is written as `&nbsp;` when nested or followed by
-            // another block: a lone `- ` line reads back as text and drops the item.
-            // A heading goes on the marker line instead, where it reads back the same.
-            let leading_empty = content.first().is_some_and(is_empty_paragraph);
-            let heading = output
-                .split_once('\n')
-                .map(|(_, blocks)| js::trim_start(blocks))
-                .filter(|blocks| {
-                    leading_empty
-                        && content
-                            .get(1)
-                            .is_some_and(|block| matches!(block.kind, NodeKind::Heading { .. }))
-                        && test(&HEADING_LINE, blocks)
-                });
-            if let Some(blocks) = heading {
-                format!("{prefix}{blocks}")
-            } else if leading_empty && (level > 1 || content.len() > 1) {
-                format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
-            } else if output == "- " {
-                // A lone `- ` line reads back as text; a bare `-` stays an empty item.
-                "-".to_string()
-            } else {
-                output
-            }
+        NodeKind::OrderedList { attrs, content } => {
+            let start = attrs
+                .as_ref()
+                .and_then(|a| a.start)
+                .filter(|s| *s != 0)
+                .unwrap_or(1);
+            let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
+            let delimiter = list_delimiter(parent, index);
+            let items = content.as_deref().unwrap_or(&[]).iter().enumerate();
+            items
+                .map(|(at, item)| {
+                    let prefix = list_marker(marker, start - 1 + at as i64, delimiter);
+                    render_list_item(item, &prefix, true, level + 1)
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
         }
+        NodeKind::ListItem { .. } => render_list_item(node, "- ", false, level),
         NodeKind::TaskItem { attrs, content } => {
             let Some(content) = content else {
                 return String::new();
@@ -850,6 +851,44 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         | NodeKind::TableHeader { .. }
         | NodeKind::TableCell { .. }
         | NodeKind::Unknown => String::new(),
+    }
+}
+
+// One item of a bullet or ordered list behind `prefix`.
+fn render_list_item(item: &Node, prefix: &str, ordered: bool, level: usize) -> String {
+    let NodeKind::ListItem {
+        content: Some(content),
+    } = &item.kind
+    else {
+        return String::new();
+    };
+    // A bullet item's lazy lines can end it (after a line holding `#`), so its
+    // first block is indented. Ordered items keep lazy lines in the item.
+    let me = Parent::Node(&item.kind);
+    let output = render_nested(content, me, prefix, level, ordered, !ordered);
+    // An empty first paragraph is written as `&nbsp;` when nested or followed by
+    // another block: a lone `- ` line reads back as text and drops the item.
+    // A heading goes on the marker line instead, where it reads back the same.
+    let leading_empty = content.first().is_some_and(is_empty_paragraph);
+    let heading = output
+        .split_once('\n')
+        .map(|(_, blocks)| js::trim_start(blocks))
+        .filter(|blocks| {
+            leading_empty
+                && content
+                    .get(1)
+                    .is_some_and(|block| matches!(block.kind, NodeKind::Heading { .. }))
+                && test(&HEADING_LINE, blocks)
+        });
+    if let Some(blocks) = heading {
+        format!("{prefix}{blocks}")
+    } else if leading_empty && (level > 1 || output != prefix) {
+        format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
+    } else if output == "- " {
+        // A lone `- ` line reads back as text; a bare `-` stays an empty item.
+        "-".to_string()
+    } else {
+        output
     }
 }
 
@@ -919,15 +958,34 @@ fn needs_blank_line(previous: &NodeKind, block: &NodeKind) -> bool {
                 Blockquote { .. } | Table { .. } | BulletList { .. }
             )
         }
-        // Only a list from `1.` ends a quote's or a table's text.
+        // - Only a list from `1.` ends a quote's or a table's text.
+        // - A lettered list right under a bullet item's text is part of it.
+        // - A blank line and another delimiter keep two ordered lists apart.
         OrderedList { attrs, .. } => {
-            let from_one = attrs
-                .as_ref()
-                .is_none_or(|attrs| attrs.start.unwrap_or(1) == 1 && attrs.marker.is_none());
-            !from_one && matches!(previous, Blockquote { .. } | Table { .. })
+            let start = attrs.as_ref().and_then(|attrs| attrs.start).unwrap_or(1);
+            let lettered = attrs.as_ref().is_some_and(|attrs| attrs.marker.is_some());
+            match previous {
+                Blockquote { .. } | Table { .. } => start != 1 || lettered,
+                BulletList { content } => lettered && !ends_with_whole_block(content.as_deref()),
+                OrderedList { .. } => true,
+                _ => false,
+            }
         }
         _ => false,
     }
+}
+
+// Whether the last of `items` ends with a block no line can continue.
+fn ends_with_whole_block(items: Option<&[Node]>) -> bool {
+    let blocks = items
+        .and_then(<[Node]>::last)
+        .and_then(|item| item.kind.content());
+    blocks.and_then(|blocks| blocks.last()).is_some_and(|last| {
+        matches!(
+            last.kind,
+            NodeKind::Heading { .. } | NodeKind::CodeBlock { .. } | NodeKind::HorizontalRule {}
+        )
+    })
 }
 
 // `renderNestedMarkdownContent`: prefix on the first block, the rest indented.
@@ -963,22 +1021,32 @@ fn render_nested(
         INDENT.to_string()
     };
     let mut output = format!("{prefix}{main}");
+    let mut previous = 0;
     for (index, child) in content.iter().enumerate().skip(1) {
         let rendered = render_node(child, me, index, level);
+        // Reads back as nothing, and its indent would drift: an empty quote, or an empty
+        // paragraph in an ordered item. Between bullet items the paragraph is kept.
+        let empty_quote = rendered.chars().all(|c| c == '>' || js::is_ws(c));
+        if (align_to_prefix && is_empty_paragraph(child))
+            || (empty_quote && !is_empty_paragraph(child))
+        {
+            continue;
+        }
         let indented = rendered
             .split('\n')
             .map(|line| format!("{indent}{line}"))
             .collect::<Vec<_>>()
             .join("\n");
         // A task's own text is one line to the reader, so a divider under it stays one.
-        let under_task_text = index == 1
+        let under_task_text = previous == 0
             && matches!(me.kind(), Some(NodeKind::TaskItem { .. }))
             && matches!(child.kind, NodeKind::HorizontalRule {});
-        let gap = if !under_task_text && needs_blank_line(&content[index - 1].kind, &child.kind) {
+        let gap = if !under_task_text && needs_blank_line(&content[previous].kind, &child.kind) {
             "\n\n"
         } else {
             "\n"
         };
+        previous = index;
         output.push_str(gap);
         output.push_str(&indented);
     }

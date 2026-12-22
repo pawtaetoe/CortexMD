@@ -46,14 +46,18 @@ const startsBlock = (lines, at) => {
 const opensWithBlock = (content) => FENCE_LINE.test(content) || HEADING_LINE.test(content)
 
 // The items of the ordered list `lines` start with, and how many lines they take. A marker
-// line indented past its item's own marker is that item's content.
+// line indented past its item's own marker is that item's content. Another delimiter after a
+// blank line starts another list, which is how the writer keeps two lists apart.
 function collectItems(lines) {
   const items = []
+  let listDelimiter
   let current = 0
   while (current < lines.length) {
     const match = matchItemLine(lines[current])
     if (!match) break
-    const [line, { length: indent }, marker, , content] = match
+    const [line, { length: indent }, marker, delimiter, content] = match
+    listDelimiter ??= delimiter
+    if (delimiter !== listDelimiter && !lines[current - 1].trim()) break
     const blockFirst = opensWithBlock(content)
     // Marker, delimiter and one space.
     const contentIndent = blockFirst ? line.length - content.length : indent + marker.length + 2
@@ -101,11 +105,16 @@ function itemBlocks(lines) {
   const first = lines.findIndex((line) => line.trim())
   if (first < 0) return ''
   const shift = startsBlock(lines, first) ? indentOf(lines[first]) : 0
-  return lines
+  const shifted = lines
     .slice(first)
     .map((line) => stripIndent(line, shift))
     .join('\n')
-    .trim()
+    .trimStart()
+  const blocks = shifted.trimEnd()
+  // An empty last item (`a. `) is text without its space.
+  const spaced = /^[ \t]/.test(shifted.slice(blocks.length))
+  const lastItem = spaced && matchItemLine(`${blocks.slice(blocks.lastIndexOf('\n') + 1)} `)
+  return lastItem && !lastItem[4] ? `${blocks} ` : blocks
 }
 
 function itemToken({ contentLines, raw }, lexer) {

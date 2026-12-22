@@ -39,9 +39,9 @@ static ORDERED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
 static THEMATIC_BREAK: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$"));
 static HEADING_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^#{{1,6}}(?:[{WS}]|$)")));
-// A heading with text.
+// A heading with text on its line.
 pub(crate) static HEADING_LINE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^#{{1,6}}[{WS}]+[^{WS}]")));
+    LazyLock::new(|| re(&format!(r"^#{{1,6}}[{WS}&&[^\n]]+[^{WS}]")));
 pub(crate) static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:`{3,}[^`\n]*$|~{3,})"));
 static BULLET_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[-+*][{WS}]+")));
 static REVIEW_MARK: LazyLock<Regex> =
@@ -454,8 +454,8 @@ fn marker_to_start(marker: &str) -> i64 {
     }
 }
 
-// `matchOrderedListItemLine`: (indent, marker, content).
-fn match_ordered_line(line: &str) -> Option<(String, String, String)> {
+// `matchOrderedListItemLine`: (indent, marker, delimiter, content).
+fn match_ordered_line(line: &str) -> Option<(String, String, String, String)> {
     let caps = captures(&ORDERED_ITEM, line)?;
     let marker = group(&caps, 2)?;
     if !marker.chars().all(|c| c.is_ascii_digit()) && detect_marker_type(marker).is_none() {
@@ -464,6 +464,7 @@ fn match_ordered_line(line: &str) -> Option<(String, String, String)> {
     Some((
         group(&caps, 1)?.to_string(),
         marker.to_string(),
+        group(&caps, 3)?.to_string(),
         group(&caps, 4)?.to_string(),
     ))
 }
@@ -513,15 +514,21 @@ fn interrupts_lazy_continuation(line: &str) -> bool {
 }
 
 // The items of the ordered list `lines` start with, and how many lines they take. A marker
-// line indented past its item's own marker is that item's content.
+// line indented past its item's own marker is that item's content. Another delimiter after a
+// blank line starts another list, which is how the writer keeps two lists apart.
 fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
     let mut items = Vec::new();
+    let mut list_delimiter = None;
     let mut current = 0;
     while current < lines.len() {
         let line = lines[current];
-        let Some((indent, marker, content)) = match_ordered_line(line) else {
+        let Some((indent, marker, delimiter, content)) = match_ordered_line(line) else {
             break;
         };
+        let after_blank = current > 0 && js::is_blank(lines[current - 1]);
+        if *list_delimiter.get_or_insert_with(|| delimiter.clone()) != delimiter && after_blank {
+            break;
+        }
         let indent_level = js::utf16_len(&indent);
         let opens_with_block = opens_item_with_block(&content);
         let content_indent = if opens_with_block {
@@ -1163,7 +1170,15 @@ fn item_blocks(lines: &[String]) -> String {
         0
     };
     let shifted: Vec<&str> = lines.iter().map(|line| strip_indent(line, shift)).collect();
-    js::trim(&shifted.join("\n")).to_string()
+    let shifted = shifted.join("\n");
+    let blocks = js::trim(&shifted);
+    // An empty last item (`a. `) is text without its space.
+    let last_line = format!("{} ", blocks.rsplit('\n').next().unwrap_or(blocks));
+    let spaced = js::trim_start(&shifted)[blocks.len()..].starts_with([' ', '\t']);
+    if spaced && match_ordered_line(&last_line).is_some_and(|(.., content)| content.is_empty()) {
+        return format!("{blocks} ");
+    }
+    blocks.to_string()
 }
 
 // Moves the lines after `fence` back by its closing line's indent: code on a task's marker

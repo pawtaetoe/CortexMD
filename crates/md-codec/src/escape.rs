@@ -73,8 +73,14 @@ impl OpenBrackets {
 
 // `escapeInlineText`:
 // - `in_link` escapes every bracket, so none ends a link label early.
+// - `before_wikilink` escapes a last `[`, which would join a wikilink right after the text.
 // - `brackets` carries over to the block's next text node.
-pub(crate) fn escape_inline_text(text: &str, in_link: bool, brackets: &mut OpenBrackets) -> String {
+pub(crate) fn escape_inline_text(
+    text: &str,
+    in_link: bool,
+    before_wikilink: bool,
+    brackets: &mut OpenBrackets,
+) -> String {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let has_tilde_pair = text.matches('~').count() > 1;
     let mut out = String::with_capacity(text.len() + 8);
@@ -87,7 +93,8 @@ pub(crate) fn escape_inline_text(text: &str, in_link: bool, brackets: &mut OpenB
                 out.push(c);
             }
             '\\' => {
-                if next.is_none_or(|n| n.is_ascii_punctuation()) {
+                // Before a line end it would be a hard break.
+                if next.is_none_or(|n| n == '\n' || n.is_ascii_punctuation()) {
                     out.push_str("\\\\");
                 } else {
                     out.push(c);
@@ -108,7 +115,8 @@ pub(crate) fn escape_inline_text(text: &str, in_link: bool, brackets: &mut OpenB
                 out.push(c);
             }
             '[' => {
-                if in_link || test(&LINK_LIKE_BRACKET, &text[at..]) {
+                let joins_wikilink = before_wikilink && next.is_none();
+                if in_link || joins_wikilink || test(&LINK_LIKE_BRACKET, &text[at..]) {
                     out.push_str("\\[");
                 } else {
                     brackets.open(&text[..at]);
@@ -215,7 +223,7 @@ mod tests {
     use super::*;
 
     fn escaped(text: &str) -> String {
-        escape_inline_text(text, false, &mut OpenBrackets::default())
+        escape_inline_text(text, false, false, &mut OpenBrackets::default())
     }
 
     #[test]

@@ -199,6 +199,37 @@ describe.each([
       ['escaped definition over two lines', '\\[a\nb]: c\n', '[a\nb\\]: c\n'],
       ['bracketed emphasis before a colon', 'q [*a*]: c\n', 'q [*a*]: c\n'],
       ['heading ending in an escaped `#`', '# a \\#\n', '# a \\#\n'],
+      ['bracket before a wikilink', '\\[[[w]]\n', '\\[[[w]]\n'],
+      ['bracket before a wikilink and a link end', '\\[[[w|a]](u)\n', '\\[[[w|a]](u)\n'],
+      ['emphasized bracket before a wikilink', '*[*[[w]]\n', '*[*[[w]]\n'],
+      ['backslash ending a line of raw HTML', '<b>\nq\\\nr\n', '&lt;b&gt;\nq\\\\\nr\n'],
+      ['neighbouring numbered lists', '1. a\n\n1) b\n\n1. c\n', '1. a\n\n1) b\n\n1. c\n'],
+      [
+        'neighbouring numbered lists in an item',
+        '- a\n  1. b\n\n  3) c\n',
+        '- a\n  1. b\n\n  3) c\n',
+      ],
+      [
+        'neighbouring numbered lists in a toggle',
+        '<details>\n<summary>s</summary>\n\n1. a\n\n1) b\n\n</details>\n',
+        '<details>\n<summary>s</summary>\n\n1. a\n\n1) b\n\n</details>\n',
+      ],
+      ['mixed delimiters without a blank line', '1. a\n2) b\n', '1. a\n2. b\n'],
+      ['one delimiter across a blank line', '1) a\n\n1) b\n', '1. a\n2. b\n'],
+      [
+        'lettered list after bullets in an item',
+        '1. a\n   - b\n\n   i. c\n',
+        '1. a\n   - b\n\n   i. c\n',
+      ],
+      [
+        'lettered list after a bullet ending in a heading',
+        '- a\n  - b\n    # c\n  i. d\n',
+        '- a\n  - b\n    # c\n  i. d\n',
+      ],
+      ['empty quote in a numbered item', '1. a\n   >\n2. b\n', '1. a\n2. b\n'],
+      ['empty heading in a numbered item', '1.\n   ##\n   a\n', '1. &nbsp;\n   ## \n\n   a\n'],
+      ['empty lettered item under item text', '1. a\n   b. \n', '1. a\n   b. &nbsp;\n'],
+      ['quote ending in a list only our reader knows', '> 1. \nb\n', '> 1. \n\nb\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {
@@ -283,6 +314,21 @@ describe.each([
       const quote = { type: 'blockquote', content: [{ type: 'paragraph', content: text('a ') }] }
       expect(codec.serialize({ type: 'doc', content: [quote] })).toBe('> a \n')
     })
+  })
+
+  it('neighbouring numbered lists from the editor stay apart', () => {
+    const list = (text) => ({
+      type: 'orderedList',
+      content: [
+        {
+          type: 'listItem',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+        },
+      ],
+    })
+    const markdown = codec.serialize({ type: 'doc', content: ['a', 'b', 'c'].map(list) })
+    expect(markdown).toBe('1. a\n\n1) b\n\n1. c\n')
+    expect(roundTrip(markdown)).toBe(markdown)
   })
 
   // Text typed in the editor must come back as the same text, never as syntax.

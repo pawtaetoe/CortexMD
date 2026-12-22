@@ -3,8 +3,8 @@
 // Backticks after the opening run make it inline code.
 export const FENCE_LINE = /^(?:`{3,}[^`\n]*$|~{3,})/
 
-// A heading with text.
-export const HEADING_LINE = /^#{1,6}\s+\S/
+// A heading with text on its line.
+export const HEADING_LINE = /^#{1,6}[^\S\n]+\S/
 
 const TABLE_DELIMITER = /^[ \t|:]*-[ \t|:-]*$/
 

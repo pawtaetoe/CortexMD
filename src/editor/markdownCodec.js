@@ -4,6 +4,7 @@ import { trimEdgeWhitespace } from './edgeWhitespace.js'
 import { emphasisMask } from './emphasisMask.js'
 import { OpenBrackets, escapeInlineText } from './escapeMarkdownText.js'
 import { createExtensions } from './extensions/index.js'
+import { blockquote } from './extensions/quoteTokenizer.js'
 
 // Containers opened inside each other before the rest stays text, as md-codec's `MAX_NESTING`.
 const MAX_NESTING = 100
@@ -18,12 +19,31 @@ const LINE_BREAK = /[ \t]*\n[ \t]*/g
 // A code fence on a task item's marker line.
 const FENCED_TASK = /^([^\S\n]*)([-+*]\s+\[[ xX]\]\s+)(`{3,}[^`\n]*(?=\n|$)|~{3,})/
 
+// Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
+// one list. Empty paragraphs between them read back as nothing.
+function listDelimiter(parent, index = 0) {
+  // A toggle's blocks render under the toggle itself.
+  const { content = [] } = (parent?.type === 'details' ? parent.content?.[1] : parent) ?? {}
+  const before = content
+    .slice(0, index)
+    .filter((node) => node.type !== 'paragraph' || node.content?.length)
+  const other = before.findLastIndex((node) => node.type !== 'orderedList')
+  return (before.length - 1 - other) % 2 ? ')' : '.'
+}
+
 // Replaces upstream's escape-everything pass with context-aware escaping.
 // Overrides non-public methods: @tiptap/markdown is pinned and the fixture tests guard upgrades.
 class CanonicalMarkdownManager extends MarkdownManager {
   #depth = 0
   // Of the text block being written.
   #brackets = new OpenBrackets()
+  #beforeWikilink = new Set()
+
+  // On the marked instance, as upstream lexes the task items of a mixed list with its own lexer.
+  constructor(options) {
+    super(options)
+    this.markedInstance.use({ tokenizer: { blockquote } })
+  }
 
   // - Past `MAX_NESTING`, quotes, lists and block extensions are not opened, as in md-codec.
   // - Emphasis skips code spans as they are read; `inlineTokens` masks before it recurses.
@@ -89,18 +109,26 @@ class CanonicalMarkdownManager extends MarkdownManager {
     return super.parseListToken({ ...token, items })
   }
 
-  renderNodes(...args) {
-    const outer = this.#brackets
+  renderNodes(nodes, ...args) {
+    const outer = [this.#brackets, this.#beforeWikilink]
     this.#brackets = new OpenBrackets()
+    // A mark's closing delimiter would stand between.
+    const opensWikilink = (node, index) =>
+      nodes[index + 1]?.type === 'wikilink' && !node.marks?.length
+    this.#beforeWikilink = new Set(Array.isArray(nodes) ? nodes.filter(opensWikilink) : [])
     try {
-      return super.renderNodes(...args)
+      return super.renderNodes(nodes, ...args)
     } finally {
-      this.#brackets = outer
+      ;[this.#brackets, this.#beforeWikilink] = outer
     }
   }
 
-  renderNodeToMarkdown(node, ...args) {
-    const markdown = super.renderNodeToMarkdown(node, ...args)
+  renderNodeToMarkdown(node, parentNode, index, ...args) {
+    if (node.type === 'orderedList') {
+      const attrs = { ...node.attrs, delimiter: listDelimiter(parentNode, index) }
+      return super.renderNodeToMarkdown({ ...node, attrs }, parentNode, index, ...args)
+    }
+    const markdown = super.renderNodeToMarkdown(node, parentNode, index, ...args)
     return node.type === 'heading' ? markdown.replace(CLOSING_HASHES, '$1\\$2') : markdown
   }
 
@@ -116,7 +144,8 @@ class CanonicalMarkdownManager extends MarkdownManager {
     const inLink = markTypes.includes('link')
     // A heading underlined with `---` may span lines; `#` headings hold one.
     const line = parentNode?.type === 'heading' ? text.replace(LINE_BREAK, ' ') : text
-    return escapeInlineText(encodeHtmlEntities(line), inLink, this.#brackets)
+    const beforeWikilink = this.#beforeWikilink.has(node)
+    return escapeInlineText(encodeHtmlEntities(line), inLink, this.#brackets, beforeWikilink)
   }
 }
 

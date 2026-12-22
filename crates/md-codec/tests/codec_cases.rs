@@ -539,3 +539,67 @@ fn trailing_hash_in_a_heading_is_kept() {
     assert_saves_as("# a # #\n", "# a \\#\n");
     assert_saves_as("# C#\n", "# C#\n");
 }
+
+#[test]
+fn literal_bracket_before_a_wikilink_stays_out_of_it() {
+    for (markdown, expected) in [
+        ("\\[[[w]]\n", "\\[[[w]]\n"),
+        ("\\[[[w|a]](u)\n", "\\[[[w|a]](u)\n"),
+        ("*[*[[w]]\n", "*[*[[w]]\n"),
+    ] {
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn neighbouring_numbered_lists_stay_apart() {
+    for (markdown, expected) in [
+        ("1. a\n\n1) b\n\n1. c\n", "1. a\n\n1) b\n\n1. c\n"),
+        ("- a\n  1. b\n\n  3) c\n", "- a\n  1. b\n\n  3) c\n"),
+        (
+            "<details>\n<summary>s</summary>\n\n1. a\n\n1) b\n\n</details>\n",
+            "<details>\n<summary>s</summary>\n\n1. a\n\n1) b\n\n</details>\n",
+        ),
+        ("1. a\n2) b\n", "1. a\n2. b\n"),
+        ("1) a\n\n1) b\n", "1. a\n2. b\n"),
+    ] {
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn blocks_in_items_settle_on_the_first_save() {
+    for (markdown, expected) in [
+        ("1. a\n   - b\n\n   i. c\n", "1. a\n   - b\n\n   i. c\n"),
+        (
+            "- a\n  - b\n    # c\n  i. d\n",
+            "- a\n  - b\n    # c\n  i. d\n",
+        ),
+        ("1. a\n   >\n2. b\n", "1. a\n2. b\n"),
+        ("1.\n   ##\n   a\n", "1. &nbsp;\n   ## \n\n   a\n"),
+        ("1. a\n   b. \n", "1. a\n   b. &nbsp;\n"),
+    ] {
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn text_around_raw_html_and_quotes_settles_on_the_first_save() {
+    for (markdown, expected) in [
+        ("<b>\nq\\\nr\n", "&lt;b&gt;\nq\\\\\nr\n"),
+        ("> 1. \nb\n", "> 1. \n\nb\n"),
+    ] {
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn neighbouring_numbered_lists_from_the_editor_stay_apart() {
+    let list = |text: &str| {
+        json!({ "type": "orderedList", "content": [
+            { "type": "listItem", "content": [text_block("paragraph", text)] },
+        ] })
+    };
+    let doc = json!({ "type": "doc", "content": [list("a"), list("b"), list("c")] });
+    assert_eq!(stable_markdown(&doc), "1. a\n\n1) b\n\n1. c\n");
+}

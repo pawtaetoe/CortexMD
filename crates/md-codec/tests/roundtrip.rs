@@ -204,19 +204,12 @@ fn ordered_list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
     })
 }
 
-// Blocks a blank line apart. A lone `1.` after an ordered list is left out: it starts a
-// second list, and joins the first on the second save.
+// Blocks a blank line apart.
 fn blocks(
     block: impl Strategy<Value = String>,
     count: std::ops::Range<usize>,
 ) -> impl Strategy<Value = String> {
-    prop::collection::vec(block, count)
-        .prop_filter("lone `1.` after an ordered list", |blocks| {
-            blocks
-                .windows(2)
-                .all(|pair| !(pair[0].starts_with("1.") && pair[1] == "1."))
-        })
-        .prop_map(|blocks| blocks.join("\n\n"))
+    prop::collection::vec(block, count).prop_map(|blocks| blocks.join("\n\n"))
 }
 
 fn block() -> impl Strategy<Value = String> {

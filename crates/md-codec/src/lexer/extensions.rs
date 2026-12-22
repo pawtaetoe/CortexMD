@@ -631,7 +631,7 @@ impl Lexer {
 
     // `^\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]`, finding each stop through `ahead`.
     // The target and alias always run to their first stop, so no backtracking is needed.
-    fn wikilink(src: &str, ahead: &mut Ahead) -> Option<Token> {
+    pub(super) fn wikilink(src: &str, ahead: &mut Ahead) -> Option<Token> {
         if !src.starts_with("[[") {
             return None;
         }

@@ -11,15 +11,45 @@ const LINK_LIKE_BRACKET = /^\[(?:\[|[^\]\n]*\][([:]|[ xX]\])/
 // Line starts that would reparse as a heading, list, rule, or block math.
 const BLOCK_START = /^(?:(#{1,6}|[-+*]|[-=]{3,})(?=\s|$)|(\d{1,9})([.)])(?=\s|$)|(\$\$))/
 
+// Unescaped `[` still open in a text block, across its text nodes.
+export class OpenBrackets {
+  #count = 0
+  // The outermost one opens the block, so `]:` would make it a definition.
+  #leadsBlock = false
+  #pastStart = false
+
+  open(before) {
+    if (this.#count === 0) {
+      this.#leadsBlock = !this.#pastStart && !before.trim()
+    }
+    this.#count += 1
+  }
+
+  close() {
+    this.#count = Math.max(0, this.#count - 1)
+  }
+
+  // Whether `]` before `next` would end a link or definition label.
+  endsLabel(next) {
+    return this.#count > 0 && (next === '(' || (next === ':' && this.#leadsBlock))
+  }
+
+  leave(text) {
+    this.#pastStart ||= Boolean(text.trim())
+  }
+}
+
 // Escapes only characters that would reparse as inline syntax.
 // - Ambiguous positions (text node edges) escape, the safe direction.
 // - Keeps agent-readable text like `[decision]` and `snake_case` clean.
 // - `inLink` escapes every bracket, so none ends a link label early.
-export function escapeInlineText(text, inLink = false) {
+// - `brackets` carries over to the block's next text node.
+export function escapeInlineText(text, inLink = false, brackets = new OpenBrackets()) {
   let escaped = ''
   for (let i = 0; i < text.length; i += 1) {
-    escaped += escapeCharAt(text, i, inLink)
+    escaped += escapeCharAt(text, i, inLink, brackets)
   }
+  brackets.leave(text)
   return escaped
 }
 
@@ -77,7 +107,7 @@ function escapeBlockMarker(_match, marker, digits, delimiter, dollars) {
   return digits ? `${digits}\\${delimiter}` : `\\${marker}`
 }
 
-function escapeCharAt(text, i, inLink) {
+function escapeCharAt(text, i, inLink, brackets) {
   const char = text[i]
   const prev = text[i - 1] ?? ''
   const next = text[i + 1] ?? ''
@@ -90,9 +120,18 @@ function escapeCharAt(text, i, inLink) {
     case '_':
       return ALPHANUMERIC.test(prev) && ALPHANUMERIC.test(next) ? char : '\\_'
     case ']':
-      return inLink ? '\\]' : char
+      // Would end an earlier `[` as a link or definition label.
+      if (inLink || brackets.endsLabel(next)) {
+        return '\\]'
+      }
+      brackets.close()
+      return char
     case '[':
-      return inLink || LINK_LIKE_BRACKET.test(text.slice(i)) ? '\\[' : char
+      if (inLink || LINK_LIKE_BRACKET.test(text.slice(i))) {
+        return '\\['
+      }
+      brackets.open(text.slice(0, i))
+      return char
     case '~': {
       const hasPartner = text.indexOf('~', i + 1) !== -1 || text.lastIndexOf('~', i - 1) !== -1
       return hasPartner ? '\\~' : char

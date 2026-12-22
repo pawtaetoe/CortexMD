@@ -199,10 +199,9 @@ pub(crate) static DEL_RDELIM: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 pub(crate) static ANY_PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\\({PUNCT})")));
+// marked's `blockSkip` without its code spans, which `mask` hides first.
 pub(crate) static BLOCK_SKIP: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"\[(?:[^\[\]`]|(`+)[^`]+\1(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|(?<!`)()(`+)[^`]+\3(?!`)|<(?! )[^<>]*?>",
-    )
+    re(r"\[[^\[\]`]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|<(?! )[^<>]*?>")
 });
 pub(crate) static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(

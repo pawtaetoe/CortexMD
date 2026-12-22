@@ -8,7 +8,8 @@ use fancy_regex::Regex;
 
 use crate::edge_whitespace;
 use crate::escape::{
-    encode_html_entities, escape_block_starts, escape_inline_text, link_destination, link_title,
+    OpenBrackets, encode_html_entities, escape_block_starts, escape_inline_text, link_destination,
+    link_title,
 };
 use crate::js::{self, WS, re, test};
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
@@ -415,12 +416,17 @@ fn is_code_parent(parent: Parent<'_>) -> bool {
     matches!(parent.kind(), Some(NodeKind::CodeBlock { .. }))
 }
 
-fn encode_text(text: &str, marks: &[Mark], parent: Parent<'_>) -> String {
+fn encode_text(
+    text: &str,
+    marks: &[Mark],
+    parent: Parent<'_>,
+    brackets: &mut OpenBrackets,
+) -> String {
     if is_code_parent(parent) || marks.iter().any(|mark| matches!(mark, Mark::Code)) {
         return text.to_string();
     }
     let in_link = marks.iter().any(|mark| matches!(mark, Mark::Link { .. }));
-    escape_inline_text(&encode_html_entities(text), in_link)
+    escape_inline_text(&encode_html_entities(text), in_link, brackets)
 }
 
 // `renderNodesWithMarkBoundaries`.
@@ -431,6 +437,7 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
     let mut active: MarkMap<Mark> = MarkMap::default();
     let mut reopen_html: Vec<&'static str> = Vec::new();
     let mut modes: MarkMap<Mode> = MarkMap::default();
+    let mut brackets = OpenBrackets::default();
     let mut result: Vec<(usize, String)> = Vec::new();
     let mut put = |index: usize, text: String, append: bool| match result.last_mut() {
         Some((last, existing)) if *last == index => {
@@ -485,7 +492,7 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         };
 
         let marks = node.kind.marks();
-        let mut content = encode_text(text, marks, parent);
+        let mut content = encode_text(text, marks, parent, &mut brackets);
         let current = MarkMap::<Mark>::from_marks(marks);
 
         // Marks to open: ending here first, then continuing, inner first within each.
@@ -660,9 +667,12 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
     };
     let previous = index.checked_sub(1).and_then(|i| parent.content().get(i));
     match kind {
-        NodeKind::Text { text, marks } => {
-            encode_text(text, marks.as_deref().unwrap_or(&[]), parent)
-        }
+        NodeKind::Text { text, marks } => encode_text(
+            text,
+            marks.as_deref().unwrap_or(&[]),
+            parent,
+            &mut OpenBrackets::default(),
+        ),
         NodeKind::Paragraph {
             content: Some(content),
         } if content
@@ -698,7 +708,13 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 } else {
                     usize::from(attrs.level)
                 });
-                format!("{level_marks} {}", children(content, "", level))
+                let mut markdown = format!("{level_marks} {}", children(content, "", level));
+                // The parser would drop a last `#` run as the heading's closing sequence.
+                let body = markdown.trim_end_matches('#');
+                if body.len() < markdown.len() && body.ends_with(js::is_ws) {
+                    markdown.insert(body.len(), '\\');
+                }
+                markdown
             }
         },
         NodeKind::Blockquote { content } => match content {

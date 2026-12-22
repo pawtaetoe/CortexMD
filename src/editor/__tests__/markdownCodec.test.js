@@ -98,6 +98,23 @@ describe.each([
       // A `-` right under an item's text underlines it as a heading (CommonMark
       // setext), so it is not an item; the heading becomes text (bug 16).
       ['dash under item text', '- a\n  -\n', '- a\n'],
+      [
+        'emphasis after a code span holding backticks',
+        '`` 0 ``` `` *a* `b`\n',
+        '` 0 ``` ` *a* `b`\n',
+      ],
+      ['emphasis after a code span ending in a backslash', '`\\` *a* `b`\n', '`\\` *a* `b`\n'],
+      ['emphasis after a backtick in a link address', '[a](u`x) *b* `c`\n', '[a](u`x) *b* `c`\n'],
+      ['emphasis before an escaped emoji', '*a*\\😀\n', '*a*\\😀\n'],
+      [
+        'bracket line before an escaped bracket',
+        '[\n[0 \\](https://x.y/a)\n',
+        '[\n\\[0 \\]([https://x.y/a](https://x.y/a))\n',
+      ],
+      ['escaped bracket closed after emphasis', '\\[a *b* c](u)\n', '[a *b* c\\](u)\n'],
+      ['escaped definition over two lines', '\\[a\nb]: c\n', '[a\nb\\]: c\n'],
+      ['bracketed emphasis before a colon', 'q [*a*]: c\n', 'q [*a*]: c\n'],
+      ['heading ending in an escaped `#`', '# a \\#\n', '# a \\#\n'],
     ]
 
     it.each(cases)('%s', (_label, input, canonical) => {

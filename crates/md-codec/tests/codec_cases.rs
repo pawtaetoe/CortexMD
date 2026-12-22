@@ -429,3 +429,53 @@ fn list_item_continuation_lines_are_indented() {
     let doc = json!({ "type": "doc", "content": [in_ordered] });
     assert_eq!(stable_markdown(&doc), "1. a\n   - b #  \n     c\n");
 }
+
+// Checks `markdown` saves as `expected`, which then stays put.
+fn assert_saves_as(markdown: &str, expected: &str) {
+    assert_eq!(round_trip(markdown), expected, "input {markdown:?}");
+    assert_eq!(round_trip(expected), expected, "input {markdown:?}");
+}
+
+#[test]
+fn emphasis_after_code_spans_is_kept() {
+    // A code span holding backticks, or ending in a backslash.
+    assert_saves_as("`` 0 ``` `` *a* `b`\n", "` 0 ``` ` *a* `b`\n");
+    assert_saves_as("`\\` *a* `b`\n", "`\\` *a* `b`\n");
+    assert_saves_as("`\\` ~~a~~ `b`\n", "`\\` ~~a~~ `b`\n");
+    // Backticks in a link address, a tag, a wikilink or math open no code span.
+    for unit in ["[a](u`x)", "[[a`b]]", "$`$"] {
+        let markdown = format!("{unit} *b* `c`\n");
+        assert_saves_as(&markdown, &markdown);
+    }
+    // Emphasis marks inside a code span stay code.
+    assert_saves_as("*a `b*` c*\n", "*a `b*` c*\n");
+}
+
+#[test]
+fn emphasis_before_an_escaped_emoji_is_kept() {
+    assert_saves_as("*a*\\😀\n", "*a*\\😀\n");
+    // Once a panic.
+    assert_saves_as("*b*😀~~\\😀\n", "*b*😀\\~\\~\\😀\n");
+}
+
+#[test]
+fn literal_brackets_never_become_a_link_or_definition() {
+    assert_saves_as(
+        "[\n[0 \\](https://x.y/a)\n",
+        "[\n\\[0 \\]([https://x.y/a](https://x.y/a))\n",
+    );
+    assert_saves_as("\\[a\nb](u)\n", "[a\nb\\](u)\n");
+    assert_saves_as("\\[a *b* c](u)\n", "[a *b* c\\](u)\n");
+    assert_saves_as("\\[a\nb]: c\n", "[a\nb\\]: c\n");
+    // No label can end here, so nothing is escaped.
+    for markdown in ["q [*a*]: c\n", "[a] b](u)\n", "[1] (a)\n"] {
+        assert_saves_as(markdown, markdown);
+    }
+}
+
+#[test]
+fn trailing_hash_in_a_heading_is_kept() {
+    assert_saves_as("# a \\#\n", "# a \\#\n");
+    assert_saves_as("# a # #\n", "# a \\#\n");
+    assert_saves_as("# C#\n", "# C#\n");
+}

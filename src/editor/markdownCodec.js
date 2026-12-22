@@ -1,7 +1,8 @@
 import { encodeHtmlEntities, resolveExtensions } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
 import { trimEdgeWhitespace } from './edgeWhitespace.js'
-import { escapeInlineText } from './escapeMarkdownText.js'
+import { emphasisMask } from './emphasisMask.js'
+import { OpenBrackets, escapeInlineText } from './escapeMarkdownText.js'
 import { createExtensions } from './extensions/index.js'
 
 // Containers opened inside each other before the rest stays text, as md-codec's `MAX_NESTING`.
@@ -9,12 +10,18 @@ const MAX_NESTING = 100
 
 const noMatch = () => undefined
 
+// A `#` run ending a heading, which the parser would drop as its closing sequence.
+const CLOSING_HASHES = /(\s)(#+)$/
+
 // Replaces upstream's escape-everything pass with context-aware escaping.
 // Overrides non-public methods: @tiptap/markdown is pinned and the fixture tests guard upgrades.
 class CanonicalMarkdownManager extends MarkdownManager {
   #depth = 0
+  // Of the text block being written.
+  #brackets = new OpenBrackets()
 
-  // Past `MAX_NESTING`, quotes, lists and block extensions are not opened, as in md-codec.
+  // - Past `MAX_NESTING`, quotes, lists and block extensions are not opened, as in md-codec.
+  // - Emphasis skips code spans as they are read; `inlineTokens` masks before it recurses.
   createLexer() {
     const manager = this
     const lexer = super.createLexer()
@@ -37,7 +44,32 @@ class CanonicalMarkdownManager extends MarkdownManager {
         this.tokenizer = tokenizer
       }
     }
+    const inlineTokens = lexer.inlineTokens.bind(lexer)
+    let source = ''
+    lexer.inlineTokens = (src, tokens) => {
+      source = src
+      return inlineTokens(src, tokens)
+    }
+    lexer.options = {
+      ...lexer.options,
+      hooks: { emStrongMask: (masked) => emphasisMask(lexer, source, masked) },
+    }
     return lexer
+  }
+
+  renderNodes(...args) {
+    const outer = this.#brackets
+    this.#brackets = new OpenBrackets()
+    try {
+      return super.renderNodes(...args)
+    } finally {
+      this.#brackets = outer
+    }
+  }
+
+  renderNodeToMarkdown(node, ...args) {
+    const markdown = super.renderNodeToMarkdown(node, ...args)
+    return node.type === 'heading' ? markdown.replace(CLOSING_HASHES, '$1\\$2') : markdown
   }
 
   encodeTextForMarkdown(text, node, parentNode) {
@@ -49,7 +81,8 @@ class CanonicalMarkdownManager extends MarkdownManager {
     if (inCode) {
       return text
     }
-    return escapeInlineText(encodeHtmlEntities(text), markTypes.includes('link'))
+    const inLink = markTypes.includes('link')
+    return escapeInlineText(encodeHtmlEntities(text), inLink, this.#brackets)
   }
 }
 

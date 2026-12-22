@@ -98,6 +98,27 @@ fn long_line_of_delimiters_keeps_letters() {
     }
 }
 
+// Code spans, links and brackets around them are each read once.
+#[test]
+fn long_line_with_code_spans() {
+    for unit in [
+        "`a` ",
+        "`\\` ",
+        "`` ` `` ",
+        "[a`](u) ",
+        "\\[a\n](u) ",
+        "[ `",
+    ] {
+        let count = 100_000 / unit.len();
+        let markdown = format!("{}`b`", unit.repeat(count));
+        let start = Instant::now();
+        let saved = serialize(&parse(&markdown));
+        let elapsed = start.elapsed();
+        assert!(elapsed < OPEN_BRACKETS_BUDGET, "{unit:?} took {elapsed:?}");
+        assert_eq!(serialize(&parse(&saved)), saved, "{unit:?}");
+    }
+}
+
 // Pasted minified data. Quadratic lexing would take minutes in release, hours in debug.
 #[test]
 fn long_line_of_open_brackets() {

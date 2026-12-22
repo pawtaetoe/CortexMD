@@ -2,6 +2,7 @@
 // - both ends of a heading;
 // - the start of a list item's first paragraph;
 // - the end of a bullet or task list's last line, however deeply nested;
+// - the end of a task item's blocks, in a task list beside a bullet list;
 // - in an ordered item (its own tokenizer trims each part), both ends of the
 //   first paragraph, the start of the next block, and the end of its last
 //   line before any nested ordered list.
@@ -16,8 +17,28 @@ pub(crate) fn trim(doc: &Document) -> Document {
 }
 
 fn trim_nodes(nodes: &mut [Node]) {
-    for node in nodes {
+    for node in nodes.iter_mut() {
         trim_node(node);
+    }
+    for index in 1..nodes.len() {
+        match (&nodes[index - 1].kind, &nodes[index].kind) {
+            (NodeKind::BulletList { .. }, NodeKind::TaskList { .. }) => {
+                trim_task_blocks(&mut nodes[index]);
+            }
+            (NodeKind::TaskList { .. }, NodeKind::BulletList { .. }) => {
+                trim_task_blocks(&mut nodes[index - 1]);
+            }
+            _ => {}
+        }
+    }
+}
+
+// The two lists are read as one, whose task items have their blocks trimmed.
+fn trim_task_blocks(list: &mut Node) {
+    for item in list.kind.content_mut().into_iter().flatten() {
+        if let Some([_, .., last]) = item.kind.content_mut().map(Vec::as_mut_slice) {
+            trim_last_line(last);
+        }
     }
 }
 

@@ -491,7 +491,6 @@ impl Lexer {
         let raw = group(&caps, 0)?;
         let text = remove_code_indent(raw);
         let mut token = Token::new(Kind::Code, raw);
-        token.indented = true;
         token.text = js::rtrim_char(&text, '\n').to_string();
         Some(token)
     }

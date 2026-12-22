@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, DOT, WS, captures, group, re, test};
-use crate::lexer::{Align, Kind, Lexer, Token};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -387,14 +387,23 @@ impl Parser {
             &item.raw
         };
         let lines: Vec<&str> = source.split('\n').collect();
-        let main = captures(&TASK_ITEM_LINE, lines[0])
+        let mut main = captures(&TASK_ITEM_LINE, lines[0])
             .and_then(|c| group(&c, 2).map(str::to_string))
             .unwrap_or_default();
+        // A code fence on the marker line opens a block under an empty first line.
+        let fence = test(&FENCE_LINE, &main).then(|| {
+            let indent = lines[0].len() - js::trim_start(lines[0]).len();
+            format!("{}  {}", &lines[0][..indent], std::mem::take(&mut main))
+        });
+        let nested: Vec<&str> = fence
+            .as_deref()
+            .into_iter()
+            .chain(lines[1..].iter().copied())
+            .collect();
         let checked = captures(&TASK_ITEM_START, source)
             .is_some_and(|c| group(&c, 2) == Some("x") || group(&c, 2) == Some("X"));
         let mut nested_tokens = Vec::new();
-        if lines.len() > 1 && !js::is_blank(&lines[1..].join("\n")) {
-            let nested = &lines[1..];
+        if !js::is_blank(&nested.join("\n")) {
             let min_indent = nested
                 .iter()
                 .filter(|line| !js::is_blank(line))
@@ -538,22 +547,16 @@ impl Parser {
                     content: Some(content),
                 }
             }
-            Kind::Code => {
-                if !token.raw.starts_with("```") && !token.raw.starts_with("~~~") && !token.indented
-                {
-                    return None;
-                }
-                NodeKind::CodeBlock {
-                    attrs: CodeBlockAttrs {
-                        language: token.lang.clone().filter(|lang| !lang.is_empty()),
-                    },
-                    content: Some(if token.text.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![text(token.text.clone())]
-                    }),
-                }
-            }
+            Kind::Code => NodeKind::CodeBlock {
+                attrs: CodeBlockAttrs {
+                    language: token.lang.clone().filter(|lang| !lang.is_empty()),
+                },
+                content: Some(if token.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![text(token.text.clone())]
+                }),
+            },
             Kind::Hr => NodeKind::HorizontalRule {},
             Kind::Text => NodeKind::Text {
                 text: token.text.clone(),
@@ -648,14 +651,6 @@ impl Parser {
         }
         let tokens = &text_as_paragraphs(tokens);
         if let Some(first) = tokens.first() {
-            if first.kind == Kind::Heading {
-                let first_tokens = first.tokens.borrow();
-                let mut content = vec![paragraph(self.parse_inline(&first_tokens))];
-                if tokens.len() > 1 {
-                    content.extend(self.parse_tokens(&tokens[1..], true));
-                }
-                return item(content);
-            }
             let first_tokens = first.tokens.borrow();
             if tokens.iter().any(|t| t.kind == Kind::Paragraph) {
                 content = self.parse_tokens(tokens, true);
@@ -674,16 +669,13 @@ impl Parser {
         item(ensure_leading_paragraph(content))
     }
 
-    // `parseListItems` of the ordered list: bare text stays unparsed text.
+    // `parseListItems` of the ordered list.
     fn ordered_list_item(&mut self, item: &Token) -> Node {
-        let tokens = item.tokens.borrow();
-        let mut content = Vec::new();
-        for token in tokens.iter() {
-            match token.kind {
-                Kind::Text => content.push(paragraph(self.parse_token(token, false))),
-                _ => content.extend(self.parse_token(token, false)),
-            }
-        }
+        let tokens = text_as_paragraphs(&item.tokens.borrow());
+        let mut content: Vec<Node> = tokens
+            .iter()
+            .flat_map(|token| self.parse_token(token, false))
+            .collect();
         // An empty item (`1.`) or one opening with a block still gets its leading
         // paragraph, as bullet items do: the schema needs one and the writer expects it.
         if content.is_empty() {

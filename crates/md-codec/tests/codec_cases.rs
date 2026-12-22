@@ -107,8 +107,68 @@ fn non_canonical_input_normalizes_then_stays_stable() {
         ("- a\n\n  -\n", "- a\n  - &nbsp;\n"),
         ("- a\n  - b\n  -\n", "- a\n  - b\n  - &nbsp;\n"),
         // A `-` right under an item's text underlines it as a heading (CommonMark
-        // setext), so it is not an item; the heading becomes text (bug 16).
-        ("- a\n  -\n", "- a\n"),
+        // setext), so it is not an item.
+        ("- a\n  -\n", "- ## a\n"),
+        ("- # a\n", "- # a\n"),
+        ("1. ## a\n   - b\n2. c\n", "1. ## a\n   - b\n2. c\n"),
+        ("- &nbsp;\n  # a\n", "- # a\n"),
+        ("- [ ] # a\n", "- [ ] \\# a\n"),
+        (
+            "1. ```js\n   if x:\n     y\n\n   1. z\n   ```\n   after\n2. b\n",
+            "1. &nbsp;\n   ```js\n   if x:\n     y\n   \n   1. z\n   ```\n\n   after\n2. b\n",
+        ),
+        ("1. ```x``` b\n", "1. `x` b\n"),
+        (
+            "- [ ] ```\n  x\n    y\n  ```\n",
+            "- [ ] \n  ```\n  x\n    y\n  ```\n",
+        ),
+        (
+            "- [x] ```\n      x\n        y\n      ```\n      after\n",
+            "- [x] \n  ```\n  x\n    y\n  ```\n\n  after\n",
+        ),
+        (
+            "- a\n- [ ] ```js\n  x\n  ```\n",
+            "- a\n\n- [ ] \n  ```js\n  x\n  ```\n",
+        ),
+        (
+            "- [ ] \n  | x   | y   |\n  | --- | --- |\n  | 1   | 2   |\n",
+            "- [ ] \n  | x   | y   |\n  | --- | --- |\n  | 1   | 2   |\n",
+        ),
+        (
+            "1. a\n   <details>\n   <summary>s</summary>\n\n   b\n\n   </details>\n2. c\n",
+            "1. a\n   <details>\n   <summary>s</summary>\n   \n   b\n   \n   </details>\n2. c\n",
+        ),
+        (
+            "1. a\n<details>\n<summary>s</summary>\n\nb\n\n</details>\n",
+            "1. a\n\n<details>\n<summary>s</summary>\n\nb\n\n</details>\n",
+        ),
+        (
+            "1. a\n   ![[b.png]]\n2. c\n   | x   |\n   | --- |\n   | y   |\n",
+            "1. a\n   ![[b.png]]\n2. c\n   | x   |\n   | --- |\n   | y   |\n",
+        ),
+        ("1.\n\n1. a\n   ![[b.png]]\n", "1. \n2. a\n   ![[b.png]]\n"),
+        (
+            "1. a\n   - b\n     1. x\n     2. y\n   - c\n",
+            "1. a\n   - b\n     1. x\n     2. y\n   - c\n",
+        ),
+        ("1. a\n   - b\n     1.\n", "1. a\n   - b\n     1. &nbsp;\n"),
+        ("1. a\n   1. b\n\n   c\n", "1. a\n   1. b\n\n   c\n"),
+        (
+            "1. a\n   ```\n   1. x\n   ```\n",
+            "1. a\n   ```\n   1. x\n   ```\n",
+        ),
+        ("1. a\n    1. b\n   2. c\n", "1. a\n   1. b\n   2. c\n"),
+        ("a\n\n  ```js\n  x\n  ```\n", "a\n\n```js\nx\n```\n"),
+        ("- a\n\n  ---\n- b\n", "- a\n\n  ---\n- b\n"),
+        (
+            "- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n",
+            "- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n",
+        ),
+        ("a\nb\n---\n", "## a b\n"),
+        (
+            "- x\n\n- [x] a\n\n  b [c ](u)\n- [x] d\n",
+            "- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n",
+        ),
     ];
     for (input, canonical) in cases {
         assert_eq!(round_trip(input), canonical, "input {input:?}");

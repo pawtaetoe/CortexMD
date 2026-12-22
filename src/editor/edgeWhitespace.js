@@ -2,6 +2,7 @@
 // - both ends of a heading;
 // - the start of a list item's first paragraph;
 // - the end of a bullet or task list's last line, however deeply nested;
+// - the end of a task item's blocks, in a task list beside a bullet list;
 // - in an ordered item (its own tokenizer trims each part), both ends of the
 //   first paragraph, the start of the next block, and the end of its last
 //   line before any nested ordered list.
@@ -18,7 +19,7 @@ function trimNode(node) {
   if (!node.content) {
     return node
   }
-  let content = node.content.map(trimNode)
+  let content = node.content.map(trimNode).map(trimMixedTasks)
   if (node.type === 'heading') {
     content = trimEnd(trimStart(content))
   } else if (ITEM_TYPES.has(node.type)) {
@@ -29,6 +30,16 @@ function trimNode(node) {
     content = withLast(content, trimLastLine)
   }
   return { ...node, content }
+}
+
+// Adjacent bullet and task lists are read as one, whose task items have their blocks trimmed.
+function trimMixedTasks(node, index, siblings) {
+  const beside = [siblings[index - 1], siblings[index + 1]]
+  if (node.type !== 'taskList' || !beside.some((sibling) => sibling?.type === 'bulletList')) {
+    return node
+  }
+  const items = node.content?.map((item) => (item.content?.length > 1 ? trimLastLine(item) : item))
+  return { ...node, content: items }
 }
 
 function trimOrderedItem(item) {

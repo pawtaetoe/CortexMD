@@ -13,6 +13,11 @@ const noMatch = () => undefined
 // A `#` run ending a heading, which the parser would drop as its closing sequence.
 const CLOSING_HASHES = /(\s)(#+)$/
 
+const LINE_BREAK = /[ \t]*\n[ \t]*/g
+
+// A code fence on a task item's marker line.
+const FENCED_TASK = /^([^\S\n]*)([-+*]\s+\[[ xX]\]\s+)(`{3,}[^`\n]*(?=\n|$)|~{3,})/
+
 // Replaces upstream's escape-everything pass with context-aware escaping.
 // Overrides non-public methods: @tiptap/markdown is pinned and the fixture tests guard upgrades.
 class CanonicalMarkdownManager extends MarkdownManager {
@@ -57,6 +62,33 @@ class CanonicalMarkdownManager extends MarkdownManager {
     return lexer
   }
 
+  // `blockTokens` as marked lexes a list item's text.
+  createTokenizerHelpers(lexer) {
+    const helpers = super.createTokenizerHelpers(lexer)
+    const itemBlockTokens = (src) => {
+      const { top } = lexer.state
+      lexer.state.top = false
+      // Past the nesting cap items stay text, whose indent would drift on each save.
+      const body = this.#depth >= MAX_NESTING ? src.replace(/^[^\S\n]+/gm, '') : src
+      try {
+        return lexer.blockTokens(body)
+      } finally {
+        lexer.state.top = top
+      }
+    }
+    return { ...helpers, itemBlockTokens }
+  }
+
+  // A mixed list's task items are read from `raw`: a code fence on the marker line moves to
+  // its own line, under an empty first one.
+  parseListToken(token) {
+    const items = token.items?.map((item) => ({
+      ...item,
+      raw: item.raw?.replace(FENCED_TASK, '$1$2\n$1  $3'),
+    }))
+    return super.parseListToken({ ...token, items })
+  }
+
   renderNodes(...args) {
     const outer = this.#brackets
     this.#brackets = new OpenBrackets()
@@ -82,7 +114,9 @@ class CanonicalMarkdownManager extends MarkdownManager {
       return text
     }
     const inLink = markTypes.includes('link')
-    return escapeInlineText(encodeHtmlEntities(text), inLink, this.#brackets)
+    // A heading underlined with `---` may span lines; `#` headings hold one.
+    const line = parentNode?.type === 'heading' ? text.replace(LINE_BREAK, ' ') : text
+    return escapeInlineText(encodeHtmlEntities(line), inLink, this.#brackets)
   }
 }
 

@@ -6,7 +6,7 @@ mod extensions;
 mod inline;
 pub(crate) mod rules;
 
-pub(crate) use extensions::to_roman;
+pub(crate) use extensions::{FENCE_LINE, HEADING_LINE, to_roman};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,7 +86,6 @@ pub(crate) struct Token {
     pub depth: usize,
     // Code.
     pub lang: Option<String>,
-    pub indented: bool,
     // HTML.
     pub block: bool,
     // Links.

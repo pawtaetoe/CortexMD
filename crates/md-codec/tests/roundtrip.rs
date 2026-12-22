@@ -158,7 +158,7 @@ fn leaf_block() -> impl Strategy<Value = String> {
         2 => code_block(),
         1 => table(),
         1 => Just("---".to_string()),
-        // A list whose only item is empty (B7.md bugs 4 and 12).
+        // A list whose only item is empty.
         1 => Just("-".to_string()),
         1 => Just("1.".to_string()),
         1 => plain().prop_map(|t| format!("$$\n{t}\n$$")),
@@ -193,14 +193,7 @@ fn list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
     })
 }
 
-// Not in items:
-// - toggles: an ordered item does not end its paragraph at `<details>`, so the toggle
-//   becomes text;
-// - a bullet item holding an empty ordered one, which moves up a level.
 fn ordered_list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
-    let item = item.prop_filter("toggle or nested `1.` in an ordered item", |item| {
-        !item.contains("<details>") && !item.contains("\n  1.")
-    });
     prop::collection::vec(item, 1..4).prop_map(|items| {
         items
             .iter()
@@ -211,17 +204,17 @@ fn ordered_list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
     })
 }
 
-// Blocks a blank line apart, without a lone `1.` beside another ordered list: the
-// two merge, on the first save or the second.
+// Blocks a blank line apart. A lone `1.` after an ordered list is left out: it starts a
+// second list, and joins the first on the second save.
 fn blocks(
     block: impl Strategy<Value = String>,
     count: std::ops::Range<usize>,
 ) -> impl Strategy<Value = String> {
     prop::collection::vec(block, count)
-        .prop_filter("lone `1.` beside an ordered list", |blocks| {
-            blocks.windows(2).all(|pair| {
-                !(pair.iter().all(|b| b.starts_with("1.")) && pair.iter().any(|b| b == "1."))
-            })
+        .prop_filter("lone `1.` after an ordered list", |blocks| {
+            blocks
+                .windows(2)
+                .all(|pair| !(pair[0].starts_with("1.") && pair[1] == "1."))
         })
         .prop_map(|blocks| blocks.join("\n\n"))
 }
@@ -229,7 +222,9 @@ fn blocks(
 fn block() -> impl Strategy<Value = String> {
     leaf_block().prop_recursive(2, 12, 3, |inner| {
         let blocks = blocks(inner.clone(), 1..3).boxed();
-        let item = (line(), prop::option::of(inner.clone()))
+        // A heading or code block may open an item.
+        let head = prop_oneof![8 => line(), 1 => heading(), 1 => code_block()];
+        let item = (head, prop::option::of(inner.clone()))
             .prop_map(|(head, child)| match child {
                 Some(child) => format!("{head}\n{child}"),
                 None => head,
@@ -279,8 +274,7 @@ proptest! {
     }
 }
 
-// Minimal inputs the property test found that do not reach a fixed point.
-// Each is excluded from the generator above; see docs/agent/notes/B7.md.
+// Minimal inputs that once did not reach a fixed point.
 fn assert_stable(markdown: &str) {
     let once = round_trip(markdown);
     assert_eq!(round_trip(&once), once, "input: {markdown:?}");
@@ -344,7 +338,6 @@ fn hash_in_list_item_continuation_is_stable() {
 }
 
 #[test]
-#[ignore = "B7.md bug 9: a toggle in an ordered item becomes text"]
 fn toggle_in_ordered_item_is_stable() {
     assert_stable(
         "1. a\n   <details>\n   <summary>a\n\n   | 0 |\n   | --- |\n   | a |\n\n   </details>\n",
@@ -371,4 +364,41 @@ fn blank_first_paragraph_before_a_nested_list_is_stable() {
     let twice = round_trip(&once);
     assert_eq!(twice, once);
     assert!(twice.contains("\n  - b"), "nested list lost: {twice:?}");
+}
+
+#[test]
+fn heading_leading_an_item_is_kept() {
+    for input in ["- # a\n", "1. # a\n"] {
+        assert_eq!(round_trip(input), input);
+    }
+}
+
+#[test]
+fn code_block_on_a_numbered_or_task_marker_line_is_kept() {
+    for (input, expected) in [
+        (
+            "1. ```\n   x\n   ```\n",
+            "1. &nbsp;\n   ```\n   x\n   ```\n",
+        ),
+        ("- [ ] ```\n  x\n  ```\n", "- [ ] \n  ```\n  x\n  ```\n"),
+    ] {
+        assert_eq!(round_trip(input), expected);
+        assert_stable(input);
+    }
+}
+
+#[test]
+fn numbered_item_in_a_bullet_in_a_numbered_item_keeps_its_level() {
+    let empty = round_trip("1. a\n   - b\n     1.\n");
+    assert_eq!(empty, "1. a\n   - b\n     1. &nbsp;\n");
+    assert_eq!(round_trip(&empty), empty);
+    let text = "1. a\n   - b\n     1. x\n";
+    assert_eq!(round_trip(text), text);
+}
+
+#[test]
+fn embed_in_a_numbered_item_after_a_lone_marker_is_kept() {
+    let once = round_trip("1.\n\n1. a\n   ![[b.png]]\n");
+    assert_eq!(once, "1. \n2. a\n   ![[b.png]]\n");
+    assert_eq!(round_trip(&once), once);
 }

@@ -12,10 +12,12 @@ use crate::escape::{
     link_title,
 };
 use crate::js::{self, WS, re, test};
+use crate::lexer::HEADING_LINE;
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
 static INDENTED_CODE_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?: {4}| {0,3}\t)"));
+static LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\n[ \t]*"));
 static CELL_LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\r?\n[ \t]*"));
 
 const INDENT: &str = "  ";
@@ -426,7 +428,12 @@ fn encode_text(
         return text.to_string();
     }
     let in_link = marks.iter().any(|mark| matches!(mark, Mark::Link { .. }));
-    escape_inline_text(&encode_html_entities(text), in_link, brackets)
+    // A heading underlined with `---` may span lines; `#` headings hold one.
+    let one_line = match parent.kind() {
+        Some(NodeKind::Heading { .. }) => LINE_BREAK.replace_all(text, " "),
+        _ => Cow::Borrowed(text),
+    };
+    escape_inline_text(&encode_html_entities(&one_line), in_link, brackets)
 }
 
 // `renderNodesWithMarkBoundaries`.
@@ -782,8 +789,21 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let output = render_nested(content, me, &prefix, level, ordered, !ordered);
             // An empty first paragraph is written as `&nbsp;` when nested or followed by
             // another block: a lone `- ` line reads back as text and drops the item.
+            // A heading goes on the marker line instead, where it reads back the same.
             let leading_empty = content.first().is_some_and(is_empty_paragraph);
-            if leading_empty && (level > 1 || content.len() > 1) {
+            let heading = output
+                .split_once('\n')
+                .map(|(_, blocks)| js::trim_start(blocks))
+                .filter(|blocks| {
+                    leading_empty
+                        && content
+                            .get(1)
+                            .is_some_and(|block| matches!(block.kind, NodeKind::Heading { .. }))
+                        && test(&HEADING_LINE, blocks)
+                });
+            if let Some(blocks) = heading {
+                format!("{prefix}{blocks}")
+            } else if leading_empty && (level > 1 || content.len() > 1) {
                 format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
             } else if output == "- " {
                 // A lone `- ` line reads back as text; a bare `-` stays an empty item.
@@ -870,6 +890,46 @@ fn render_quote(content: &[Node], me: Parent<'_>, level: usize) -> String {
         .join("\n>\n")
 }
 
+// Whether `block` needs a blank line before it in a list item: right under `previous`, a
+// divider makes it a heading, and other blocks join it.
+fn needs_blank_line(previous: &NodeKind, block: &NodeKind) -> bool {
+    use NodeKind::{
+        BlockMath, Blockquote, BulletList, Callout, FileEmbed, HorizontalRule, OrderedList,
+        Paragraph, Table,
+    };
+    match block {
+        Paragraph { .. } => true,
+        HorizontalRule {} => {
+            matches!(
+                previous,
+                Paragraph { .. } | FileEmbed { .. } | BlockMath { .. }
+            )
+        }
+        Blockquote { .. } | Callout { .. } => matches!(
+            previous,
+            Blockquote { .. } | Callout { .. } | OrderedList { .. }
+        ),
+        FileEmbed { .. } | Table { .. } => matches!(
+            previous,
+            Blockquote { .. } | Table { .. } | BulletList { .. } | OrderedList { .. }
+        ),
+        BlockMath { .. } => {
+            matches!(
+                previous,
+                Blockquote { .. } | Table { .. } | BulletList { .. }
+            )
+        }
+        // Only a list from `1.` ends a quote's or a table's text.
+        OrderedList { attrs, .. } => {
+            let from_one = attrs
+                .as_ref()
+                .is_none_or(|attrs| attrs.start.unwrap_or(1) == 1 && attrs.marker.is_none());
+            !from_one && matches!(previous, Blockquote { .. } | Table { .. })
+        }
+        _ => false,
+    }
+}
+
 // `renderNestedMarkdownContent`: prefix on the first block, the rest indented.
 fn render_nested(
     content: &[Node],
@@ -910,7 +970,11 @@ fn render_nested(
             .map(|line| format!("{indent}{line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let gap = if matches!(child.kind, NodeKind::Paragraph { .. }) {
+        // A task's own text is one line to the reader, so a divider under it stays one.
+        let under_task_text = index == 1
+            && matches!(me.kind(), Some(NodeKind::TaskItem { .. }))
+            && matches!(child.kind, NodeKind::HorizontalRule {});
+        let gap = if !under_task_text && needs_blank_line(&content[index - 1].kind, &child.kind) {
             "\n\n"
         } else {
             "\n"

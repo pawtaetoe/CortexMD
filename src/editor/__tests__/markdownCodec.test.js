@@ -96,8 +96,92 @@ describe.each([
       ['nested empty bullet item', '- a\n\n  -\n', '- a\n  - &nbsp;\n'],
       ['nested empty item after another', '- a\n  - b\n  -\n', '- a\n  - b\n  - &nbsp;\n'],
       // A `-` right under an item's text underlines it as a heading (CommonMark
-      // setext), so it is not an item; the heading becomes text (bug 16).
-      ['dash under item text', '- a\n  -\n', '- a\n'],
+      // setext), so it is not an item.
+      ['dash under item text', '- a\n  -\n', '- ## a\n'],
+      ['heading leading a bullet item', '- # a\n', '- # a\n'],
+      ['heading leading an ordered item', '1. ## a\n   - b\n2. c\n', '1. ## a\n   - b\n2. c\n'],
+      ['heading under an empty first line', '- &nbsp;\n  # a\n', '- # a\n'],
+      ['hashes after a task box, which are text', '- [ ] # a\n', '- [ ] \\# a\n'],
+      [
+        'code block on an ordered marker line',
+        '1. ```js\n   if x:\n     y\n\n   1. z\n   ```\n   after\n2. b\n',
+        '1. &nbsp;\n   ```js\n   if x:\n     y\n   \n   1. z\n   ```\n\n   after\n2. b\n',
+      ],
+      ['inline code on an ordered marker line', '1. ```x``` b\n', '1. `x` b\n'],
+      [
+        'code block on a task marker line',
+        '- [ ] ```\n  x\n    y\n  ```\n',
+        '- [ ] \n  ```\n  x\n    y\n  ```\n',
+      ],
+      [
+        'code block on a task marker line, set in under its text',
+        '- [x] ```\n      x\n        y\n      ```\n      after\n',
+        '- [x] \n  ```\n  x\n    y\n  ```\n\n  after\n',
+      ],
+      [
+        'code block on a task marker line after a bullet item',
+        '- a\n- [ ] ```js\n  x\n  ```\n',
+        '- a\n\n- [ ] \n  ```js\n  x\n  ```\n',
+      ],
+      [
+        'table in a task item with no text',
+        '- [ ] \n  | x   | y   |\n  | --- | --- |\n  | 1   | 2   |\n',
+        '- [ ] \n  | x   | y   |\n  | --- | --- |\n  | 1   | 2   |\n',
+      ],
+      [
+        'toggle in an ordered item',
+        '1. a\n   <details>\n   <summary>s</summary>\n\n   b\n\n   </details>\n2. c\n',
+        '1. a\n   <details>\n   <summary>s</summary>\n   \n   b\n   \n   </details>\n2. c\n',
+      ],
+      [
+        'unindented toggle after an ordered item',
+        '1. a\n<details>\n<summary>s</summary>\n\nb\n\n</details>\n',
+        '1. a\n\n<details>\n<summary>s</summary>\n\nb\n\n</details>\n',
+      ],
+      [
+        'embed and table in ordered items',
+        '1. a\n   ![[b.png]]\n2. c\n   | x   |\n   | --- |\n   | y   |\n',
+        '1. a\n   ![[b.png]]\n2. c\n   | x   |\n   | --- |\n   | y   |\n',
+      ],
+      [
+        'embed after a lone ordered marker',
+        '1.\n\n1. a\n   ![[b.png]]\n',
+        '1. \n2. a\n   ![[b.png]]\n',
+      ],
+      [
+        'ordered item in a bullet item in an ordered item',
+        '1. a\n   - b\n     1. x\n     2. y\n   - c\n',
+        '1. a\n   - b\n     1. x\n     2. y\n   - c\n',
+      ],
+      [
+        'empty ordered item in a bullet item in an ordered item',
+        '1. a\n   - b\n     1.\n',
+        '1. a\n   - b\n     1. &nbsp;\n',
+      ],
+      [
+        'paragraph after a nested ordered list',
+        '1. a\n   1. b\n\n   c\n',
+        '1. a\n   1. b\n\n   c\n',
+      ],
+      [
+        'numbered line in code in an ordered item',
+        '1. a\n   ```\n   1. x\n   ```\n',
+        '1. a\n   ```\n   1. x\n   ```\n',
+      ],
+      ['ordered markers set in unevenly', '1. a\n    1. b\n   2. c\n', '1. a\n   1. b\n   2. c\n'],
+      ['indented code fence', 'a\n\n  ```js\n  x\n  ```\n', 'a\n\n```js\nx\n```\n'],
+      ['divider under text in an item', '- a\n\n  ---\n- b\n', '- a\n\n  ---\n- b\n'],
+      [
+        'blocks after a nested list and a quote',
+        '- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n',
+        '- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n',
+      ],
+      [
+        'trailing space in a task item beside a bullet list',
+        '- x\n\n- [x] a\n\n  b [c ](u)\n- [x] d\n',
+        '- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n',
+      ],
+      ['underlined heading over two lines', 'a\nb\n---\n', '## a b\n'],
       [
         'emphasis after a code span holding backticks',
         '`` 0 ``` `` *a* `b`\n',

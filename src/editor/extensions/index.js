@@ -1,5 +1,4 @@
 import StarterKit from '@tiptap/starter-kit'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Callout } from './callout.js'
 import { HighlightedCodeBlock } from './codeBlock.js'
 import { FileEmbed } from './fileEmbed.js'
@@ -11,6 +10,7 @@ import { CanonicalOrderedList } from './orderedList.js'
 import { CanonicalParagraph } from './paragraph.js'
 import { ReviewHighlight } from './reviewHighlight.js'
 import { CanonicalTable, TableCell, TableHeader, TableRow } from './table.js'
+import { CanonicalTaskItem, CanonicalTaskList } from './taskList.js'
 import { Toggle, ToggleContent, ToggleSummary } from './toggle.js'
 import { Wikilink } from './wikilink.js'
 
@@ -33,8 +33,8 @@ export function createExtensions() {
     CanonicalListItem,
     CanonicalOrderedList,
     HighlightedCodeBlock,
-    TaskList,
-    TaskItem.configure({ nested: true }),
+    CanonicalTaskList,
+    CanonicalTaskItem.configure({ nested: true }),
     CanonicalTable,
     TableRow,
     TableHeader,

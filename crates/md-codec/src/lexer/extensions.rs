@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::block::advance;
-use super::{Kind, Lexer, Token, shared};
+use super::{Kind, Lexer, MAX_NESTING, Token, shared};
 use crate::escape::INLINE_MATH;
 use crate::js::{self, DOT, WS, captures, group, re, test};
 
@@ -39,6 +39,10 @@ static ORDERED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
 static THEMATIC_BREAK: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$"));
 static HEADING_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^#{{1,6}}(?:[{WS}]|$)")));
+// A heading with text.
+pub(crate) static HEADING_LINE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"^#{{1,6}}[{WS}]+[^{WS}]")));
+pub(crate) static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:`{3,}[^`\n]*$|~{3,})"));
 static BULLET_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[-+*][{WS}]+")));
 static REVIEW_MARK: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^<mark data-c="(c[0-9]+)">([\s\S]*?)</mark>"#));
@@ -280,8 +284,16 @@ fn parse_column_widths(values: &str) -> Vec<Option<f64>> {
         .collect()
 }
 
+fn leading_spaces(line: &str) -> usize {
+    line.bytes().take_while(|byte| *byte == b' ').count()
+}
+
 // Leading whitespace in UTF-16 units, as `line.match(/^(\s*)/)[1].length`.
 fn indent_units(line: &str) -> usize {
+    let spaces = leading_spaces(line);
+    if !line[spaces..].starts_with(js::is_ws) {
+        return spaces;
+    }
     js::utf16_len(&line[..line.len() - js::trim_start(line).len()])
 }
 
@@ -332,9 +344,8 @@ struct Indented {
     raw: String,
 }
 
-// Ordered list item as upstream `collectOrderedListItems` reads it.
+// Ordered list item: its marker, and its lines less the marker's width.
 struct OrderedItem {
-    indent: usize,
     number: i64,
     kind: Option<String>,
     content_lines: Vec<String>,
@@ -457,16 +468,39 @@ fn match_ordered_line(line: &str) -> Option<(String, String, String)> {
     ))
 }
 
-fn is_block_content_line(line: &str) -> bool {
-    let trimmed = js::trim_start(line);
-    test(&BULLET_START, trimmed)
-        || match_ordered_line(js::trim_start(trimmed)).is_some()
-        || test(&HEADING_START, trimmed)
-        || (test(&THEMATIC_BREAK, trimmed) && !trimmed.starts_with('-'))
-        || trimmed.starts_with('>')
-        || trimmed.starts_with("```")
-        || trimmed.starts_with("~~~")
-        || trimmed.starts_with("$$")
+// Whether `lines[0]` starts a block that ends an ordered item's paragraph.
+fn starts_block(lines: &[String]) -> bool {
+    let Some(line) = lines.first().map(|line| js::trim_start(line)) else {
+        return false;
+    };
+    let next = lines.get(1);
+    test(&BULLET_START, line)
+        || match_ordered_line(line).is_some()
+        || test(&HEADING_START, line)
+        || (test(&THEMATIC_BREAK, line) && !line.starts_with('-'))
+        || line.starts_with('>')
+        || line.starts_with("```")
+        || line.starts_with("~~~")
+        || line.starts_with("$$")
+        || test(&EMBED, line)
+        || starts_table(line, next)
+        || next.is_some_and(|next| {
+            starts_toggle(line, js::trim_start(next))
+                || (line.starts_with("<!--") && test(&WIDTHS_LINE, &format!("{line}\n")))
+        })
+}
+
+fn starts_table(line: &str, next: Option<&String>) -> bool {
+    line.contains('|') && next.is_some_and(|next| is_table_delimiter(next))
+}
+
+fn starts_toggle(line: &str, next: &str) -> bool {
+    line.starts_with("<details>") && test(&DETAILS_OPEN, &format!("{line}\n{next}"))
+}
+
+// A code fence or heading on an item's marker line, which starts the item with that block.
+fn opens_item_with_block(content: &str) -> bool {
+    test(&FENCE_LINE, content) || test(&HEADING_LINE, content)
 }
 
 fn interrupts_lazy_continuation(line: &str) -> bool {
@@ -478,67 +512,73 @@ fn interrupts_lazy_continuation(line: &str) -> bool {
         || test(&THEMATIC_BREAK, line)
 }
 
+// The items of the ordered list `lines` start with, and how many lines they take. A marker
+// line indented past its item's own marker is that item's content.
 fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
     let mut items = Vec::new();
     let mut current = 0;
-    let mut consumed = 0;
     while current < lines.len() {
         let line = lines[current];
         let Some((indent, marker, content)) = match_ordered_line(line) else {
             break;
         };
         let indent_level = js::utf16_len(&indent);
+        let opens_with_block = opens_item_with_block(&content);
+        let content_indent = if opens_with_block {
+            js::utf16_len(line) - js::utf16_len(&content)
+        } else {
+            // Marker, delimiter and one space.
+            indent_level + js::utf16_len(&marker) + 2
+        };
         let is_number = marker.chars().all(|c| c.is_ascii_digit());
         let kind = if is_number {
             None
         } else {
             detect_marker_type(&marker).map(str::to_string)
         };
-        let number = marker_to_start(&marker);
         let mut content_lines = vec![content];
-        let mut item_lines = vec![line.to_string()];
         let mut next = current + 1;
         let mut saw_blank = false;
-        while next < lines.len() {
-            let next_line = lines[next];
-            if match_ordered_line(next_line).is_some() {
-                break;
-            }
+        while let Some(&next_line) = lines.get(next) {
             if js::is_blank(next_line) {
-                item_lines.push(next_line.to_string());
                 content_lines.push(String::new());
                 saw_blank = true;
-                next += 1;
-            } else if next_line.starts_with(js::is_ws) {
-                let leading = indent_units(next_line);
-                // Marker, delimiter and one space.
-                let content_indent = indent_level + js::utf16_len(&marker) + 2;
-                item_lines.push(next_line.to_string());
-                content_lines.push(
-                    next_line[js::byte_at_utf16(next_line, leading.min(content_indent))..]
-                        .to_string(),
-                );
-                next += 1;
             } else {
-                if saw_blank || interrupts_lazy_continuation(next_line) {
+                let leading = indent_units(next_line);
+                if leading <= indent_level && match_ordered_line(next_line).is_some() {
                     break;
                 }
-                item_lines.push(next_line.to_string());
-                content_lines.push(next_line.to_string());
-                next += 1;
+                if leading == 0
+                    && (saw_blank
+                        || opens_with_block
+                        || interrupts_lazy_continuation(next_line)
+                        || lines
+                            .get(next + 1)
+                            .is_some_and(|after| starts_toggle(next_line, after)))
+                {
+                    break;
+                }
+                content_lines.push(strip_indent(next_line, content_indent).to_string());
             }
+            next += 1;
         }
         items.push(OrderedItem {
-            indent: indent_level,
-            number,
+            number: marker_to_start(&marker),
             kind,
             content_lines,
-            raw: item_lines.join("\n"),
+            raw: lines[current..next].join("\n"),
         });
-        consumed = next;
         current = next;
     }
-    (items, consumed)
+    (items, current)
+}
+
+// `line` without its first `size` units of leading whitespace, or all it has.
+fn strip_indent(line: &str, size: usize) -> &str {
+    if leading_spaces(line) >= size {
+        return &line[size..];
+    }
+    &line[js::byte_at_utf16(line, indent_units(line).min(size))..]
 }
 
 // The next match of a search at or after a position in one inline source.
@@ -891,14 +931,14 @@ impl Lexer {
             self.parse_indented_blocks(content)
         };
         let Some(nested) = nested else {
-            return self.helper_block_tokens(content);
+            return self.item_tokens(content);
         };
         let remainder = advance(content, nested.raw.len());
         let mut token = Token::new(Kind::TaskList, nested.raw.clone());
         token.items = nested.items;
         let mut out = vec![token];
         if !js::is_blank(remainder) {
-            out.extend(self.helper_block_tokens(remainder));
+            out.extend(self.item_tokens(remainder));
         }
         out
     }
@@ -929,6 +969,8 @@ impl Lexer {
             total_raw.push('\n');
             let mut nested_lines: Vec<&str> = Vec::new();
             i += 1;
+            // A code fence on the marker line opens a block under an empty first line.
+            let fence = test(&FENCE_LINE, &main_content).then(|| std::mem::take(&mut main_content));
 
             while let Some(next) = lines.get(i) {
                 if js::is_blank(next) {
@@ -964,11 +1006,15 @@ impl Lexer {
             }
 
             let mut nested_tokens = None;
-            if !nested_lines.is_empty() {
-                let dedented: Vec<String> = nested_lines
+            if fence.is_some() || !nested_lines.is_empty() {
+                let mut dedented: Vec<String> = nested_lines
                     .iter()
                     .map(|line| dedent_line(line, indent_level + 2))
                     .collect();
+                if let Some(fence) = fence {
+                    align_fenced_lines(&fence, &mut dedented);
+                    dedented.insert(0, fence);
+                }
                 let (main, nested) = self.parse_continuation(&main_content, &dedented);
                 main_content = main;
                 if !js::is_blank(&nested) {
@@ -993,8 +1039,11 @@ impl Lexer {
     // Leading nested lines that continue the item's paragraph join its main text.
     fn parse_continuation(&mut self, main: &str, lines: &[String]) -> (String, String) {
         let mut count = 0;
-        for line in lines {
-            if js::is_blank(line) || !self.is_paragraph_continuation(line) {
+        for (index, line) in lines.iter().enumerate() {
+            if js::is_blank(line)
+                || starts_table(line, lines.get(index + 1))
+                || !self.is_paragraph_continuation(line)
+            {
                 break;
             }
             count += 1;
@@ -1043,102 +1092,97 @@ impl Lexer {
             break (items, consumed, lines);
         };
         let first_item = items.first()?;
-        let base = first_item.indent;
-        let start = if first_item.number == 0 {
-            1
-        } else {
-            first_item.number
-        };
-        let kind = first_item.kind.clone();
-        let list_items = self.build_nested_structure(&items, base);
-        if list_items.is_empty() {
-            return None;
-        }
         let mut token = Token::new(Kind::List, lines[..consumed].join("\n"));
         token.ordered = true;
-        token.start = Some(start);
-        token.type_marker = kind;
-        token.items = list_items;
+        token.start = Some(first_item.number.max(1));
+        token.type_marker = first_item.kind.clone();
+        token.items = items.iter().map(|item| self.ordered_item(item)).collect();
         Some(token)
     }
 
-    fn build_nested_structure(&mut self, items: &[OrderedItem], base: usize) -> Vec<Token> {
-        let mut result = Vec::new();
-        let mut current = 0;
-        while current < items.len() {
-            let item = &items[current];
-            if item.indent != base {
-                current += 1;
-                continue;
-            }
-            let (paragraph_lines, block_lines) = split_item_content(&item.content_lines);
-            let main_text = js::trim(&paragraph_lines.join("\n")).to_string();
-            let mut tokens = Vec::new();
-            if !main_text.is_empty() {
-                let mut paragraph = Token::new(Kind::Paragraph, main_text.clone());
-                paragraph.tokens = shared(self.inline_tokens(&main_text));
-                tokens.push(paragraph);
-            }
-            let additional = js::trim(&block_lines.join("\n")).to_string();
-            if !additional.is_empty() {
-                tokens.extend(self.helper_block_tokens(&additional));
-            }
-            let mut look = current + 1;
-            while look < items.len() && items[look].indent > base {
-                look += 1;
-            }
-            let nested = &items[current + 1..look];
-            self.depth += 1;
-            if !nested.is_empty() && self.too_deep() {
-                let text = nested
-                    .iter()
-                    .flat_map(|n| n.raw.split('\n').map(js::trim_start))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                tokens.extend(self.helper_block_tokens(&text));
-            } else if !nested.is_empty() {
-                let next_indent = nested.iter().map(|n| n.indent).min().unwrap_or(base);
-                let mut list = Token::new(
-                    Kind::List,
-                    nested
-                        .iter()
-                        .map(|n| n.raw.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                );
-                list.ordered = true;
-                list.start = Some(nested[0].number);
-                list.type_marker = nested[0].kind.clone();
-                list.items = self.build_nested_structure(nested, next_indent);
-                tokens.push(list);
-            }
-            self.depth -= 1;
-            let mut list_item = Token::new(Kind::ListItem, item.raw.clone());
-            list_item.tokens = shared(tokens);
-            result.push(list_item);
-            current = look;
+    fn ordered_item(&mut self, item: &OrderedItem) -> Token {
+        let (paragraph_lines, block_lines) = split_item_content(&item.content_lines);
+        let paragraph_lines: Vec<&str> = paragraph_lines
+            .iter()
+            .map(|line| js::trim_start(line))
+            .collect();
+        let main_text = js::trim(&paragraph_lines.join("\n")).to_string();
+        let mut tokens = Vec::new();
+        if !main_text.is_empty() {
+            let mut paragraph = Token::new(Kind::Paragraph, main_text.clone());
+            paragraph.tokens = shared(self.inline_tokens(&main_text));
+            tokens.push(paragraph);
         }
-        result
+        let blocks = item_blocks(block_lines);
+        if !blocks.is_empty() {
+            tokens.extend(self.item_tokens(&blocks));
+        }
+        let mut token = Token::new(Kind::ListItem, item.raw.clone());
+        token.tokens = shared(tokens);
+        token
+    }
+
+    // A list item's blocks. Off the top level, a list of any number ends a paragraph.
+    fn item_tokens(&mut self, body: &str) -> Vec<Token> {
+        let was_top = self.top;
+        self.top = false;
+        // Past the nesting cap items stay text, whose indent would drift on each save.
+        let tokens = if self.depth >= MAX_NESTING {
+            let lines: Vec<&str> = body.split('\n').map(js::trim_start).collect();
+            self.container_tokens(&lines.join("\n"))
+        } else {
+            self.container_tokens(body)
+        };
+        self.top = was_top;
+        tokens
     }
 }
 
-fn split_item_content(lines: &[String]) -> (Vec<String>, Vec<String>) {
-    let mut paragraph = Vec::new();
-    let mut blocks = Vec::new();
-    let mut boundary = false;
+// An ordered item's first paragraph, and the lines of the blocks after it.
+fn split_item_content(lines: &[String]) -> (&[String], &[String]) {
+    let opens_with_block = lines
+        .first()
+        .is_some_and(|line| opens_item_with_block(line));
+    let end = if opens_with_block {
+        0
+    } else {
+        (0..lines.len())
+            .find(|&at| js::is_blank(&lines[at]) || (at > 0 && starts_block(&lines[at..])))
+            .unwrap_or(lines.len())
+    };
+    lines.split_at(end)
+}
+
+// `lines` as Markdown, trimmed. A first block set in further moves back with all its lines.
+fn item_blocks(lines: &[String]) -> String {
+    let first = lines.iter().position(|line| !js::is_blank(line));
+    let lines = &lines[first.unwrap_or(lines.len())..];
+    let shift = if starts_block(lines) {
+        indent_units(&lines[0])
+    } else {
+        0
+    };
+    let shifted: Vec<&str> = lines.iter().map(|line| strip_indent(line, shift)).collect();
+    js::trim(&shifted.join("\n")).to_string()
+}
+
+// Moves the lines after `fence` back by its closing line's indent: code on a task's marker
+// line is often set in under the text, not under the bullet.
+fn align_fenced_lines(fence: &str, lines: &mut [String]) {
+    let Some((mark, length)) = fence_run(fence) else {
+        return;
+    };
+    let close = lines.iter().position(|line| {
+        let line = js::trim(line);
+        fence_run(line).is_some_and(|(m, run)| m == mark && run >= length && run == line.len())
+    });
+    let Some(close) = close else {
+        return;
+    };
+    let shift = indent_units(&lines[close]);
     for line in lines {
-        if boundary {
-            blocks.push(line.clone());
-            continue;
-        }
-        if js::is_blank(line) || (!paragraph.is_empty() && is_block_content_line(line)) {
-            boundary = true;
-            blocks.push(line.clone());
-            continue;
-        }
-        paragraph.push(line.clone());
+        *line = strip_indent(line, shift).to_string();
     }
-    (paragraph, blocks)
 }
 
 // The backtick or tilde run of three or more opening `line`, as `(mark, length)`.

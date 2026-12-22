@@ -188,6 +188,11 @@ function codeBlockFence(code) {
 
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  // Upstream drops a block whose fence is indented.
+  parseMarkdown(token, helpers) {
+    return this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+  },
+
   renderMarkdown(node, h) {
     const language = node.attrs?.language || ''
     const code = node.content ? h.renderChildren(node.content) : ''

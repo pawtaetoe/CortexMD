@@ -76,6 +76,28 @@ final _heavy = {
   'a clip with a shape in a shape':
       '<clipPath id="a"><rect width="4" height="4">$_rect</rect></clipPath>',
   'a clip of a use': '<clipPath id="a"><use href="#b"/></clipPath>',
+  // Read by flutter_svg as holding, or being, more than is written.
+  'uses of what has no id': '<g>${_rect * 95}</g>${'<use href="#null"/>' * 95}',
+  'uses of an id flutter_svg leaves out':
+      '<g id="inherit">${_rect * 95}</g>${'<use href="#null"/>' * 95}',
+  'layers of what has no id':
+      '<g>${'<g opacity=".5"><g opacity=".5"><g opacity=".5">$_rect</g></g></g>' * 8}</g>'
+      '${'<use href="#null"/>' * 150}',
+  'a long path with no id': '<g><path d="M0 0${'h1' * 7000}"/></g>${'<use href="#null"/>' * 190}',
+  'gradients of what has no id':
+      '<linearGradient id="a"><stop/><stop offset="1"/></linearGradient>'
+      '<g>${'<circle r="9" fill="url(#a)" stroke="url(#a)"/>' * 80}</g>${'<use href="#null"/>' * 80}',
+  'a mask with no id': '<g>$_rect</g><g mask="url(#null)">$_rect</g>',
+  'a mask with no id, in a style': '<g>$_rect</g><g style="mask: url(#null)">$_rect</g>',
+  'a clip with no id': '<clipPath>$_rect</clipPath><g clip-path="url(#null)">$_rect</g>',
+  'a use of an unknown id': '<use href="#a"/>',
+  'a use of an id with a space': '<g id="a"/><use href="# a"/>',
+  'a use of an empty id': '<g id=""/><use href="#"/>',
+  'a clip of an empty id': '<clipPath id="">$_rect</clipPath><g clip-path="url(#)">$_rect</g>',
+  'a mask of a quoted id': '<mask id="a">$_rect</mask><g mask="url(\'#a\')">$_rect</g>',
+  'a symbol without an end': '${'<use href="#a"/>' * 60}<symbol id="a"/>${_rect * 60}',
+  'a mask without an end': '${'<use href="#a"/>' * 60}<mask id="a"/>${_rect * 60}',
+  'a clip without an end': '<g><clipPath id="a"/>$_rect$_rect</g><g clip-path="url(#a)">$_rect</g>',
   // Not known.
   'an unknown element': '<foreignObject/>',
   'an unknown attribute': '<rect onclick="a()"/>',

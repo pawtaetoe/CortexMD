@@ -241,6 +241,53 @@ void main() {
     expect(inPictures(find.byType(Image)), findsNWidgets(7));
   });
 
+  testWidgets('slow websites don’t hold up the pictures scrolled to', (tester) async {
+    final names = [for (var at = 0; at < 60; at++) 'https://pics$at.example/a.png'];
+    final loads = {for (final name in names) name: Completer<WebPicture>()};
+    final backend = FakeBackend()..webPictures.addAll(loads);
+    await openPage(
+      tester,
+      doc([
+        image(names.take(5).map((name) => '![]($name)').join(' ')),
+        for (final name in names.skip(5)) image('![]($name)'),
+      ]),
+      backend: backend,
+    );
+    await pressLoad(tester);
+    expect(backend.webRequests, names.take(4));
+    expect(find.text('Loading Image from pics4.example…'), findsOneWidget);
+
+    final list = find.ancestor(
+      of: find.byType(WebPictures).first,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(list.first).position;
+    position.jumpTo(position.maxScrollExtent / 2);
+    await tester.pump();
+    final shown = [
+      for (final name in names)
+        if (find
+            .text('Loading Image from ${Uri.parse(name).host}…', skipOffstage: false)
+            .evaluate()
+            .isNotEmpty)
+          name,
+    ];
+    expect(shown, isNot(contains(names[4])));
+    loads[names[0]]!.completeError(WebImageProblem.failed);
+    await tester.pump();
+    expect(backend.webRequests, [...names.take(4), shown.first]);
+
+    // One passed over is asked for again once its row is back.
+    position.jumpTo(0);
+    await tester.pump();
+    for (final name in names.skip(1)) {
+      loads[name]!.complete(picture(30, 20));
+    }
+    await tester.pumpAndSettle();
+    expect(backend.webRequests.where((address) => address == names[4]), hasLength(1));
+    expect(inPictures(find.bySemanticsLabel('Image from pics4.example')), findsOneWidget);
+  });
+
   testWidgets('drawing a table reads each row no more often the more rows it has', (tester) async {
     final (editor, _) = await openPage(tester, doc([p('')]));
     Future<int> readsWith(int rows) async {

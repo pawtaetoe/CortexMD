@@ -192,10 +192,10 @@ class WebImages extends ChangeNotifier {
   WebImageSource? _source;
   Map<ImageSpot, List<WebImage>> _images = const {};
   Set<String> _allowed = const {};
-  final _pictures = <String, ValueNotifier<PictureState>>{};
+  final _pictures = <String, _Watched>{};
   final _failed = <String>{};
   // Asked for and not started yet, the first asked first.
-  final _queue = Queue<(String, ValueNotifier<PictureState>)>();
+  final _queue = Queue<(String, _Watched)>();
   var _loading = 0;
   var _closed = false;
 
@@ -224,7 +224,7 @@ class WebImages extends ChangeNotifier {
   ValueListenable<PictureState> watch(String address) {
     final kept = _pictures.remove(address);
     if (kept != null) return _pictures[address] = kept;
-    final state = _pictures[address] = ValueNotifier(const PictureLoading());
+    final state = _pictures[address] = _Watched();
     _ask(address, state);
     return state;
   }
@@ -236,20 +236,29 @@ class WebImages extends ChangeNotifier {
     _ask(address, state);
   }
 
-  void _ask(String address, ValueNotifier<PictureState> state) {
-    _queue.add((address, state));
-    _loadNext();
-  }
-
-  void _loadNext() {
-    while (!_closed && _loading < _loadsAtOnce && _queue.isNotEmpty) {
-      final (address, state) = _queue.removeFirst();
-      _loading++;
+  void _ask(String address, _Watched state) {
+    if (!_closed && _loading < _loadsAtOnce) {
       unawaited(_load(address, state));
+    } else {
+      _queue.add((address, state));
     }
   }
 
-  Future<void> _load(String address, ValueNotifier<PictureState> state) async {
+  // Starts the next picture still on screen. Those scrolled away are forgotten, to be asked
+  // for again when their row comes back.
+  void _loadNext() {
+    while (!_closed && _loading < _loadsAtOnce && _queue.isNotEmpty) {
+      final (address, state) = _queue.removeFirst();
+      if (state.isShown) {
+        unawaited(_load(address, state));
+      } else {
+        _pictures.remove(address);
+      }
+    }
+  }
+
+  Future<void> _load(String address, _Watched state) async {
+    _loading++;
     PictureState next;
     try {
       next = PictureLoaded(await (_source ??= _open()).load(webAddress(address)!));
@@ -305,6 +314,13 @@ class WebImages extends ChangeNotifier {
     _source?.close();
     super.dispose();
   }
+}
+
+class _Watched extends ValueNotifier<PictureState> {
+  _Watched() : super(const PictureLoading());
+
+  // Whether a row shows it.
+  bool get isShown => hasListeners;
 }
 
 bool _same(Map<ImageSpot, List<WebImage>> a, Map<ImageSpot, List<WebImage>> b) =>

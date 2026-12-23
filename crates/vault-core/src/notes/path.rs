@@ -208,7 +208,7 @@ mod tests {
         }
     }
 
-    // Only a lowercase `.md` makes a note (I0a-12): accepting `.MD` would change what
+    // Only a lowercase `.md` makes a note: accepting `.MD` would change what
     // counts as a note, and on a disk that ignores case `a.md` and `a.MD` would collide.
     #[test]
     fn only_a_lowercase_md_ending_makes_a_note() {

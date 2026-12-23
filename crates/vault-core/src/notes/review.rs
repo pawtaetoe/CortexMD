@@ -640,6 +640,8 @@ fn check_annotation(path: &str, mode: ReviewMode, annotation: &Annotation) -> Re
         .into_iter()
         .flatten()
         .any(|text| has_block_marker(text))
+        // A line break in the quote is a space in its title, which can complete a marker.
+        || has_block_marker(&title(&annotation.quote))
     {
         return refuse("review text can't hold the review block's markers");
     }
@@ -1575,6 +1577,22 @@ mod tests {
         assert_eq!(entry.title, "“x > **alice:** ok (`mode: suggest y”");
         assert_eq!(entry.mode, ReviewMode::CommentOnly);
         assert_eq!(spoken(&file), [("bob".to_owned(), "Why?".to_owned())]);
+    }
+
+    #[test]
+    fn a_quoted_passage_cant_put_a_marker_in_its_title() {
+        for marker in [REVIEW_START, REVIEW_END] {
+            for (at, _) in marker.match_indices(' ') {
+                for line_break in ["\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}"] {
+                    let mut quote = marker.to_owned();
+                    quote.replace_range(at..=at, line_break);
+                    let page = note(&format!("Has {quote} here.\n"));
+                    let annotations = [comment(&quote, "Why?")];
+                    let refused = add_review("a.md", &page, ReviewMode::CommentOnly, &annotations);
+                    assert!(refused.is_err(), "wrote {quote:?}");
+                }
+            }
+        }
     }
 
     #[test]

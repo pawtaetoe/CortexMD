@@ -2572,7 +2572,7 @@ mod tests {
         sensitive
     }
 
-    // Only a lowercase `.md` makes a note (I0a-12); others are listed, not renamed.
+    // Only a lowercase `.md` makes a note; others are listed, not renamed.
     #[test]
     fn files_ending_in_another_case_of_md_are_listed_as_left_out() {
         let dir = tempfile::tempdir().unwrap();

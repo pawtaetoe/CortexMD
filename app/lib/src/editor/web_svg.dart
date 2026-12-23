@@ -30,6 +30,8 @@ const _drawn = {
   'tspan',
   'image',
 };
+// Without an end tag, as `<symbol/>`, flutter_svg takes what follows as inside them.
+const _needsEnd = {'symbol', 'mask', 'clipPath'};
 // flutter_svg skips these with all they hold.
 const _skipped = {'title', 'desc', 'metadata', 'style', 'script', 'sodipodi:namedview'};
 
@@ -141,6 +143,8 @@ class _Element {
 // - What isn't read here just as flutter_svg reads it is refused, so nothing is hidden.
 // - One pass over the file, then one over what it draws, which stops at the first limit
 //   passed. References in a circle are stopped by the depth.
+// - A `<use>`, mask or clip of an id not in the file is refused. So is one of `null`, the
+//   id flutter_svg gives the elements without one.
 bool isLightSvg(Uint8List bytes) {
   if (bytes.length > maxSvgBytes) return false;
   final svg = utf8.decode(bytes, allowMalformed: true);
@@ -221,7 +225,11 @@ bool isLightSvg(Uint8List bytes) {
       final element = _Element(name, skipped: !_drawn.contains(name));
       if (!element.skipped && !attributes(element, token[3]!)) return false;
       parent.children.add(element);
-      if (token[6]!.isEmpty) open.add(element);
+      if (token[6]!.isEmpty) {
+        open.add(element);
+      } else if (_needsEnd.contains(name)) {
+        return false;
+      }
     } else if (token[7] != null || token[0]!.startsWith('<![')) {
       if (!open.last.skipped) open.last.size += token[0]!.length;
     }
@@ -243,10 +251,10 @@ bool isLightSvg(Uint8List bytes) {
         layers <= _maxLayers &&
         above + own <= _maxNestedLayers &&
         element.children.every((child) => draws(child, depth + 1, above + own, clear)) &&
-        element.brings
-            .map((id) => byId[id])
-            .nonNulls
-            .every((target) => draws(target, depth + 1, above + own, clear));
+        element.brings.every((id) {
+          final target = id == 'null' ? null : byId[id];
+          return target != null && draws(target, depth + 1, above + own, clear);
+        });
   }
 
   return draws(document.children.single, 1, 0, false);

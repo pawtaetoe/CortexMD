@@ -216,16 +216,37 @@ pub fn embedded_page(target: &str) -> Option<(&str, Option<&str>)> {
     (!slug.is_empty()).then_some((slug, heading))
 }
 
-// A `[[…]]` in one line, outside inline code and not escaped: `inner` sits between the
-// brackets, `whole` covers them and an embed's `!`.
+// A `[[…]]` in one line, not escaped: `inner` sits between the brackets, `whole` covers them
+// and an embed's `!`.
 pub(crate) struct LineLink {
     pub inner: Range<usize>,
     pub whole: Range<usize>,
     pub embedded: bool,
+    // Whether it opens inside inline code, where it links nothing.
+    pub in_code: bool,
+}
+
+impl LineLink {
+    // The link where its text starts at `offset` in a longer one.
+    pub fn at(self, offset: usize) -> Self {
+        let place = |range: Range<usize>| offset + range.start..offset + range.end;
+        Self {
+            inner: place(self.inner),
+            whole: place(self.whole),
+            ..self
+        }
+    }
 }
 
 // The links and embeds of one line, outside its inline code, in order.
 pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
+    let mut links = every_line_link(line);
+    links.retain(|link| !link.in_code);
+    links
+}
+
+// As `line_links`, with those in inline code.
+pub(crate) fn every_line_link(line: &str) -> Vec<LineLink> {
     // Spans and links both come in order, so each span is passed once.
     let mut code = inline_code_ranges(line).into_iter().peekable();
     let mut links = Vec::new();
@@ -240,7 +261,7 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
         from = inner_end + CLOSE.len();
         let before = line[..open].chars().last();
         while code.next_if(|span| span.end <= open).is_some() {}
-        if before == Some('\\') || code.peek().is_some_and(|span| span.contains(&open)) {
+        if before == Some('\\') {
             continue;
         }
         let embedded = before == Some('!');
@@ -249,6 +270,7 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
             inner: inner_start..inner_end,
             whole: start..from,
             embedded,
+            in_code: code.peek().is_some_and(|span| span.contains(&open)),
         });
     }
     links
@@ -257,34 +279,37 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
 // Byte ranges of what sits between `[[` and `]]`, outside fenced and inline code, leaving
 // out escaped `\[[`; `true` marks an embed's `![[`.
 pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
-    let mut inners = Vec::new();
-    for (offset, line) in code_free_lines(text) {
-        for link in line_links(line) {
-            inners.push((
-                offset + link.inner.start..offset + link.inner.end,
-                link.embedded,
-            ));
-        }
-    }
-    inners
+    text_links(text)
+        .into_iter()
+        .filter(|link| !link.in_code)
+        .map(|link| (link.inner, link.embedded))
+        .collect()
 }
 
-// As `wikilink_inners`, for a note's frontmatter and the body after it. The index reads the
-// body alone, so a code fence in the frontmatter hides nothing below it; a link that only
-// shows when they are read together counts too.
-pub(crate) fn note_link_inners(frontmatter: &str, body: &str) -> Vec<(Range<usize>, bool)> {
-    let mut inners = wikilink_inners(&[frontmatter, body].concat());
+// Every link of `text` outside fenced code, those in inline code too, placed in `text`.
+fn text_links(text: &str) -> Vec<LineLink> {
+    code_free_lines(text)
+        .into_iter()
+        .flat_map(|(offset, line)| {
+            every_line_link(line)
+                .into_iter()
+                .map(move |link| link.at(offset))
+        })
+        .collect()
+}
+
+// The links of a note's frontmatter and the body after it, those in inline code too. The
+// index reads the body alone, so a code fence in the frontmatter hides nothing below it; a
+// link that only shows when they are read together counts too.
+pub(crate) fn note_line_links(frontmatter: &str, body: &str) -> Vec<LineLink> {
+    let mut links = text_links(&[frontmatter, body].concat());
     if frontmatter.contains(FENCE) {
         let start = frontmatter.len();
-        inners.extend(
-            wikilink_inners(body)
-                .into_iter()
-                .map(|(inner, embed)| (start + inner.start..start + inner.end, embed)),
-        );
-        inners.sort_by_key(|(inner, _)| inner.start);
-        inners.dedup();
+        links.extend(text_links(body).into_iter().map(|link| link.at(start)));
+        links.sort_by_key(|link| link.inner.start);
+        links.dedup_by_key(|link| link.inner.start);
     }
-    inners
+    links
 }
 
 // As `wikilink_inners`, leaving out embeds.

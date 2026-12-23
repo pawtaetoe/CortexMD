@@ -9,9 +9,9 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use crate::index::extract::embed;
-use crate::index::links::{embeds_file, note_link_inners, wikilink_inners};
+use crate::index::links::{embeds_file, note_line_links};
 use crate::notes::envelope::Envelope;
-use crate::notes::review::without_mark_tags;
+use crate::notes::review::{review_links, without_mark_tags};
 
 const NOTE_EXT: &str = ".md";
 const CONFLICT_MARK: &str = ".conflict-";
@@ -163,17 +163,30 @@ impl Projection<'_> {
     // link it stands for; an embed of an attachment the guest can't see becomes a token.
     // Nothing goes back that would then show or open what is hidden (`put_back`).
     pub fn unproject(&self, pushed: &str, known: &[&str]) -> String {
-        let mut originals: HashMap<(bool, String), Vec<&str>> = HashMap::new();
+        // The owner's links by how the guest sees them, those the guest's text has in code
+        // apart: without an alias's backtick, the others on its line can pair around a link.
+        let mut originals: HashMap<(bool, bool, String), Vec<&str>> = HashMap::new();
         for text in known {
-            for link in spans(text) {
-                let raw = &text[link.inner];
-                let projected = self
-                    .project_inner(raw, link.embed)
-                    .unwrap_or_else(|| raw.to_owned());
+            let links = every_span(text);
+            let targets = links.iter().map(|link| {
+                let raw = &text[link.inner.clone()];
+                let seen = match link.in_code {
+                    true => None,
+                    false => self.project_inner(raw, link.embed),
+                };
+                (link.inner.clone(), seen.unwrap_or_else(|| raw.to_owned()))
+            });
+            let (seen, places) = splice(text, targets);
+            let shown = spans(&seen);
+            for (link, place) in links.iter().zip(places) {
+                let in_code = !is_shown(&shown, &place);
+                if link.in_code && in_code {
+                    continue;
+                }
                 originals
-                    .entry((link.embed, projected))
+                    .entry((in_code, link.embed, seen[place].to_owned()))
                     .or_default()
-                    .push(raw);
+                    .push(&text[link.inner.clone()]);
             }
         }
         let by_guest_name: HashMap<&str, &str> = self
@@ -181,19 +194,24 @@ impl Projection<'_> {
             .iter()
             .map(|(owner, guest)| (guest.as_str(), owner.as_str()))
             .collect();
-        let mut used: HashMap<(bool, String), usize> = HashMap::new();
-        let targets = spans(pushed).into_iter().filter_map(|link| {
+        let mut used: HashMap<(bool, bool, String), usize> = HashMap::new();
+        let targets = every_span(pushed).into_iter().filter_map(|link| {
             let inner = &pushed[link.inner.clone()];
-            let key = (link.embed, inner.to_owned());
+            let mut key = (link.in_code, link.embed, inner.to_owned());
+            // An edit of its line can bring a link out of code.
+            if !link.in_code && !originals.contains_key(&key) {
+                key.0 = true;
+            }
             if let Some(raws) = originals.get(&key) {
                 let count = used.entry(key).or_default();
                 let raw = raws[(*count).min(raws.len() - 1)];
                 *count += 1;
                 return (raw != inner).then(|| (link, raw.to_owned()));
             }
-            let mapped = match link.embed {
-                true => self.owner_embed(inner, &by_guest_name),
-                false => self.owner_link(inner),
+            let mapped = match (link.in_code, link.embed) {
+                (true, _) => None,
+                (false, true) => self.owner_embed(inner, &by_guest_name),
+                (false, false) => self.owner_link(inner),
             };
             Some((link, mapped?))
         });
@@ -204,7 +222,8 @@ impl Projection<'_> {
     // `pushed` with the owner's text put back in each target. The result must show the guest
     // each one projected, and open no hidden file that `current` doesn't:
     // - A backtick in the owner's text can put a link in code, which is shown as stored. On
-    //   such a line the names and aliases that bring one lose it.
+    //   such a line the names and aliases that bring one lose it, once what the guest had in
+    //   code is left there.
     // - What still wouldn't stay hidden is left as the guest sent it.
     fn put_back(&self, pushed: &str, targets: Vec<(Wikilink, String)>, current: &str) -> String {
         if targets.is_empty() {
@@ -223,6 +242,8 @@ impl Projection<'_> {
             lines.push(line);
         }
         let mut forms = vec![Form::Whole; targets.len()];
+        // Lines where a link the guest had in code would have stayed there.
+        let mut coded: HashSet<usize> = HashSet::new();
         // Each pass only takes forms down, so a few settle it.
         loop {
             let (indices, chosen): (Vec<usize>, Vec<_>) = targets
@@ -236,17 +257,13 @@ impl Projection<'_> {
                 .unzip();
             let (text, places) = splice(pushed, chosen.into_iter());
             let shown = spans(&text);
-            let is_shown = |place: &Range<usize>| {
-                shown
-                    .binary_search_by_key(&place.start, |link| link.inner.start)
-                    .is_ok_and(|at| shown[at].inner == *place)
-            };
-            let exposed: HashSet<usize> = indices
+            let hidden: Vec<usize> = indices
                 .iter()
                 .zip(&places)
-                .filter(|(_, place)| !is_shown(place))
-                .map(|(index, _)| lines[*index])
+                .filter(|(_, place)| !is_shown(&shown, place))
+                .map(|(index, _)| *index)
                 .collect();
+            let mut exposed: HashSet<usize> = hidden.iter().map(|index| lines[*index]).collect();
             let opens: HashSet<usize> = self
                 .hidden_files_opened(&text, &shown, true)
                 .into_iter()
@@ -263,6 +280,21 @@ impl Projection<'_> {
             if settled {
                 return text;
             }
+            // First those the guest had in code, then every such one of a line that needs more.
+            let mut recoded = HashSet::new();
+            for index in hidden {
+                if targets[index].0.in_code {
+                    forms[index] = Form::Left;
+                    recoded.insert(lines[index]);
+                }
+            }
+            for (form, ((link, _), line)) in forms.iter_mut().zip(targets.iter().zip(&lines)) {
+                if link.in_code && coded.contains(line) && recoded.contains(line) {
+                    *form = Form::Left;
+                }
+            }
+            exposed.retain(|line| !recoded.contains(line));
+            coded.extend(recoded);
             for (form, line) in forms.iter_mut().zip(&lines) {
                 if exposed.contains(line) {
                     *form = form.next();
@@ -449,6 +481,8 @@ struct Wikilink {
     embed: bool,
     // Whether it is a frontmatter value rather than in brackets.
     value: bool,
+    // Whether it is in inline code, where it links nothing and is shown as stored.
+    in_code: bool,
 }
 
 // How much of the owner's text goes back into a guest's.
@@ -486,32 +520,46 @@ impl Form {
 }
 
 // Every place projection rewrites, in order: wikilinks and embeds, and frontmatter values
-// naming an attachment, which are projected as embeds. The review block is read on its own,
-// so a code fence left open in the body can't hide its links.
+// naming an attachment, which are projected as embeds.
 fn spans(text: &str) -> Vec<Wikilink> {
+    let mut spans = every_span(text);
+    spans.retain(|span| !span.in_code);
+    spans
+}
+
+// As `spans`, with links in inline code. The review block is read on its own, so a code
+// fence left open in the body can't hide its links.
+fn every_span(text: &str) -> Vec<Wikilink> {
     let envelope = Envelope::split(text);
     let review = envelope.review.unwrap_or_default();
     let block = text.len() - review.len();
-    let in_review = wikilink_inners(review)
+    let note = note_line_links(envelope.frontmatter.unwrap_or_default(), envelope.body);
+    let in_review = review_links(review).into_iter().map(|link| link.at(block));
+    let mut spans: Vec<Wikilink> = note
         .into_iter()
-        .map(|(inner, embed)| (block + inner.start..block + inner.end, embed));
-    let mut spans: Vec<Wikilink> =
-        note_link_inners(envelope.frontmatter.unwrap_or_default(), envelope.body)
-            .into_iter()
-            .chain(in_review)
-            .map(|(inner, embed)| Wikilink {
-                inner,
-                embed,
-                value: false,
-            })
-            .collect();
+        .chain(in_review)
+        .map(|link| Wikilink {
+            inner: link.inner,
+            embed: link.embedded,
+            value: false,
+            in_code: link.in_code,
+        })
+        .collect();
     spans.extend(attachment_values(text).into_iter().map(|inner| Wikilink {
         inner,
         embed: true,
         value: true,
+        in_code: false,
     }));
     spans.sort_by_key(|span| span.inner.start);
     spans
+}
+
+// Whether `place` is one of `shown`, the `spans` of its text.
+fn is_shown(shown: &[Wikilink], place: &Range<usize>) -> bool {
+    shown
+        .binary_search_by_key(&place.start, |link| link.inner.start)
+        .is_ok_and(|at| shown[at].inner == *place)
 }
 
 // The attachment names the frontmatter's `cover` and `icon` give, tokens left out.
@@ -806,5 +854,42 @@ mod tests {
         }
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn putting_back_many_links_from_code_stays_quick() {
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = projection(&scope, &none);
+        let own = "[[work/pay|a ` b]] ` [[work/hr]] ` x ` ".repeat(10_000);
+        let seen = view.project(&own);
+        let started = std::time::Instant::now();
+        assert!(view.unproject(&seen, &[&own]) == own);
+        // Pairs moved by one more backtick, and copies that are all in code.
+        let token = &seen[seen.rfind("[[").unwrap()..seen.rfind("]]").unwrap() + 2];
+        for line in [
+            format!("` {seen}"),
+            format!("`{}`", token.repeat(20_000)),
+            format!("`{token}` [[").repeat(10_000),
+        ] {
+            let stored = view.unproject(&line, &[&own]);
+            assert!(!view.project(&stored).contains("work/"));
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn a_backtick_in_a_title_or_change_never_shows_a_link() {
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = projection(&scope, &none);
+        let heading = "### [c1] “a ` b [[work/hr]]” (`mode: suggest` · `status: open`)";
+        let text = format!(
+            "x\n\n<!-- cortex-review:start -->\n## Agent Review\n\n{heading}\n```diff\n- a ` b [[work/hr]]\n+ [[work/hr]]\n```\n<!-- cortex-review:end -->\n"
+        );
+        let seen = view.project(&text);
+        assert!(!seen.contains("work/hr"), "{seen}");
+        assert_eq!(view.unproject(&seen, &[&text]), text);
     }
 }

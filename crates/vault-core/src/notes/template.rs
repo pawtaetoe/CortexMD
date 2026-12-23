@@ -4,7 +4,7 @@
 
 use serde_norway::{Mapping, Value};
 
-use crate::notes::envelope::{Envelope, PAGE_ID_KEY, edit_frontmatter};
+use crate::notes::envelope::{Envelope, PAGE_ID_KEY, edit_frontmatter, without_page_id};
 
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
@@ -36,7 +36,7 @@ impl Placeholders<'_> {
 
     fn frontmatter(&self, block: &str) -> String {
         let Some(map) = Envelope::split(block).frontmatter_map() else {
-            return self.text(block);
+            return self.text(&without_page_id(block));
         };
         let mut edits = Vec::new();
         let mut titled = false;
@@ -55,7 +55,7 @@ impl Placeholders<'_> {
         if !titled {
             edits.push((TITLE_KEY, Some(Value::from(self.title))));
         }
-        edit_frontmatter(block, &edits).unwrap_or_else(|_| self.text(block))
+        edit_frontmatter(block, &edits).unwrap_or_else(|_| self.text(&without_page_id(block)))
     }
 
     // `value` with placeholders filled in its text. Unquoted, `{{date}}` reads as a YAML flow

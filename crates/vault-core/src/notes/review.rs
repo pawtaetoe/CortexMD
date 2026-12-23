@@ -8,7 +8,9 @@ use std::ops::Range;
 use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
-use crate::index::links::{code_free_lines, inline_code_ranges, note_link_inners};
+use crate::index::links::{
+    LineLink, code_free_lines, every_line_link, inline_code_ranges, line_links, note_line_links,
+};
 use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
 use crate::store::writer::normalize_text;
 
@@ -34,6 +36,8 @@ const DIFF_CLOSE: &str = "```";
 const CODE_FENCE: &str = "```";
 // Quote characters an entry's title keeps.
 const TITLE_CHARS: usize = 60;
+// Ends a cut title.
+const CUT: &str = "…";
 // The title of a thread on the whole page, which marks no passage. A passage's title is
 // always in curly quotes, so the two never meet.
 pub const PAGE_THREAD_TITLE: &str = "On the page";
@@ -969,9 +973,10 @@ fn separator(before: &str, after: &str) -> Option<char> {
 // Whether each link outside code in the kept parts of `body` is still one in `replaced`.
 fn keeps_links(frontmatter: &str, body: &str, replaced: &str, kept: &[Kept]) -> bool {
     let starts = |body: &str| -> Vec<usize> {
-        note_link_inners(frontmatter, body)
+        note_line_links(frontmatter, body)
             .into_iter()
-            .filter_map(|(inner, _)| inner.start.checked_sub(frontmatter.len()))
+            .filter(|link| !link.in_code)
+            .filter_map(|link| link.inner.start.checked_sub(frontmatter.len()))
             .collect()
     };
     let after = starts(replaced);
@@ -1047,16 +1052,68 @@ fn heading(id: &str, title: &str, mode: ReviewMode) -> String {
     )
 }
 
-// The quote in curly quotes, cut to TITLE_CHARS characters.
+// The quote in curly quotes, cut to TITLE_CHARS characters or after the link they end in,
+// as part of a link isn't one.
 fn title(quote: &str) -> String {
     let quote = quote.trim();
-    let mut title: String = quote.chars().take(TITLE_CHARS).collect();
-    let cut = title.len() < quote.len();
-    title = title.replace(is_line_break, " ");
-    if cut {
-        title.push('…');
+    let end = quote
+        .char_indices()
+        .nth(TITLE_CHARS)
+        .map_or(quote.len(), |(at, _)| at);
+    let end = line_links(quote)
+        .into_iter()
+        .find(|link| (link.whole.start + 1..link.whole.end).contains(&end))
+        .map_or(end, |link| link.whole.end);
+    let title = quote[..end].replace(is_line_break, " ");
+    let more = if end < quote.len() { CUT } else { "" };
+    format!("“{title}{more}”")
+}
+
+// The links of a review block, those in inline code too, placed in `review`:
+// - Each line is read on its own, as a suggested change shows in a code fence.
+// - A title is read without what follows it, whose backticks could pair with its own.
+// - Earlier versions cut titles inside links, so one left open there counts.
+pub(crate) fn review_links(review: &str) -> Vec<LineLink> {
+    let mut links = Vec::new();
+    let mut offset = 0;
+    for line in review.split_inclusive('\n') {
+        match parse_heading(line) {
+            Some((id, title, _)) => {
+                let opened = ENTRY_OPEN.len() + id.len() + 1;
+                let start = line.len() - line[opened..].trim_start().len();
+                let end = start + title.len();
+                let titled = every_line_link(title).into_iter().chain(cut_link(title));
+                links.extend(titled.map(|link| link.at(offset + start)));
+                let after = every_line_link(&line[end..]).into_iter();
+                links.extend(after.map(|link| link.at(offset + end)));
+            }
+            None => links.extend(
+                every_line_link(line)
+                    .into_iter()
+                    .map(|link| link.at(offset)),
+            ),
+        }
+        offset += line.len();
     }
-    format!("“{title}”")
+    links
+}
+
+// The link a cut title ends in.
+fn cut_link(title: &str) -> Option<LineLink> {
+    let text = title.strip_suffix('”')?.strip_suffix(CUT)?;
+    let closed = text.rfind("]]").map_or(0, |at| at + 2);
+    let open = closed + text[closed..].find("[[")?;
+    let before = text[..open].chars().last();
+    if before == Some('\\') {
+        return None;
+    }
+    let embedded = before == Some('!');
+    Some(LineLink {
+        inner: open + 2..text.len(),
+        whole: open - usize::from(embedded)..text.len(),
+        embedded,
+        in_code: false,
+    })
 }
 
 // `text` as quoted lines, the first after `says`. A later line that would read as another
@@ -2186,5 +2243,24 @@ mod tests {
         assert_eq!(refused.code(), ErrorCode::PathInvalid);
         let accepted = accept_suggestion("essay.md", &text, "c1").unwrap();
         assert_eq!(accepted, "One term.\n\n[[x]]\n");
+    }
+
+    #[test]
+    fn a_title_is_cut_after_a_link_never_inside_it() {
+        let words = "w".repeat(TITLE_CHARS - 4);
+        for (quote, cut) in [
+            (
+                format!("{words} [[a/b]] and more"),
+                format!("“{words} [[a/b]]…”"),
+            ),
+            (
+                format!("{words} ![[a.png]]"),
+                format!("“{words} ![[a.png]]”"),
+            ),
+            (format!("{words}abcd[[a/b]]"), format!("“{words}abcd…”")),
+            (format!("{words}abcdefg"), format!("“{words}abcd…”")),
+        ] {
+            assert_eq!(title(&quote), cut);
+        }
     }
 }

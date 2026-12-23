@@ -1536,3 +1536,86 @@ async fn a_shared_pages_name_never_shows_a_hidden_link() {
         "{listed}"
     );
 }
+
+// An invited guest's client syncs whole files, so its push can hold any id.
+#[tokio::test]
+async fn an_invitees_push_never_changes_a_page_id() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    for (front, title) in [
+        ("---\nid: aaaaaaaaaaaa\ntitle: One\n---\n", "One"),
+        ("---\ntitle: Two\n---\n", "Two"),
+        ("", "Acme"),
+    ] {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("{front}# Acme\n\nBy bob.\n");
+        let bytes = sent.as_bytes();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // The file differs from the one sent, so the client fetches it.
+        assert_eq!(body["merged"], true, "{title}");
+        let (seen, seen_hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert_eq!(body["hash"], seen_hash.as_str());
+        assert_eq!(vault_core::page_id(&seen).as_ref(), Some(&id), "{seen}");
+        let (_, pages) = call(&s.server, Method::GET, VAULTS, &s.bob, None).await;
+        assert!(
+            pages.to_string().contains(&format!("\"{title}\"")),
+            "{pages}"
+        );
+    }
+    // A page they add takes no id from another, and one with none is stored as sent.
+    let copied = format!("---\nid: {id}\ntitle: Copy\n---\n# Copy\n");
+    let bytes = copied.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme/copy.md", bytes, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/copy.md");
+    assert_eq!(stored, "---\ntitle: Copy\n---\n# Copy\n");
+    let plain = b"---\ntitle: Plain\n---\n# Plain\n";
+    let (_, body) = push(&s.server, &s.bob, &root, "acme/plain.md", plain, None).await;
+    assert_eq!(body["merged"], false);
+    // A member's own sync still stores the file as sent.
+    let (_, hash) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    let own = b"---\nid: bbbbbbbbbbbb\n---\n# Acme\n";
+    let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitee_never_sees_hidden_pages_in_a_suggestion() {
+    let s = setup().await;
+    let text = ACME_TEXT.replace(
+        "Pay: [[work/hr/salary|see pay]]",
+        "<mark data-c=\"c1\">Pay: [[work/hr/salary|see pay]]</mark>",
+    );
+    let block = "\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “Pay” (`mode: suggest` · `status: open`)\n> **Agent:** Reword.\n```diff\n- Pay: [[work/hr/salary|see pay]]\n+ Ask [[work/hr/bonus]]\n```\n<!-- cortex-review:end -->\n";
+    let text = format!("{text}{block}");
+    s.server
+        .write(ACME, text.as_bytes(), ActorKind::Human)
+        .await;
+    let root = share_acme(&s, "edit").await;
+    let stored = owner_text(&s.server, ACME);
+    let (seen, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert!(seen.contains("\n+ Ask [[?"), "{seen}");
+    assert!(
+        !seen.contains("work/hr") && !seen.contains("see pay"),
+        "{seen}"
+    );
+    // The owner's own client still names them.
+    let (own, _) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    assert_eq!(own, stored);
+    // Bob's client accepts it on the text he sees; the owner gets the real link.
+    let end = seen.find("\n<!-- cortex-review:start -->").unwrap();
+    let (from, to) = (seen.find("<mark").unwrap(), seen.find("</mark>").unwrap());
+    let added = seen.find("\n+ ").unwrap() + "\n+ ".len();
+    let suggestion = seen[added..].lines().next().unwrap();
+    let after = &seen[to + "</mark>".len()..end];
+    let accepted = format!("{}{suggestion}{after}", &seen[..from]);
+    let bytes = accepted.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = owner_text(&s.server, ACME);
+    assert!(now.contains("\nAsk [[work/hr/bonus]]\n"), "{now}");
+    assert!(!now.contains("cortex-review"), "{now}");
+}

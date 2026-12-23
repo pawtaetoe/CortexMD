@@ -11,7 +11,7 @@ use common::{ADMIN, ASSET, PUBLIC_URL, SHELL, TestServer, bytes};
 use cortex_server::db::ServerDb;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use vault_core::{ActorKind, RevHash, VaultPath};
+use vault_core::{Actor, ActorKind, RevHash, VaultPath};
 
 const VAULTS: &str = "/api/v1/vaults";
 const ACME: &str = "work/acme.md";
@@ -2446,4 +2446,363 @@ async fn a_fence_in_the_frontmatter_never_shows_or_opens_what_is_below() {
     let open = on_page(&segment, "file", file);
     let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// The id in owner file `path`, however its frontmatter reads.
+fn id_of(s: &Setup, path: &str) -> Option<String> {
+    vault_core::page_id(&owner_text(s, path))
+}
+
+#[tokio::test]
+async fn a_guest_save_never_changes_the_page_id() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "# Acme", "---\ntitle: Acme\n---\n# Acme").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    let line = format!("id: {id}\n");
+    for (way, front) in [
+        (
+            "changed",
+            "---\ntitle: T1\nid: aaaaaaaaaaaa\n---\n".to_owned(),
+        ),
+        ("removed", "---\ntitle: T2\n---\n".to_owned()),
+        (
+            "twice",
+            format!("---\ntitle: T3\n{line}id: aaaaaaaaaaaa\n---\n"),
+        ),
+        (
+            "twice, own last",
+            format!("---\nid: aaaaaaaaaaaa\ntitle: T4\n{line}---\n"),
+        ),
+        (
+            "quoted",
+            "---\n\"id\": aaaaaaaaaaaa\ntitle: T5\n---\n".to_owned(),
+        ),
+        (
+            "quoted twice",
+            format!("---\n{line}'id': aaaaaaaaaaaa\ntitle: T6\n---\n"),
+        ),
+        (
+            "escaped",
+            "---\n\"\\x69d\" : aaaaaaaaaaaa\ntitle: T7\n---\n".to_owned(),
+        ),
+        (
+            "cased",
+            "---\nID: aaaaaaaaaaaa\ntitle: T8\n---\n".to_owned(),
+        ),
+        ("not text", "---\nid: [1, 2]\ntitle: T9\n---\n".to_owned()),
+        (
+            "in braces",
+            "---\n{id: aaaaaaaaaaaa, title: T10}\n---\n".to_owned(),
+        ),
+        (
+            "a byte mark",
+            "\u{feff}---\nid: aaaaaaaaaaaa\ntitle: T11\n---\n".to_owned(),
+        ),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = format!("{front}# Acme\n\nNow {way}.\n");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        assert_eq!(id_of(&s, ACME).as_ref(), Some(&id), "{way}");
+        let (status, seen) = get_json(&s, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{way}");
+        assert_eq!(seen["text"], saved["text"], "{way}");
+        // The rest of what they sent is stored, and reads as frontmatter.
+        let stored = owner_text(&s, ACME);
+        assert!(
+            stored.ends_with(&format!("# Acme\n\nNow {way}.\n")),
+            "{stored}"
+        );
+        let title = front.split("title: ").nth(1).unwrap();
+        let title = title.split(['\n', '}']).next().unwrap();
+        let map = vault_core::Envelope::split(&stored)
+            .frontmatter_map()
+            .unwrap();
+        assert_eq!(map["title"].as_str(), Some(title), "{way}: {stored}");
+    }
+    assert!(!owner_text(&s, ACME).contains("aaaaaaaaaaaa"));
+}
+
+#[tokio::test]
+async fn a_page_keeps_its_id_without_readable_frontmatter() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    for (way, sent) in [
+        ("deleted", "# Acme\n\nNo frontmatter.\n".to_owned()),
+        ("emptied page", String::new()),
+        ("empty block", "---\n---\n# Acme\n".to_owned()),
+        ("malformed", "---\ntitle: [half\n---\n# Acme\n".to_owned()),
+        (
+            "malformed, changed",
+            "---\nid: aaaaaaaaaaaa\ntitle: \"half\n---\n# Acme\n".to_owned(),
+        ),
+        ("a list", "---\n- a\n---\n# Acme\n".to_owned()),
+        ("never closed", "---\ntitle: half\n\n# Acme\n".to_owned()),
+        ("a line above", format!("Top\n---\nid: {id}\n---\n# Acme\n")),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        let (status, seen) = get_json(&s, &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{way}");
+        assert_eq!(id_of(&s, ACME).as_ref(), Some(&id), "{way}");
+        // Nothing but the id's line is added or lost.
+        let stored = owner_text(&s, ACME);
+        for line in sent.lines().filter(|line| !line.starts_with("id:")) {
+            assert!(stored.lines().any(|kept| kept == line), "{way}: {stored}");
+        }
+        // Saving what came back changes nothing.
+        let text = seen["text"].as_str().unwrap();
+        let (status, again) = put_page(&s, &uri, text, &seen).await;
+        assert_eq!(
+            (status, &again["text"]),
+            (StatusCode::OK, &seen["text"]),
+            "{way}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_guest_never_gives_a_page_an_id_of_their_own() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let root = id_of(&s, ACME).unwrap();
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    assert_eq!(id_of(&s, "work/acme/notes.md"), None);
+    for front in [
+        format!("---\nid: {root}\ntitle: Mine\n---\n"),
+        format!("---\n{{id: {root}, title: Mine}}\n---\n"),
+        format!("---\nid: {root}\ntitle: [Mine\n---\n"),
+    ] {
+        s.server
+            .write("work/acme/notes.md", b"# Notes\n", ActorKind::Human)
+            .await;
+        let (_, served) = get_json(&s, &uri, None).await;
+        let (status, saved) = put_page(&s, &uri, &format!("{front}# Notes\n"), &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let stored = owner_text(&s, "work/acme/notes.md");
+        assert!(!stored.contains(&root), "{stored}");
+        assert!(stored.contains("Mine"), "{stored}");
+        let (_, root_page) = get_json(&s, &on_page(&segment, "page", "acme.md"), None).await;
+        assert_eq!(
+            root_page["text"].as_str().unwrap().matches(&root).count(),
+            1
+        );
+    }
+    // Once it has one, the root's can't take its place.
+    s.server
+        .write("work/acme/notes.md", b"# Notes\n", ActorKind::Human)
+        .await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    put_page(&s, &uri, "# Notes\n\nOne.\n", &served).await;
+    let own = id_of(&s, "work/acme/notes.md").unwrap();
+    let (_, served) = get_json(&s, &uri, None).await;
+    let copied = served["text"].as_str().unwrap().replace(&own, &root);
+    let (status, _) = put_page(&s, &uri, &copied, &served).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(id_of(&s, "work/acme/notes.md"), Some(own));
+}
+
+// An id put back mid-merge, after the owner changed the page.
+#[tokio::test]
+async fn a_merged_guest_save_keeps_the_page_id() {
+    let s = setup().await;
+    owner_edits(
+        &s,
+        ACME,
+        "# Acme",
+        "---\ntitle: Acme\nstatus: active\n---\n# Acme",
+    )
+    .await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    let (_, served) = get_json(&s, &uri, None).await;
+    owner_appends(&s, ACME, "\nAdded.\n").await;
+    let text = served["text"].as_str().unwrap();
+    let sent = text
+        .replace(&id, "aaaaaaaaaaaa")
+        .replace("title: Acme", "title: New");
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let stored = owner_text(&s, ACME);
+    assert_eq!(id_of(&s, ACME), Some(id));
+    assert!(
+        stored.contains("title: New\n") && stored.ends_with("\nAdded.\n"),
+        "{stored}"
+    );
+}
+
+// A YAML escape can hide a backtick, so writing the frontmatter anew must not show a link.
+#[tokio::test]
+async fn putting_the_id_back_never_shows_a_hidden_page() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let token = token_in(served["text"].as_str().unwrap(), "[[?");
+    for front in [
+        format!("{{id: a, title: \"\\x60 {token} \\x60\"}}"),
+        format!("a: |\n  ```\nid: |\n  ```\ntitle: \"{token}\""),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = format!("---\n{front}\n---\n# Acme\n\n{token}\n");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (status, seen) = get_json(&s, &uri, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!saved.to_string().contains("salary"), "{saved}");
+        assert!(!seen.to_string().contains("salary"), "{seen}");
+        assert!(owner_text(&s, ACME).ends_with("[[work/hr/salary|see pay]]\n"));
+    }
+}
+
+async fn owner_accepts(s: &Setup, path: &str, id: &'static str) {
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let path = VaultPath::parse(path).unwrap();
+    let actor = Actor::new(ADMIN, ActorKind::Human);
+    vault
+        .service
+        .run(move |vault| {
+            let (_, rev) = vault.read(&path)?;
+            vault.accept_review(&path, &rev, id, &actor)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+// A suggestion by the owner's agent, on a passage holding a hidden link.
+fn suggested(quote: &str, title: &str, new: &str) -> String {
+    let marked = ACME_TEXT.replace(
+        "Pay: [[work/hr/salary|see pay]]",
+        &format!("<mark data-c=\"c1\">{quote}</mark>"),
+    );
+    format!(
+        "{marked}\n{START}\n## Agent Review\n\n### [c1] “{title}” (`mode: suggest` · `status: open`)\n> **Agent:** Reword.\n```diff\n- {quote}\n+ {new}\n```\n{END}\n"
+    )
+}
+
+#[tokio::test]
+async fn a_suggestion_never_shows_a_hidden_page() {
+    let quote = "Pay: [[work/hr/salary|see pay]]";
+    let new = "Pay: [[work/hr/salary]], [[work/hr/bonus]], [[work/acme/notes]] ![[pay.png]]";
+    for level in ["read", "comment", "write"] {
+        let s = setup().await;
+        let text = suggested(quote, quote, new);
+        s.server
+            .write(ACME, text.as_bytes(), ActorKind::Human)
+            .await;
+        let (_, segment) = make_link(&s, json!({ "level": level })).await;
+        let uri = on_page(&segment, "page", "acme.md");
+        let (_, served) = get_json(&s, &uri, None).await;
+        let seen = served["text"].as_str().unwrap();
+        for hidden in ["work/hr", "salary", "bonus", "see pay", "pay.png"] {
+            assert!(!seen.contains(hidden), "{level}: {seen}");
+        }
+        // The same placeholder as in the page, and a page they see by their own path.
+        let token = token_in(seen, "[[?");
+        assert!(
+            seen.contains(&format!("\n- Pay: {token}\n+ Pay: {token}, [[?")),
+            "{seen}"
+        );
+        assert!(seen.contains(", [[acme/notes]] ![[?"), "{seen}");
+        if level == "write" {
+            let edited = seen.replace("is ready", "is done");
+            let (status, saved) = put_page(&s, &uri, &edited, &served).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+        }
+        owner_accepts(&s, ACME, "c1").await;
+        let accepted = owner_text(&s, ACME);
+        assert!(
+            accepted.contains(&format!("\n{new}\n")),
+            "{level}: {accepted}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_cut_comment_title_never_shows_part_of_a_hidden_page() {
+    let s = setup().await;
+    let quote = "The plan is ready for the whole team, so see [[work/hr/salary-review]] now";
+    owner_edits(&s, ACME, "The plan is ready.", quote).await;
+    let start = json!({ "op": "start", "anchor": quote, "text": "Ok?" });
+    let thread = member_comments(&s, ACME, start).await;
+    let title = "“The plan is ready for the whole team, so see [[work/hr/salary-review]]…”";
+    assert_eq!(thread["title"], title);
+    // As cut by earlier versions: inside the link, and in the brackets that close it.
+    for cut in ["[[work/hr/sala", "[[work/hr/salary-review]"] {
+        let was = owner_text(&s, ACME);
+        let old = was.replace("[[work/hr/salary-review]]…”", &format!("{cut}…”"));
+        s.server.write(ACME, old.as_bytes(), ActorKind::Human).await;
+        let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+        let uri = on_page(&segment, "page", "acme.md");
+        let (_, served) = get_json(&s, &uri, None).await;
+        let seen = served["text"].as_str().unwrap();
+        assert!(seen.contains("so see [[?"), "{seen}");
+        assert!(
+            !seen.contains("work/hr") && !seen.contains("sala"),
+            "{seen}"
+        );
+        let reply =
+            json!({ "op": "reply", "thread": "c1", "text": "Yes", "authorKey": "a".repeat(32) });
+        let comments = on_page(&segment, "comments", "acme.md");
+        let (status, _) = send_json(&s, Method::POST, &comments, reply).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(owner_text(&s, ACME).contains(&format!("{cut}…”")));
+        s.server.write(ACME, was.as_bytes(), ActorKind::Human).await;
+    }
+}
+
+// The alias's backtick goes with it, so what is left on the line can read as code.
+#[tokio::test]
+async fn a_guest_save_keeps_links_between_backticks() {
+    let file = ".attachments/pay.png";
+    for line in [
+        "[[work/pay|a ` b]] ` [[work/hr/salary]] ` end",
+        "[[work/pay|a ` b]] ` [[work/acme/notes]] ![[pay.png|Pay]] ` end",
+        "[[work/pay|a ` b]] ` [[work/hr/salary|one]] ` and [[work/hr/salary|two]] end",
+        "[[work/pay|a ` b]] and `code [[work/acme/notes]] end",
+    ] {
+        let s = setup().await;
+        s.server.write(file, PNG, ActorKind::Human).await;
+        owner_edits(&s, ACME, "The plan is ready.", line).await;
+        let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+        let uri = on_page(&segment, "page", "acme.md");
+        // As served, with another line changed, then the line itself.
+        for (from, to) in [("", ""), ("# Acme", "# Acme Two"), (" end", " now")] {
+            let (_, served) = get_json(&s, &uri, None).await;
+            let was = owner_text(&s, ACME);
+            let sent = served["text"].as_str().unwrap().replacen(from, to, 1);
+            let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert_eq!(saved["text"], json!(sent), "{line}");
+            assert_eq!(owner_text(&s, ACME), was.replacen(from, to, 1), "{line}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_token_typed_in_code_never_shows_a_hidden_page() {
+    let s = setup().await;
+    let line = "[[work/pay|a ` b]] ` [[work/hr/salary]] ` end";
+    owner_edits(&s, ACME, "The plan is ready.", line).await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let token = {
+        let text = served["text"].as_str().unwrap();
+        token_in(&text[text.find("` [[?").unwrap()..], "[[?")
+    };
+    let sent = with_line(&served, &format!("See `{token}`."));
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["text"], json!(sent));
+    let stored = owner_text(&s, ACME);
+    assert!(stored.contains(&format!("See `{token}`.")), "{stored}");
+    assert!(stored.contains(line), "{stored}");
 }

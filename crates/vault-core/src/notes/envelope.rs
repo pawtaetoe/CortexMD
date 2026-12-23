@@ -50,6 +50,20 @@ impl<'a> Envelope<'a> {
         serde_norway::from_str(self.frontmatter_yaml()?).ok()
     }
 
+    // The page id in the frontmatter, `map` once parsed. While the rest isn't YAML, as when
+    // half typed, the first `id` line still gives it, so the page's links keep working.
+    pub(crate) fn page_id(&self, map: Option<&Mapping>) -> Option<String> {
+        let id = |map: &Mapping| frontmatter_str(map, PAGE_ID_KEY).map(str::to_owned);
+        match map {
+            Some(map) => id(map),
+            None => self
+                .frontmatter_yaml()?
+                .lines()
+                .filter(|line| is_key_line(line, PAGE_ID_KEY))
+                .find_map(|line| id(&serde_norway::from_str(line).ok()?)),
+        }
+    }
+
     // The 1-based line of the file the body starts on.
     pub fn body_line(&self) -> usize {
         self.frontmatter
@@ -154,8 +168,98 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
 
 // The page id in a note's frontmatter (docs/01 §2, Page Id).
 pub fn page_id(text: &str) -> Option<String> {
-    let map = Envelope::split(text).frontmatter_map()?;
-    frontmatter_str(&map, PAGE_ID_KEY).map(str::to_owned)
+    let envelope = Envelope::split(text);
+    envelope.page_id(envelope.frontmatter_map().as_ref())
+}
+
+// `text` with page id `id`, or none, whatever id its frontmatter gives and however it is
+// written; `text` itself when that is so already.
+// - The other keys keep their values. Where the lines can't be told apart, as in `{…}`, the
+//   frontmatter is written anew.
+// - Frontmatter that isn't YAML stays as it is but for the id's own line.
+// - Without frontmatter, a block holding only the id goes on top.
+pub fn keep_page_id(text: &str, id: Option<&str>) -> String {
+    // The writer drops a byte order mark, which would hide the frontmatter here.
+    let text = text.trim_start_matches('\u{feff}');
+    let envelope = Envelope::split(text);
+    let set = [(PAGE_ID_KEY, id.map(Value::from))];
+    let Some((block, yaml)) = envelope.frontmatter.zip(envelope.frontmatter_yaml()) else {
+        return edit_frontmatter("", &set).unwrap_or_default() + text;
+    };
+    let mut map = envelope.frontmatter_map();
+    let (others, given) = without_id_entries(yaml);
+    let same = envelope.page_id(map.as_ref()).as_deref() == id;
+    if same && (map.is_some() || given <= 1) {
+        return text.to_owned();
+    }
+    if let Some(map) = &mut map {
+        match id {
+            Some(id) => map.insert(PAGE_ID_KEY.into(), id.into()),
+            None => map.remove(PAGE_ID_KEY),
+        };
+    }
+    let open = block.split_inclusive('\n').next().unwrap_or_default();
+    let close = &block[open.len() + yaml.len()..];
+    let fits = |edited: &String| {
+        let read = Envelope::split(edited).frontmatter_map();
+        map.as_ref()
+            .is_none_or(|map| read.unwrap_or_default() == *map)
+    };
+    let edited = map
+        .as_ref()
+        .and_then(|_| edit_frontmatter(block, &set).ok())
+        .or_else(|| edit_frontmatter(&format!("{open}{others}{close}"), &set).ok())
+        .filter(fits)
+        .or_else(|| {
+            let yaml = serde_norway::to_string(map.as_ref()?).ok()?;
+            Some(format!("{open}{yaml}{close}"))
+        });
+    let rest = &text[block.len()..];
+    if let Some(edited) = edited {
+        // With its block gone, a second one below it would become the frontmatter.
+        let below = rest
+            .trim_start_matches('\u{feff}')
+            .split_inclusive('\n')
+            .next();
+        return match edited.is_empty() && below.is_some_and(is_fence) {
+            true => format!("{open}{close}{rest}"),
+            false => edited + rest,
+        };
+    }
+    // Quoted as JSON, the id stays on its line.
+    let line = id.map(|id| format!("{PAGE_ID_KEY}: {}\n", serde_json::Value::from(id)));
+    let kept = format!("{open}{}{others}{close}{rest}", line.unwrap_or_default());
+    match (id, page_id(&kept)) {
+        // Without the entries it repeated, the frontmatter reads, and gives another one.
+        (None, Some(_)) => keep_page_id(&kept, None),
+        _ => kept,
+    }
+}
+
+// `yaml` without the top-level entries that only give the page id, quoted keys included, and
+// how many there were.
+fn without_id_entries(yaml: &str) -> (String, usize) {
+    let mut others = String::with_capacity(yaml.len());
+    let mut given = 0;
+    let mut lines = yaml.split_inclusive('\n').peekable();
+    let mut end = 0;
+    while let Some(line) = lines.next() {
+        let start = end;
+        end += line.len();
+        while let Some(more) = lines.next_if(|line| continues_value(line.trim_end())) {
+            end += more.len();
+        }
+        let entry = &yaml[start..end];
+        let only_id = |map: Mapping| map.len() == 1 && map.contains_key(PAGE_ID_KEY);
+        if is_key_line(line.trim_end(), PAGE_ID_KEY)
+            || serde_norway::from_str(entry).is_ok_and(only_id)
+        {
+            given += 1;
+        } else {
+            others.push_str(entry);
+        }
+    }
+    (others, given)
 }
 
 // `text` with its page id set to `id`.
@@ -170,19 +274,11 @@ pub(crate) fn with_page_id(text: &str, id: &str) -> Result<String> {
     ))
 }
 
-// `text` without a page id, for a copy; unchanged when it has none or can't be edited.
+// `text` without a page id, for a copy.
 pub(crate) fn without_page_id(text: &str) -> String {
-    let envelope = Envelope::split(text);
-    let Some(block) = envelope.frontmatter.filter(|_| page_id(text).is_some()) else {
-        return text.to_owned();
-    };
-    match edit_frontmatter(block, &[(PAGE_ID_KEY, None)]) {
-        Ok(edited) => format!(
-            "{edited}{}{}",
-            envelope.body,
-            envelope.review.unwrap_or_default()
-        ),
-        Err(_) => text.to_owned(),
+    match page_id(text) {
+        Some(_) => keep_page_id(text, None),
+        None => text.to_owned(),
     }
 }
 
@@ -441,5 +537,72 @@ mod tests {
     fn review_block_must_end_the_file() {
         let text = "<!-- cortex-review:start -->\n<!-- cortex-review:end -->\nMore body.\n";
         assert_eq!(Envelope::split(text).review, None);
+    }
+
+    #[test]
+    fn a_kept_id_leaves_other_lines_as_they_are() {
+        for (text, kept) in [
+            // One already there stays where it is, whatever else can't be read.
+            (
+                "---\ntitle: [x\nid: abc\n---\nBody\n",
+                "---\ntitle: [x\nid: abc\n---\nBody\n",
+            ),
+            (
+                "---\n# Note\nid: z\ntags:\n- a\n---\nBody\n",
+                "---\n# Note\nid: abc\ntags:\n- a\n---\nBody\n",
+            ),
+            (
+                "---\r\nid: z\r\ntitle: x\r\n---\r\nBody\r\n",
+                "---\r\nid: abc\r\ntitle: x\r\n---\r\nBody\r\n",
+            ),
+            (
+                "---\nID: z\n'id': z\n\"id\": z\n---\n",
+                "---\nID: z\nid: abc\n---\n",
+            ),
+            (
+                "---\ntitle: \"x\nid: z\n---\n",
+                "---\nid: \"abc\"\ntitle: \"x\n---\n",
+            ),
+            ("Body\n", "---\nid: abc\n---\nBody\n"),
+        ] {
+            let edited = keep_page_id(text, Some("abc"));
+            assert_eq!(edited, kept);
+            assert_eq!(page_id(&edited).as_deref(), Some("abc"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_copy_takes_no_id_from_unreadable_frontmatter() {
+        for (text, copy) in [
+            (
+                "---\nid: abc\ntitle: [x\n---\nBody\n",
+                "---\ntitle: [x\n---\nBody\n",
+            ),
+            ("---\nid: abc\n---\nBody\n", "Body\n"),
+            ("---\n{id: abc}\n---\nBody\n", "Body\n"),
+            (
+                "---\nid: abc\n{id: z, title: x}\n---\n",
+                "---\ntitle: x\n---\n",
+            ),
+            ("---\ntitle: x\n---\n", "---\ntitle: x\n---\n"),
+            (
+                "---\nid: abc\n---\n---\nid: z\n---\nBody\n",
+                "---\n---\n---\nid: z\n---\nBody\n",
+            ),
+        ] {
+            assert_eq!(without_page_id(text), copy);
+        }
+    }
+
+    #[test]
+    fn keeping_the_id_of_long_frontmatter_stays_quick() {
+        let started = std::time::Instant::now();
+        for line in ["id: z\n", "\"id\": z\n", "a: b: c\n", "- x\n"] {
+            let text = format!("---\n{}---\nBody\n", line.repeat(50_000));
+            let kept = keep_page_id(&text, Some("abc"));
+            assert_eq!(page_id(&kept).as_deref(), Some("abc"));
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 }

@@ -5,16 +5,31 @@ import { PageSaver } from '../pageSaver.js'
 const REVIEW = '<!-- cortex-review:start -->\n## Agent Review\n<!-- cortex-review:end -->\n'
 const LOADED = { text: `---\ntitle: Plan\n---\nOne.\n\n${REVIEW}`, rev: 'r1' }
 
+// `mine` with others' change from `base` to `theirs` around it, as a server or editor merges
+// text added at the end; null when the change isn't one this can place.
+function mergedText(base, theirs, mine) {
+  const at = theirs.indexOf(base)
+  if (at < 0 || !mine.startsWith(base.trimEnd())) return null
+  return theirs.slice(0, at) + mine + theirs.slice(at + base.length)
+}
+
 // A saver over an editor whose body is `editor.body`.
 function saverFor(savePage, loaded = LOADED) {
   const editor = { body: 'One.\n' }
-  const events = { states: [], replaced: [], lost: [] }
+  const events = { states: [], merged: [], replaced: [], lost: [] }
   const saver = new PageSaver({
     api: { savePage },
     path: 'plan.md',
     loaded,
     currentBody: () => editor.body,
     onChange: (state) => events.states.push(state.kind),
+    onMerge: (base, note) => {
+      const merged = mergedText(base, note.body, editor.body)
+      if (merged === null) return false
+      events.merged.push(merged)
+      editor.body = merged
+      return true
+    },
     onReplace: (note) => {
       events.replaced.push(note.body)
       editor.body = note.body
@@ -54,7 +69,7 @@ describe('PageSaver', () => {
     const { saver, editor, events } = saverFor(savePage, { text: 'One.\n', rev: 'r1' })
     editor.body = 'One and two.\n'
     await saver.flush()
-    expect(events.replaced).toEqual(['Zero.\nOne and two.\n'])
+    expect(events.merged).toEqual(['Zero.\nOne and two.\n'])
     expect(saver.rev).toBe('r3')
     expect(saver.hasUnsaved).toBe(false)
   })
@@ -67,25 +82,49 @@ describe('PageSaver', () => {
     editor.body = 'One and two.\n'
     await saver.flush()
     expect(events.states).toEqual(['saving', 'saved'])
-    expect(events.replaced).toEqual(['One and two.\n\n'])
+    expect(events.merged).toEqual(['One and two.\n'])
     expect(saver.fileWith('One and two.\n')).toBe(text)
     expect(saver.hasUnsaved).toBe(false)
   })
 
-  it('merges again from the same base when typing went on during a merged save', async () => {
+  // A page's first save adds its id, so its answer always differs from what was sent.
+  it.each([
+    ['the page got its id', '---\nid: a1\n---\n', ''],
+    ['another person’s edit came in', '', 'Zero.\n'],
+    ['both came in', '---\nid: a1\n---\n', 'Zero.\n'],
+  ])('stores typing during a save once when %s', async (_, frontmatter, added) => {
     const { saver, editor, events } = saverFor(null, { text: 'One.\n', rev: 'r1' })
     saver.api.savePage = vi.fn(async (_path, text, rev) => {
-      if (rev === 'r1' && text === 'One and two.\n') {
-        editor.body = 'One and two and three.\n'
-        return { text: `Zero.\n${text}`, rev: 'r2' }
-      }
-      return { text: `Zero.\n${text}`, rev: 'r3' }
+      if (rev !== 'r1') return { text, rev: 'r3' }
+      editor.body = 'One.\nHello\n'
+      return { text: `${frontmatter}${added}${text}`, rev: 'r2' }
     })
-    editor.body = 'One and two.\n'
+    editor.body = 'One.\nHel\n'
     await saver.flush()
-    // The second save still names r1, so the server merges both of this browser's edits.
-    expect(saver.api.savePage.mock.calls.map((call) => call[2])).toEqual(['r1', 'r1'])
-    expect(events.replaced).toEqual(['Zero.\nOne and two and three.\n'])
+    // The second save starts from the first one's answer, which already holds `Hel`.
+    expect(saver.api.savePage.mock.calls.map(([, text, rev]) => [text, rev])).toEqual([
+      ['One.\nHel\n', 'r1'],
+      [`${frontmatter}${added}One.\nHello\n`, 'r2'],
+    ])
+    expect(events.replaced).toEqual([])
+    expect(editor.body).toBe(`${added}One.\nHello\n`)
+    expect(saver.hasUnsaved).toBe(false)
+  })
+
+  it('hands back what was typed when a save’s answer changed the same words', async () => {
+    const { saver, editor, events } = saverFor(null, { text: 'One.\n', rev: 'r1' })
+    const states = []
+    saver.onChange = (state) => states.push(state)
+    saver.api.savePage = vi.fn(async () => {
+      editor.body = 'Two, mine.\n'
+      return { text: 'Theirs.\n', rev: 'r2' }
+    })
+    editor.body = 'Two.\n'
+    await saver.flush()
+    expect(saver.api.savePage).toHaveBeenCalledTimes(1)
+    expect(events.replaced).toEqual(['Theirs.\n'])
+    expect(states.at(-1)).toEqual({ kind: 'conflict', mine: 'Two, mine.\n' })
+    expect(saver.hasUnsaved).toBe(false)
   })
 
   it('keeps the server’s text on a conflict and hands back this browser’s version', async () => {
@@ -105,6 +144,20 @@ describe('PageSaver', () => {
     expect(states.at(-1)).toEqual({ kind: 'conflict', mine: 'Mine.\n' })
     expect(saver.rev).toBe('r5')
     expect(saver.hasUnsaved).toBe(false)
+  })
+
+  it('hands back what was typed while a save that conflicts was on its way', async () => {
+    const { saver, editor } = saverFor(null, { text: 'One.\n', rev: 'r1' })
+    const states = []
+    saver.onChange = (state) => states.push(state)
+    saver.api.savePage = async () => {
+      editor.body = 'Mine, longer.\n'
+      throw new LinkError(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r5' })
+    }
+    editor.body = 'Mine.\n'
+    await saver.flush()
+    expect(editor.body).toBe('Theirs.\n')
+    expect(states.at(-1)).toEqual({ kind: 'conflict', mine: 'Mine, longer.\n' })
   })
 
   it.each([

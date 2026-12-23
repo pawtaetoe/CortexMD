@@ -6,8 +6,10 @@
 // - `loaded`: `{ text, rev }` as `api/page` gave it.
 // - `currentBody()`: the editor's body Markdown, as the codec writes it.
 // - `onChange(state)`: `{ kind }`: 'saved', 'saving', 'error' (`error`), or 'conflict' (`mine`,
-//   the text this browser tried to save).
-// - `onReplace(note)`: show `{ body, review, threads }` in place of the editor's text.
+//   this browser's text, which the server's replaced).
+// - `onMerge(base, note)`: bring what changed from the body `base` to `{ body, review }` into the
+//   editor's text, keeping what was typed since `base`; false if both changed the same words.
+// - `onReplace(note)`: show `{ body, review }` in place of the editor's text.
 // - `onLost(error)`: the session ended or the link went.
 // - `displayName()`: the reader's name for the page's history, or undefined.
 import { joinNote, splitNote } from './noteText.js'
@@ -25,6 +27,7 @@ export class PageSaver {
     loaded,
     currentBody,
     onChange,
+    onMerge,
     onReplace,
     onLost,
     displayName = () => undefined,
@@ -35,6 +38,7 @@ export class PageSaver {
     this.displayName = displayName
     this.currentBody = currentBody
     this.onChange = onChange
+    this.onMerge = onMerge
     this.onReplace = onReplace
     this.onLost = onLost
     this.delayMs = delayMs ?? SAVE_DELAY_MS
@@ -94,25 +98,38 @@ export class PageSaver {
     try {
       saved = await this.api.savePage(this.path, sent, this.rev, this.displayName())
     } catch (error) {
-      this.#failed(error, body)
+      this.#failed(error)
       return
     }
     if (saved.text === sent) {
       this.#take(saved)
       this.savedBody = body
-    } else if (this.currentBody() === body) {
-      // Others' edits came in with the merge: show the merged text.
-      this.#take(saved)
-      this.#replace()
-    } else {
-      // Typed meanwhile: the next save merges from the same base, carrying both.
-      this.savedBody = body
-      this.#again = true
+    } else if (!this.#bringIn(saved, body)) {
+      return
     }
     this.#report({ kind: 'saved' })
   }
 
-  #failed(error, body) {
+  // Shows a file from the server that holds others' changes since the body `base`, around
+  // what was typed since. The next save starts from that file: sending the typing against an
+  // older one would add again what the server already has. False if it ended in a conflict.
+  #bringIn(file, base) {
+    this.#take(file)
+    const mine = this.currentBody()
+    const typed = mine !== base
+    // The blank line before the review block is no text of the page's.
+    const body = this.note.body.replace(/\n{2,}$/, '\n')
+    if (this.onMerge(base, { ...this.note, body })) {
+      this.savedBody = typed ? body : this.currentBody()
+      this.#again ||= typed
+      return true
+    }
+    this.#replace()
+    if (typed) this.#report({ kind: 'conflict', mine })
+    return !typed
+  }
+
+  #failed(error) {
     if (error?.locked || error?.notFound) {
       this.#report({ kind: 'error', error })
       this.onLost(error)
@@ -120,9 +137,10 @@ export class PageSaver {
     }
     if (error?.code === 'CONFLICT' && typeof error.body?.text === 'string') {
       // The server's text stays; this browser's version shows beside it to re-apply.
+      const mine = this.currentBody()
       this.#take(error.body)
       this.#replace()
-      this.#report({ kind: 'conflict', mine: body })
+      this.#report({ kind: 'conflict', mine })
       return
     }
     this.#report({ kind: 'error', error })
@@ -137,8 +155,7 @@ export class PageSaver {
   // Returns whether it was taken.
   takeIfIdle(loaded) {
     if (this.#running || this.hasUnsaved) return false
-    this.#take(loaded)
-    this.#replace()
+    this.#bringIn(loaded, this.savedBody)
     return true
   }
 

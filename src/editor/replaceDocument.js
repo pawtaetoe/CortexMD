@@ -17,8 +17,12 @@ export function replaceDocument(editor, content) {
     nextEnd += overlap
   }
   tr.replace(start, end, next.slice(start, nextEnd))
+  editor.view.dispatch(markReplaced(tr))
+}
+
+// Marks `tr` as a change that is not the user's: no undo step, no `update` event.
+export function markReplaced(tr) {
   tr.setMeta('addToHistory', false)
   tr.setMeta('preventUpdate', true)
-  tr.setMeta(REPLACED_DOCUMENT, true)
-  editor.view.dispatch(tr)
+  return tr.setMeta(REPLACED_DOCUMENT, true)
 }

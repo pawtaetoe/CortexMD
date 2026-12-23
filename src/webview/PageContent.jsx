@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { FormattingToolbar } from '../editor/components/FormattingToolbar.jsx'
 import { MathEditor } from '../editor/components/MathEditor.jsx'
 import { setReviewKinds, showReview } from '../editor/extensions/reviewMarks.js'
+import { mergeDocument, mergedDocument } from '../editor/mergeDocument.js'
 import { replaceDocument } from '../editor/replaceDocument.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { codec } from './codec.js'
@@ -100,16 +101,30 @@ export function PageContent({
 
   useEffect(() => {
     if (!editor || !writable) return undefined
-    let last = codec.serialize(editor.getJSON())
+    // The page's document, kept for a save still under way once its editor is gone.
+    let last = editor.state.doc
+    const currentDoc = () => (editor.isDestroyed ? last : (last = editor.state.doc))
+    const merge = (base, note) => {
+      const [from, to] = [base, note.body].map(codec.parse)
+      if (editor.isDestroyed) {
+        const merged = mergedDocument(last, from, to)
+        last = merged ?? last
+        return merged !== null
+      }
+      if (!mergeDocument(editor, from, to)) return false
+      setThreads(threadsOf(note.review))
+      return true
+    }
     const pageSaver = new PageSaver({
       api,
       path,
       loaded,
-      currentBody: () => (editor.isDestroyed ? last : (last = codec.serialize(editor.getJSON()))),
+      currentBody: () => codec.serialize(currentDoc().toJSON()),
       onChange: (state) => {
         setSaveState(state)
         if (state.kind === 'conflict') setConflict(state.mine)
       },
+      onMerge: merge,
       onReplace: show,
       onLost,
       displayName: () => identity.displayName || undefined,
@@ -123,6 +138,7 @@ export function PageContent({
     editor.on('update', edited)
     return () => {
       editor.off('update', edited)
+      currentDoc()
       pageSaver.flush()
       pageSaver.stop()
       if (saver.current === pageSaver) saver.current = null

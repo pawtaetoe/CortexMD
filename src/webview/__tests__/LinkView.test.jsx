@@ -281,6 +281,63 @@ describe('LinkView', () => {
     expect(tree.querySelector('[aria-current="page"]').textContent).toContain('Budget')
   })
 
+  describe('typing while a save is on its way', () => {
+    const editorOf = () => container.querySelector('.note-content').editor
+    // Types `added` right after `words`.
+    const typeAfter = (words, added) =>
+      act(async () => {
+        const editor = editorOf()
+        editor.state.doc.descendants((node, pos) => {
+          if (node.text !== words) return
+          editor.commands.insertContentAt(pos + words.length, added)
+        })
+      })
+    const sentTexts = () =>
+      calls.filter(({ method }) => method === 'PUT').map(({ init }) => JSON.parse(init.body))
+    const untilSaves = (count) =>
+      act(() => vi.waitFor(() => expect(sentTexts()).toHaveLength(count), { timeout: 3000 }))
+
+    // Opens a page with no id, types `Hel` and stops at its save, whose answer `release` gives.
+    async function saveHeld() {
+      const { promise, resolve } = Promise.withResolvers()
+      serve({ level: 'write' })
+      routes['GET api/page'] = () => json(200, { path: 'plan.md', text: 'One.\n', rev: 'r1' })
+      routes['PUT api/page'] = (_url, init) => {
+        const { text, rev } = JSON.parse(init.body)
+        if (rev !== 'r1') return json(200, { text, rev: 'r3' })
+        return promise.then((change) => json(200, { text: change(text), rev: 'r2' }))
+      }
+      await render()
+      await typeAfter('One.', '<p>Hel</p>')
+      await untilSaves(1)
+      return resolve
+    }
+
+    const answer = (text) =>
+      `---\nid: a1\n---\n${text.replace('One.', 'Zero.\n\n<mark data-c="c1">One</mark>.')}\n${REVIEW}`
+    const stored = `---\nid: a1\n---\nZero.\n\n<mark data-c="c1">One</mark>.\n\nHello\n\n${REVIEW}`
+
+    it('keeps it once, with another person’s edit and comment', async () => {
+      const release = await saveHeld()
+      await typeAfter('Hel', 'lo')
+      await act(async () => release(answer))
+      await untilSaves(2)
+      expect(sentTexts()[1]).toMatchObject({ rev: 'r2', text: stored })
+      expect(button('Comments 1')).toBeTruthy()
+    })
+
+    it('keeps it once when the page is left before the answer', async () => {
+      const release = await saveHeld()
+      await typeAfter('Hel', 'lo')
+      act(() => root.render(null))
+      // Past the delay after which the editor goes.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await act(async () => release(answer))
+      await untilSaves(2)
+      expect(sentTexts()[1]).toMatchObject({ rev: 'r2', text: stored })
+    })
+  })
+
   it('lists the comment threads and replies with this browser’s key and name', async () => {
     serve({ level: 'comment' })
     await render()

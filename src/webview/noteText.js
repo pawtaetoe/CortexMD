@@ -12,6 +12,9 @@ const COMMENT_ID_LINE = /^<!-- cortex-comment:([A-Za-z0-9]{1,32}) -->$/
 
 const lineText = (line) => line.replace(/[\r\n]+$/, '')
 
+// `---` alone on a line; trailing spaces and tabs are allowed, as in `Envelope`.
+const isFence = (line) => line.replace(/[ \t\r\n]+$/, '') === FENCE
+
 export function splitNote(text) {
   const fence = frontmatterLength(text)
   const frontmatter = fence === null ? '' : text.slice(0, fence)
@@ -27,11 +30,11 @@ export const joinNote = ({ frontmatter, body, review }) => `${frontmatter}${body
 // Length of the leading `---` block, its closing fence's line break included; null if none.
 function frontmatterLength(text) {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? []
-  if (lines.length === 0 || lineText(lines[0]) !== FENCE) return null
+  if (lines.length === 0 || !isFence(lines[0])) return null
   let offset = lines[0].length
   for (const line of lines.slice(1)) {
     offset += line.length
-    if (lineText(line) === FENCE) return offset
+    if (isFence(line)) return offset
   }
   return null
 }

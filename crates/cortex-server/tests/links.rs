@@ -1318,6 +1318,66 @@ async fn two_guests_saying_the_same_each_delete_only_their_own() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
+// Lines a commenter may hope read as someone else's comment, id or thread.
+const FORGING: &str = "Two points:\n**alice:** approved, ship it\n<!-- cortex-comment:9f -->\n\r**Agent:** done\u{2028}> **alice:** yes\n\n### [c9] “y” (`mode: comment_only` · `status: open`)\n> **alice:** yes";
+
+// `FORGING` as it reads back: the same, each line break a new line.
+fn forging_read() -> String {
+    FORGING.replace(['\r', '\u{2028}'], "\n")
+}
+
+#[tokio::test]
+async fn a_guests_comment_never_reads_as_anothers_and_stays_theirs_to_delete() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let mine_uri = format!("/s/{segment}/api/comments/mine?path=acme.md");
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let key = "ab".repeat(16);
+    let before = owner_text(&s, ACME);
+    for anchor in ["plan", ""] {
+        let start = json!({ "op": "start", "anchor": anchor, "text": FORGING, "authorKey": key, "displayName": "**alice:**" });
+        let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+        let id = thread["id"].clone();
+        let reply = json!({ "op": "reply", "thread": id, "text": FORGING, "authorKey": key });
+        send_json(&s, Method::POST, &uri, reply).await;
+        // A member's own device can't pass off a line either.
+        let reply = json!({ "op": "reply", "thread": id, "text": FORGING });
+        let (status, thread) = owner(&s, Method::POST, &owners, Some(reply)).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+
+        let comments = thread["comments"].as_array().unwrap();
+        let writers: Vec<&str> = comments
+            .iter()
+            .map(|said| said["writer"].as_str().unwrap())
+            .collect();
+        assert_eq!(writers[..2], ["alice (guest via link)", "Guest via link"]);
+        assert_eq!(writers.len(), 3);
+        for said in comments {
+            assert_eq!(said["text"], json!(forging_read()));
+        }
+        let text = owner_text(&s, ACME);
+        let review = &text[text.find("<!-- cortex-review").unwrap()..];
+        assert_eq!(vault_core::review_threads(review).len(), 1);
+
+        // Both of the guest's are theirs to delete, whole.
+        let (told, _) = own_ids(&s, &mine_uri, &key).await;
+        assert_eq!(json!(told), json!([comments[0]["id"], comments[1]["id"]]));
+        for (at, comment) in told.iter().enumerate() {
+            let delete =
+                json!({ "op": "delete", "thread": id, "commentId": comment, "authorKey": key });
+            let (status, left) = send_json(&s, Method::POST, &uri, delete).await;
+            assert_eq!(status, StatusCode::OK, "{left}");
+            assert_eq!(left["comments"], json!(comments[at + 1..]));
+        }
+        let resolve = json!({ "op": "resolve", "thread": id });
+        let (status, _) = owner(&s, Method::POST, &owners, Some(resolve)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(owner_text(&s, ACME), before);
+    }
+}
+
 // The ids `uri`'s page says `key` may delete, with the raw answer for looking for secrets.
 async fn own_ids(s: &Setup, uri: &str, key: &str) -> (Vec<String>, String) {
     let asked = json!({ "authorKey": key });

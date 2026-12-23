@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { joinNote, splitNote, threadsOf } from '../noteText.js'
+import commentLines from './commentLines.json'
 
 const REVIEW = [
   '<!-- cortex-review:start -->',
@@ -123,5 +124,66 @@ describe('threadsOf', () => {
 
   it('ignores a heading that is not a comment id', () => {
     expect(threadsOf('### [x1] “No”\n> **Agent:** hi\n')).toEqual([])
+  })
+})
+
+// vault-core's tests read the same cases, and hold the writer to them.
+describe('comments that quote the format', () => {
+  const commentsOf = (lines) => threadsOf(`### [c1] “x”\n${lines}`)[0].comments
+  const BREAKS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
+
+  it.each(commentLines.typed)('reads $typed as one comment', ({ typed, written, read }) => {
+    expect(commentsOf(written)).toEqual([
+      { id: expect.any(String), writer: 'mallory', text: read ?? typed },
+    ])
+  })
+
+  it.each(commentLines.existing)('reads $lines as it always has', ({ lines, read }) => {
+    expect(commentsOf(lines)).toEqual(read)
+  })
+
+  // vault-core's `push_quoted`.
+  const written = (writer, typed) =>
+    typed
+      .trim()
+      .split(BREAKS)
+      .map((line) => line.trimEnd())
+      .map((line, at) => {
+        if (at === 0) return `> **${writer}:** ${line}\n`
+        if (line === '') return '>\n'
+        const poses = line.startsWith('**') && line.includes(':**')
+        return poses ? `> \\${line} \n` : `> ${line}\n`
+      })
+      .join('')
+
+  it('writes the shared cases as vault-core does', () => {
+    for (const { typed, written: lines } of commentLines.typed) {
+      expect(written('mallory', typed)).toBe(lines)
+    }
+  })
+
+  it('reads any mix of the format’s pieces back as typed', () => {
+    const pieces = ['**', ':**', ':** ', '**alice:** ok', '\\', ' ', '\n', '\r', '\u2028', '> ']
+    pieces.push('> **bob:** hi', '<!-- cortex-comment:9f -->', '### [c1] “x”', '```diff', 'é')
+    // A fixed seed, so a failure comes back.
+    let seed = 7
+    const pick = (count) => {
+      seed = (seed * 48271) % 2147483647
+      return seed % count
+    }
+    for (let round = 0; round < 5000; round += 1) {
+      const typed = Array.from({ length: 1 + pick(12) }, () => pieces[pick(pieces.length)]).join('')
+      if (typed.trim() === '') continue
+      const text = typed
+        .trim()
+        .split(BREAKS)
+        .map((line) => line.trimEnd())
+        .join('\n')
+      const both = commentsOf(written('ann', typed) + written('bob', 'Next.'))
+      expect(both.map(({ writer, text }) => [writer, text])).toEqual([
+        ['ann', text],
+        ['bob', 'Next.'],
+      ])
+    }
   })
 })

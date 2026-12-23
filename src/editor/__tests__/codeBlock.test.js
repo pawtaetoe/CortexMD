@@ -91,6 +91,18 @@ describe('Mermaid blocks', () => {
     expect(diagramLabel()).toBe('Diagram')
   })
 
+  it('keep Mermaid from leaving its own error drawing on the page', async () => {
+    open('```mermaid\ngraph TD\n```\n')
+    await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))
+    // Every later set-up keeps it too.
+    darkScheme.switchTo(true)
+    await vi.waitFor(() => expect(initialize).toHaveBeenCalled())
+    expect(initialize).toHaveBeenLastCalledWith(
+      expect.objectContaining({ suppressErrorRendering: true }),
+    )
+    darkScheme.switchTo(false)
+  })
+
   it('redraw in the new theme when the OS switches between light and dark', async () => {
     open('```mermaid\ngraph TD\n```\n')
     await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))

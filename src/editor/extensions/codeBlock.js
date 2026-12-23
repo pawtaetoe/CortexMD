@@ -14,11 +14,13 @@ let darkScheme = null
 // Mounted diagrams, redrawn when the OS switches between light and dark.
 const liveDiagrams = new Set()
 
-// `strict` drops scripts and click handlers from diagram text.
+// - `strict` drops scripts and click handlers from diagram text.
+// - Mermaid's own error drawing would stay on the page, over the note.
 function configure(mermaid) {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
+    suppressErrorRendering: true,
     theme: darkScheme?.matches ? 'dark' : 'neutral',
   })
 }

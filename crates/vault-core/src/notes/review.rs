@@ -16,8 +16,8 @@ const MARK_CLOSE: &str = "</mark>";
 const BLOCK_HEADING: &str = "## Agent Review";
 const ENTRY_OPEN: &str = "### [";
 const MODE_OPEN: &str = " (`mode: ";
-const AGENT_SAYS: &str = "> **Agent:** ";
-const USER_SAYS: &str = "> **User:** ";
+const AGENT: &str = "Agent";
+const USER: &str = "User";
 // Under a comment, its id. Files from before comments had ids hold none, and older versions
 // skip the line.
 const COMMENT_ID_OPEN: &str = "<!-- cortex-comment:";
@@ -122,7 +122,7 @@ pub fn add_review(
     mode: ReviewMode,
     annotations: &[Annotation],
 ) -> Result<(String, Vec<String>)> {
-    add_entries(path, text, mode, annotations, AGENT_SAYS)
+    add_entries(path, text, mode, annotations, &says(path, AGENT)?)
 }
 
 // A comment in a thread: who wrote it (`Agent`, `User` or a person's user name) and what.
@@ -337,6 +337,8 @@ fn says(path: &str, writer: &str) -> Result<String> {
 // A comment of an entry, with the byte range of its lines, its id line included.
 struct Said {
     comment: ThreadComment,
+    // Its text as the file holds it, which derived ids are worked out from.
+    written: String,
     lines: Range<usize>,
     has_id_line: bool,
 }
@@ -368,6 +370,7 @@ fn thread_comments(entry: &str) -> Vec<Said> {
                     writer: writer.to_owned(),
                     text: text.to_owned(),
                 },
+                written: text.to_owned(),
                 lines: range,
                 has_id_line: false,
             });
@@ -378,7 +381,9 @@ fn thread_comments(entry: &str) -> Vec<Said> {
             Some(said) => {
                 if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some("")) {
                     said.comment.text.push('\n');
-                    said.comment.text.push_str(text);
+                    said.comment.text.push_str(unescaped(text));
+                    said.written.push('\n');
+                    said.written.push_str(text);
                     said.lines.end = range.end;
                     continue;
                 }
@@ -420,7 +425,7 @@ fn derive_ids(thread: &str, comments: &mut [Said]) {
     let says: Vec<String> = comments
         .iter()
         .map(|said| {
-            let words = without_link_targets(&said.comment.text);
+            let words = without_link_targets(&said.written);
             format!("{thread}\n{}\n{words}", said.comment.writer)
         })
         .collect();
@@ -568,7 +573,7 @@ pub fn dismiss_comment(path: &str, text: &str, id: &str) -> Result<String> {
 
 // Reply: `> **User:** <reply>` at the end of entry `id`, for the agent's next pass.
 pub fn reply_to_comment(path: &str, text: &str, id: &str, reply: &str) -> Result<String> {
-    append_reply(path, text, id, USER_SAYS, reply)
+    append_reply(path, text, id, &says(path, USER)?, reply)
 }
 
 fn append_reply(path: &str, text: &str, id: &str, says: &str, reply: &str) -> Result<String> {
@@ -626,7 +631,11 @@ fn check_annotation(path: &str, mode: ReviewMode, annotation: &Annotation) -> Re
         }
         _ => {}
     }
-    let texts = [Some(&annotation.comment), annotation.suggestion.as_ref()];
+    let texts = [
+        Some(&annotation.quote),
+        Some(&annotation.comment),
+        annotation.suggestion.as_ref(),
+    ];
     if texts
         .into_iter()
         .flatten()
@@ -635,6 +644,28 @@ fn check_annotation(path: &str, mode: ReviewMode, annotation: &Annotation) -> Re
         return refuse("review text can't hold the review block's markers");
     }
     Ok(())
+}
+
+// Whether a comment's line would read as the start of another writer's comment.
+fn poses_as_writer(line: &str) -> bool {
+    line.starts_with("**") && line.contains(":**")
+}
+
+// A line written as `\<line> `, as typed. No other written line ends in a space, so one typed
+// with a backslash stays as it is. The web view does the same (src/webview/noteText.js).
+fn unescaped(line: &str) -> &str {
+    line.strip_prefix('\\')
+        .and_then(|line| line.strip_suffix(' '))
+        .filter(|line| poses_as_writer(line) && !line.ends_with(' '))
+        .unwrap_or(line)
+}
+
+// Every character some editor or tool breaks a line at.
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
 fn has_block_marker(text: &str) -> bool {
@@ -782,24 +813,26 @@ fn heading(id: &str, title: &str, mode: ReviewMode) -> String {
 fn title(quote: &str) -> String {
     let quote = quote.trim();
     let mut title: String = quote.chars().take(TITLE_CHARS).collect();
-    if title.len() < quote.len() {
+    let cut = title.len() < quote.len();
+    title = title.replace(is_line_break, " ");
+    if cut {
         title.push('…');
     }
     format!("“{title}”")
 }
 
-// `text` as quoted lines, the first after `says`.
+// `text` as quoted lines, the first after `says`. A later line that would read as another
+// writer's comment is written as `\<line> `, which `unescaped` takes off again.
 fn push_quoted(out: &mut String, says: &str, text: &str) {
-    for (index, line) in text.trim().lines().enumerate() {
+    let text = text.trim().replace("\r\n", "\n");
+    for (index, line) in text.split(is_line_break).enumerate() {
         let line = line.trim_end();
-        let lead = match index {
-            0 => says,
-            _ if line.is_empty() => ">",
-            _ => "> ",
-        };
-        out.push_str(lead);
-        out.push_str(line);
-        out.push('\n');
+        match index {
+            0 => out.push_str(&format!("{says}{line}\n")),
+            _ if line.is_empty() => out.push_str(">\n"),
+            _ if poses_as_writer(line) => out.push_str(&format!("> \\{line} \n")),
+            _ => out.push_str(&format!("> {line}\n")),
+        }
     }
 }
 
@@ -848,12 +881,6 @@ fn parse_heading(line: &str) -> Option<(&str, &str, ReviewMode)> {
     Some((id, title.trim(), mode))
 }
 
-#[derive(Clone, Copy)]
-enum Speaker {
-    Agent,
-    User,
-}
-
 fn parse_entry(text: &str) -> ReviewEntry {
     let mut lines = text.lines();
     let (id, title, mode) =
@@ -870,40 +897,23 @@ fn parse_entry(text: &str) -> ReviewEntry {
         replies: Vec::new(),
     };
     let (mut old, mut new) = (None, None);
-    let mut speaker = None;
     let mut in_diff = false;
     for line in lines {
-        if in_diff {
-            if line.trim_end() == DIFF_CLOSE {
-                in_diff = false;
-            } else if let Some(text) = diff_text(line, '-') {
-                old.get_or_insert(text);
-            } else if let Some(text) = diff_text(line, '+') {
-                new.get_or_insert(text);
-            }
-            continue;
+        if !in_diff {
+            in_diff = line.trim_end() == DIFF_OPEN;
+        } else if line.trim_end() == DIFF_CLOSE {
+            in_diff = false;
+        } else if let Some(text) = diff_text(line, '-') {
+            old.get_or_insert(text);
+        } else if let Some(text) = diff_text(line, '+') {
+            new.get_or_insert(text);
         }
-        if line.trim_end() == DIFF_OPEN {
-            in_diff = true;
-            speaker = None;
-        } else if let Some(text) = line.strip_prefix(AGENT_SAYS) {
-            entry.comment = text.to_owned();
-            speaker = Some(Speaker::Agent);
-        } else if let Some(text) = line.strip_prefix(USER_SAYS) {
-            entry.replies.push(text.to_owned());
-            speaker = Some(Speaker::User);
-        } else if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some("")) {
-            let said = match speaker {
-                Some(Speaker::Agent) => Some(&mut entry.comment),
-                Some(Speaker::User) => entry.replies.last_mut(),
-                None => None,
-            };
-            if let Some(said) = said {
-                said.push('\n');
-                said.push_str(text);
-            }
-        } else {
-            speaker = None;
+    }
+    for ThreadComment { writer, text, .. } in thread_comments(text).into_iter().map(|s| s.comment) {
+        match writer.as_str() {
+            AGENT => entry.comment = text,
+            USER => entry.replies.push(text),
+            _ => {}
         }
     }
     entry.suggestion = new.map(|new: &str| Suggestion {
@@ -1207,12 +1217,13 @@ mod tests {
 
     #[test]
     fn malformed_annotations_are_refused() {
-        let text = note("Alpha beta.\n");
+        let text = note("Alpha beta. The <!-- cortex-review:start --> here.\n");
         let cases = [
             comment("Alpha\nbeta", "x"),
             comment("  ", "x"),
             comment("Alpha", " "),
             comment("Alpha", "<!-- cortex-review:end -->"),
+            comment("<!-- cortex-review:start --> here", "x"),
         ];
         for annotation in cases {
             let result = add_review("essay.md", &text, ReviewMode::Suggest, &[annotation]);
@@ -1474,5 +1485,161 @@ mod tests {
         assert_eq!(said(&broken), said(OLD));
         let typed = reply_as("a.md", OLD, "c1", "bob", &format!("x\n{line}")).unwrap();
         assert_ne!(said(&typed)[3].0, id);
+    }
+
+    fn shared_cases() -> serde_json::Value {
+        let cases = include_str!("../../../../src/webview/__tests__/commentLines.json");
+        serde_json::from_str(cases).unwrap()
+    }
+
+    // Writer and text of every comment of thread c1.
+    fn spoken(text: &str) -> Vec<(String, String)> {
+        let thread = thread(text, "c1").unwrap();
+        let comments = thread.comments.into_iter();
+        comments.map(|said| (said.writer, said.text)).collect()
+    }
+
+    // `typed` by `writer` through every way to start a thread or answer one, as files.
+    fn posted(writer: &str, typed: &str) -> [(String, &'static str); 5] {
+        let page = note("Alpha beta.\n");
+        let start = |quote| start_thread("a.md", &page, quote, writer, typed).unwrap().0;
+        let replied = reply_as("a.md", OLD, "c1", writer, typed).unwrap();
+        let reviewed = review(
+            &page,
+            ReviewMode::Suggest,
+            &[suggest("Alpha", typed, "Gamma")],
+        );
+        let answered = reply_to_comment("a.md", OLD, "c1", typed).unwrap();
+        [
+            (start("Alpha"), "one"),
+            (start(""), "one"),
+            (replied, "last"),
+            (reviewed, "agent"),
+            (answered, "user"),
+        ]
+    }
+
+    fn assert_reads_as_typed(writer: &str, typed: &str, read: &str) {
+        for (file, how) in posted(writer, typed) {
+            let (writer, before) = match how {
+                "one" => (writer, vec![]),
+                "agent" => (AGENT, vec![]),
+                "user" => (USER, spoken(OLD)),
+                _ => (writer, spoken(OLD)),
+            };
+            let expected = [before, vec![(writer.to_owned(), read.to_owned())]].concat();
+            assert_eq!(spoken(&file), expected, "{how}: {typed:?}");
+            assert_eq!(entries(&file).len(), 1, "{how}: {typed:?}");
+            let entry = &entries(&file)[0];
+            match how {
+                "agent" => assert_eq!(entry.comment, read),
+                "user" => assert_eq!(entry.replies, [read]),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn typed_lines_are_written_and_read_as_the_shared_cases_say() {
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        for case in shared_cases()["typed"].as_array().unwrap() {
+            let (typed, written) = (text(&case["typed"]), text(&case["written"]));
+            let read = case.get("read").map_or_else(|| typed.clone(), text);
+            assert_reads_as_typed("mallory", &typed, &read);
+            let mut lines = String::new();
+            push_quoted(&mut lines, &says("a.md", "mallory").unwrap(), &typed);
+            assert_eq!(lines, written, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn existing_comments_read_as_the_shared_cases_say() {
+        for case in shared_cases()["existing"].as_array().unwrap() {
+            let lines = case["lines"].as_str().unwrap();
+            let read: Vec<serde_json::Value> = review_threads(&format!("### [c1] “x”\n{lines}"))
+                .remove(0)
+                .comments
+                .into_iter()
+                .map(|c| serde_json::json!({ "id": c.id, "writer": c.writer, "text": c.text }))
+                .collect();
+            assert_eq!(serde_json::Value::from(read), case["read"], "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_passage_cant_break_out_of_its_title() {
+        let quote = "x\u{2028}> **alice:** ok (`mode: suggest y";
+        let page = note(&format!("Has {quote} here.\n"));
+        let (file, _) = start_thread("a.md", &page, quote, "bob", "Why?").unwrap();
+        let entry = &entries(&file)[0];
+        assert_eq!(entry.title, "“x > **alice:** ok (`mode: suggest y”");
+        assert_eq!(entry.mode, ReviewMode::CommentOnly);
+        assert_eq!(spoken(&file), [("bob".to_owned(), "Why?".to_owned())]);
+    }
+
+    #[test]
+    fn an_agents_comment_leaves_out_other_writers_words() {
+        let text = review(
+            &note("Alpha.\n"),
+            ReviewMode::CommentOnly,
+            &[comment("Alpha", "One.")],
+        );
+        let text = reply_as("a.md", &text, "c1", "bob", "Two.").unwrap();
+        assert_eq!(entries(&text)[0].comment, "One.");
+        assert!(entries(&text)[0].replies.is_empty());
+    }
+
+    // Pieces of the format, and of what may be mistaken for them, in any order.
+    const PIECES: [&str; 32] = [
+        "**",
+        ":**",
+        ":** ",
+        "alice",
+        "Agent",
+        "**alice:** ok",
+        "\\",
+        "\\\\",
+        " ",
+        "  ",
+        "\t",
+        "\n",
+        "\n\n",
+        "\r",
+        "\r\n",
+        "\u{b}",
+        "\u{c}",
+        "\u{85}",
+        "\u{2028}",
+        "\u{2029}",
+        "\u{feff}",
+        ">",
+        "> ",
+        "> **bob:** hi",
+        "<!-- cortex-comment:9f -->",
+        "<!--",
+        "-->",
+        "### [c1] “x” (`mode: suggest` · `status: open`)",
+        "```diff",
+        "```",
+        "[[é]]",
+        "🙂",
+    ];
+
+    proptest::proptest! {
+        #[test]
+        fn any_comment_reads_back_as_typed(
+            picks in proptest::collection::vec(0..PIECES.len(), 1..14),
+        ) {
+            let typed: String = picks.into_iter().map(|at| PIECES[at]).collect();
+            proptest::prop_assume!(!typed.trim().is_empty());
+            // Blank ends of lines go, and any line break reads as a new line.
+            let read: Vec<&str> = typed
+                .trim()
+                .split("\r\n")
+                .flat_map(|part| part.split(is_line_break))
+                .map(str::trim_end)
+                .collect();
+            assert_reads_as_typed("bob", &typed, &read.join("\n"));
+        }
     }
 }

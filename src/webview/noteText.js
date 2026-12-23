@@ -65,13 +65,22 @@ function speakerLine(line) {
   return match ? [match[1], match[2]] : null
 }
 
+const posesAsWriter = (line) => line.startsWith('**') && line.includes(':**')
+
+// A line written as `\<line> `, as typed: change with vault-core's `unescaped`.
+function unescaped(line) {
+  const typed = line.slice(1, -1)
+  const escaped = line === `\\${typed} ` && posesAsWriter(typed) && !typed.endsWith(' ')
+  return escaped ? typed : line
+}
+
 // Gives each comment with no id line the id vault-core's `derive_ids` gives it
 // (crates/vault-core/src/notes/review.rs): change both together.
 function deriveIds({ id: thread, comments }) {
   const taken = new Set(comments.map((comment) => comment.id))
-  const says = comments.map(({ writer, text }) => {
+  const says = comments.map(({ writer, written }) => {
     // A guest sees other link targets than the owner, so they are left out.
-    const words = text.replace(/\[\[[^]*?\]\]/g, '[[]]')
+    const words = written.replace(/\[\[[^]*?\]\]/g, '[[]]')
     return `${thread}\n${writer}\n${words}`
   })
   comments.forEach((comment, at) => {
@@ -118,10 +127,12 @@ export function threadsOf(review) {
     const said = speakerLine(line)
     const more = line.startsWith('> ') ? line.slice(2) : line === '>' ? '' : null
     if (said) {
-      thread.comments.push({ id: null, writer: said[0], text: said[1] })
+      thread.comments.push({ id: null, writer: said[0], text: said[1], written: said[1] })
       speaking = true
     } else if (more !== null && speaking) {
-      thread.comments.at(-1).text += `\n${more}`
+      const comment = thread.comments.at(-1)
+      comment.text += `\n${unescaped(more)}`
+      comment.written += `\n${more}`
     } else {
       const id = speaking && COMMENT_ID_LINE.exec(line.trimEnd())
       if (id) thread.comments.at(-1).id = id[1]
@@ -129,5 +140,8 @@ export function threadsOf(review) {
     }
   }
   threads.forEach(deriveIds)
-  return threads
+  return threads.map((thread) => ({
+    ...thread,
+    comments: thread.comments.map(({ id, writer, text }) => ({ id, writer, text })),
+  }))
 }

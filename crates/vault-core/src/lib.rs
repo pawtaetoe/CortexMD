@@ -25,7 +25,9 @@ pub use index::links::embedded_page;
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, calendar_of, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};
-pub use notes::envelope::{Envelope, edit_frontmatter, keep_member_keys, page_id};
+pub use notes::envelope::{
+    Envelope, check_member_keys, edit_frontmatter, keep_member_keys, page_id, with_frontmatter,
+};
 pub use notes::folder::{
     FolderKind, folder_name, in_hidden_folder, inspect_folder, is_vault, remove_vault_data,
 };

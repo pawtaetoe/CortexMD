@@ -12,7 +12,7 @@ use std::sync::Arc;
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
     PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
-    keep_member_keys, link_guest_text, merge, note_text, with_review_of,
+    check_member_keys, keep_member_keys, link_guest_text, merge, note_text, with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -443,6 +443,8 @@ pub(crate) fn save_projected(
         }
     };
     let raw = joined(&raw)?;
+    // Putting a link back can close a YAML quote around a key.
+    check_member_keys(owner, &raw, kept).map_err(|error| guest_error(error, guest))?;
     let expected = current.map(|(_, hash)| hash);
     let stored = vault
         .sync_push(owner, raw.as_bytes(), expected.as_ref(), actor)

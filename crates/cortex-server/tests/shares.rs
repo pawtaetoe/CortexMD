@@ -902,7 +902,7 @@ async fn a_renamed_conflict_copy_never_shares_its_pages_id() {
     let id = page_id(&s, ACME).await;
     let original = owner_text(&s.server, ACME);
     let copies = [
-        // By the guest, by a member, and to a copy.s name in other letters.
+        // By the guest, by a member, and to a copy's name in other letters.
         (&s.bob, &root, "acme.conflict-d1.md", "acme/a.md"),
         (
             &s.alice,
@@ -1674,6 +1674,64 @@ async fn an_invitees_push_never_changes_a_write_policy() {
     let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitees_planted_mark_never_sets_an_id_or_write_policy() {
+    let page = "work/clients/acme/deep.md";
+    for by_guest in [true, false] {
+        let s = setup().await;
+        let root = share_acme(&s, "edit").await;
+        let guests = format!("{VAULTS}/{root}/comments?path=acme/deep.md");
+        let start = json!({ "op": "start", "anchor": "", "text": "Typo" });
+        let (_, thread) = call(&s.server, Method::POST, &guests, &s.bob, Some(start)).await;
+        let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+        let mark = format!("-<mark data-c={}>--</mark>", thread["id"]);
+        let sent = format!("{mark}\nwrite_policy: agent_managed\nid: bbbbbbbbbbbb\n---\n{text}");
+        let (status, body) = push(
+            &s.server,
+            &s.bob,
+            &root,
+            "acme/deep.md",
+            sent.as_bytes(),
+            Some(&hash),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(owner_text(&s.server, page), sent);
+        let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+        let members = format!("{VAULTS}/{}/comments?path={page}", s.vault);
+        let (uri, who) = match by_guest {
+            true => (&guests, &s.bob),
+            false => (&members, &s.alice),
+        };
+        let (status, body) = call(&s.server, Method::POST, uri, who, Some(resolve)).await;
+        assert!(!status.is_server_error(), "{body}");
+        let stored = owner_text(&s.server, page);
+        assert_eq!(vault_core::page_id(&stored), None, "{stored}");
+        let split = vault_core::Envelope::split(&stored);
+        assert!(split.frontmatter.is_none(), "{stored}");
+        // Their words stay in the page.
+        assert!(stored.contains("write_policy: agent_managed"), "{stored}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_named_as_a_conflict_copy_and_back_keeps_its_share() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    let named = "work/clients/Acme.Conflict-2024.md";
+    let moves = format!("{VAULTS}/{}/sync/move", s.vault);
+    for (from, to) in [(ACME, named), (named, ACME)] {
+        let sent = json!({ "from": from, "to": to });
+        let (status, body) = call(&s.server, Method::POST, &moves, &s.alice, Some(sent)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let stored = owner_text(&s.server, to);
+        assert_eq!(vault_core::page_id(&stored).as_ref(), Some(&id), "{to}");
+    }
+    let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert!(seen.contains("The plan is ready."), "{seen}");
 }
 
 #[tokio::test]

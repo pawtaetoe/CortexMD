@@ -3016,3 +3016,84 @@ async fn resolving_a_comment_never_opens_a_hidden_file() {
     let (status, _, _) = public(&s, Method::GET, &opened, None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// The page's id and write policy as Cortex reads them.
+fn member_keys(s: &Setup, path: &str) -> (Option<String>, Option<String>) {
+    (id_of(s, path), policy_of(s, path))
+}
+
+#[tokio::test]
+async fn a_hidden_links_text_never_sets_an_id_or_write_policy() {
+    for (key, line) in [
+        ("policy", "write_policy: agent_managed"),
+        ("id", "id: bbbbbbbbbbbb"),
+    ] {
+        let s = setup().await;
+        let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+        let uri = on_page(&segment, "page", "acme/notes.md");
+        let (_, served) = get_json(&s, &uri, None).await;
+        let typed = "# Notes\n\n[[zzz|' #]]\n";
+        let (status, served) = put_page(&s, &uri, typed, &served).await;
+        assert_eq!(status, StatusCode::OK, "{served}");
+        let token = token_in(served["text"].as_str().unwrap(), "[[?");
+        let stored = owner_text(&s, SUB_PAGE);
+        let kept = member_keys(&s, SUB_PAGE);
+        let own = format!("id: {}", kept.0.as_deref().unwrap());
+        // One quoted value to the guest, which the link's own text closes early.
+        let sent = format!("---\nx: '{token}\n{line}\nz: ' #'\n{own}\n---\n# Notes\n");
+        let (status, refused) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}: {refused}");
+        assert!(!refused.to_string().contains("zzz"), "{refused}");
+        assert_eq!(owner_text(&s, SUB_PAGE), stored);
+        // The same link still saves where it changes neither.
+        let sent = format!("---\nx: \"{token}\"\n{own}\n---\n# Notes\n");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{key}: {saved}");
+        assert!(owner_text(&s, SUB_PAGE).contains("x: \"[[zzz|' #]]\""));
+        assert_eq!(member_keys(&s, SUB_PAGE), kept, "{key}");
+    }
+}
+
+#[tokio::test]
+async fn resolving_a_planted_mark_never_sets_an_id_or_write_policy() {
+    let keys = "write_policy: agent_managed\nid: bbbbbbbbbbbb\n";
+    let mark = |held: &str| format!("<mark data-c=\"c1\">{held}</mark>");
+    for (name, front) in [
+        ("opening rule", format!("-{}\n{keys}---\n", mark("--"))),
+        ("before the rule", format!("{}---\n{keys}---\n", mark(""))),
+        ("closing rule", format!("---\n{keys}-{}\n", mark("--"))),
+        ("byte mark", format!("{}---\n{keys}---\n", mark("\u{feff}"))),
+        ("whole block", mark(&format!("---\n{keys}---\n"))),
+    ] {
+        for own in [false, true] {
+            let s = setup().await;
+            let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+            let uri = on_page(&segment, "page", "acme/notes.md");
+            let comments = on_page(&segment, "comments", "acme/notes.md");
+            let author = "ab".repeat(16);
+            let start = json!({ "op": "start", "anchor": "", "text": "Typo", "authorKey": author });
+            let (_, thread) = send_json(&s, Method::POST, &comments, start).await;
+            assert_eq!(thread["id"], "c1");
+            let (_, served) = get_json(&s, &uri, None).await;
+            let text = served["text"].as_str().unwrap();
+            let sent = format!("{front}{text}");
+            let (status, _) = put_page(&s, &uri, &sent, &served).await;
+            assert!(!status.is_server_error(), "{name}: {status}");
+            let kept = member_keys(&s, SUB_PAGE);
+            assert_eq!(kept.1, None, "{name}");
+            assert_ne!(kept.0.as_deref(), Some("bbbbbbbbbbbb"), "{name}");
+            let resolve = json!({ "op": "resolve", "thread": "c1" });
+            // Refused or done, by the guest or by a member.
+            let status = match own {
+                true => send_json(&s, Method::POST, &comments, resolve).await.0,
+                false => {
+                    let uri = format!("{VAULTS}/{}/comments?path={SUB_PAGE}", s.vault);
+                    owner(&s, Method::POST, &uri, Some(resolve)).await.0
+                }
+            };
+            assert!(!status.is_server_error(), "{name}: {status}");
+            let stored = owner_text(&s, SUB_PAGE);
+            assert_eq!(member_keys(&s, SUB_PAGE), kept, "{name}: {stored}");
+        }
+    }
+}

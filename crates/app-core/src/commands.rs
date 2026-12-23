@@ -9,7 +9,7 @@ use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
     ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
     YamlMapping, YamlValue, calendar_of, check_frontmatter, edit_frontmatter, is_conflict_copy,
-    is_date, media_size, review_entries, review_threads,
+    is_date, media_size, review_entries, review_threads, with_frontmatter,
 };
 
 use crate::comment_queue::{CommentOp, Sent};
@@ -244,6 +244,15 @@ impl NoteParts {
 
     fn assemble(&self, frontmatter: &str, body: &str) -> String {
         [frontmatter, body, self.review.as_str()].concat()
+    }
+
+    // The file as edited. Once its frontmatter is taken off, a block another person wrote at
+    // the top of the body stays words.
+    fn edited(&self, frontmatter: &str, body: &str) -> String {
+        match self.frontmatter.is_empty() {
+            true => self.assemble(frontmatter, body),
+            false => self.assemble("", &with_frontmatter(frontmatter, body)),
+        }
     }
 }
 
@@ -828,7 +837,7 @@ impl App {
         let (side, path) = side_note(&path)?;
         let device_id = self.device_id.clone();
         let base_text = base.assemble(&base.frontmatter, &base.body);
-        let edited = base.assemble(&frontmatter, &body);
+        let edited = base.edited(&frontmatter, &body);
         let saved = {
             let path = path.clone();
             writing(&self.sides, &side)?
@@ -1825,6 +1834,16 @@ mod tests {
         // A key the block already had stays as it is while others change.
         let edited = edit("title", json!("T")).unwrap();
         assert_eq!(edited.frontmatter, "---\nstatus: draft\ntitle: T\n---\n");
+    }
+
+    #[test]
+    fn taking_off_the_last_property_never_opens_a_block_below() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let planted = "---\nwrite_policy: agent_managed\n---\nText.\n";
+        let file = format!("---\nstatus: draft\n---\n{planted}");
+        let base = NoteParts::from_bytes(&path, file.into_bytes()).unwrap();
+        assert_eq!(base.edited("", planted), format!("---\n---\n{planted}"));
+        assert_eq!(base.edited("", "Text.\n"), "Text.\n");
     }
 
     #[test]

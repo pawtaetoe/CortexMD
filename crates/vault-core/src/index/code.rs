@@ -7,7 +7,7 @@ use std::ops::Range;
 const COMMENT_OPEN: &str = "<!--";
 const COMMENT_CLOSE: &str = "-->";
 const FENCE_MARKS: [char; 2] = ['`', '~'];
-const MIN_FENCE: usize = 3;
+pub(crate) const MIN_FENCE: usize = 3;
 // Spaces that make a line indented code, where no block starts.
 const CODE_INDENT: usize = 4;
 const TASK_BOXES: [&str; 3] = ["[ ] ", "[x] ", "[X] "];
@@ -283,11 +283,15 @@ fn starts_block(text: &str) -> bool {
         || is_rule(text)
 }
 
-// Whether `line` opens or ends a code fence where a text has it alone.
-pub(crate) fn is_fence(line: &str) -> bool {
+// Where the code fence `line` opens or ends, had a text it alone, starts.
+pub(crate) fn fence_start(line: &str) -> Option<usize> {
     let mut rest = Rest::new(line);
-    while rest.open_container().is_some() {}
-    opened_fence(rest.text).is_some()
+    for _ in 0..MAX_CONTAINERS {
+        if rest.open_container().is_none() {
+            break;
+        }
+    }
+    opened_fence(rest.text).map(|_| line.len() - rest.text.len())
 }
 
 // The mark and length of the code fence `text` opens. A backtick after a run of them makes it

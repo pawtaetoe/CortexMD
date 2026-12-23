@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use serde_norway::{Mapping, Value};
 
 use crate::error::{Result, VaultError};
+use crate::notes::path::VaultPath;
 
 const FENCE: &str = "---";
 pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
@@ -184,9 +187,8 @@ pub fn page_id(text: &str) -> Option<String> {
 // `text`, a guest's save of the page `stored`, with the keys only members set as `stored` has
 // them; `text` itself when that is so already.
 pub fn keep_member_keys(text: &str, stored: &str) -> String {
-    // The writer drops a byte order mark, which would hide the frontmatter here.
-    let text = text.trim_start_matches('\u{feff}');
-    let stored = Envelope::split(stored);
+    let text = without_bom(text);
+    let stored = Envelope::split(without_bom(stored));
     if Envelope::split(text).frontmatter == stored.frontmatter {
         return text.to_owned();
     }
@@ -197,6 +199,42 @@ pub fn keep_member_keys(text: &str, stored: &str) -> String {
     )
 }
 
+// Refuses `text`, a guest's version of the page `stored` at `path` as it would be stored, when
+// it gives the keys only members set other values.
+pub fn check_member_keys(path: &VaultPath, text: &str, stored: &str) -> Result<()> {
+    let block = stored_frontmatter(text);
+    let same = block.is_some() && block == stored_frontmatter(stored);
+    if same || member_keys(text) == member_keys(stored) {
+        return Ok(());
+    }
+    Err(VaultError::PathInvalid {
+        path: path.as_str().to_owned(),
+        reason: "only its owner can change a page's id or write policy",
+    })
+}
+
+// The keys only members set, as `text` gives them. Frontmatter left open counts as closed at
+// the end, as a rule typed below would close it.
+fn member_keys(text: &str) -> [Option<Value>; 2] {
+    let mut text = Cow::Borrowed(without_bom(text));
+    if Envelope::split(&text).has_unreadable_frontmatter() {
+        text.to_mut().push_str(&format!("\n{FENCE}\n"));
+    }
+    let envelope = Envelope::split(&text);
+    let map = envelope.frontmatter_map();
+    MEMBER_KEYS.map(|key| envelope.value(map.as_ref(), key))
+}
+
+// The frontmatter block `text` has once stored.
+pub(crate) fn stored_frontmatter(text: &str) -> Option<&str> {
+    Envelope::split(without_bom(text)).frontmatter
+}
+
+// `text` as the writer keeps it: without a byte order mark, which hides the frontmatter.
+fn without_bom(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}')
+}
+
 // `text` with each key of `kept` at its value, or without it, whatever the frontmatter gives
 // and however it is written; `text` itself when that is so already.
 // - The other keys keep their values. Where the lines can't be told apart, as in `{…}`, the
@@ -204,8 +242,7 @@ pub fn keep_member_keys(text: &str, stored: &str) -> String {
 // - Frontmatter that isn't YAML stays as it is but for the kept keys' own lines.
 // - Without frontmatter, a block holding only the kept keys goes on top.
 fn keep_keys(text: &str, kept: &[(&str, Option<Value>)]) -> String {
-    // The writer drops a byte order mark, which would hide the frontmatter here.
-    let text = text.trim_start_matches('\u{feff}');
+    let text = without_bom(text);
     let envelope = Envelope::split(text);
     let Some((block, yaml)) = envelope.frontmatter.zip(envelope.frontmatter_yaml()) else {
         return edit_frontmatter("", kept).unwrap_or_default() + text;
@@ -247,15 +284,7 @@ fn keep_keys(text: &str, kept: &[(&str, Option<Value>)]) -> String {
         });
     let rest = &text[block.len()..];
     if let Some(edited) = edited {
-        // With its block gone, a second one below it would become the frontmatter.
-        let below = rest
-            .trim_start_matches('\u{feff}')
-            .split_inclusive('\n')
-            .next();
-        return match edited.is_empty() && below.is_some_and(is_fence) {
-            true => format!("{open}{close}{rest}"),
-            false => edited + rest,
-        };
+        return with_frontmatter(&edited, rest);
     }
     // Written as JSON, each value stays on its key's line.
     let lines: String = kept
@@ -270,6 +299,16 @@ fn keep_keys(text: &str, kept: &[(&str, Option<Value>)]) -> String {
         // Without the entries it repeated, the frontmatter reads, and may give other values.
         Some(_) => keep_keys(&edited, kept),
         None => edited,
+    }
+}
+
+// `rest` of a note below its edited frontmatter `block`. With no block left, an empty one keeps
+// a second one below from becoming the frontmatter.
+pub fn with_frontmatter(block: &str, rest: &str) -> String {
+    let below = without_bom(rest).split_inclusive('\n').next();
+    match block.is_empty() && below.is_some_and(is_fence) {
+        true => format!("{FENCE}\n{FENCE}\n{rest}"),
+        false => [block, rest].concat(),
     }
 }
 
@@ -358,9 +397,12 @@ fn is_key_line(line: &str, key: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
 }
 
-// Indented lines and block-sequence items belong to the key above them.
+// Indented lines, block-sequence items and the value of a `? key` belong to the key above them.
 fn continues_value(line: &str) -> bool {
-    line.starts_with([' ', '\t']) || line == "-" || line.starts_with("- ")
+    line.starts_with([' ', '\t'])
+        || ["-", ":"].contains(&line)
+        || line.starts_with("- ")
+        || line.starts_with(": ")
 }
 
 // Length of the leading `---` block, including the closing fence's line break.
@@ -652,6 +694,55 @@ mod tests {
         ] {
             assert_eq!(without_page_id(text), copy);
         }
+    }
+
+    #[test]
+    fn a_guests_text_that_changes_a_member_key_is_refused() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let keys = "id: aaaaaaaaaaaa\nwrite_policy: hybrid\n";
+        let own = format!("---\n{keys}---\nText.\n");
+        for (text, stored, allowed) in [
+            (own.clone(), own.as_str(), true),
+            (format!("---\ntitle: T\n{keys}---\nOther.\n"), &own, true),
+            (own.replace("hybrid", "agent_managed"), &own, false),
+            (own.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb"), &own, false),
+            ("Text.\n".to_owned(), &own, false),
+            (own.clone(), "Text.\n", false),
+            // The writer drops the byte order mark.
+            (format!("\u{feff}{own}"), "Text.\n", false),
+            // A rule typed below would close it.
+            (format!("---\n{keys}Text.\n"), "Text.\n", false),
+            // Keys in the page's words are only words.
+            (format!("Text.\n---\n{keys}---\n"), "Text.\n", true),
+        ] {
+            let result = check_member_keys(&path, &text, stored);
+            assert_eq!(result.is_ok(), allowed, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn checking_a_long_page_left_open_stays_quick() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let text = format!("---\n{}", "id: 'a\n".repeat(150_000));
+        let started = std::time::Instant::now();
+        let _ = check_member_keys(&path, &text, "Text.\n");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn removing_the_last_property_never_opens_a_block_below() {
+        assert_eq!(
+            with_frontmatter("", "---\nid: b\n---\n"),
+            "---\n---\n---\nid: b\n---\n"
+        );
+        assert_eq!(with_frontmatter("", "Text.\n---\n"), "Text.\n---\n");
+    }
+
+    #[test]
+    fn a_key_written_with_a_question_mark_goes_whole() {
+        let text = "---\n? id\n: bbbbbbbbbbbb\ntitle: [T\n---\n";
+        assert_eq!(keep_member_keys(text, "Text.\n"), "---\ntitle: [T\n---\n");
     }
 
     #[test]

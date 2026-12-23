@@ -8,9 +8,11 @@ use std::ops::Range;
 use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
-use crate::index::code::{code_free_lines, ends_in_code, inline_code_ranges, is_fence};
+use crate::index::code::{
+    MIN_FENCE, code_free_lines, ends_in_code, fence_start, inline_code_ranges,
+};
 use crate::index::links::{LineLink, every_line_link, line_links, note_line_links};
-use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
+use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START, stored_frontmatter};
 use crate::store::writer::normalize_text;
 
 const MARK_OPEN: &str = "<mark data-c=\"";
@@ -511,7 +513,23 @@ fn add_entries(
             "{MARK_OPEN}{id}{MARK_ID_END}{}{MARK_CLOSE}",
             annotation.quote
         );
-        body.replace_range(at..at + annotation.quote.len(), &marked);
+        let end = at + annotation.quote.len();
+        let marked_body = [&body[..at], &marked, &body[end..]].concat();
+        // Tags between a link's brackets would show guests a hidden name. Checked as if the
+        // mark came off again, which must leave the same links.
+        let quote_start = at + marked.len() - MARK_CLOSE.len() - annotation.quote.len();
+        let after = at + marked.len();
+        let kept = [
+            (0..at, 0),
+            (quote_start..after - MARK_CLOSE.len(), at),
+            (after..marked_body.len(), end),
+        ]
+        .map(|(from, to)| Kept { from, to });
+        let frontmatter = envelope.frontmatter.unwrap_or_default();
+        if !keeps_links(frontmatter, &marked_body, &body, &kept) {
+            return Err(invalid(path, "a comment there would break a link"));
+        }
+        body = marked_body;
         entries.push_str(&entry_text(&id, annotation, says));
         ids.push(id);
     }
@@ -606,7 +624,8 @@ fn moved_block(text: &str) -> Option<String> {
         _ => before,
     };
     let note = [envelope.frontmatter.unwrap_or_default(), before, after].concat();
-    with_block(note, block)
+    // A block on top keeps the lines below it from being the frontmatter.
+    with_block(note, block).filter(|file| stored_frontmatter(file) == stored_frontmatter(text))
 }
 
 // `note` with `block` after it as its review block. `None` when the file would not read back
@@ -830,10 +849,12 @@ fn marks(body: &str) -> Vec<Mark> {
     while let Some(at) = body[from..].find(MARK_OPEN) {
         let start = from + at;
         let id_start = start + MARK_OPEN.len();
-        let id = body[id_start..]
-            .split_once(MARK_ID_END)
-            .map(|(id, _)| id)
-            .filter(|id| is_comment_id(id));
+        // Only the digits are read, so tags left open don't scan the rest each time.
+        let rest = &body[id_start..];
+        let digits = rest.bytes().skip(1).take_while(u8::is_ascii_digit).count();
+        let id = rest
+            .get(..1 + digits)
+            .filter(|id| is_comment_id(id) && rest[id.len()..].starts_with(MARK_ID_END));
         let Some(id) = id else {
             from = id_start;
             continue;
@@ -884,10 +905,16 @@ fn replace_marks(
         .into_iter()
         .filter(|mark| mark.id == id)
         .collect();
+    let before = envelope.assemble();
     let replaced = [Gap::Nothing, Gap::Joins, Gap::Unseen]
         .into_iter()
         .map(|gap| unmarked(body, &marks, replacement, gap))
-        .find(|(replaced, kept)| keeps_links(frontmatter, body, replaced, kept));
+        .find(|(replaced, kept)| {
+            // The body's first lines can become frontmatter too, closed as late as the block.
+            let text = [frontmatter, replaced, envelope.review.unwrap_or_default()].concat();
+            stored_frontmatter(&text) == stored_frontmatter(&before)
+                && keeps_links(frontmatter, body, replaced, kept)
+        });
     let Some((mut replaced, _)) = replaced else {
         return Err(invalid(
             path,
@@ -925,13 +952,31 @@ fn unmarked(
     replacement: Option<&str>,
     gap: Gap,
 ) -> (String, Vec<Kept>) {
+    // Each part, with where one that stays starts.
+    let mut parts = Vec::with_capacity(2 * marks.len() + 1);
+    let mut last = 0;
+    for mark in marks {
+        parts.push((&body[last..mark.span.start], Some(last)));
+        parts.push(match replacement {
+            Some(text) => (text, None),
+            None => (&body[mark.inner.clone()], Some(mark.inner.start)),
+        });
+        last = mark.span.end;
+    }
+    parts.push((&body[last..], Some(last)));
+    let fences = match gap {
+        Gap::Joins => fence_joins(&parts),
+        _ => HashSet::new(),
+    };
     let mut out = String::with_capacity(body.len());
     let mut kept = Vec::new();
-    let mut push = |text: &str, from: Option<usize>| {
+    for (index, (text, from)) in parts.into_iter().enumerate() {
         // No tag comes before the first part.
         let between = match gap {
-            Gap::Joins if !kept.is_empty() => separator(&out, text),
-            Gap::Unseen if !kept.is_empty() && !out.ends_with(UNSEEN_SPACE) => Some(UNSEEN_SPACE),
+            Gap::Joins if fences.contains(&index) => Some('\\'),
+            // The text around it would join into a link or an escaped one.
+            Gap::Joins if out.ends_with(['[', '\\']) && text.starts_with('[') => Some(' '),
+            Gap::Unseen if index > 0 && !out.ends_with(UNSEEN_SPACE) => Some(UNSEEN_SPACE),
             _ => None,
         };
         out.extend(between);
@@ -942,28 +987,40 @@ fn unmarked(
             });
         }
         out.push_str(text);
-    };
-    let mut last = 0;
-    for mark in marks {
-        push(&body[last..mark.span.start], Some(last));
-        match replacement {
-            Some(text) => push(text, None),
-            None => push(&body[mark.inner.clone()], Some(mark.inner.start)),
-        }
-        last = mark.span.end;
     }
-    push(&body[last..], Some(last));
     (out, kept)
 }
 
-// What keeps `before` and `after` from joining into a code fence, a link or an escaped link.
-fn separator(before: &str, after: &str) -> Option<char> {
-    let line = before.rsplit('\n').next().unwrap_or_default();
-    let next = after.split('\n').next().unwrap_or_default();
-    if !is_fence(line) && is_fence(&[line, next].concat()) {
-        return Some('\\');
+// The parts, by index, that would join the text before them into a code fence. Each line is
+// read once, however many parts it has.
+fn fence_joins(parts: &[(&str, Option<usize>)]) -> HashSet<usize> {
+    let mut end = 0;
+    let mut joins = parts
+        .iter()
+        .enumerate()
+        .map(|(index, (text, _))| {
+            end += text.len();
+            (index, end - text.len())
+        })
+        .skip(1)
+        .peekable();
+    let text: String = parts.iter().map(|(text, _)| *text).collect();
+    let mut found = HashSet::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let end = offset + line.len();
+        let joined: Vec<(usize, usize)> =
+            std::iter::from_fn(|| joins.next_if(|(_, start)| *start < end)).collect();
+        if !joined.is_empty()
+            && let Some(at) = fence_start(line)
+        {
+            let opened = offset + at + MIN_FENCE;
+            let last = joined.iter().rfind(|(_, start)| *start < opened);
+            found.extend(last.map(|(index, _)| *index));
+        }
+        offset = end;
     }
-    (before.ends_with(['[', '\\']) && after.starts_with('[')).then_some(' ')
+    found
 }
 
 // Whether the links outside code in the kept parts of `body` are those of `replaced`: one that
@@ -2249,6 +2306,47 @@ mod tests {
             dismissed(&format!("```\n[[x]]\n{tag}```\n")),
             "```\n[[x]]\n```\n"
         );
+    }
+
+    #[test]
+    fn a_comment_never_breaks_a_link() {
+        for (text, quote) in [
+            ("Pay [[work/hr|see pay]] soon.\n", "Pay ["),
+            ("Pay [[work/hr|see pay]] soon.\n", "] soon"),
+        ] {
+            let result = start_thread("a.md", text, quote, "bob", "Hm");
+            assert!(
+                matches!(result, Err(VaultError::PathInvalid { .. })),
+                "{quote}: {result:?}"
+            );
+        }
+        // Round a link, or inside its text, it stays one.
+        for quote in ["Pay [[work/hr|see pay]]", "see pay"] {
+            let text = "Pay [[work/hr|see pay]] soon.\n";
+            let (file, id) = start_thread("a.md", text, quote, "bob", "Hm").unwrap();
+            assert_eq!(dismiss_comment("a.md", &file, &id).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn taking_off_many_marks_on_one_line_stays_quick() {
+        let tag = "<mark data-c=\"c1\"></mark>";
+        let block = &review("a b\n", ReviewMode::CommentOnly, &[comment("a", "Hm")]);
+        let block = Envelope::split(block).review.unwrap().to_owned();
+        let started = std::time::Instant::now();
+        for line in [
+            "- ".repeat(100_000) + &tag.repeat(10_000),
+            format!("- {tag}").repeat(10_000) + "```",
+            format!("`{tag}").repeat(10_000),
+            format!("<mark data-c=\"c{}", "1".repeat(20)).repeat(10_000),
+        ] {
+            // The fence would put the link in code, so each tag's neighbours are read.
+            let text = format!("{line}\n\n`{tag}``\n[[Page]]\n\n{block}");
+            let left = dismiss_comment("a.md", &text, "c1").unwrap();
+            assert!(!left.contains(tag), "{}", &line[..40]);
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 
     #[test]

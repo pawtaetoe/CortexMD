@@ -15,7 +15,7 @@ use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::SyncEffects;
 use crate::sync::log;
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
-use crate::vault::{Vault, moved_bytes};
+use crate::vault::{Vault, conflict_copy_bytes};
 
 // Hex digits of a new epoch.
 const EPOCH_LEN: usize = 32;
@@ -194,15 +194,18 @@ impl Vault {
         }
         let mut refreshed = vec![from.clone(), to.clone()];
         refreshed.extend(extra.iter().map(|change| change.path().clone()));
+        let copied_id = self.has_copied_id(from, to)?;
         let hash = self.writer_mut()?.locked(|locked| {
-            let bytes = locked
+            let mut bytes = locked
                 .read(from)?
                 .ok_or_else(|| VaultError::NotFound(from.as_str().to_owned()))?;
             if !locked.is_free(to)? {
                 return Err(VaultError::AlreadyExists(to.as_str().to_owned()));
             }
             let current = RevHash::of(&bytes);
-            let bytes = moved_bytes(from, to, bytes);
+            if copied_id {
+                bytes = conflict_copy_bytes(from, bytes);
+            }
             let hash = RevHash::of(&bytes);
             let mut changes = vec![
                 Change::Write {

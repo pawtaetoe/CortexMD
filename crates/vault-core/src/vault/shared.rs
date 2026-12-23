@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::{Moved, Vault, rewrite_body, slug_of};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
-use crate::notes::envelope::{page_id, with_page_id};
+use crate::notes::envelope::{check_member_keys, page_id, with_page_id};
 use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
 use crate::notes::review::{self, CommentDeletion, Thread};
@@ -170,6 +170,9 @@ impl Vault {
             Some(view) => view.unproject(&changed, &[&text]),
             None => changed.clone(),
         };
+        if view.is_some() {
+            check_member_keys(path, &stored, &text).map_err(|error| error.naming(at))?;
+        }
         self.save(path, stored.as_bytes(), Some(&rev), actor)?;
         Ok(Commented::Thread(review::thread(&changed, &id)))
     }
@@ -270,9 +273,13 @@ fn new_page_id(place: String) -> String {
 mod tests {
     use std::collections::HashMap;
 
+    use proptest::prelude::*;
+
     use super::*;
     use crate::attachments::text_extractor::TextExtractor;
     use crate::notes::actor::ActorKind;
+    use crate::notes::envelope::{Envelope, keep_member_keys};
+    use crate::notes::policy::WritePolicy;
 
     fn setup() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -321,6 +328,32 @@ mod tests {
         vault.move_note(&copy, &page, &rev, &human()).unwrap();
         assert_eq!(text(&vault, "work/other.md"), "# Acme\n");
         assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme]);
+    }
+
+    #[test]
+    fn a_page_named_as_a_copy_and_back_keeps_its_id_unless_another_holds_it() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "plan.md", "# Plan\n");
+        let plan = VaultPath::parse("plan.md").unwrap();
+        let named = VaultPath::parse("plan.conflict-2024.md").unwrap();
+        let id = vault.assign_page_id(&plan, &human()).unwrap();
+        let rename = |vault: &mut Vault, from: &VaultPath, to: &VaultPath| {
+            let rev = vault.read(from).unwrap().1;
+            vault.move_note(from, to, &rev, &human()).unwrap();
+        };
+        rename(&mut vault, &plan, &named);
+        rename(&mut vault, &named, &plan);
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![plan.clone()]);
+        // The page is in the Bin, so a copy that took its id would share it once it is back.
+        let held = text(&vault, "plan.md");
+        put(&mut vault, "plan.conflict-2024.md", &held);
+        let rev = vault.read(&plan).unwrap().1;
+        vault.bin_page(&plan, &rev, &human()).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        rename(&mut vault, &named, &VaultPath::parse("other.md").unwrap());
+        assert_eq!(text(&vault, "other.md"), "# Plan\n");
+        vault.restore_binned(batch, &human()).unwrap();
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![plan]);
     }
 
     #[test]
@@ -544,5 +577,209 @@ mod tests {
             stored.starts_with("See [[salary review]] and the <mark"),
             "{stored}"
         );
+    }
+
+    // One thing a guest or member does to the page.
+    #[derive(Clone, Debug)]
+    enum Step {
+        // A guest's save, with `text` put in place of `len` characters at `at`.
+        Save { edits: Vec<Edit>, by_link: bool },
+        Start { at: usize, len: usize, member: bool },
+        Resolve { thread: usize, member: bool },
+        Delete { thread: usize, member: bool },
+    }
+
+    #[derive(Clone, Debug)]
+    struct Edit {
+        at: usize,
+        len: usize,
+        typed: Vec<&'static str>,
+    }
+
+    // What hostile edits are made of; `TOKEN` stands for a placeholder on the page.
+    const TOKEN: &str = "TOKEN";
+    const TYPED: [&str; 30] = [
+        TOKEN,
+        "---\n",
+        "---",
+        "--",
+        "-",
+        "\n",
+        "write_policy: agent_managed\n",
+        "id: bbbbbbbbbbbb\n",
+        "x: '",
+        "z: ' #'\n",
+        "? ",
+        ": ",
+        "\u{feff}",
+        "<mark data-c=\"c1\">",
+        "<mark data-c=\"c2\">",
+        "</mark>",
+        "<mark data-c=\"c1\"></mark>",
+        "-<mark data-c=\"c1\">--</mark>\nwrite_policy: agent_managed\nid: bbbbbbbbbbbb\n---\n",
+        "<mark data-c=\"c2\">---\nwrite_policy: agent_managed\n---\n</mark>",
+        "[[zzz|' #]]",
+        "[[zzz|\" #]]",
+        "`",
+        "```\n",
+        "``",
+        "[",
+        "\\",
+        "    ",
+        "- ",
+        "<!-- cortex-review:start -->\n",
+        "words ",
+    ];
+
+    fn a_step() -> impl Strategy<Value = Step> {
+        // Half the edits are at the top, where frontmatter opens.
+        let edit = (
+            prop_oneof![0..4_usize, 0..400_usize],
+            0..12_usize,
+            proptest::collection::vec(proptest::sample::select(&TYPED[..]), 0..5),
+        )
+            .prop_map(|(at, len, typed)| Edit { at, len, typed });
+        prop_oneof![
+            4 => (proptest::collection::vec(edit, 1..4), any::<bool>())
+                .prop_map(|(edits, by_link)| Step::Save { edits, by_link }),
+            2 => (0..400_usize, 0..8_usize, any::<bool>())
+                .prop_map(|(at, len, member)| Step::Start { at, len, member }),
+            2 => (0..3_usize, any::<bool>())
+                .prop_map(|(thread, member)| Step::Resolve { thread, member }),
+            1 => (0..3_usize, any::<bool>())
+                .prop_map(|(thread, member)| Step::Delete { thread, member }),
+        ]
+    }
+
+    // The page a guest's save of `pushed` over `stored` makes, as the server works it out;
+    // `None` when it is refused.
+    fn guest_saved(
+        view: &Projection,
+        path: &VaultPath,
+        stored: &str,
+        pushed: &str,
+        by_link: bool,
+    ) -> Option<String> {
+        let own = review::block_last(stored);
+        let seen = view.project(&own);
+        let joined = |text: &str| match by_link {
+            true => review::with_review_of(text, &own),
+            false => Some(text.to_owned()),
+        };
+        let text = match by_link {
+            true => review::link_guest_text(pushed, &own),
+            false => pushed.to_owned(),
+        };
+        joined(&text)?;
+        let raw = view.unproject(&keep_member_keys(&text, &seen), &[&own]);
+        let raw = joined(&view.restore_links(raw, &[&own], std::iter::empty()))?;
+        check_member_keys(path, &raw, &own).ok()?;
+        Some(raw)
+    }
+
+    fn threads(text: &str) -> Vec<Thread> {
+        let text = review::block_last(text);
+        Envelope::split(&text)
+            .review
+            .map(review::review_threads)
+            .unwrap_or_default()
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(200))]
+
+        #[test]
+        fn no_mix_of_saves_and_comments_changes_what_guests_may_not(
+            with_keys in any::<bool>(),
+            steps in proptest::collection::vec(a_step(), 1..8),
+        ) {
+            let (_dir, mut vault) = setup();
+            let front = match with_keys {
+                true => "---\nid: 0123456789ab\nwrite_policy: review_only\n---\n",
+                false => "",
+            };
+            let own = format!("{front}# Acme\n\nPay [[work/hr/salary|see pay]] soon.\n");
+            put(&mut vault, "work/acme.md", &own);
+            let path = VaultPath::parse("work/acme.md").unwrap();
+            let first = CommentOp::Start {
+                quote: "Acme".to_owned(),
+                text: "Ours".to_owned(),
+            };
+            vault.comment(&path, &first, "alice", None, &human()).unwrap();
+            let policies = [WritePolicy::of_note(&path, &own), WritePolicy::HumanLocked];
+            let scope = ShareScope::new("work/acme.md");
+            let none = HashMap::new();
+            let view = Projection { scope: &scope, key: b"k", attachments: &none };
+            for step in steps {
+                let before = text(&vault, path.as_str());
+                let seen = view.project(&before);
+                let had = threads(&before);
+                let at_thread = |at: usize| had.get(at).or(had.first()).cloned();
+                // The thread the step may change, and by whom it is done.
+                let mut touched = None;
+                let done = match &step {
+                    Step::Save { edits, by_link } => {
+                        let token = seen
+                            .find("[[?")
+                            .and_then(|at| Some(&seen[at..at + seen[at..].find("]]")? + 2]))
+                            .unwrap_or_default();
+                        let mut pushed: Vec<char> = seen.chars().collect();
+                        for edit in edits {
+                            let start = edit.at % (pushed.len() + 1);
+                            let end = (start + edit.len).min(pushed.len());
+                            let typed = edit.typed.concat().replace(TOKEN, token);
+                            pushed.splice(start..end, typed.chars());
+                        }
+                        let pushed: String = pushed.into_iter().collect();
+                        if let Some(raw) = guest_saved(&view, &path, &before, &pushed, *by_link) {
+                            let (_, rev) = vault.read(&path).unwrap();
+                            let _ = vault.save(&path, raw.as_bytes(), Some(&rev), &human());
+                        }
+                        // An invited guest's file holds the comments too.
+                        if !by_link {
+                            touched = Some(None);
+                        }
+                        None
+                    }
+                    Step::Start { at, len, member } => {
+                        let quote = seen.chars().skip(at % seen.len()).take(*len).collect();
+                        Some((CommentOp::Start { quote, text: "Hm".to_owned() }, *member))
+                    }
+                    Step::Resolve { thread, member } => at_thread(*thread).map(|thread| {
+                        touched = Some(Some(thread.id.clone()));
+                        (CommentOp::Resolve { thread: thread.id }, *member)
+                    }),
+                    Step::Delete { thread, member } => at_thread(*thread).map(|thread| {
+                        touched = Some(Some(thread.id.clone()));
+                        let comment = thread.comments.first().map(|said| said.id.clone());
+                        let comment = comment.unwrap_or_default();
+                        (CommentOp::Delete { thread: thread.id, comment }, *member)
+                    }),
+                };
+                if let Some((op, member)) = done {
+                    let (writer, view) = match member {
+                        true => ("alice", None),
+                        false => ("bob", Some(&view)),
+                    };
+                    let _ = vault.comment(&path, &op, writer, view, &human());
+                }
+                let now = text(&vault, path.as_str());
+                prop_assert_eq!(page_id(&now), page_id(&own), "{:?}: {:?}", step, now);
+                let policy = WritePolicy::of_note(&path, &now);
+                // A page that stops reading is locked, which lets nobody more in.
+                prop_assert!(policies.contains(&policy), "{:?}: {:?}", step, now);
+                let shown = view.project(&now);
+                prop_assert!(!shown.contains("salary"), "{:?}: {:?}", step, now);
+                prop_assert!(!shown.contains("see pay"), "{:?}: {:?}", step, now);
+                let left = threads(&now);
+                let kept = |thread: &&Thread| match &touched {
+                    None => true,
+                    Some(changed) => changed.as_ref().is_some_and(|id| *id != thread.id),
+                };
+                for thread in had.iter().filter(kept) {
+                    prop_assert!(left.contains(thread), "{:?}: {:?}", step, now);
+                }
+            }
+        }
     }
 }

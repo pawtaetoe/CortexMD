@@ -13,7 +13,7 @@ use crate::index::index_db::{
 };
 use crate::index::links::link_line;
 use crate::notes::actor::Actor;
-use crate::notes::envelope::Envelope;
+use crate::notes::envelope::{Envelope, check_member_keys};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::projection::Projection;
@@ -372,9 +372,11 @@ impl Vault {
                 (moved_event(&guest, &seen, date)?, Vec::new())
             }
         };
+        let stored = view.unproject(&edited, &[&text]);
+        check_member_keys(owner, &stored, &text).map_err(|error| error.naming(&shown))?;
         let change = Change::Write {
             path: owner.clone(),
-            bytes: view.unproject(&edited, &[&text]).into_bytes(),
+            bytes: stored.into_bytes(),
             expected: Some(rev),
             op: Some(op),
         };

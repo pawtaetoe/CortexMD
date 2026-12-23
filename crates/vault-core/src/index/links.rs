@@ -224,7 +224,7 @@ pub(crate) struct LineLink {
     pub inner: Range<usize>,
     pub whole: Range<usize>,
     pub embedded: bool,
-    // Whether it opens inside inline code, where it links nothing.
+    // Whether every reader has it inside inline code, where it links nothing.
     pub in_code: bool,
 }
 
@@ -250,7 +250,8 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
 // As `line_links`, with those in inline code.
 pub(crate) fn every_line_link(line: &str) -> Vec<LineLink> {
     // Spans and links both come in order, so each span is passed once.
-    let mut code = inline_code_ranges(line).into_iter().peekable();
+    let mut readings = [inline_code_ranges, plain_code_ranges]
+        .map(|code_ranges| code_ranges(line).into_iter().peekable());
     let mut wikilinks = Wikilinks::new(line);
     let mut links = Vec::new();
     let (mut from, mut close) = (0, 0);
@@ -272,10 +273,13 @@ pub(crate) fn every_line_link(line: &str) -> Vec<LineLink> {
             }
             None => close,
         };
-        while code.next_if(|span| span.end <= open).is_some() {}
-        let span = code.peek().filter(|span| span.contains(&open));
-        // Code that ends inside the brackets makes no link of them.
-        if span.is_some_and(|span| span.end < inner_end + CLOSE.len()) {
+        // Code that ends inside the brackets makes no link of them, once every reader has it so.
+        let in_code = readings.each_mut().map(|code| {
+            while code.next_if(|span| span.end <= open).is_some() {}
+            let span = code.peek().filter(|span| span.contains(&open));
+            span.map(|span| span.end >= inner_end + CLOSE.len())
+        });
+        if in_code.contains(&Some(false)) && !in_code.contains(&None) {
             from = open + 1;
             continue;
         }
@@ -292,7 +296,7 @@ pub(crate) fn every_line_link(line: &str) -> Vec<LineLink> {
             inner: inner_start..inner_end,
             whole: start..from,
             embedded,
-            in_code: span.is_some(),
+            in_code: !in_code.contains(&None),
         });
     }
     links
@@ -308,8 +312,8 @@ pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
         .collect()
 }
 
-// Every link of `text` outside fenced code, those in inline code too, placed in `text`. One in
-// code on its own line only, as code over two lines ends there, isn't in code, nor is one that only some readers have there.
+// Every link of `text` outside fenced code, placed in `text`. One is in inline code only when
+// its line and its paragraph both say so, to every reader.
 fn text_links(text: &str) -> Vec<LineLink> {
     let lines = code_free_lines(text);
     let paragraphs = paragraphs(text, &lines);

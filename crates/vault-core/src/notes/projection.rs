@@ -13,9 +13,9 @@ use crate::index::links::{embeds_file, note_line_links};
 use crate::notes::align::{kept_lines, kept_spans};
 use crate::notes::envelope::Envelope;
 use crate::notes::review::{review_links, without_mark_tags};
+use crate::vault::CONFLICT_MARK;
 
 const NOTE_EXT: &str = ".md";
-const CONFLICT_MARK: &str = ".conflict-";
 // Starts every token; never in a page name (docs/03 §2).
 const TOKEN_MARK: char = '?';
 // Hex digits of every token.
@@ -1014,22 +1014,32 @@ mod tests {
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
         let view = projection(&scope, &none);
-        let own = "[[work/pay|a ` b]] [[work/hr]] ` x ` ".repeat(10_000);
-        let seen = view.project(&own);
-        let started = std::time::Instant::now();
-        assert!(view.unproject(&seen, &[&own]) == own);
-        // Pairs moved by one more backtick, and copies that are all in code.
-        let token = &seen[seen.rfind("[[").unwrap()..seen.rfind("]]").unwrap() + 2];
-        for line in [
-            format!("` {seen}"),
-            format!("`{}`", token.repeat(20_000)),
-            format!("`{token}` [[").repeat(10_000),
+        // In the second, code cuts the first link of each pair to some readers.
+        for pair in [
+            "[[work/pay|a ` b]] [[work/hr]] ` x ` ",
+            "[[work/pay|a ` b]] ` [[work/hr]] ` x ` ",
         ] {
-            let stored = view.unproject(&line, &[&own]);
-            assert!(!view.project(&stored).contains("work/"));
+            let own = pair.repeat(10_000);
+            let started = std::time::Instant::now();
+            let seen = view.project(&own);
+            assert!(!seen.contains("work/"), "{pair}");
+            assert!(view.unproject(&seen, &[&own]) == own, "{pair}");
+            // Pairs moved by one more backtick, and copies that are all in code.
+            let token = &seen[seen.rfind("[[").unwrap()..seen.rfind("]]").unwrap() + 2];
+            for line in [
+                format!("` {seen}"),
+                format!("`{}`", token.repeat(20_000)),
+                format!("`{token}` [[").repeat(10_000),
+            ] {
+                let stored = view.unproject(&line, &[&own]);
+                assert!(!view.project(&stored).contains("work/"), "{pair}");
+            }
+            let took = started.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(10),
+                "{pair} took {took:?}"
+            );
         }
-        let took = started.elapsed();
-        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 
     #[test]

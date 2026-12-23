@@ -20,7 +20,9 @@ use crate::index::links::{link_snippet, rewrite_links};
 use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::calendar::is_date;
 use crate::notes::diff::{DiffLine, line_diff};
-use crate::notes::envelope::{Envelope, edit_frontmatter, keep_page_id, page_id, without_page_id};
+use crate::notes::envelope::{
+    Envelope, edit_frontmatter, keep_page_id, page_id, with_frontmatter, without_page_id,
+};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
@@ -69,7 +71,7 @@ pub(crate) const MAX_SLUG_SUFFIX: usize = 100;
 // Path-hash chars appended to shortened conflict-copy names.
 const CONFLICT_TAG_LEN: usize = 8;
 // Between a conflict copy's note name and device id.
-const CONFLICT_MARK: &str = ".conflict-";
+pub(crate) const CONFLICT_MARK: &str = ".conflict-";
 // Keeps generated slugs well under the 120-byte segment limit.
 const MAX_SLUG_BYTES: usize = 80;
 // Path-hash chars naming a read-only vault's index folder.
@@ -876,16 +878,20 @@ impl Vault {
         let mut changes = Vec::new();
         for page in &moved {
             let (text, rev) = self.read_text(&page.from)?;
+            let copied_id = self.has_copied_id(&page.from, &page.to)?;
             if &page.from == from && &rev != expected {
                 return Err(VaultError::StaleRev {
                     path: from.as_str().to_owned(),
                     current: rev,
                 });
             }
-            let text = rewrite_body(&text, rename).unwrap_or(text);
+            let mut text = rewrite_body(&text, rename).unwrap_or(text);
+            if copied_id {
+                text = without_page_id(&text);
+            }
             changes.push(Change::Write {
                 path: page.to.clone(),
-                bytes: moved_bytes(&page.from, &page.to, text.into_bytes()),
+                bytes: text.into_bytes(),
                 expected: None,
                 op: Some(AgentOp::MoveSubject),
             });
@@ -919,6 +925,26 @@ impl Vault {
         };
         self.commit_synced(changes, &effects, actor)?;
         Ok(moved)
+    }
+
+    // Whether moving note `from` to `to` gives a conflict copy a page's name while another page,
+    // in the Bin or not, holds its page id. A page once named as a copy keeps its own.
+    pub(crate) fn has_copied_id(&self, from: &VaultPath, to: &VaultPath) -> Result<bool> {
+        if !is_conflict_copy(from) || is_conflict_copy(to) {
+            return Ok(false);
+        }
+        let Some(id) = page_id(&String::from_utf8_lossy(&self.read(from)?.0)) else {
+            return Ok(false);
+        };
+        if !self.indexer.pages_with_id(&id)?.is_empty() {
+            return Ok(true);
+        }
+        let writer = self.writer()?;
+        let binned = writer.bin()?.into_iter().flat_map(|entry| entry.pages);
+        Ok(binned
+            .filter(|page| page.path.is_note() && !is_conflict_copy(&page.path))
+            .filter_map(|page| writer.history_version(&page.hash).ok())
+            .any(|bytes| page_id(&String::from_utf8_lossy(&bytes)).as_ref() == Some(&id)))
     }
 
     // A move of a note to where it is: no moves, once its rev is checked.
@@ -1039,7 +1065,7 @@ impl Vault {
 
     // Keeps a conflict copy's text as the note, in one commit that moves the copy to the Bin
     // as `bin_page` does. `expected` and `copy_expected` are the revs the caller compared.
-    // The note keeps its page id, which the copy never holds.
+    // The note keeps its page id, or stays without one, whatever the copy holds.
     pub fn keep_copy(
         &mut self,
         path: &VaultPath,
@@ -1063,9 +1089,9 @@ impl Vault {
             });
         }
         let id = page_id(&String::from_utf8_lossy(&self.read(path)?.0));
-        let bytes = match (utf8(&bytes), id) {
-            (Ok(text), Some(id)) => keep_page_id(text, Some(&id)).into_bytes(),
-            _ => bytes,
+        let bytes = match utf8(&bytes) {
+            Ok(text) => keep_page_id(text, id.as_deref()).into_bytes(),
+            Err(_) => bytes,
         };
         let write = Change::Write {
             path: path.clone(),
@@ -2042,15 +2068,6 @@ pub(crate) fn conflict_copy_bytes(copy: &VaultPath, bytes: Vec<u8>) -> Vec<u8> {
     }
 }
 
-// The bytes of note `from` once moved to `to`. A copy kept with its page's id loses it when
-// it gets a page's name.
-pub(crate) fn moved_bytes(from: &VaultPath, to: &VaultPath, bytes: Vec<u8>) -> Vec<u8> {
-    match is_conflict_copy(from) && !is_conflict_copy(to) {
-        true => conflict_copy_bytes(from, bytes),
-        false => bytes,
-    }
-}
-
 // Whether `path` is named as a conflict copy, `<note>.conflict-<device_id>.md`.
 pub fn is_conflict_copy(path: &VaultPath) -> bool {
     conflict_device(path).is_some()
@@ -2079,7 +2096,8 @@ impl<'a> ConflictOriginals<'a> {
     // hashes that.
     pub fn of(&self, copy: &VaultPath) -> Option<&'a VaultPath> {
         let device = conflict_device(copy)?;
-        let (named, _) = slug_of(copy).rsplit_once(CONFLICT_MARK)?;
+        let slug = slug_of(copy);
+        let named = &slug[..slug.len() - CONFLICT_MARK.len() - device.len()];
         let mut candidates: Vec<&VaultPath> = VaultPath::parse(&format!("{named}.md"))
             .ok()
             .and_then(|note| self.by_key.get(&note.fold_key()))
@@ -2233,12 +2251,8 @@ fn with_properties(
     if envelope.has_unreadable_frontmatter() {
         return Err(VaultError::FrontmatterInvalid);
     }
-    let frontmatter = edit_frontmatter(envelope.frontmatter.unwrap_or_default(), edits)?;
-    let edited = Envelope {
-        frontmatter: Some(&frontmatter),
-        ..envelope
-    }
-    .assemble();
+    let block = envelope.frontmatter.unwrap_or_default();
+    let edited = with_frontmatter(&edit_frontmatter(block, edits)?, &text[block.len()..]);
     check_frontmatter(path, &edited, Some(text))?;
     Ok(edited)
 }
@@ -4754,6 +4768,19 @@ mod tests {
     }
 
     #[test]
+    fn keep_copy_takes_no_id_from_the_copy() {
+        let (_dir, mut vault) = setup();
+        let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        // As older versions kept it.
+        let held = b"---\nid: bbbbbbbbbbbb\n---\na\nY\n";
+        let copy_rev = vault.save(&copy, held, Some(&copy_rev), &human()).unwrap();
+        vault
+            .keep_copy(&path, &theirs, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(text(&vault, "notes/a.md"), "a\nY\n");
+    }
+
+    #[test]
     fn keep_copy_changes_nothing_when_either_side_moved_on() {
         let (_dir, mut vault) = setup();
         let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
@@ -4975,6 +5002,7 @@ mod tests {
         assert_eq!(original(shortened.as_str()), Some(long.as_str()));
         // Named only in another case, as NTFS and APFS match it.
         assert_eq!(original("notes/plan.conflict-d.md"), Some("notes/Plan.md"));
+        assert_eq!(original("notes/a.Conflict-D.md"), Some("notes/a.md"));
         // The note is in another folder, or gone.
         assert_eq!(original("notes/b.conflict-d.md"), None);
         assert_eq!(original("notes/c.conflict-d.md"), None);

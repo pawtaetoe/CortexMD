@@ -1,15 +1,17 @@
+mod brackets;
+
 use std::cell::Cell;
 
 use serde::de::{DeserializeOwned, DeserializeSeed, EnumAccess, IgnoredAny};
 use serde::de::{Deserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
+
+use brackets::bracket_looks;
 
 // YAML a person could write stays far below each limit; a note over one reads as if it wasn't
 // YAML. Without them a small note can keep the parser busy for minutes.
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 // The parser looks at every open bracket for each token it reads, and gives up on values
 // nested over 128 deep only at the end.
-const MAX_OPEN_BRACKETS: usize = 256;
-// Bytes times open brackets, so the largest texts may nest less than small ones.
 const MAX_LOOKS: usize = 32 * MAX_BYTES;
 // Work left once parsed, in bytes: many times what `MAX_BYTES` without aliases comes to.
 const MAX_WORK: usize = 16 * MAX_BYTES;
@@ -28,11 +30,7 @@ pub enum YamlError {
 // Reads YAML from a note or another file people write. The only way in: `serde_norway` alone
 // has no limit on the time and memory some small texts take.
 pub fn read_yaml<T: DeserializeOwned>(text: &str) -> Result<T, YamlError> {
-    if text.len() > MAX_BYTES {
-        return Err(YamlError::TooMuch);
-    }
-    let open = most_open_brackets(text);
-    if open > MAX_OPEN_BRACKETS || open * text.len() > MAX_LOOKS {
+    if text.len() > MAX_BYTES || bracket_looks(text) > MAX_LOOKS {
         return Err(YamlError::TooMuch);
     }
     let aliases = text.contains('&') && text.contains('*');
@@ -40,82 +38,6 @@ pub fn read_yaml<T: DeserializeOwned>(text: &str) -> Result<T, YamlError> {
         return Err(YamlError::TooMuch);
     }
     Ok(serde_norway::from_str(text)?)
-}
-
-// At least as many flow brackets as the parser ever has open at once in `text`, without
-// telling quotes, comments and text apart:
-// - A bracket closed again is let go only where both must count or neither does, so nothing
-//   that could start a quote, comment or tag may stand between them.
-// - After an open bracket a quote surely starts text, which is passed over as a whole, and one
-//   inside a word surely doesn't.
-fn most_open_brackets(text: &str) -> usize {
-    let bytes = text.as_bytes();
-    let (mut settled, mut pending, mut most) = (0, 0_usize, 0);
-    let mut at = 0;
-    // The last byte that isn't blank, and whether blanks followed it.
-    let (mut last, mut spaced) = (b' ', false);
-    while let Some(&byte) = bytes.get(at) {
-        at += 1;
-        match byte {
-            b'[' | b'{' => {
-                pending += 1;
-                most = most.max(settled + pending);
-            }
-            b']' | b'}' => pending = pending.saturating_sub(1),
-            b'"' | b'\'' => {
-                let starts = matches!(last, b'[' | b'{' | b',') || (last == b':' && spaced);
-                let quoted = (pending > 0 && starts)
-                    .then(|| quoted_len(&bytes[at..], byte))
-                    .flatten();
-                if let Some((len, inside)) = quoted {
-                    most = most.max(settled + pending + inside);
-                    at += len;
-                } else if spaced || !last.is_ascii_alphanumeric() {
-                    settled += pending;
-                    pending = 0;
-                }
-            }
-            b'#' | b'!' => {
-                settled += pending;
-                pending = 0;
-            }
-            _ => {}
-        }
-        match byte {
-            b' ' | b'\t' | b'\r' | b'\n' => spaced = true,
-            _ => (last, spaced) = (byte, false),
-        }
-    }
-    most
-}
-
-// The length of the quoted text `rest` starts with, closing `quote` included, and the most
-// brackets open in it. None when it never closes, or leaves a bracket open.
-fn quoted_len(rest: &[u8], quote: u8) -> Option<(usize, usize)> {
-    let (mut open, mut most, mut unsure) = (0_usize, 0, false);
-    let mut at = 0;
-    loop {
-        let byte = *rest.get(at)?;
-        at += 1;
-        match byte {
-            b'\\' if quote == b'"' => {
-                unsure = true;
-                at += 1;
-            }
-            // Doubled, a single quote stands for itself.
-            _ if byte == quote && (quote == b'"' || rest.get(at) != Some(&quote)) => break,
-            _ if byte == quote => {
-                unsure = true;
-                at += 1;
-            }
-            b'[' | b'{' => open += 1,
-            b']' | b'}' => open = open.saturating_sub(1),
-            b'"' | b'\'' | b'#' | b'!' => unsure = true,
-            _ => {}
-        }
-        most = most.max(open);
-    }
-    (open == 0 && (most == 0 || !unsure)).then_some((at, most))
 }
 
 // Whether making values of `text` stays within `MAX_WORK`, each alias counted as all it stands
@@ -294,6 +216,38 @@ mod tests {
             ),
             format!("about: \"{}\"", filled("some [text]\\n", 200_000)),
             format!("{}1{}", "[".repeat(100), "]".repeat(100)),
+            // Brackets next to `#`, `!`, quotes and `=`.
+            format!(
+                "links:\n{}",
+                rows(|n| format!("- \"[[work/p{n}#Plan]]\"\n"), 1_000)
+            ),
+            format!(
+                "links: [{}]",
+                rows(|n| format!("'[[work/{n}|The \"big\" one]]', "), 1_000)
+            ),
+            format!(
+                "links:\n{}",
+                rows(|n| format!("- [[gh:owner/repo#{n}]]\n"), 1_000)
+            ),
+            format!(
+                "tags: [{}]\nlinks: [{}]\nnotes: >\n{}",
+                rows(|n| format!("\"#area/{n}\", "), 1_000),
+                rows(|n| format!("\"[[gh:owner/repo#{n}]]\", "), 1_000),
+                rows(|n| format!("  Done [x]! See [[page {n}#It's]].\n"), 1_000)
+            ),
+            // A workflow.
+            format!(
+                "jobs:\n{}",
+                rows(
+                    |n| {
+                        format!(
+                            "  job{n}:\n    if: ${{{{ github.event_name == 'push' }}}}\n    \
+                             run: |\n      if [ \"$a\" != \"b\" ]; then echo '['; fi\n"
+                        )
+                    },
+                    1_000
+                )
+            ),
         ] {
             let value = read_yaml::<Value>(&text).unwrap();
             assert_eq!(value, serde_norway::from_str::<Value>(&text).unwrap());
@@ -304,15 +258,11 @@ mod tests {
     fn yaml_up_to_each_limit_is_not_too_much() {
         assert!(!too_much(&"a".repeat(MAX_BYTES)));
         assert!(too_much(&"a".repeat(MAX_BYTES + 1)));
-        assert!(!too_much(&"[".repeat(MAX_OPEN_BRACKETS)));
-        assert!(too_much(&"[".repeat(MAX_OPEN_BRACKETS + 1)));
-        let nested = |deep: usize, len: usize| {
-            let open = "[".repeat(deep);
-            format!("{open}{}", "a".repeat(len - deep))
-        };
-        let len = MAX_LOOKS / 64;
-        assert!(!too_much(&nested(64, len)));
-        assert!(too_much(&nested(65, len)));
+        // Looks at 1 + 2 + … + 63 and then 64 brackets for each comma.
+        let nested = |commas: usize| format!("{}{}", "[".repeat(64), ",".repeat(commas));
+        let commas = (MAX_LOOKS - 64 * 65 / 2) / 64;
+        assert!(!too_much(&nested(commas)));
+        assert!(too_much(&nested(commas + 1)));
     }
 
     // Each takes seconds to minutes without limits.
@@ -324,7 +274,14 @@ mod tests {
         for text in [
             filled("x: [[[\n", 100_000),
             filled("- {a: [\n", 100_000),
-            filled("['\", ", 100_000),
+            filled("['a', ", 100_000),
+            filled("[\"\\\"\", ", 100_000),
+            filled("[ # ]\n", 100_000),
+            filled("{a: ", 100_000),
+            filled("- - ? [\n", 100_000),
+            filled("&a [*a, ", 100_000),
+            filled("!t [", 100_000),
+            format!("a: |\n  [\n {}", filled("[", 100_000)),
             format!("{}{}", "[".repeat(300), filled("a, ", 100_000)),
             format!(
                 "a: &a {}\nb: [{}]",

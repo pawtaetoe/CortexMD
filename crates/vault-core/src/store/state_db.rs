@@ -234,6 +234,14 @@ impl StateDb {
         }
         record(&tx, op.archived, op.heads, op.replaced_at, actor)?;
         log::append(&tx, op.log, op.replaced_at)?;
+        // A page flagged by its path keeps the flag at its new one.
+        for row in op.log {
+            tx.execute(
+                "INSERT OR IGNORE INTO external_pages (page_id)
+                 SELECT ?1 FROM external_pages WHERE page_id = ?2",
+                params![row.path, row.renamed_from],
+            )?;
+        }
         client_state::record(&tx, op.sync)?;
         tx.commit()?;
         Ok(op_id)

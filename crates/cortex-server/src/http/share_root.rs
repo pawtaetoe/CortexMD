@@ -5,14 +5,14 @@
 // visible set answers exactly as one that doesn't exist; an action above the caller's level
 // is POLICY_DENIED. The root itself can't be moved or deleted from a share.
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
     PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
-    check_member_keys, keep_member_keys, link_guest_text, merge, note_text, with_review_of,
+    check_member_keys, keep_member_keys, link_guest_text, merge, note_text, reopen_frontmatter,
+    with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -366,9 +366,12 @@ pub(crate) fn save_projected(
         false => |text| text,
     };
     // Cleaned before the merge, so it compares what an earlier save of the same text stored.
-    let incoming = |served: &str| match keep_comments {
-        true => Cow::Owned(link_guest_text(pushed, served)),
-        false => Cow::Borrowed(pushed),
+    let incoming = |served: &str| {
+        let text = match keep_comments {
+            true => link_guest_text(pushed, served),
+            false => pushed.to_owned(),
+        };
+        reopen_frontmatter(text, served)
     };
     let read: fn(&[u8]) -> String = match keep_comments {
         true => link_text,

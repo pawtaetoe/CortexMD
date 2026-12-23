@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::{Moved, Vault, rewrite_body, slug_of};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
-use crate::notes::envelope::{check_member_keys, page_id, with_page_id};
+use crate::notes::envelope::{Envelope, check_member_keys, page_id, with_page_id};
 use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
 use crate::notes::review::{self, CommentDeletion, Thread};
@@ -195,11 +195,16 @@ impl Vault {
 
     // Flags note `path` as written through a public link, giving it a page id first if it
     // has none (docs/06 §10, Outside Text). One whose frontmatter can't hold an id is flagged
-    // by its path, never the same as an id: paths end in `.md`.
+    // by its path, never the same as an id: paths end in `.md`. So is one whose frontmatter was
+    // left open, as an id above it would keep it from ever being closed.
     pub fn mark_external(&mut self, path: &VaultPath, actor: &Actor) -> Result<()> {
-        let id = match self.assign_page_id(path, actor) {
-            Err(VaultError::FrontmatterInvalid) => path.as_str().to_owned(),
-            result => result?,
+        let (text, _) = self.read_text(path)?;
+        let id = match Envelope::split(&text).has_unreadable_frontmatter() {
+            true => path.as_str().to_owned(),
+            false => match self.assign_page_id(path, actor) {
+                Err(VaultError::FrontmatterInvalid) => path.as_str().to_owned(),
+                result => result?,
+            },
         };
         self.writer_mut()?.mark_external(&id)
     }
@@ -278,7 +283,7 @@ mod tests {
     use super::*;
     use crate::attachments::text_extractor::TextExtractor;
     use crate::notes::actor::ActorKind;
-    use crate::notes::envelope::{Envelope, keep_member_keys};
+    use crate::notes::envelope::{keep_member_keys, reopen_frontmatter};
     use crate::notes::policy::WritePolicy;
 
     fn setup() -> (tempfile::TempDir, Vault) {
@@ -670,6 +675,7 @@ mod tests {
             true => review::link_guest_text(pushed, &own),
             false => pushed.to_owned(),
         };
+        let text = reopen_frontmatter(text, &own);
         joined(&text)?;
         let raw = view.unproject(&keep_member_keys(&text, &seen), &[&own]);
         let raw = joined(&view.restore_links(raw, &[&own], std::iter::empty()))?;
@@ -690,14 +696,15 @@ mod tests {
 
         #[test]
         fn no_mix_of_saves_and_comments_changes_what_guests_may_not(
-            with_keys in any::<bool>(),
+            front in proptest::sample::select(&[
+                "",
+                "---\nid: 0123456789ab\nwrite_policy: review_only\n---\n",
+                // Left open, so it gives the page neither.
+                "---\nid: 0123456789ab\nwrite_policy: agent_managed\n\n",
+            ][..]),
             steps in proptest::collection::vec(a_step(), 1..8),
         ) {
             let (_dir, mut vault) = setup();
-            let front = match with_keys {
-                true => "---\nid: 0123456789ab\nwrite_policy: review_only\n---\n",
-                false => "",
-            };
             let own = format!("{front}# Acme\n\nPay [[work/hr/salary|see pay]] soon.\n");
             put(&mut vault, "work/acme.md", &own);
             let path = VaultPath::parse("work/acme.md").unwrap();
@@ -730,7 +737,12 @@ mod tests {
                             let typed = edit.typed.concat().replace(TOKEN, token);
                             pushed.splice(start..end, typed.chars());
                         }
-                        let pushed: String = pushed.into_iter().collect();
+                        let mut pushed: String = pushed.into_iter().collect();
+                        // The editor writes a rule on the first line this way.
+                        let left_open = Envelope::split(&pushed).has_unreadable_frontmatter();
+                        if *by_link && left_open && pushed.starts_with("---") {
+                            pushed.replace_range(..3, "***");
+                        }
                         if let Some(raw) = guest_saved(&view, &path, &before, &pushed, *by_link) {
                             let (_, rev) = vault.read(&path).unwrap();
                             let _ = vault.save(&path, raw.as_bytes(), Some(&rev), &human());

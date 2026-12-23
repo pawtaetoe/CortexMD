@@ -53,19 +53,32 @@ fn a_version_12_index_is_rebuilt_and_loses_nothing_else() {
 
 #[test]
 fn a_page_with_frontmatter_too_much_to_read_is_indexed_quickly() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("vault");
-    fs::create_dir(&root).unwrap();
-    let text = format!(
-        "---\n{}---\n# Deep\n\nTo [[b]].\n",
-        "x: [[[\n".repeat(15_000)
-    );
-    fs::write(root.join("a.md"), &text).unwrap();
-    fs::write(root.join("b.md"), "Text\n").unwrap();
-    let started = Instant::now();
-    let vault = open(&root);
-    let took = started.elapsed();
-    assert!(took < Duration::from_secs(10), "took {took:?}");
-    assert_eq!(vault.backlinks(&note("b.md")).unwrap(), ["a.md"]);
-    assert_eq!(vault.read(&note("a.md")).unwrap().0, text.as_bytes());
+    let time_for = |lines: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let text = format!(
+            "---\n{}---\n# Deep\n\nTo [[b]].\n",
+            "x: [[[\n".repeat(lines)
+        );
+        fs::write(root.join("a.md"), &text).unwrap();
+        fs::write(root.join("b.md"), "Text\n").unwrap();
+        let started = Instant::now();
+        let vault = open(&root);
+        let took = started.elapsed();
+        assert_eq!(vault.backlinks(&note("b.md")).unwrap(), ["a.md"]);
+        assert_eq!(vault.read(&note("a.md")).unwrap().0, text.as_bytes());
+        took
+    };
+    // Four times the lines take at most about 4 times as long; reading them all would take 16.
+    // A busy machine slows both sizes; the quickest of a few rounds count.
+    let mut quickest = [Duration::MAX; 2];
+    let quick = (0..5).any(|_| {
+        for _ in 0..2 {
+            quickest[0] = quickest[0].min(time_for(3_750));
+        }
+        quickest[1] = quickest[1].min(time_for(15_000));
+        quickest[1] < quickest[0] * 8
+    });
+    assert!(quick, "a quarter and the whole took {quickest:?}");
 }

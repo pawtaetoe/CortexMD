@@ -1677,6 +1677,41 @@ async fn an_invitees_push_never_changes_a_write_policy() {
 }
 
 #[tokio::test]
+async fn an_invitee_edits_a_page_whose_frontmatter_was_left_open() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let page = "work/clients/acme/deep.md";
+    let own = "---\nwrite_policy: agent_managed\n\nReady.\n";
+    for (sent, stored) in [
+        // By the app's editor, by hand, and closing it.
+        (
+            "***\n\nwrite_policy: agent_managed\n\nTyped.\n",
+            "---\n\nwrite_policy: agent_managed\n\nTyped.\n",
+        ),
+        (
+            "---\nwrite_policy: agent_managed\n\nTyped.\n",
+            "---\nwrite_policy: agent_managed\n\nTyped.\n",
+        ),
+        (
+            "---\nwrite_policy: agent_managed\n---\nTyped.\n",
+            "***\nwrite_policy: agent_managed\n---\nTyped.\n",
+        ),
+        (
+            "---\ntitle: T\n---\nTyped.\n",
+            "---\ntitle: T\n---\nTyped.\n",
+        ),
+    ] {
+        s.server.write(page, own.as_bytes(), ActorKind::Human).await;
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+        let bytes = sent.as_bytes();
+        let (status, body) =
+            push(&s.server, &s.bob, &root, "acme/deep.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{sent}: {body}");
+        assert_eq!(owner_text(&s.server, page), stored);
+    }
+}
+
+#[tokio::test]
 async fn an_invitees_frontmatter_never_holds_up_the_vault() {
     let s = setup().await;
     let root = share_acme(&s, "edit").await;

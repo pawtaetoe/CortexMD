@@ -207,6 +207,9 @@ fn workflows_read_dispatch_inputs_from_their_files_and_skip_those_without_one() 
 
 #[test]
 fn a_bare_dispatch_trigger_takes_no_inputs_and_a_missing_file_none_at_all() {
+    let jobs: String = (0..200)
+        .map(|n| format!("  job{n}:\n    if: ${{{{ github.event_name == 'push' }}}}\n"))
+        .collect();
     let api = FixtureApi::new();
     answer(
         &api,
@@ -223,7 +226,7 @@ fn a_bare_dispatch_trigger_takes_no_inputs_and_a_missing_file_none_at_all() {
         "GET",
         "/repos/o/r/contents/.github/workflows/manual.yml",
         200,
-        file_content("on: workflow_dispatch\njobs: {}\n"),
+        file_content(&format!("on: workflow_dispatch\njobs:\n{jobs}")),
     );
     answer(
         &api,

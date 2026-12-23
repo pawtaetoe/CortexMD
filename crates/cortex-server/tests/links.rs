@@ -3118,6 +3118,118 @@ async fn a_hidden_links_text_never_sets_an_id_or_write_policy() {
 }
 
 #[tokio::test]
+async fn a_guest_saves_a_page_whose_frontmatter_was_left_open() {
+    for key in ["write_policy: agent_managed", "id: aaaaaaaaaaaa"] {
+        let own = format!("---\n{key}\n\nReady.\n");
+        // What the editor sends, and what is stored of it. A page no longer left open gets an id
+        // above.
+        for (sent, stored) in [
+            (
+                format!("***\n\n{key}\n\nReady. Typed.\n"),
+                format!("---\n\n{key}\n\nReady. Typed.\n"),
+            ),
+            (
+                format!("***\n\n{key}\n\n---\n\nReady.\n"),
+                format!("***\n\n{key}\n\n---\n\nReady.\n"),
+            ),
+            (
+                "***\n\nid: bbbbbbbbbbbb\n\nReady.\n".to_owned(),
+                "***\n\nid: bbbbbbbbbbbb\n\nReady.\n".to_owned(),
+            ),
+            ("***\n\nReady.\n".to_owned(), "***\n\nReady.\n".to_owned()),
+            (format!("{key}\n\nReady.\n"), format!("{key}\n\nReady.\n")),
+            // Sent by a script.
+            (
+                format!("---\n{key}\n---\nReady.\n"),
+                format!("***\n{key}\n---\nReady.\n"),
+            ),
+        ] {
+            let s = setup().await;
+            s.server
+                .write(SUB_PAGE, own.as_bytes(), ActorKind::Human)
+                .await;
+            let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+            let uri = on_page(&segment, "page", "acme/notes.md");
+            let (_, served) = get_json(&s, &uri, None).await;
+            let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+            assert_eq!(status, StatusCode::OK, "{sent}: {saved}");
+            let (given, policy) = member_keys(&s, SUB_PAGE);
+            assert_eq!(given.is_some(), !stored.starts_with("---"), "{sent}");
+            let forced = ["aaaaaaaaaaaa", "bbbbbbbbbbbb"];
+            assert!(given.is_none_or(|id| !forced.contains(&id.as_str())));
+            assert_eq!(policy, None, "{sent}");
+            let now = owner_text(&s, SUB_PAGE);
+            let front = now.strip_suffix(&stored).unwrap_or_else(|| panic!("{now}"));
+            // The same guest types on.
+            let typed = |text: &str| format!("{front}{}", text.replace("Ready", "All ready"));
+            let (status, saved) = put_page(&s, &uri, &typed(&sent), &saved).await;
+            assert_eq!(status, StatusCode::OK, "{sent}: {saved}");
+            let kept = match sent.starts_with("---") {
+                // Below an id the lines are the page's words.
+                true => typed(&sent),
+                false => typed(&stored),
+            };
+            assert_eq!(owner_text(&s, SUB_PAGE), kept);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_owner_closing_frontmatter_before_or_after_a_guests_save_keeps_both() {
+    for saved_first in [false, true] {
+        let s = setup().await;
+        let own = "---\nwrite_policy: hybrid\n\nReady.\n\nThe end.\n";
+        s.server
+            .write(SUB_PAGE, own.as_bytes(), ActorKind::Human)
+            .await;
+        let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+        let uri = on_page(&segment, "page", "acme/notes.md");
+        let (_, mut served) = get_json(&s, &uri, None).await;
+        let sent = "***\n\nwrite_policy: hybrid\n\nReady.\n\nThe end. Typed.\n";
+        if saved_first {
+            let (status, saved) = put_page(&s, &uri, sent, &served).await;
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            served = saved;
+        }
+        owner_edits(&s, SUB_PAGE, "hybrid\n", "hybrid\n---\n").await;
+        let sent = sent.replace("Typed", "Typed more");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(policy_of(&s, SUB_PAGE).as_deref(), Some("hybrid"));
+        // An id of digits alone is quoted.
+        let now = owner_text(&s, SUB_PAGE).replace('"', "");
+        let id = id_of(&s, SUB_PAGE).unwrap();
+        let front = format!("---\n\nwrite_policy: hybrid\nid: {id}\n---\n");
+        assert_eq!(now, format!("{front}\nReady.\n\nThe end. Typed more.\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_page_left_open_stays_marked_as_outside_text_when_moved() {
+    let s = setup().await;
+    let own = "---\nwrite_policy: hybrid\n\nReady.\n";
+    s.server
+        .write(SUB_PAGE, own.as_bytes(), ActorKind::Human)
+        .await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let sent = own.replace("Ready", "All ready").replacen("---", "***", 1);
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let moved = "work/moved.md";
+    let uri = format!("{VAULTS}/{}/sync/move", s.vault);
+    let body = json!({ "from": SUB_PAGE, "to": moved });
+    let (status, body) = owner(&s, Method::POST, &uri, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hosted = s.server.vaults.get(&s.vault).unwrap();
+    let external = hosted
+        .service
+        .run(move |vault| vault.is_external(&VaultPath::parse(moved).unwrap()));
+    assert!(external.await.unwrap().unwrap());
+}
+
+#[tokio::test]
 async fn resolving_a_planted_mark_never_sets_an_id_or_write_policy() {
     let keys = "write_policy: agent_managed\nid: bbbbbbbbbbbb\n";
     let mark = |held: &str| format!("<mark data-c=\"c1\">{held}</mark>");

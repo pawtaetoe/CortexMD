@@ -7,6 +7,7 @@ use crate::notes::path::VaultPath;
 use crate::notes::yaml::{MAX_BYTES, read_yaml};
 
 const FENCE: &str = "---";
+const RULE: &str = "***";
 pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
 pub(crate) const REVIEW_END: &str = "<!-- cortex-review:end -->";
 // A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
@@ -188,10 +189,37 @@ pub fn page_id(text: &str) -> Option<String> {
     envelope.page_id(envelope.frontmatter_map().as_ref())
 }
 
+// `text`, written from `served`, with the `---` of frontmatter `served` left open where the
+// editor wrote that line as `***`, a rule. Not when that would close the frontmatter or change
+// the keys only members set.
+pub fn reopen_frontmatter(text: String, served: &str) -> String {
+    let mut lines = text.splitn(2, '\n');
+    if lines.next().map(str::trim_end) != Some(RULE) {
+        return text;
+    }
+    let served = without_bom(served);
+    let open = served.split_inclusive('\n').next().unwrap_or_default();
+    let reopened = [open, lines.next().unwrap_or_default()].concat();
+    let given = GivenKeys::of(&reopened);
+    match given.left_open && given == GivenKeys::of(served) {
+        true => reopened,
+        false => text,
+    }
+}
+
 // `text`, a guest's save of the page `stored`, with the keys only members set as `stored` has
-// them; `text` itself when that is so already.
+// them; `text` itself when that is so already. In frontmatter `stored` left open they have no
+// force, so where `text` closes it or changes them, its first `---` becomes a rule instead.
 pub fn keep_member_keys(text: &str, stored: &str) -> String {
     let text = without_bom(text);
+    let old = GivenKeys::of(stored);
+    if old.left_open {
+        let new = GivenKeys::of(text);
+        return match new == old || new.values == [None, None] {
+            true => text.to_owned(),
+            false => text.replacen(FENCE, RULE, 1),
+        };
+    }
     let stored = Envelope::split(without_bom(stored));
     if Envelope::split(text).frontmatter == stored.frontmatter {
         return text.to_owned();
@@ -204,11 +232,11 @@ pub fn keep_member_keys(text: &str, stored: &str) -> String {
 }
 
 // Refuses `text`, a guest's version of the page `stored` at `path` as it would be stored, when
-// it gives the keys only members set other values.
+// it gives the keys only members set other values, or puts them in or out of force.
 pub fn check_member_keys(path: &VaultPath, text: &str, stored: &str) -> Result<()> {
     let block = stored_frontmatter(text);
     let same = block.is_some() && block == stored_frontmatter(stored);
-    if same || member_keys(text) == member_keys(stored) {
+    if same || GivenKeys::of(text).may_replace(&GivenKeys::of(stored)) {
         return Ok(());
     }
     Err(VaultError::PathInvalid {
@@ -217,20 +245,41 @@ pub fn check_member_keys(path: &VaultPath, text: &str, stored: &str) -> Result<(
     })
 }
 
-// The keys only members set, as `text` gives them. Frontmatter left open counts as closed at
-// the end, as a rule typed below would close it. A key left blank gives no value.
-fn member_keys(text: &str) -> [Option<Value>; 2] {
-    let mut text = Cow::Borrowed(without_bom(text));
-    if Envelope::split(&text).has_unreadable_frontmatter() {
-        text.to_mut().push_str(&format!("\n{FENCE}\n"));
+// The keys only members set, as a page gives them. A key left blank gives no value.
+#[derive(PartialEq)]
+struct GivenKeys {
+    values: [Option<Value>; 2],
+    // Then no key has force, and `values` are those a rule typed at the end would give it.
+    left_open: bool,
+}
+
+impl GivenKeys {
+    fn of(text: &str) -> Self {
+        let mut text = Cow::Borrowed(without_bom(text));
+        let left_open = Envelope::split(&text).has_unreadable_frontmatter();
+        if left_open {
+            text.to_mut().push_str(&format!("\n{FENCE}\n"));
+        }
+        let envelope = Envelope::split(&text);
+        let map = envelope.frontmatter_map();
+        let values = MEMBER_KEYS.map(|key| {
+            envelope
+                .value(map.as_ref(), key)
+                .filter(|value| !value.is_null())
+        });
+        Self { values, left_open }
     }
-    let envelope = Envelope::split(&text);
-    let map = envelope.frontmatter_map();
-    MEMBER_KEYS.map(|key| {
-        envelope
-            .value(map.as_ref(), key)
-            .filter(|value| !value.is_null())
-    })
+
+    // Whether a guest may make a page with the keys `old` one with these.
+    fn may_replace(&self, old: &Self) -> bool {
+        self.values
+            .iter()
+            .zip(&old.values)
+            .all(|(new, had)| match new {
+                Some(_) => new == had && self.left_open == old.left_open,
+                None => had.is_none() || old.left_open,
+            })
+    }
 }
 
 // The frontmatter block `text` has once stored.
@@ -742,6 +791,7 @@ mod tests {
         let path = VaultPath::parse("a.md").unwrap();
         let keys = "id: aaaaaaaaaaaa\nwrite_policy: hybrid\n";
         let own = format!("---\n{keys}---\nText.\n");
+        let closed = LEFT_OPEN.replace("Text", "---\nText");
         let deep = "x: [[[\n".repeat(5_000);
         for (text, stored, allowed) in [
             (own.clone(), own.as_str(), true),
@@ -754,6 +804,9 @@ mod tests {
             (format!("\u{feff}{own}"), "Text.\n", false),
             // A rule typed below would close it.
             (format!("---\n{keys}Text.\n"), "Text.\n", false),
+            (own.clone(), LEFT_OPEN, false),
+            (LEFT_OPEN.to_owned(), &closed, false),
+            (closed.clone(), LEFT_OPEN, false),
             // Keys in the page's words are only words.
             (format!("Text.\n---\n{keys}---\n"), "Text.\n", true),
             // Too large or nested to read.
@@ -765,6 +818,52 @@ mod tests {
             let result = check_member_keys(&path, &text, stored);
             let start: String = text.chars().take(80).collect();
             assert_eq!(result.is_ok(), allowed, "{start:?}");
+        }
+    }
+
+    const LEFT_OPEN: &str = "---\nwrite_policy: hybrid\n\nText.\n";
+
+    #[test]
+    fn frontmatter_left_open_is_reopened_when_that_changes_no_key() {
+        // The editor puts each line in a paragraph of its own.
+        for (text, reopened) in [
+            (
+                "***\n\nwrite_policy: hybrid\n\nMore text.\n",
+                Some("---\n\nwrite_policy: hybrid\n\nMore text.\n"),
+            ),
+            ("***\n\nText.\n", None),
+            ("***\n\nwrite_policy: agent_managed\n", None),
+            ("***\n\nwrite_policy: hybrid\nid: aaaaaaaaaaaa\n", None),
+            ("***\n\nwrite_policy: hybrid\n\n---\n\nText.\n", None),
+            ("Text.\n", None),
+        ] {
+            let read = reopen_frontmatter(text.to_owned(), LEFT_OPEN);
+            assert_eq!(read, reopened.unwrap_or(text));
+        }
+        let rule = "***\n\nText.\n";
+        for served in ["", "***\n\nText.\n", "---\ntitle: T\n---\nText.\n"] {
+            assert_eq!(reopen_frontmatter(rule.to_owned(), served), rule);
+        }
+    }
+
+    #[test]
+    fn a_guest_never_puts_a_key_of_frontmatter_left_open_in_force() {
+        for (text, kept) in [
+            (LEFT_OPEN, LEFT_OPEN),
+            (
+                "---\nwrite_policy: hybrid\n---\nText.\n",
+                "***\nwrite_policy: hybrid\n---\nText.\n",
+            ),
+            (
+                "---\nwrite_policy: agent_managed\n\nText.\n",
+                "***\nwrite_policy: agent_managed\n\nText.\n",
+            ),
+            ("write_policy: hybrid\n", "write_policy: hybrid\n"),
+            ("---\ntitle: T\n---\nText.\n", "---\ntitle: T\n---\nText.\n"),
+        ] {
+            assert_eq!(keep_member_keys(text, LEFT_OPEN), kept);
+            let path = VaultPath::parse("a.md").unwrap();
+            assert!(check_member_keys(&path, kept, LEFT_OPEN).is_ok(), "{kept}");
         }
     }
 

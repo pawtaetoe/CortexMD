@@ -3,6 +3,7 @@
 // src/editor/webImages.js; both pass its fixture webImages.json. `WebImages` holds the
 // reader's choice to load them, for as long as the page is open.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -171,6 +172,8 @@ class PictureFailed extends PictureState {
 
 // Encoded pictures kept for rows scrolled away; the oldest go first past this.
 const _keptBytes = 64 * 1024 * 1024;
+// A table shows all its pictures at once, however many.
+const _loadsAtOnce = 4;
 
 // The open page's web images and the choice to load them, which goes with the page.
 // - Nothing is asked of any website before `load`.
@@ -191,6 +194,9 @@ class WebImages extends ChangeNotifier {
   Set<String> _allowed = const {};
   final _pictures = <String, ValueNotifier<PictureState>>{};
   final _failed = <String>{};
+  // Asked for and not started yet, the first asked first.
+  final _queue = Queue<(String, ValueNotifier<PictureState>)>();
+  var _loading = 0;
   var _closed = false;
 
   Iterable<WebImage> get _all => _images.values.expand((images) => images);
@@ -219,7 +225,7 @@ class WebImages extends ChangeNotifier {
     final kept = _pictures.remove(address);
     if (kept != null) return _pictures[address] = kept;
     final state = _pictures[address] = ValueNotifier(const PictureLoading());
-    unawaited(_load(address, state));
+    _ask(address, state);
     return state;
   }
 
@@ -227,7 +233,20 @@ class WebImages extends ChangeNotifier {
     final state = _pictures[address];
     if (state == null || state.value is! PictureFailed) return;
     state.value = const PictureLoading();
-    unawaited(_load(address, state));
+    _ask(address, state);
+  }
+
+  void _ask(String address, ValueNotifier<PictureState> state) {
+    _queue.add((address, state));
+    _loadNext();
+  }
+
+  void _loadNext() {
+    while (!_closed && _loading < _loadsAtOnce && _queue.isNotEmpty) {
+      final (address, state) = _queue.removeFirst();
+      _loading++;
+      unawaited(_load(address, state));
+    }
   }
 
   Future<void> _load(String address, ValueNotifier<PictureState> state) async {
@@ -236,6 +255,9 @@ class WebImages extends ChangeNotifier {
       next = PictureLoaded(await (_source ??= _open()).load(webAddress(address)!));
     } on WebImageProblem catch (problem) {
       next = PictureFailed(problem);
+    } finally {
+      _loading--;
+      _loadNext();
     }
     if (_closed) return;
     state.value = next;

@@ -2,6 +2,7 @@
 // goes when another page opens, the page itself never changes, and the loading, failed and
 // loaded states with their words, focus and place.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,6 +53,32 @@ Future<void> pressLoad(WidgetTester tester) async {
   await tester.tap(find.text('Load images'));
   await tester.pump();
   await tester.pump();
+}
+
+// A row's cells that count how often they are walked.
+class _CountedCells extends ListBase<Object?> {
+  _CountedCells(this._cells);
+
+  final List<Object?> _cells;
+  var reads = 0;
+
+  @override
+  Iterator<Object?> get iterator {
+    reads++;
+    return _cells.iterator;
+  }
+
+  @override
+  int get length => _cells.length;
+
+  @override
+  set length(int _) => throw UnsupportedError('Read only.');
+
+  @override
+  Object? operator [](int index) => _cells[index];
+
+  @override
+  void operator []=(int _, Object? _) => throw UnsupportedError('Read only.');
 }
 
 void main() {
@@ -166,6 +193,95 @@ void main() {
     await pressLoad(tester);
     expect(backend.webRequests, [cat]);
     expect(inPictures(find.byType(Image)), findsOneWidget);
+  });
+
+  testWidgets('a table of many pictures loads four at a time', (tester) async {
+    final names = [for (var at = 0; at < 7; at++) 'https://pics.example/$at.png'];
+    final loads = {for (final name in names) name: Completer<WebPicture>()};
+    final backend = FakeBackend()..webPictures.addAll(loads);
+    await openPage(
+      tester,
+      doc([
+        node('table', [
+          node('tableRow', [
+            node('tableHeader', [p('A')]),
+          ]),
+          for (final name in names)
+            node('tableRow', [
+              node('tableCell', [image('![]($name)')]),
+            ]),
+        ]),
+      ]),
+      backend: backend,
+    );
+    await pressLoad(tester);
+    expect(backend.webRequests, names.take(4));
+
+    loads[names[1]]!.complete(picture(30, 20));
+    await tester.pump();
+    expect(backend.webRequests, names.take(5));
+    // One that fails makes room too.
+    loads[names[0]]!.completeError(WebImageProblem.failed);
+    await tester.pump();
+    expect(backend.webRequests, names.take(6));
+
+    // Try again waits its turn, behind those asked for before it.
+    backend.webPictures[names[0]] = picture(30, 20);
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(backend.webRequests, names.take(6));
+    loads[names[2]]!.complete(picture(30, 20));
+    await tester.pump();
+    expect(backend.webRequests, names);
+    for (final name in names.skip(3)) {
+      loads[name]!.complete(picture(30, 20));
+    }
+    await tester.pumpAndSettle();
+    expect(backend.webRequests, [...names, names[0]]);
+    expect(inPictures(find.byType(Image)), findsNWidgets(7));
+  });
+
+  testWidgets('drawing a table reads each row no more often the more rows it has', (tester) async {
+    final (editor, _) = await openPage(tester, doc([p('')]));
+    Future<int> readsWith(int rows) async {
+      final first = _CountedCells([
+        node('tableHeader', [p('A')]),
+      ]);
+      final table = node('table', [
+        {'type': 'tableRow', 'content': first},
+        for (var row = 1; row < rows; row++)
+          node('tableRow', [
+            node('tableCell', [p('$row')]),
+          ]),
+      ]);
+      editor.replaceDocument(EditorDocument.fromJson(doc([table])));
+      await tester.pumpAndSettle();
+      expect(find.text('A'), findsOneWidget);
+      return first.reads;
+    }
+
+    expect(await readsWith(40), await readsWith(4));
+  });
+
+  testWidgets('closing the page asks for none of the pictures still waiting', (tester) async {
+    final names = [for (var at = 0; at < 6; at++) 'https://pics.example/$at.png'];
+    final loads = {for (final name in names) name: Completer<WebPicture>()};
+    final backend = FakeBackend()
+      ..webPictures.addAll(loads)
+      ..bodies['Reading list.md'] = jsonEncode(doc([p('Another')]));
+    await openPage(
+      tester,
+      doc([image(names.map((name) => '![]($name)').join(' '))]),
+      backend: backend,
+    );
+    await pressLoad(tester);
+    await tester.tap(find.text('Reading list').first);
+    await tester.pumpAndSettle();
+    for (final name in names.take(4)) {
+      loads[name]!.completeError(WebImageProblem.failed);
+    }
+    await tester.pumpAndSettle();
+    expect(backend.webRequests, names.take(4));
   });
 
   testWidgets('says it is loading, and why it failed, with Try again by keyboard', (tester) async {

@@ -11,6 +11,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'web_svg.dart';
+
 // Why a web image isn't shown.
 enum WebImageProblem implements Exception { offline, local, tooLarge, unreadable, failed }
 
@@ -32,8 +34,6 @@ abstract interface class WebImageSource {
   void close();
 }
 
-// Drawing a very large SVG would hold up the app.
-const _maxSvgBytes = 1024 * 1024;
 // A decoded image takes four bytes a pixel, whatever its file size.
 const _maxPixels = 50 * 1000 * 1000;
 const _maxRedirects = 5;
@@ -168,9 +168,10 @@ Future<WebPicture> _bitmap(Uint8List bytes) async {
   }
 }
 
-// flutter_svg draws shapes alone: it runs no scripts and loads nothing an SVG names.
+// flutter_svg runs no scripts and loads nothing from an address.
 Future<WebPicture> _svg(Uint8List bytes) async {
-  if (bytes.length > _maxSvgBytes) throw WebImageProblem.tooLarge;
+  if (bytes.length > maxSvgBytes) throw WebImageProblem.tooLarge;
+  if (!isLightSvg(bytes)) throw WebImageProblem.unreadable;
   try {
     final drawn = await vg.loadPicture(SvgBytesLoader(bytes), null);
     final size = drawn.size;

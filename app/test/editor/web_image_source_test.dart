@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:cortexmd/src/editor/web_image_source.dart';
+import 'package:cortexmd/src/editor/web_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final _png = base64Decode(
@@ -76,6 +77,16 @@ void main() {
     final picture = await source().load(at('/a.svg'));
     expect((picture.size, picture.isSvg), (const Size(40, 20), true));
     expect(requests, hasLength(1));
+  });
+
+  test('an SVG holding a bitmap is refused, and one too long says so', () async {
+    final body = '<image href="data:image/png;base64,${base64Encode(_png)}" width="4" height="4"/>';
+    final svg = _svg.replaceFirst('<rect', '$body<rect');
+    answer = (request) => send(request, utf8.encode(svg), 'image/svg+xml');
+    await expectLater(source().load(at('/a.svg')), fails(WebImageProblem.unreadable));
+    final long = _svg + ' ' * (maxSvgBytes + 1 - _svg.length);
+    answer = (request) => send(request, utf8.encode(long), 'image/svg+xml');
+    await expectLater(source().load(at('/a.svg')), fails(WebImageProblem.tooLarge));
   });
 
   test('an address on the local network is never connected to', () async {

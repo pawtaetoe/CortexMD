@@ -192,7 +192,7 @@ class _TableBlockState extends State<TableBlock> {
                     TableRow(
                       children: [
                         for (var column = 0; column < columns; column++)
-                          _cell(context, row, column, style, palette),
+                          _cell(context, row, column, columns, style, palette),
                       ],
                     ),
                 ],
@@ -334,7 +334,14 @@ class _TableBlockState extends State<TableBlock> {
     setState(() => _resizing = null);
   }
 
-  Widget _cell(BuildContext context, int row, int column, TextStyle style, Palette palette) {
+  Widget _cell(
+    BuildContext context,
+    int row,
+    int column,
+    int columns,
+    TextStyle style,
+    Palette palette,
+  ) {
     final header = isHeader(widget.node, row, column);
     final shown = header ? style.copyWith(fontWeight: FontWeight.w600) : style;
     final editing = _editing == (row, column);
@@ -382,7 +389,7 @@ class _TableBlockState extends State<TableBlock> {
                       content,
                       WebPictures(
                         images: images,
-                        spot: (line: widget.lineId, cell: row * columnCount(widget.node) + column),
+                        spot: (line: widget.lineId, cell: row * columns + column),
                       ),
                     ],
                   ),

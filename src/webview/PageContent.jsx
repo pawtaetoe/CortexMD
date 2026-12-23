@@ -19,6 +19,7 @@ import { PageSaver } from './pageSaver.js'
 import { problemText } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
+import { useOwnComments } from './useOwnComments.js'
 import { useSelectedPassage } from './useSelectedPassage.js'
 
 // What More holds on a narrow bar; each id names the dialog it opens.
@@ -65,6 +66,13 @@ export function PageContent({
   const heading = useRef(null)
   const commentsButton = useRef(null)
   const isRoot = path === tree.rootPath
+  const ownComments = useOwnComments({
+    api,
+    identity,
+    path,
+    threads,
+    enabled: panelOpen && canComment,
+  })
 
   const openThread = useStableCallback((id) => {
     setShownThread(id)
@@ -208,8 +216,9 @@ export function PageContent({
       setAskName(false)
     }
     await saver.current?.flush()
+    let left
     try {
-      await api.comment(path, {
+      left = await api.comment(path, {
         ...operation,
         authorKey: identity.authorKey(),
         displayName: identity.displayName || undefined,
@@ -219,6 +228,12 @@ export function PageContent({
       throw error
     }
     if (operation.op === 'start') setDraft(null)
+    if (operation.op === 'delete') {
+      // Shown from the answer, so it goes even if the page can't be read again.
+      setThreads((current) =>
+        current.flatMap((thread) => (thread.id === operation.thread ? (left ?? []) : thread)),
+      )
+    }
     await reloadPage().catch(() => {})
   }
 
@@ -385,6 +400,7 @@ export function PageContent({
           draft={draft}
           canComment={canComment}
           canResolve={writable}
+          ownComments={ownComments}
           askName={askName}
           onSend={sendComment}
           onCancelDraft={() => setDraft(null)}

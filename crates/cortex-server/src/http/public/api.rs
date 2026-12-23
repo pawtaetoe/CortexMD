@@ -21,13 +21,14 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use vault_core::{
-    Actor, ActorKind, CommentOp, Commented, ErrorCode, FileKind, NoteDraft, NoteFacts, RevHash,
-    SearchFilter, VaultError, VaultPath, embed_line, is_derived_comment_id,
+    Actor, ActorKind, CommentOp, Commented, Envelope, ErrorCode, FileKind, NoteDraft, NoteFacts,
+    RevHash, SearchFilter, Thread, VaultError, VaultPath, embed_line, is_derived_comment_id,
+    review_threads,
 };
 
 use super::{Asking, Linked, Use, linked};
 use crate::domain::events::ServerEvent;
-use crate::domain::links::{LinkLevel, content_key, is_link_writer, link_writer};
+use crate::domain::links::{LinkLevel, is_link_writer, link_writer};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
@@ -743,7 +744,9 @@ fn author_key(key: Option<&str>) -> Result<String, Response> {
     }
 }
 
-const UNPROVED_COMMENT: &str = "Nothing was deleted, because this thread has another comment just like it and it can't be told which one is yours.";
+// Comments from before ids were kept against their words alone, and a removed link took its
+// keys with it, so a match can't rule out another guest who said the same.
+const UNPROVED_COMMENT: &str = "Nothing was deleted, because this comment is too old to tell who wrote it. Ask the page's owner to resolve its thread.";
 
 fn not_yours() -> Response {
     ApiError::denied("You can only delete your own comments.").into_response()
@@ -812,6 +815,76 @@ pub async fn comment(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asker {
+    author_key: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OwnComments {
+    ids: Vec<String>,
+}
+
+// `POST api/comments/mine?path= { authorKey }`: the ids of the page's comments that key may
+// delete through this link. A POST, as the key is a secret and must stay out of addresses.
+pub async fn own_comments(
+    State(state): State<AppState>,
+    Path(segment): Path<String>,
+    ConnectInfo(socket): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+    Query(query): Query<PathQuery>,
+    Json(asker): Json<Asker>,
+) -> Response {
+    answer(
+        async {
+            let linked = linked(
+                &state,
+                asking(&segment, &headers, socket, &uri),
+                Use::Counted,
+            )
+            .await?;
+            let key = author_key(asker.author_key.as_deref())?;
+            let path = path_of(&query.path)?;
+            let provable = linked
+                .run(&state, move |vault, view| {
+                    let owner = owner_note(view, &path)?;
+                    need(view, owner.as_str(), Level::Comment)?;
+                    let (bytes, _) = vault
+                        .read(&owner)
+                        .map_err(|error| guest_error(error, path.as_str()))?;
+                    let text = text(&bytes);
+                    let threads = Envelope::split(&text).review.map(review_threads);
+                    Ok(provable_ids(&threads.unwrap_or_default()))
+                })
+                .await?;
+            let directory = Arc::clone(&state.directory);
+            let link_id = linked.link().link_id.clone();
+            let ids = blocking(move || Ok(directory.own_comments(&link_id, provable, &key)?))
+                .await
+                .map_err(IntoResponse::into_response)?;
+            Ok(OwnComments { ids })
+        }
+        .await,
+    )
+}
+
+// The ids of link holders' comments an author key can prove, as `delete` judges them: not one
+// from before ids, nor one repeated in its thread by a hand edit.
+fn provable_ids(threads: &[Thread]) -> Vec<String> {
+    let mut ids = Vec::new();
+    for Thread { comments, .. } in threads {
+        for said in comments {
+            let alone = comments.iter().filter(|other| other.id == said.id).count() == 1;
+            if alone && is_link_writer(&said.writer) && !is_derived_comment_id(&said.id) {
+                ids.push(said.id.clone());
+            }
+        }
+    }
+    ids
+}
+
 // Applies comment operation `op` on guest note `path` as `writer`, at `needed` or above.
 async fn apply(
     state: &AppState,
@@ -820,7 +893,7 @@ async fn apply(
     op: CommentOp,
     writer: String,
     needed: Level,
-) -> Result<Option<vault_core::Thread>, Response> {
+) -> Result<Option<Thread>, Response> {
     let commented = linked
         .run(state, move |vault, view| {
             let owner = owner_note(view, &path)?;
@@ -850,7 +923,7 @@ async fn delete(
     path: VaultPath,
     (thread, comment): (String, String),
     key: String,
-) -> Result<Option<vault_core::Thread>, Response> {
+) -> Result<Option<Thread>, Response> {
     let (asked, id) = (path.clone(), thread.clone());
     let found = linked
         .run(state, move |vault, view| {
@@ -868,34 +941,18 @@ async fn delete(
     if !is_link_writer(&target.writer) {
         return Err(not_yours());
     }
-    // The key of a comment from before ids is kept against what it says. When the thread
-    // says that more than once, the key can't tell whose is whose.
-    let derived = is_derived_comment_id(&comment);
-    let alike = found
-        .iter()
-        .flat_map(|thread| &thread.comments)
-        .filter(|said| (&said.writer, &said.text) == (&target.writer, &target.text))
-        .count();
-    if derived && alike > 1 {
+    if is_derived_comment_id(&comment) {
         return Err(ApiError::denied(UNPROVED_COMMENT).into_response());
     }
-    let kept = match derived {
-        true => content_key(&thread, &target.writer, &target.text),
-        false => comment.clone(),
-    };
     let directory = Arc::clone(&state.directory);
-    let (link_id, checked, presented) = (linked.link().link_id.clone(), kept.clone(), key.clone());
-    let matches = blocking(move || {
-        Ok(match derived {
-            true => directory.only_comment_key_matches(&link_id, &checked, &presented)?,
-            false => directory.comment_key_matches(&link_id, &checked, &presented)?,
-        })
-    })
-    .await
-    .map_err(IntoResponse::into_response)?;
+    let (link_id, kept, presented) = (linked.link().link_id.clone(), comment.clone(), key.clone());
+    let matches = blocking(move || Ok(directory.comment_key_matches(&link_id, &kept, &presented)?))
+        .await
+        .map_err(IntoResponse::into_response)?;
     if !matches {
         return Err(not_yours());
     }
+    let kept = comment.clone();
     let op = CommentOp::Delete { thread, comment };
     let left = apply(state, linked, path, op, target.writer, Level::Comment).await?;
     let directory = Arc::clone(&state.directory);

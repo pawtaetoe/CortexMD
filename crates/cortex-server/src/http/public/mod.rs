@@ -55,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(api::search))
         .route("/linked-from", get(api::linked_from))
         .route("/comments", post(api::comment))
+        .route("/comments/mine", post(api::own_comments))
         .route("/events", get(api::events));
     Router::new()
         .route("/s/_assets/{file}", get(shell::asset))

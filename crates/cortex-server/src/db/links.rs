@@ -1,6 +1,8 @@
 // Public links and what serving them keeps (docs/06 §10, Public Links). Levels, scopes and
 // states are stored as their text; the domain reads them into its own types.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::{DbResult, now};
@@ -239,16 +241,16 @@ pub fn comment_key_hashes(
     rows.collect()
 }
 
-// How many keys hold `comment_id` through any link to the vault `link_id` shares.
-pub fn comment_keys_in_vault(conn: &Connection, link_id: &str, comment_id: &str) -> DbResult<i64> {
-    conn.query_row(
-        "SELECT count(*) FROM link_comment_keys
-         JOIN share_links ON share_links.link_id = link_comment_keys.link_id
-         WHERE link_comment_keys.comment_id = ?2
-           AND share_links.vault_id = (SELECT vault_id FROM share_links WHERE link_id = ?1)",
-        params![link_id, comment_id],
-        |row| row.get(0),
-    )
+// The comments kept with `key_hash` through `link_id`.
+pub fn comments_of_key(
+    conn: &Connection,
+    link_id: &str,
+    key_hash: &str,
+) -> DbResult<HashSet<String>> {
+    let mut statement = conn
+        .prepare("SELECT comment_id FROM link_comment_keys WHERE link_id = ?1 AND key_hash = ?2")?;
+    let rows = statement.query_map(params![link_id, key_hash], |row| row.get(0))?;
+    rows.collect()
 }
 
 pub fn delete_comment_key(

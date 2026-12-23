@@ -437,16 +437,82 @@ describe('LinkView', () => {
     expect([...field.value].length).toBe(20001)
   })
 
-  it('offers Delete only on comments made through a link', async () => {
-    serve({ level: 'comment' })
-    await render()
-    await act(async () => button('Comments 1').click())
-    const deletes = [...container.querySelectorAll('aside button')].filter(
-      (each) => each.textContent === 'Delete',
+  describe('own comments', () => {
+    const KEY = 'ab'.repeat(16)
+    const REVIEW_WITH_IDS = REVIEW.replace(
+      'Not yet.',
+      `Not yet.\n<!-- cortex-comment:${'1'.repeat(32)} -->\n> **Guest via link:** Not yet.\n<!-- cortex-comment:${'2'.repeat(32)} -->`,
     )
-    expect(deletes.map((each) => each.getAttribute('aria-label'))).toEqual([
-      'Delete comment by Guest via link',
-    ])
+    const deletes = () => [
+      ...container.querySelectorAll('aside [aria-label^="Delete your comment"]'),
+    ]
+    const asks = () => calls.filter((call) => call.path.endsWith('/api/comments/mine'))
+    const openWith = async ({ level = 'comment', key = KEY, mine }) => {
+      serve({ level })
+      const page = { path: 'plan.md', text: PAGES['plan.md'].replace(REVIEW, REVIEW_WITH_IDS) }
+      routes['GET api/page'] = () => json(200, { ...page, rev: 'r' })
+      if (mine) routes['POST api/comments/mine'] = mine
+      if (key) localStorage.setItem(`cortexmd-link:${LINK}`, JSON.stringify({ authorKey: key }))
+      await render()
+      await act(async () => button('Comments 1').click())
+      await settle()
+    }
+
+    it('offers Delete only on the ids the server names, asking with the key in the body', async () => {
+      await openWith({ mine: () => json(200, { ids: ['2'.repeat(32)] }) })
+      expect(deletes()).toHaveLength(1)
+      expect(deletes()[0].closest('li').previousSibling.textContent).toContain('Not yet.')
+      expect(asks()).toHaveLength(1)
+      expect(JSON.parse(asks()[0].init.body)).toEqual({ authorKey: KEY })
+      expect(calls.every((call) => !`${call.path}?${call.query}`.includes(KEY))).toBe(true)
+    })
+
+    it.each([
+      ['an old server', () => json(404)],
+      ['a failing server', () => json(500, { code: 'INTERNAL' })],
+      ['an answer of another shape', () => json(200, null)],
+    ])('offers no Delete with %s', async (_name, mine) => {
+      await openWith({ mine })
+      expect(asks()).toHaveLength(1)
+      expect(deletes()).toEqual([])
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    })
+
+    it('asks nothing without a key or on a read link', async () => {
+      await openWith({ key: null })
+      expect(asks()).toEqual([])
+      expect(localStorage.getItem(`cortexmd-link:${LINK}`)).toBeNull()
+      act(() => root.unmount())
+      root = createRoot(container)
+      await openWith({ level: 'read' })
+      expect(asks()).toEqual([])
+      expect(deletes()).toEqual([])
+    })
+
+    it('a deleted comment goes at once, even when the page can’t be read again', async () => {
+      await openWith({ mine: () => json(200, { ids: ['2'.repeat(32)] }) })
+      routes['GET api/page'] = () => json(500, { code: 'INTERNAL' })
+      routes['POST api/comments'] = () =>
+        json(200, {
+          id: 'c1',
+          title: '“the plan”',
+          comments: [{ id: '1'.repeat(32), writer: 'Guest via link', text: 'Not yet.' }],
+        })
+      await act(async () => deletes()[0].click())
+      const confirm = container.querySelector('[role="alertdialog"] button[type="submit"]')
+      await act(async () => confirm.click())
+      await settle()
+      const sent = calls.find((call) => call.path.endsWith('/api/comments'))
+      expect(JSON.parse(sent.init.body)).toEqual({
+        op: 'delete',
+        thread: 'c1',
+        commentId: '2'.repeat(32),
+        authorKey: KEY,
+      })
+      expect(container.querySelector('[role="alertdialog"]')).toBeNull()
+      expect(container.querySelectorAll('[data-thread] li')).toHaveLength(1)
+      expect(deletes()).toEqual([])
+    })
   })
 
   it('shows a page gone from the link as gone, keeping the view', async () => {

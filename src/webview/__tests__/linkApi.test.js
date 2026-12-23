@@ -92,6 +92,16 @@ describe('LinkApi', () => {
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual(operation)
   })
 
+  it('asks for own comments with the key in the body, never in the address', async () => {
+    const { api, fetcher } = apiAnswering(reply(200, { ids: ['a1'] }))
+    const key = 'a'.repeat(32)
+    await expect(api.ownComments('plan.md', key)).resolves.toEqual({ ids: ['a1'] })
+    const [url, init] = fetcher.mock.calls[0]
+    expect(url).toBe('/s/q4-plan-k7Hq2mXa9P/api/comments/mine?path=plan.md')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body)).toEqual({ authorKey: key })
+  })
+
   it('treats a 204 as done with nothing to read', async () => {
     const { api } = apiAnswering(reply(204))
     await expect(api.unlock('correct horse')).resolves.toBeNull()

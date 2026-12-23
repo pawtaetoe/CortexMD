@@ -42,17 +42,18 @@ const deferredSend = () => {
   return { onSend, settle: () => settle }
 }
 
-const render = (onSend) =>
+const render = (onSend, { threads = THREADS, own = ['a1', 'b2'], onClose = () => {} } = {}) =>
   act(() =>
     root.render(
       <CommentsPanel
-        threads={THREADS}
+        threads={threads}
+        ownComments={new Set(own)}
         drafts={new Map()}
         canComment
         canResolve
         onSend={onSend}
         onCancelDraft={() => {}}
-        onClose={() => {}}
+        onClose={onClose}
       />,
     ),
   )
@@ -61,44 +62,106 @@ const button = (name) =>
   [...container.querySelectorAll('button')].find(
     (each) => each.getAttribute('aria-label') === name || each.textContent === name,
   )
+const deletes = () => [...container.querySelectorAll('[aria-label^="Delete your comment"]')]
+const dialog = () => container.querySelector('[role="alertdialog"]')
+const inDialog = (name) =>
+  [...dialog().querySelectorAll('button')].find((each) => each.textContent === name)
+const escape = () =>
+  new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+const press = () => act(() => document.activeElement.dispatchEvent(escape()))
 const click = (element) => act(() => element.click())
 
 describe('CommentsPanel', () => {
-  it('a double click on Delete sends one delete', async () => {
+  it('offers Delete only on the comments the server says are this browser’s', () => {
+    // Same name and words as the other guest's.
+    render(vi.fn(), { own: ['b2'] })
+    expect(deletes().map((each) => each.closest('li').textContent)).toEqual([
+      expect.stringContaining('Second'),
+    ])
+    render(vi.fn(), { own: [] })
+    expect(deletes()).toEqual([])
+  })
+
+  it('asks first, with the focus on Cancel, and sends nothing when cancelled', () => {
+    const onSend = vi.fn()
+    const onClose = vi.fn()
+    render(onSend, { onClose })
+    deletes()[0].focus()
+    click(deletes()[0])
+    expect(dialog().textContent).toContain('“First” is removed for everyone')
+    expect(document.activeElement.textContent).toBe('Cancel')
+    press()
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(deletes()[0])
+    expect(onClose).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('says the thread goes too when it is the only comment', () => {
+    render(vi.fn(), { threads: [{ ...THREADS[0], comments: [THREADS[0].comments[0]] }] })
+    click(deletes()[0])
+    expect(dialog().textContent).toContain('the thread goes too')
+  })
+
+  it('sends one delete by id, waits with both buttons off, and stays open on Esc', async () => {
+    const { onSend, settle } = deferredSend()
+    const onClose = vi.fn()
+    render(onSend, { onClose })
+    click(deletes()[1])
+    const confirm = inDialog('Delete')
+    click(confirm)
+    click(confirm)
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', commentId: 'b2' })
+    expect(confirm.textContent).toBe('Working…')
+    expect(confirm.disabled).toBe(true)
+    expect(inDialog('Cancel').disabled).toBe(true)
+    act(() => document.body.dispatchEvent(escape()))
+    expect(dialog()).not.toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // The server took it: the focus goes to its thread, and the change is announced.
+    render(onSend, { threads: [{ ...THREADS[0], comments: [THREADS[0].comments[0]] }] })
+    await act(async () => settle().resolve())
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('[data-thread="t1"]'))
+    expect(container.querySelector('[role="status"]').textContent).toBe('Comment deleted.')
+  })
+
+  it('moves the focus to the heading when the thread went with its last comment', async () => {
     const { onSend, settle } = deferredSend()
     render(onSend)
-    const first = container.querySelectorAll('[aria-label="Delete comment by Guest via link"]')[0]
-    click(first)
-    click(first)
-    expect(onSend).toHaveBeenCalledTimes(1)
-    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', commentId: 'a1' })
-    expect(first.disabled).toBe(true)
-    expect(first.getAttribute('aria-busy')).toBe('true')
-    expect(first.textContent).toBe('Deleting…')
-    expect(button('Resolve').disabled).toBe(true)
-
+    click(deletes()[0])
+    await act(async () => inDialog('Delete').click())
+    render(onSend, { threads: [] })
     await act(async () => settle().resolve())
-    expect(first.disabled).toBe(false)
-    expect(first.textContent).toBe('Delete')
+    expect(document.activeElement).toBe(container.querySelector('h2'))
   })
 
-  it('deletes the comment clicked by its id, wherever it is in the thread', async () => {
-    const onSend = vi.fn(async () => {})
+  it('keeps asking when a delete fails, says why, and can try again', async () => {
+    const onSend = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'))
     render(onSend)
-    const second = container.querySelectorAll('[aria-label^="Delete comment"]')[1]
-    await act(async () => second.click())
-    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', commentId: 'b2' })
+    click(deletes()[0])
+    await act(async () => inDialog('Delete').click())
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain(
+      'Couldn’t reach the server',
+    )
+    expect(document.activeElement).toBe(inDialog('Delete'))
+    expect(deletes()).toHaveLength(2)
+    await act(async () => inDialog('Delete').click())
+    expect(onSend).toHaveBeenCalledTimes(2)
+    expect(dialog()).toBeNull()
   })
 
-  it('says to refresh when the server is too old to delete by id', async () => {
-    const answer = { code: 'PATH_INVALID', message: 'comment is missing' }
-    const onSend = vi.fn(async () => {
-      throw new LinkError(400, answer)
-    })
-    render(onSend)
-    const first = container.querySelector('[aria-label^="Delete comment"]')
-    await act(async () => first.click())
-    expect(container.querySelector('[role="alert"]').textContent).toContain('Refresh the page')
+  it.each([
+    [403, { code: 'POLICY_DENIED', message: 'You can only delete your own comments.' }, 'your own'],
+    // A server too old to delete by id.
+    [400, { code: 'PATH_INVALID', message: 'comment is missing' }, 'Refresh the page'],
+  ])('shows why the server refused with %i', async (status, answer, words) => {
+    render(vi.fn().mockRejectedValue(new LinkError(status, answer)))
+    click(deletes()[0])
+    await act(async () => inDialog('Delete').click())
+    expect(dialog().querySelector('[role="alert"]').textContent).toContain(words)
   })
 
   it('a double click on Resolve sends one resolve', async () => {

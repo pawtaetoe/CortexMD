@@ -7,7 +7,7 @@ const keyFor = (link) => `cortexmd-link:${link}`
 export class LinkIdentity {
   #storage
   #key
-  // What was last written, in case storage refused it.
+  // What was last written, for what storage refused or lost since.
   #memory = null
 
   constructor(link, storage = globalThis.localStorage) {
@@ -34,7 +34,8 @@ export class LinkIdentity {
   }
 
   #current() {
-    return this.#memory ?? this.#read()
+    // Storage first: another tab may have made the key since.
+    return { ...this.#memory, ...this.#read() }
   }
 
   // The display name, or null before one was asked for; '' when left empty.
@@ -48,10 +49,16 @@ export class LinkIdentity {
     this.#write({ ...this.#current(), displayName: name.trim() })
   }
 
+  // The author key, or null while this browser has none and so owns no comment.
+  get savedAuthorKey() {
+    const saved = this.#current().authorKey
+    return typeof saved === 'string' && /^[0-9a-f]{32}$/.test(saved) ? saved : null
+  }
+
   // The author key, made on first use.
   authorKey() {
-    const saved = this.#current().authorKey
-    if (typeof saved === 'string' && /^[0-9a-f]{32}$/.test(saved)) return saved
+    const saved = this.savedAuthorKey
+    if (saved) return saved
     const bytes = crypto.getRandomValues(new Uint8Array(16))
     const key = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
     this.#write({ ...this.#current(), authorKey: key })

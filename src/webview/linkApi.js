@@ -124,6 +124,11 @@ export class LinkApi {
     return this.#call('POST', 'api/comments', { query: { path }, json: operation })
   }
 
+  // `{ ids }` of the page's comments `authorKey` may delete. The key goes in the body only.
+  ownComments(path, authorKey) {
+    return this.#call('POST', 'api/comments/mine', { query: { path }, json: { authorKey } })
+  }
+
   eventsUrl() {
     return this.#url('api/events')
   }

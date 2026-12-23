@@ -8,9 +8,8 @@ use std::ops::Range;
 use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
-use crate::index::links::{
-    LineLink, code_free_lines, every_line_link, inline_code_ranges, line_links, note_line_links,
-};
+use crate::index::code::{code_free_lines, ends_in_code, inline_code_ranges, is_fence};
+use crate::index::links::{LineLink, every_line_link, line_links, note_line_links};
 use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
 use crate::store::writer::normalize_text;
 
@@ -33,7 +32,8 @@ const MAX_COMMENT_ID_LEN: usize = 32;
 const DERIVED_ID: char = 'o';
 const DIFF_OPEN: &str = "```diff";
 const DIFF_CLOSE: &str = "```";
-const CODE_FENCE: &str = "```";
+// Takes no room and is no space to Markdown.
+const UNSEEN_SPACE: char = '\u{200B}';
 // Quote characters an entry's title keeps.
 const TITLE_CHARS: usize = 60;
 // Ends a cut title.
@@ -609,25 +609,6 @@ fn moved_block(text: &str) -> Option<String> {
     with_block(note, block)
 }
 
-// Whether `text` ends inside a fenced code block.
-fn ends_in_code(text: &str) -> bool {
-    let mut open: Option<(char, usize)> = None;
-    for line in text.lines().map(str::trim) {
-        let Some(mark) = line.chars().next().filter(|mark| ['`', '~'].contains(mark)) else {
-            continue;
-        };
-        let rest = line.trim_start_matches(mark);
-        let run = line.len() - rest.len();
-        open = match open {
-            // A backtick after the run makes it inline code.
-            None if run >= 3 && !(mark == '`' && rest.contains('`')) => Some((mark, run)),
-            Some((fence, len)) if fence == mark && run >= len && rest.is_empty() => None,
-            _ => open,
-        };
-    }
-    open.is_some()
-}
-
 // `note` with `block` after it as its review block. `None` when the file would not read back
 // with that block, as when an unclosed frontmatter fence takes it in.
 pub(crate) fn with_block(note: String, block: &str) -> Option<String> {
@@ -643,8 +624,12 @@ pub(crate) fn with_block(note: String, block: &str) -> Option<String> {
     (Envelope::split(&file).review == Some(block)).then_some(file)
 }
 
-// `note` followed by the review block of `stored`, byte for byte; `None` as `with_block`.
+// `note` followed by the review block of `stored`, byte for byte; `None` as `with_block`. The
+// note `stored` has already leaves the lines before its block as they are.
 pub fn with_review_of(note: &str, stored: &str) -> Option<String> {
+    if note == note_text(stored) {
+        return Some(stored.to_owned());
+    }
     // Merging or mapping links back can bring a marker in again.
     let note = break_start_markers(note);
     match Envelope::split(stored).review {
@@ -899,12 +884,15 @@ fn replace_marks(
         .into_iter()
         .filter(|mark| mark.id == id)
         .collect();
-    let replaced = [false, true]
+    let replaced = [Gap::Nothing, Gap::Joins, Gap::Unseen]
         .into_iter()
-        .map(|apart| unmarked(body, &marks, replacement, apart))
+        .map(|gap| unmarked(body, &marks, replacement, gap))
         .find(|(replaced, kept)| keeps_links(frontmatter, body, replaced, kept));
     let Some((mut replaced, _)) = replaced else {
-        return Err(invalid(path, "this would turn links on the page into code"));
+        return Err(invalid(
+            path,
+            "this would turn links on the page into code, or code into links",
+        ));
     };
     // The same joining can make a start marker, opening a forged block.
     let markers = |text: &str| text.matches(REVIEW_START).count();
@@ -920,20 +908,33 @@ struct Kept {
     to: usize,
 }
 
-// `body` with `marks` replaced, and what it kept. With `apart`, a character goes where a tag
-// was if the text around it would join into other Markdown.
+// What goes where a mark's tag was.
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    Nothing,
+    // A character where the text around it would join into other Markdown.
+    Joins,
+    // An unseen space, which leaves the Markdown around it as the tag did.
+    Unseen,
+}
+
+// `body` with `marks` replaced, and what it kept.
 fn unmarked(
     body: &str,
     marks: &[Mark],
     replacement: Option<&str>,
-    apart: bool,
+    gap: Gap,
 ) -> (String, Vec<Kept>) {
     let mut out = String::with_capacity(body.len());
     let mut kept = Vec::new();
     let mut push = |text: &str, from: Option<usize>| {
-        if let Some(separator) = separator(&out, text).filter(|_| apart) {
-            out.push(separator);
-        }
+        // No tag comes before the first part.
+        let between = match gap {
+            Gap::Joins if !kept.is_empty() => separator(&out, text),
+            Gap::Unseen if !kept.is_empty() && !out.ends_with(UNSEEN_SPACE) => Some(UNSEEN_SPACE),
+            _ => None,
+        };
+        out.extend(between);
         if let Some(start) = from {
             kept.push(Kept {
                 from: start..start + text.len(),
@@ -957,20 +958,17 @@ fn unmarked(
 
 // What keeps `before` and `after` from joining into a code fence, a link or an escaped link.
 fn separator(before: &str, after: &str) -> Option<char> {
-    let line = before.rsplit('\n').next().unwrap_or_default().trim_start();
+    let line = before.rsplit('\n').next().unwrap_or_default();
     let next = after.split('\n').next().unwrap_or_default();
-    let next = if line.is_empty() {
-        next.trim_start()
-    } else {
-        next
-    };
-    if !line.starts_with(CODE_FENCE) && [line, next].concat().starts_with(CODE_FENCE) {
+    if !is_fence(line) && is_fence(&[line, next].concat()) {
         return Some('\\');
     }
     (before.ends_with(['[', '\\']) && after.starts_with('[')).then_some(' ')
 }
 
-// Whether each link outside code in the kept parts of `body` is still one in `replaced`.
+// Whether the links outside code in the kept parts of `body` are those of `replaced`: one that
+// went into code would show guests its page's name, and one that came out of it could open a
+// file that was hidden from them.
 fn keeps_links(frontmatter: &str, body: &str, replaced: &str, kept: &[Kept]) -> bool {
     let starts = |body: &str| -> Vec<usize> {
         note_line_links(frontmatter, body)
@@ -979,15 +977,24 @@ fn keeps_links(frontmatter: &str, body: &str, replaced: &str, kept: &[Kept]) -> 
             .filter_map(|link| link.inner.start.checked_sub(frontmatter.len()))
             .collect()
     };
-    let after = starts(replaced);
-    starts(body).into_iter().all(|start| {
-        let part = kept.partition_point(|part| part.from.end <= start);
-        let Some(part) = kept.get(part).filter(|part| part.from.contains(&start)) else {
+    let (before, after) = (starts(body), starts(replaced));
+    let has = |starts: &[usize], start: usize| starts.binary_search(&start).is_ok();
+    // With one more `[` before it, a link starts there and stays hidden.
+    let stay = before.iter().all(|start| {
+        let part = kept.partition_point(|part| part.from.end <= *start);
+        let Some(part) = kept.get(part).filter(|part| part.from.contains(start)) else {
             return true;
         };
         let now = part.to + start - part.from.start;
-        // With one more `[` before it, the link starts there and stays hidden.
-        after.binary_search(&now).is_ok() || now > 0 && after.binary_search(&(now - 1)).is_ok()
+        has(&after, now) || now > 0 && has(&after, now - 1)
+    });
+    stay && after.iter().all(|now| {
+        let part = kept.partition_point(|part| part.to + part.from.len() <= *now);
+        let Some(part) = kept.get(part).filter(|part| part.to <= *now) else {
+            return true;
+        };
+        let start = part.from.start + now - part.to;
+        has(&before, start) || has(&before, start + 1)
     })
 }
 
@@ -2142,6 +2149,24 @@ mod tests {
         "</mark>",
     ];
 
+    // Text a comment's marks could join into code.
+    const MARKED: [&str; 14] = [
+        "<mark data-c=\"c1\"></mark>",
+        "<mark data-c=\"c1\">",
+        "</mark>",
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "\n",
+        "\n- ",
+        "\n> ",
+        "  ",
+        "\\",
+        "[[x]]",
+        "a",
+    ];
+
     proptest::proptest! {
         #[test]
         fn any_comment_reads_back_as_typed(
@@ -2224,6 +2249,45 @@ mod tests {
             dismissed(&format!("```\n[[x]]\n{tag}```\n")),
             "```\n[[x]]\n```\n"
         );
+    }
+
+    #[test]
+    fn dismissing_never_takes_a_link_out_of_code() {
+        let tag = "<mark data-c=\"c1\"></mark>";
+        for (body, left) in [
+            (
+                format!("```\n```\n~~~\n{tag}~~~\n![[a.png]]\n"),
+                "```\n```\n~~~\n\\~~~\n![[a.png]]\n",
+            ),
+            (
+                format!("```\n```{tag}\n![[a.png]]\n"),
+                "```\n```\u{200B}\n![[a.png]]\n",
+            ),
+            (
+                format!("- ```\n  {tag}```\n  ![[a.png]]\n"),
+                "- ```\n  \\```\n  ![[a.png]]\n",
+            ),
+            (
+                format!("``a`{tag}` ![[a.png]] ``\n"),
+                "``a`\u{200B}` ![[a.png]] ``\n",
+            ),
+        ] {
+            assert_eq!(dismiss_comment("a.md", &body, "c1").unwrap(), left);
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(300))]
+
+        #[test]
+        fn a_comment_can_always_be_dismissed(
+            picks in proptest::collection::vec(0..MARKED.len(), 0..14),
+        ) {
+            let around = MARKED[0];
+            let body: String = picks.iter().map(|pick| MARKED[*pick]).collect();
+            let dismissed = dismiss_comment("a.md", &format!("{around}{body}"), "c1");
+            proptest::prop_assert!(dismissed.is_ok(), "{body:?}");
+        }
     }
 
     #[test]

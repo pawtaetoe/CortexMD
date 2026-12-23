@@ -10,16 +10,17 @@ use crate::attachments::attachment::{FileKind, ID_LEN, MAX_ATTACHMENT_BYTES, emb
 use crate::attachments::text_extractor::TextExtractor;
 use crate::error::{Result, VaultError};
 use crate::index::attachment_index::AttachmentIndexer;
+use crate::index::code::code_free_lines;
 use crate::index::index_db::{
     CalendarEvent, CalendarPage, CalendarTask, ListedTask, NoteListing, SearchFilter, SearchHit,
     TaskQuery,
 };
 use crate::index::indexer::{Indexer, note_files};
-use crate::index::links::{code_free_lines, link_snippet, rewrite_links};
+use crate::index::links::{link_snippet, rewrite_links};
 use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::calendar::is_date;
 use crate::notes::diff::{DiffLine, line_diff};
-use crate::notes::envelope::{Envelope, edit_frontmatter, without_page_id};
+use crate::notes::envelope::{Envelope, edit_frontmatter, keep_page_id, page_id, without_page_id};
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
 use crate::notes::format::is_newer;
 use crate::notes::merge::{Merge, merge};
@@ -651,11 +652,7 @@ impl Vault {
             Err(VaultError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
-        // A copy never keeps the page id (docs/01 §2, Page Id).
-        let bytes = match std::str::from_utf8(bytes) {
-            Ok(text) => without_page_id(text).into_bytes(),
-            Err(_) => bytes.to_vec(),
-        };
+        let bytes = conflict_copy_bytes(&copy, bytes.to_vec());
         self.save(&copy, &bytes, existing.as_ref(), actor)?;
         Ok(copy)
     }
@@ -888,7 +885,7 @@ impl Vault {
             let text = rewrite_body(&text, rename).unwrap_or(text);
             changes.push(Change::Write {
                 path: page.to.clone(),
-                bytes: text.into_bytes(),
+                bytes: moved_bytes(&page.from, &page.to, text.into_bytes()),
                 expected: None,
                 op: Some(AgentOp::MoveSubject),
             });
@@ -1042,6 +1039,7 @@ impl Vault {
 
     // Keeps a conflict copy's text as the note, in one commit that moves the copy to the Bin
     // as `bin_page` does. `expected` and `copy_expected` are the revs the caller compared.
+    // The note keeps its page id, which the copy never holds.
     pub fn keep_copy(
         &mut self,
         path: &VaultPath,
@@ -1064,6 +1062,11 @@ impl Vault {
                 reason: "a note cannot be replaced by itself or a page it is in",
             });
         }
+        let id = page_id(&String::from_utf8_lossy(&self.read(path)?.0));
+        let bytes = match (utf8(&bytes), id) {
+            (Ok(text), Some(id)) => keep_page_id(text, Some(&id)).into_bytes(),
+            _ => bytes,
+        };
         let write = Change::Write {
             path: path.clone(),
             bytes,
@@ -2022,9 +2025,30 @@ pub(crate) fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<Va
 
 // The device id in a conflict copy's name, if `path` is named as one.
 fn conflict_device(path: &VaultPath) -> Option<&str> {
-    // A name can't start with the mark: hidden names aren't vault paths.
-    let (_, device) = file_stem(path).rsplit_once(CONFLICT_MARK)?;
+    // - A name can't start with the mark: hidden names aren't vault paths.
+    // - In any case, so a rename changing only that never makes a copy a page.
+    let stem = file_stem(path);
+    let mark = stem.to_ascii_lowercase().rfind(CONFLICT_MARK)?;
+    let device = &stem[mark + CONFLICT_MARK.len()..];
     (!device.is_empty()).then_some(device)
+}
+
+// `bytes` as stored at conflict copy `copy`: a note's copy never keeps the page id, so the
+// page stays the only one holding it (docs/01 §2, Page Id).
+pub(crate) fn conflict_copy_bytes(copy: &VaultPath, bytes: Vec<u8>) -> Vec<u8> {
+    match utf8(&bytes) {
+        Ok(text) if copy.is_note() => without_page_id(text).into_bytes(),
+        _ => bytes,
+    }
+}
+
+// The bytes of note `from` once moved to `to`. A copy kept with its page's id loses it when
+// it gets a page's name.
+pub(crate) fn moved_bytes(from: &VaultPath, to: &VaultPath, bytes: Vec<u8>) -> Vec<u8> {
+    match is_conflict_copy(from) && !is_conflict_copy(to) {
+        true => conflict_copy_bytes(from, bytes),
+        false => bytes,
+    }
 }
 
 // Whether `path` is named as a conflict copy, `<note>.conflict-<device_id>.md`.
@@ -4714,6 +4738,22 @@ mod tests {
     }
 
     #[test]
+    fn keep_copy_keeps_the_notes_page_id() {
+        let (_dir, mut vault) = setup();
+        let (path, _, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
+        let id = vault.assign_page_id(&path, &human()).unwrap();
+        let rev = vault.read(&path).unwrap().1;
+        vault
+            .keep_copy(&path, &rev, &copy, &copy_rev, &human())
+            .unwrap();
+        assert_eq!(
+            text(&vault, "notes/a.md"),
+            format!("---\nid: {id}\n---\na\nY\n"),
+        );
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![path]);
+    }
+
+    #[test]
     fn keep_copy_changes_nothing_when_either_side_moved_on() {
         let (_dir, mut vault) = setup();
         let (path, theirs, copy, copy_rev) = conflicted(&mut vault, "a\nY\n");
@@ -4903,6 +4943,7 @@ mod tests {
     fn conflict_copies_are_told_by_name() {
         assert!(is_conflict_copy(&note("notes/a.conflict-me-laptop.md")));
         assert!(is_conflict_copy(&note("a.conflict-d.conflict-d.md")));
+        assert!(is_conflict_copy(&note("a.Conflict-d.md")));
         assert!(!is_conflict_copy(&note("notes/a.md")));
         assert!(!is_conflict_copy(&note("notes/a.conflict-.md")));
         assert!(!is_conflict_copy(&note("notes/a.conflict-d/b.md")));

@@ -116,6 +116,25 @@ fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
     cluster.assert_converged();
 }
 
+// The page's id finds it for its shared links, so only the page holds it.
+#[test]
+fn a_conflict_copy_never_holds_its_pages_id() {
+    let mut cluster = Cluster::new(2);
+    let page = |line: &str| format!("---\nid: abc\ntitle: Plan\n---\nship {line}\n");
+    put(cluster.device(0), "plan.md", &page("friday"));
+    cluster.settle();
+    put(cluster.device(0), "plan.md", &page("monday"));
+    put(cluster.device(1), "plan.md", &page("tuesday"));
+    cluster.settle();
+    cluster.assert_converged();
+    let device = cluster.device(1);
+    assert_eq!(text(device, "plan.md").unwrap(), page("monday"));
+    assert_eq!(
+        text(device, "plan.conflict-alice-d1.md").unwrap(),
+        "---\ntitle: Plan\n---\nship tuesday\n",
+    );
+}
+
 #[test]
 fn a_second_conflict_never_replaces_the_first_copy() {
     let mut cluster = Cluster::new(2);

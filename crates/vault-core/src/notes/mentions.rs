@@ -3,8 +3,9 @@
 // URLs and HTML tags.
 use std::ops::Range;
 
+use crate::index::code::{code_free_lines, inline_code_ranges};
 use crate::index::index_db::is_cjk;
-use crate::index::links::{code_free_lines, inline_code_ranges, line_links};
+use crate::index::links::line_links;
 
 // Shortest name looked for; shorter ones match too many ordinary words.
 pub const MIN_NAME_CHARS: usize = 3;

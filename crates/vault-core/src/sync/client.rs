@@ -18,7 +18,7 @@ use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::protocol::{
     Manifest, ManifestMove, Pushed, RemoteFile, SYNC_VERSION, version_at_least,
 };
-use crate::vault::{Vault, conflict_copy_path};
+use crate::vault::{Vault, conflict_copy_bytes, conflict_copy_path};
 
 // Numbered conflict copies tried before giving up on a free name.
 const MAX_CONFLICT_COPIES: usize = 20;
@@ -595,6 +595,7 @@ impl Round<'_> {
         );
         // Named and written in one step, so the free name is still free at the commit.
         let kept = self.on_vault(move |vault| {
+            let mine = conflict_copy_bytes(&at, mine);
             let copy = free_copy(vault, &at, &mine, &device_id)?;
             let mut changes = vec![write(&at, file.bytes, Some(hash))];
             if let Some(copy) = &copy {

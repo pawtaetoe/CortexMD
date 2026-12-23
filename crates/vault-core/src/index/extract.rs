@@ -1,6 +1,7 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, embeds_file, gh_links, note_links, space_links};
+use crate::index::code::code_free_lines;
+use crate::index::links::{embeds_file, gh_links, note_links, space_links};
 use crate::notes::calendar::EventDates;
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;

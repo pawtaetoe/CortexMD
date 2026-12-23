@@ -2607,6 +2607,139 @@ async fn a_guest_never_gives_a_page_an_id_of_their_own() {
     assert_eq!(id_of(&s, "work/acme/notes.md"), Some(own));
 }
 
+// The write policy in owner file `path`, once its frontmatter reads.
+fn policy_of(s: &Setup, path: &str) -> Option<String> {
+    let text = owner_text(s, path);
+    let map = vault_core::Envelope::split(&text).frontmatter_map()?;
+    map.get("write_policy")?.as_str().map(str::to_owned)
+}
+
+#[tokio::test]
+async fn a_guest_save_never_changes_the_write_policy() {
+    let s = setup().await;
+    let front = "---\ntitle: Acme\nwrite_policy: review_only\n---\n# Acme";
+    owner_edits(&s, ACME, "# Acme", front).await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    for (way, front) in [
+        ("changed", "write_policy: agent_managed\ntitle: T"),
+        ("removed", "title: T"),
+        (
+            "twice",
+            "write_policy: review_only\nwrite_policy: agent_managed\ntitle: T",
+        ),
+        ("quoted", "\"write_policy\": agent_managed\ntitle: T"),
+        (
+            "quoted twice",
+            "'write_policy': agent_managed\nwrite_policy: review_only\ntitle: T",
+        ),
+        ("escaped", "\"write\\x5fpolicy\" : agent_managed\ntitle: T"),
+        ("cased", "Write_Policy: agent_managed\ntitle: T"),
+        ("not text", "write_policy:\n- agent_managed\ntitle: T"),
+        ("in braces", "{write_policy: agent_managed, title: T}"),
+        (
+            "with the id",
+            "id: a\nwrite_policy: agent_managed\ntitle: T",
+        ),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = format!("---\n{front}\n---\n# Acme\n\nNow {way}.\n");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        let stored = owner_text(&s, ACME);
+        assert_eq!(policy_of(&s, ACME).as_deref(), Some("review_only"), "{way}");
+        assert_eq!(id_of(&s, ACME).as_ref(), Some(&id), "{way}");
+        // Another key, however alike, stays as they wrote it.
+        assert_eq!(stored.contains("agent_managed"), way == "cased", "{stored}");
+        assert!(
+            stored.contains("title: T\n") && stored.ends_with(&format!("# Acme\n\nNow {way}.\n")),
+            "{stored}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_page_keeps_its_write_policy_without_readable_frontmatter() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "# Acme", "---\nwrite_policy: hybrid\n---\n# Acme").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    for (way, sent) in [
+        ("deleted", "# Acme\n"),
+        ("empty block", "---\n---\n# Acme\n"),
+        (
+            "malformed",
+            "---\nwrite_policy: agent_managed\ntitle: [half\n---\n# Acme\n",
+        ),
+        (
+            "malformed, quoted",
+            "---\n\"write_policy\": agent_managed\ntitle: [half\n---\n# Acme\n",
+        ),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let (status, saved) = put_page(&s, &uri, sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        let stored = owner_text(&s, ACME);
+        assert!(!stored.contains("agent_managed"), "{way}: {stored}");
+        // Once the frontmatter reads again, the owner's policy holds.
+        let mended = saved["text"].as_str().unwrap().replace("[half", "Whole");
+        let (status, saved) = put_page(&s, &uri, &mended, &saved).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        assert_eq!(policy_of(&s, ACME).as_deref(), Some("hybrid"), "{way}");
+    }
+}
+
+#[tokio::test]
+async fn a_guest_never_gives_a_page_a_write_policy() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    for front in [
+        "write_policy: agent_managed\ntitle: Mine",
+        "{write_policy: agent_managed, title: Mine}",
+        "\"write_policy\": agent_managed\ntitle: [Mine",
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = format!("---\n{front}\n---\n# Notes\n");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let stored = owner_text(&s, "work/acme/notes.md");
+        assert!(
+            !stored.contains("write_policy") && stored.contains("Mine"),
+            "{stored}"
+        );
+    }
+}
+
+// Whatever the owner wrote, even a value no agent reads, goes back as it was.
+#[tokio::test]
+async fn an_unchanged_guest_save_keeps_an_odd_write_policy() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    for policy in [
+        "write_policy: 'hybrid' # Agents may add.",
+        "write_policy: 5",
+        "write_policy:",
+        "write_policy: [hybrid",
+        "\"write_policy\": hybrid\ntags: [a",
+        "write_policy: \"[[work/hr/salary]]\"",
+        "write_policy: hybrid\nwrite_policy: human_locked\ntags: [a",
+    ] {
+        let text = format!("---\nid: {id}\n{policy}\n---\n# Acme\n");
+        s.server
+            .write(ACME, text.as_bytes(), ActorKind::Human)
+            .await;
+        let (_, served) = get_json(&s, &uri, None).await;
+        let seen = served["text"].as_str().unwrap();
+        let (status, saved) = put_page(&s, &uri, seen, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(owner_text(&s, ACME), text);
+    }
+}
+
 // An id put back mid-merge, after the owner changed the page.
 #[tokio::test]
 async fn a_merged_guest_save_keeps_the_page_id() {
@@ -2805,4 +2938,81 @@ async fn a_token_typed_in_code_never_shows_a_hidden_page() {
     let stored = owner_text(&s, ACME);
     assert!(stored.contains(&format!("See `{token}`.")), "{stored}");
     assert!(stored.contains(line), "{stored}");
+}
+
+// Text the editor shows as links, though its backticks or tildes look like code.
+#[tokio::test]
+async fn a_link_misread_as_code_never_shows_a_hidden_page() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let pay = "[[work/hr/salary|see pay]]";
+    for text in [
+        format!("It\\`s {pay} isn\\`t\n"),
+        format!("````\n```\n````\n{pay}\n\n```\nx\n```\n"),
+        format!("~~~\n```\n~~~\n{pay}\n"),
+        format!("`` a ` b `` {pay} `c`\n"),
+    ] {
+        s.server
+            .write(SUB_PAGE, text.as_bytes(), ActorKind::Human)
+            .await;
+        let stored = owner_text(&s, SUB_PAGE);
+        let (_, served) = get_json(&s, &uri, None).await;
+        let seen = served["text"].as_str().unwrap();
+        assert!(!seen.contains("salary"), "{seen}");
+        let (status, saved) = put_page(&s, &uri, seen, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        // A first save through a link gives the page an id.
+        assert!(owner_text(&s, SUB_PAGE).ends_with(&stored));
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_hidden_link_leaves_the_others_as_they_were() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let first = "- Pay [[work/hr/salary#Pay|the pay]]\n";
+    let rest = "- Leave [[work/hr/salary#Leave|the leave]]\n- All [[work/hr/salary]]\n";
+    for merging in [false, true] {
+        let text = format!("# Notes\n\n{first}{rest}");
+        s.server
+            .write(SUB_PAGE, text.as_bytes(), ActorKind::Human)
+            .await;
+        let (_, served) = get_json(&s, &uri, None).await;
+        let seen = served["text"].as_str().unwrap();
+        let line = seen.lines().find(|line| line.contains("Pay")).unwrap();
+        let sent = seen.replace(&format!("{line}\n"), "");
+        if merging {
+            owner_edits(&s, SUB_PAGE, "# Notes", "# Our notes").await;
+        }
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let now = owner_text(&s, SUB_PAGE);
+        assert!(now.ends_with(&format!("otes\n\n{rest}")), "{now}");
+    }
+}
+
+// A comment's mark that holds a code fence open would open a hidden file once it goes.
+#[tokio::test]
+async fn resolving_a_comment_never_opens_a_hidden_file() {
+    let s = setup().await;
+    let file = ".attachments/pay.png";
+    s.server.write(file, PNG, ActorKind::Human).await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let start = json!({ "op": "start", "anchor": "", "text": "Typo" });
+    let thread = member_comments(&s, ACME, start).await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    let mark = format!("<mark data-c={}></mark>", thread["id"]);
+    let planted = format!("```\nx\n{mark}```\n![[pay.png]]\n\nNotes:");
+    let sent = served["text"].as_str().unwrap().replace("Notes:", &planted);
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+    member_comments(&s, ACME, resolve).await;
+    assert!(!owner_text(&s, ACME).contains("<mark"));
+    let opened = format!("/s/{segment}/api/file?path=.attachments/pay.png");
+    let (status, _, _) = public(&s, Method::GET, &opened, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

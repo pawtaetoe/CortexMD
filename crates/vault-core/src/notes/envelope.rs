@@ -7,6 +7,10 @@ pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
 pub(crate) const REVIEW_END: &str = "<!-- cortex-review:end -->";
 // A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
 pub(crate) const PAGE_ID_KEY: &str = "id";
+// What agents may do to a page (docs/01 §2).
+pub(crate) const WRITE_POLICY_KEY: &str = "write_policy";
+// Keys only a page's own members set.
+const MEMBER_KEYS: [&str; 2] = [PAGE_ID_KEY, WRITE_POLICY_KEY];
 
 // A note split into frontmatter, body, and trailing review block.
 // Concatenating the three raw slices reproduces the file byte-for-byte.
@@ -50,18 +54,23 @@ impl<'a> Envelope<'a> {
         serde_norway::from_str(self.frontmatter_yaml()?).ok()
     }
 
-    // The page id in the frontmatter, `map` once parsed. While the rest isn't YAML, as when
-    // half typed, the first `id` line still gives it, so the page's links keep working.
+    // The page id in the frontmatter, `map` once parsed.
     pub(crate) fn page_id(&self, map: Option<&Mapping>) -> Option<String> {
-        let id = |map: &Mapping| frontmatter_str(map, PAGE_ID_KEY).map(str::to_owned);
-        match map {
-            Some(map) => id(map),
-            None => self
-                .frontmatter_yaml()?
-                .lines()
-                .filter(|line| is_key_line(line, PAGE_ID_KEY))
-                .find_map(|line| id(&serde_norway::from_str(line).ok()?)),
+        self.value(map, PAGE_ID_KEY)?.as_str().map(str::to_owned)
+    }
+
+    // The value of top-level `key`, `map` once parsed. While the rest isn't YAML, as when half
+    // typed, the first entry giving it as text still counts, so the page's links keep working.
+    fn value(&self, map: Option<&Mapping>, key: &str) -> Option<Value> {
+        if let Some(map) = map {
+            return map.get(key).cloned();
         }
+        let mut given = entries(self.frontmatter_yaml()?)
+            .filter_map(|entry| entry_value(entry, key))
+            .filter(|value| !value.is_null())
+            .peekable();
+        let first = given.peek().cloned();
+        given.find(Value::is_string).or(first)
     }
 
     // The 1-based line of the file the body starts on.
@@ -172,31 +181,53 @@ pub fn page_id(text: &str) -> Option<String> {
     envelope.page_id(envelope.frontmatter_map().as_ref())
 }
 
-// `text` with page id `id`, or none, whatever id its frontmatter gives and however it is
-// written; `text` itself when that is so already.
+// `text`, a guest's save of the page `stored`, with the keys only members set as `stored` has
+// them; `text` itself when that is so already.
+pub fn keep_member_keys(text: &str, stored: &str) -> String {
+    // The writer drops a byte order mark, which would hide the frontmatter here.
+    let text = text.trim_start_matches('\u{feff}');
+    let stored = Envelope::split(stored);
+    if Envelope::split(text).frontmatter == stored.frontmatter {
+        return text.to_owned();
+    }
+    let map = stored.frontmatter_map();
+    keep_keys(
+        text,
+        &MEMBER_KEYS.map(|key| (key, stored.value(map.as_ref(), key))),
+    )
+}
+
+// `text` with each key of `kept` at its value, or without it, whatever the frontmatter gives
+// and however it is written; `text` itself when that is so already.
 // - The other keys keep their values. Where the lines can't be told apart, as in `{…}`, the
 //   frontmatter is written anew.
-// - Frontmatter that isn't YAML stays as it is but for the id's own line.
-// - Without frontmatter, a block holding only the id goes on top.
-pub fn keep_page_id(text: &str, id: Option<&str>) -> String {
+// - Frontmatter that isn't YAML stays as it is but for the kept keys' own lines.
+// - Without frontmatter, a block holding only the kept keys goes on top.
+fn keep_keys(text: &str, kept: &[(&str, Option<Value>)]) -> String {
     // The writer drops a byte order mark, which would hide the frontmatter here.
     let text = text.trim_start_matches('\u{feff}');
     let envelope = Envelope::split(text);
-    let set = [(PAGE_ID_KEY, id.map(Value::from))];
     let Some((block, yaml)) = envelope.frontmatter.zip(envelope.frontmatter_yaml()) else {
-        return edit_frontmatter("", &set).unwrap_or_default() + text;
+        return edit_frontmatter("", kept).unwrap_or_default() + text;
     };
     let mut map = envelope.frontmatter_map();
-    let (others, given) = without_id_entries(yaml);
-    let same = envelope.page_id(map.as_ref()).as_deref() == id;
-    if same && (map.is_some() || given <= 1) {
+    let same = kept
+        .iter()
+        .all(|(key, value)| envelope.value(map.as_ref(), key) == *value);
+    if same && map.is_some() {
+        return text.to_owned();
+    }
+    let (others, given) = without_entries(yaml, kept);
+    if same && given.iter().all(|count| *count <= 1) {
         return text.to_owned();
     }
     if let Some(map) = &mut map {
-        match id {
-            Some(id) => map.insert(PAGE_ID_KEY.into(), id.into()),
-            None => map.remove(PAGE_ID_KEY),
-        };
+        for (key, value) in kept {
+            match value {
+                Some(value) => map.insert((*key).into(), value.clone()),
+                None => map.remove(*key),
+            };
+        }
     }
     let open = block.split_inclusive('\n').next().unwrap_or_default();
     let close = &block[open.len() + yaml.len()..];
@@ -207,8 +238,8 @@ pub fn keep_page_id(text: &str, id: Option<&str>) -> String {
     };
     let edited = map
         .as_ref()
-        .and_then(|_| edit_frontmatter(block, &set).ok())
-        .or_else(|| edit_frontmatter(&format!("{open}{others}{close}"), &set).ok())
+        .and_then(|_| edit_frontmatter(block, kept).ok())
+        .or_else(|| edit_frontmatter(&format!("{open}{others}{close}"), kept).ok())
         .filter(fits)
         .or_else(|| {
             let yaml = serde_norway::to_string(map.as_ref()?).ok()?;
@@ -226,40 +257,64 @@ pub fn keep_page_id(text: &str, id: Option<&str>) -> String {
             false => edited + rest,
         };
     }
-    // Quoted as JSON, the id stays on its line.
-    let line = id.map(|id| format!("{PAGE_ID_KEY}: {}\n", serde_json::Value::from(id)));
-    let kept = format!("{open}{}{others}{close}{rest}", line.unwrap_or_default());
-    match (id, page_id(&kept)) {
-        // Without the entries it repeated, the frontmatter reads, and gives another one.
-        (None, Some(_)) => keep_page_id(&kept, None),
-        _ => kept,
+    // Written as JSON, each value stays on its key's line.
+    let lines: String = kept
+        .iter()
+        .filter_map(|(key, value)| {
+            let value = serde_json::to_string(value.as_ref()?).ok()?;
+            Some(format!("{key}: {value}\n"))
+        })
+        .collect();
+    let edited = format!("{open}{lines}{others}{close}{rest}");
+    match Envelope::split(&edited).frontmatter_map() {
+        // Without the entries it repeated, the frontmatter reads, and may give other values.
+        Some(_) => keep_keys(&edited, kept),
+        None => edited,
     }
 }
 
-// `yaml` without the top-level entries that only give the page id, quoted keys included, and
-// how many there were.
-fn without_id_entries(yaml: &str) -> (String, usize) {
+// `yaml` without the top-level entries that only give a key of `kept`, quoted keys included,
+// and how many each key had.
+fn without_entries(yaml: &str, kept: &[(&str, Option<Value>)]) -> (String, Vec<usize>) {
     let mut others = String::with_capacity(yaml.len());
-    let mut given = 0;
-    let mut lines = yaml.split_inclusive('\n').peekable();
-    let mut end = 0;
-    while let Some(line) = lines.next() {
-        let start = end;
-        end += line.len();
-        while let Some(more) = lines.next_if(|line| continues_value(line.trim_end())) {
-            end += more.len();
-        }
-        let entry = &yaml[start..end];
-        let only_id = |map: Mapping| map.len() == 1 && map.contains_key(PAGE_ID_KEY);
-        if is_key_line(line.trim_end(), PAGE_ID_KEY)
-            || serde_norway::from_str(entry).is_ok_and(only_id)
-        {
-            given += 1;
-        } else {
-            others.push_str(entry);
+    let mut given = vec![0; kept.len()];
+    for entry in entries(yaml) {
+        match kept.iter().position(|(key, _)| gives_only(entry, key)) {
+            Some(index) => given[index] += 1,
+            None => others.push_str(entry),
         }
     }
     (others, given)
+}
+
+// The top-level entries of `yaml`, each with the lines its value goes on over.
+fn entries(yaml: &str) -> impl Iterator<Item = &str> {
+    let mut lines = yaml.split_inclusive('\n').peekable();
+    let mut end = 0;
+    std::iter::from_fn(move || {
+        let start = end;
+        end += lines.next()?.len();
+        while let Some(more) = lines.next_if(|line| continues_value(line.trim_end())) {
+            end += more.len();
+        }
+        Some(&yaml[start..end])
+    })
+}
+
+// Whether `entry` gives `key` and no other, readable or not.
+fn gives_only(entry: &str, key: &str) -> bool {
+    let first = entry.lines().next().unwrap_or_default();
+    is_key_line(first, key) || entry_value(entry, key).is_some()
+}
+
+// The value `entry` gives `key`, when it gives no other. A plain key's first line is enough.
+fn entry_value(entry: &str, key: &str) -> Option<Value> {
+    let read = |yaml: &str| {
+        let mut map: Mapping = serde_norway::from_str(yaml).ok()?;
+        map.remove(key).filter(|_| map.is_empty())
+    };
+    let first = entry.lines().next().filter(|line| is_key_line(line, key));
+    read(entry).or_else(|| read(first?))
 }
 
 // `text` with its page id set to `id`.
@@ -272,6 +327,11 @@ pub(crate) fn with_page_id(text: &str, id: &str) -> Result<String> {
         envelope.body,
         envelope.review.unwrap_or_default()
     ))
+}
+
+// `text` with page id `id`, or none, whatever id its frontmatter gives.
+pub(crate) fn keep_page_id(text: &str, id: Option<&str>) -> String {
+    keep_keys(text, &[(PAGE_ID_KEY, id.map(Value::from))])
 }
 
 // `text` without a page id, for a copy.

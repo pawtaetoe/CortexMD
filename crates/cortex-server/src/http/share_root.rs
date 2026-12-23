@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
-    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last, keep_page_id,
-    link_guest_text, merge, note_text, page_id, with_review_of,
+    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
+    keep_member_keys, link_guest_text, merge, note_text, with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -343,7 +343,8 @@ pub(crate) struct Saved {
 // Saves projected text `pushed` to owner note `owner`, mapped back to the owner's links and
 // three-way merged in projected text when the note moved on since `base`; `CONFLICT` when
 // the merge can't settle. With `keep_comments` the review block takes no part: the stored one
-// goes back as it was, and so does the page's id. Errors name the note by guest path `guest`.
+// goes back as it was. The page's id and write policy always do. Errors name the note by guest
+// path `guest`.
 pub(crate) fn save_projected(
     vault: &mut Vault,
     view: &ShareView,
@@ -389,7 +390,7 @@ pub(crate) fn save_projected(
             Some(text(&bytes))
         });
     let kept = current.as_ref().map_or("", |(text, _)| text.as_str());
-    let id = page_id(kept);
+    let seen = projection.project(kept);
     let joined = |text: &str| match keep_comments {
         true => with_review_of(text, kept).ok_or_else(|| {
             ApiError::Vault(VaultError::PathInvalid {
@@ -399,24 +400,24 @@ pub(crate) fn save_projected(
         }),
         false => Ok(text.to_owned()),
     };
-    // The page's id finds it, so no guest changes it or picks one. It goes in before the links
-    // are mapped back, so what that shows is checked on the text to store. Text to refuse is
-    // refused first, as an id above it would hide that its frontmatter is left open.
-    let with_id = |text: &str| {
+    // No guest changes the page's id, which finds it, or its write policy, which lets agents in.
+    // Both go in before the links are mapped back, so what that shows is checked on the text to
+    // store. Text to refuse is refused first, as a block above it would hide that its
+    // frontmatter is left open.
+    let with_keys = |text: &str| {
         joined(text)?;
-        Ok::<_, ApiError>(keep_page_id(text, id.as_deref()))
+        Ok::<_, ApiError>(keep_member_keys(text, &seen))
     };
     let raw = match &current {
         None => {
-            let raw = projection.unproject(&with_id(&incoming(""))?, &[]);
+            let raw = projection.unproject(&with_keys(&incoming(""))?, &[]);
             projection.restore_links(raw, &[], earlier)
         }
         Some((current, _)) => {
-            let seen = projection.project(current);
             let seen_hash = RevHash::of(seen.as_bytes());
             if base == Some(&seen_hash) || seen == pushed {
                 let known = [current.as_str()];
-                let raw = projection.unproject(&with_id(&incoming(current))?, &known);
+                let raw = projection.unproject(&with_keys(&incoming(current))?, &known);
                 projection.restore_links(raw, &known, earlier)
             } else {
                 let base_text = raw_base
@@ -436,7 +437,7 @@ pub(crate) fn save_projected(
                     return Err(conflict(guest, seen_hash));
                 };
                 let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
-                let raw = projection.unproject(&with_id(&merged)?, &known);
+                let raw = projection.unproject(&with_keys(&merged)?, &known);
                 projection.restore_links(raw, &known, earlier)
             }
         }

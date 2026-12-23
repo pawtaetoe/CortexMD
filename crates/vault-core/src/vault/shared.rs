@@ -313,6 +313,13 @@ mod tests {
         // A conflict copy holding the id never counts as the page.
         let original = text(&vault, "work/acme.md");
         put(&mut vault, "work/acme.conflict-d1.md", &original);
+        assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme.clone()]);
+        // Nor once renamed, when it becomes a page of its own.
+        let copy = VaultPath::parse("work/acme.conflict-d1.md").unwrap();
+        let rev = vault.read(&copy).unwrap().1;
+        let page = VaultPath::parse("work/other.md").unwrap();
+        vault.move_note(&copy, &page, &rev, &human()).unwrap();
+        assert_eq!(text(&vault, "work/other.md"), "# Acme\n");
         assert_eq!(vault.pages_with_id(&id).unwrap(), vec![acme]);
     }
 

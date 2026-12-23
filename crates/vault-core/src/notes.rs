@@ -1,4 +1,5 @@
 pub(crate) mod actor;
+pub(crate) mod align;
 pub(crate) mod calendar;
 pub(crate) mod diff;
 pub(crate) mod envelope;

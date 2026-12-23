@@ -1,10 +1,12 @@
 use std::ops::Range;
 
+use crate::index::code::{
+    Wikilinks, code_free_lines, ends_in_code, inline_code_ranges, paragraphs, plain_code_ranges,
+};
 use crate::notes::gh_ref::{GH_SCHEME, IssueRef};
 
 const OPEN: &str = "[[";
 const CLOSE: &str = "]]";
-const FENCE: &str = "```";
 // Starts a link into a space, `[[@space/path]]` (docs/06 §5).
 const SPACE_SCHEME: char = '@';
 // Longest link snippet, in chars, before the ellipses a cut adds.
@@ -249,28 +251,48 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
 pub(crate) fn every_line_link(line: &str) -> Vec<LineLink> {
     // Spans and links both come in order, so each span is passed once.
     let mut code = inline_code_ranges(line).into_iter().peekable();
+    let mut wikilinks = Wikilinks::new(line);
     let mut links = Vec::new();
-    let mut from = 0;
+    let (mut from, mut close) = (0, 0);
     while let Some(found) = line[from..].find(OPEN) {
         let open = from + found;
         let inner_start = open + OPEN.len();
-        let Some(close) = line[inner_start..].find(CLOSE) else {
-            break;
+        if close < inner_start {
+            let Some(found) = line[inner_start..].find(CLOSE) else {
+                break;
+            };
+            close = inner_start + found;
+        }
+        // Brackets that make no link leave the next ones to.
+        let inner_end = match wikilinks.close(open) {
+            Some(end) => end,
+            None if line[inner_start..close].contains(OPEN) => {
+                from = open + 1;
+                continue;
+            }
+            None => close,
         };
-        let inner_end = inner_start + close;
-        from = inner_end + CLOSE.len();
-        let before = line[..open].chars().last();
         while code.next_if(|span| span.end <= open).is_some() {}
-        if before == Some('\\') {
+        let span = code.peek().filter(|span| span.contains(&open));
+        // Code that ends inside the brackets makes no link of them.
+        if span.is_some_and(|span| span.end < inner_end + CLOSE.len()) {
+            from = open + 1;
             continue;
         }
-        let embedded = before == Some('!');
+        from = inner_end + CLOSE.len();
+        let before = &line[..open];
+        // A backslash that is escaped itself escapes nothing.
+        if (before.len() - before.trim_end_matches('\\').len()) % 2 == 1 {
+            from = open + 1;
+            continue;
+        }
+        let embedded = before.ends_with('!');
         let start = if embedded { open - 1 } else { open };
         links.push(LineLink {
             inner: inner_start..inner_end,
             whole: start..from,
             embedded,
-            in_code: code.peek().is_some_and(|span| span.contains(&open)),
+            in_code: span.is_some(),
         });
     }
     links
@@ -286,16 +308,35 @@ pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
         .collect()
 }
 
-// Every link of `text` outside fenced code, those in inline code too, placed in `text`.
+// Every link of `text` outside fenced code, those in inline code too, placed in `text`. One in
+// code on its own line only, as code over two lines ends there, isn't in code, nor is one that only some readers have there.
 fn text_links(text: &str) -> Vec<LineLink> {
-    code_free_lines(text)
-        .into_iter()
-        .flat_map(|(offset, line)| {
-            every_line_link(line)
-                .into_iter()
-                .map(move |link| link.at(offset))
-        })
-        .collect()
+    let lines = code_free_lines(text);
+    let paragraphs = paragraphs(text, &lines);
+    let mut readings = [inline_code_ranges, plain_code_ranges].map(|code_ranges| {
+        paragraphs
+            .iter()
+            .flat_map(move |paragraph| {
+                let start = paragraph.start;
+                code_ranges(&text[paragraph.clone()])
+                    .into_iter()
+                    .map(move |span| start + span.start..start + span.end)
+            })
+            .peekable()
+    });
+    let mut links = Vec::new();
+    for (offset, line) in lines {
+        for link in every_line_link(line) {
+            let mut link = link.at(offset);
+            let start = link.inner.start;
+            for code in &mut readings {
+                while code.next_if(|span| span.end <= start).is_some() {}
+                link.in_code &= code.peek().is_some_and(|span| span.contains(&start));
+            }
+            links.push(link);
+        }
+    }
+    links
 }
 
 // The links of a note's frontmatter and the body after it, those in inline code too. The
@@ -303,10 +344,10 @@ fn text_links(text: &str) -> Vec<LineLink> {
 // link that only shows when they are read together counts too.
 pub(crate) fn note_line_links(frontmatter: &str, body: &str) -> Vec<LineLink> {
     let mut links = text_links(&[frontmatter, body].concat());
-    if frontmatter.contains(FENCE) {
+    if ends_in_code(frontmatter) {
         let start = frontmatter.len();
         links.extend(text_links(body).into_iter().map(|link| link.at(start)));
-        links.sort_by_key(|link| link.inner.start);
+        links.sort_by_key(|link| (link.inner.start, link.in_code));
         links.dedup_by_key(|link| link.inner.start);
     }
     links
@@ -357,30 +398,6 @@ fn first_link_at(text: &str, slug: &str) -> Option<usize> {
         .into_iter()
         .find(|link| link.slug.eq_ignore_ascii_case(slug))
         .map(|link| link.target.start)
-}
-
-// Lines outside fenced code blocks, with their byte offset into `text`.
-pub fn code_free_lines(text: &str) -> Vec<(usize, &str)> {
-    let mut lines = Vec::new();
-    let mut offset = 0;
-    let mut in_fence = false;
-    for raw in text.split_inclusive('\n') {
-        let line = raw.trim_end_matches(['\n', '\r']);
-        if line.trim_start().starts_with(FENCE) {
-            in_fence = !in_fence;
-        } else if !in_fence {
-            lines.push((offset, line));
-        }
-        offset += raw.len();
-    }
-    lines
-}
-
-// Byte ranges of paired backtick code spans in one line.
-pub(crate) fn inline_code_ranges(line: &str) -> Vec<Range<usize>> {
-    let ticks: Vec<usize> = line.match_indices('`').map(|(index, _)| index).collect();
-    let (pairs, _) = ticks.as_chunks::<2>();
-    pairs.iter().map(|[open, close]| *open..close + 1).collect()
 }
 
 #[cfg(test)]
@@ -596,5 +613,93 @@ Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[
         assert_eq!(links[1].inner, 14..15);
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    }
+
+    // The links of `text` in code or not, by what is in their brackets.
+    fn links_by_code(text: &str) -> (Vec<&str>, Vec<&str>) {
+        let links = note_line_links("", text);
+        let of = |in_code: bool| {
+            links
+                .iter()
+                .filter(|link| link.in_code == in_code)
+                .map(|link| &text[link.inner.clone()])
+                .collect()
+        };
+        (of(false), of(true))
+    }
+
+    #[test]
+    fn a_link_next_to_misleading_backticks_is_still_a_link() {
+        for text in [
+            "It\\`s [[x]] isn\\`t",
+            "`` a ` b `` [[x]] `c`",
+            "a ``` b ` [[x]] ``",
+            "a ` b\n\n[[x]] ` c",
+            "\\\\[[x]]",
+            "````\n```\n````\n[[x]]\n```\n```",
+            "~~~\n```\n~~~\n[[x]]",
+            "```\n~~~\n```\n[[x]]",
+            "```a``` b\n[[x]]",
+            "- ```\n  a\n  ```\n- [[x]]",
+            "> ```\n> a\n\n[[x]]",
+            "- ```\n  a\n\n[[x]]",
+            "<!--\n```\n-->\n[[x]]",
+        ] {
+            assert_eq!(links_by_code(text), (vec!["x"], vec![]), "{text}");
+        }
+    }
+
+    // Readers without wikilinks pair the alias's backtick with the next.
+    #[test]
+    fn a_link_only_some_readers_have_in_code_is_a_link() {
+        let text = "[[a|b ` c]] ` [[x]] `";
+        assert_eq!(links_by_code(text), (vec!["a|b ` c", "x"], vec![]));
+    }
+
+    #[test]
+    fn a_link_in_code_is_none() {
+        for text in ["`[[x]]`", "`` ` [[x]] ``", "a `b [[x]] c` d", "\\\\`[[x]]`"] {
+            assert_eq!(links_by_code(text), (vec![], vec!["x"]), "{text}");
+        }
+        for text in [
+            "```\n[[x]]\n```",
+            "````\n```\n[[x]]\n````",
+            "~~~ md\n[[x]]\n```\n[[x]]\n~~~",
+            "```\n[[x]]",
+            "> ```\n> [[x]]\n> ```",
+            "- ```\n  [[x]]\n  ```",
+            "1. - ~~~\n     [[x]]\n     ~~~",
+        ] {
+            assert_eq!(links_by_code(text), (vec![], vec![]), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_rename_follows_links_the_editor_shows() {
+        let text = "It\\`s [[a/b]] isn\\`t\n\n````\n```\n[[a/b]]\n````\n\nAlso [[a/b|again]]\n";
+        let moved = rewrite_links(text, |slug| (slug == "a/b").then(|| "z/b".to_owned()));
+        assert_eq!(
+            moved.unwrap(),
+            "It\\`s [[z/b]] isn\\`t\n\n````\n```\n[[a/b]]\n````\n\nAlso [[z/b|again]]\n",
+        );
+    }
+
+    #[test]
+    fn reading_code_in_a_large_page_stays_quick() {
+        let started = std::time::Instant::now();
+        for piece in [
+            "`",
+            "a ` [[x]] `` ",
+            "[[",
+            "> ",
+            "- ",
+            "- ```\n x\n",
+            "\\`[[x]]\n",
+            "~~~\n```\n",
+        ] {
+            note_line_links("", &piece.repeat(1_000_000 / piece.len()));
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
     }
 }

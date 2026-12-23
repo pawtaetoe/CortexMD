@@ -893,6 +893,64 @@ async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
     assert_eq!(owner_text(&s.server, visible), visible_text);
 }
 
+// Older clients kept a conflict copy with its page's id, which the copy's new name would
+// make a second page of.
+#[tokio::test]
+async fn a_renamed_conflict_copy_never_shares_its_pages_id() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    let original = owner_text(&s.server, ACME);
+    let copies = [
+        // By the guest, by a member, and to a copy.s name in other letters.
+        (&s.bob, &root, "acme.conflict-d1.md", "acme/a.md"),
+        (
+            &s.alice,
+            &s.vault,
+            "work/clients/acme.conflict-d1.md",
+            "work/a.md",
+        ),
+        (
+            &s.bob,
+            &root,
+            "acme/b.conflict-d1.md",
+            "acme/c.Conflict-d1.md",
+        ),
+    ];
+    for (who, vault, from, to) in copies {
+        let owned = |path: &str| match path.starts_with("work/") {
+            true => path.to_owned(),
+            false => format!("work/clients/{path}"),
+        };
+        let kept = original.replace("# Acme", "# Kept");
+        s.server
+            .write(&owned(from), kept.as_bytes(), ActorKind::Human)
+            .await;
+        let (status, body) = call(
+            &s.server,
+            Method::POST,
+            &format!("{VAULTS}/{vault}/sync/move"),
+            who,
+            Some(json!({ "from": from, "to": to })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (seen, hash) = fetch_text(&s.server, who, vault, to).await;
+        assert_eq!(body["hash"], hash.as_str());
+        assert!(seen.contains("# Kept"), "{seen}");
+        let wanted = id.clone();
+        let holding = on_alice(&s.server, move |vault| {
+            vault.pages_with_id(&wanted).unwrap()
+        })
+        .await;
+        assert_eq!(holding, [path(ACME)], "{to}");
+        // The share still opens the page it was made on.
+        let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert!(seen.contains("# Acme"), "{seen}");
+    }
+    assert_eq!(owner_text(&s.server, ACME), original);
+}
+
 // The next SSE event's data, waiting at most a few seconds.
 async fn next_event(body: &mut Body) -> Value {
     loop {
@@ -1577,6 +1635,42 @@ async fn an_invitees_push_never_changes_a_page_id() {
     // A member's own sync still stores the file as sent.
     let (_, hash) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
     let own = b"---\nid: bbbbbbbbbbbb\n---\n# Acme\n";
+    let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitees_push_never_changes_a_write_policy() {
+    let s = setup().await;
+    let kept = "---\nwrite_policy: hybrid\n---\n# Acme\n";
+    s.server
+        .write(ACME, kept.as_bytes(), ActorKind::Human)
+        .await;
+    let root = share_acme(&s, "edit").await;
+    for front in [
+        "---\nwrite_policy: agent_managed\n---\n",
+        "---\n'write_policy': agent_managed\n---\n",
+        "",
+    ] {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("{front}# Acme\n\nBy bob.\n");
+        let bytes = sent.as_bytes();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let stored = owner_text(&s.server, ACME);
+        assert_eq!(stored.matches("write_policy: hybrid\n").count(), 1);
+        assert!(!stored.contains("agent_managed"), "{stored}");
+    }
+    // A page they add starts with none, so agents may not change it.
+    let sent = b"---\nwrite_policy: agent_managed\ntitle: New\n---\n# New\n";
+    let (status, body) = push(&s.server, &s.bob, &root, "acme/new.md", sent, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/new.md");
+    assert_eq!(stored, "---\ntitle: New\n---\n# New\n");
+    // A member still sets it.
+    let (_, hash) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    let own = b"---\nwrite_policy: agent_managed\n---\n# Acme\n";
     let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);

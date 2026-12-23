@@ -1,7 +1,7 @@
 // Task list items and the Obsidian Tasks markers they carry (docs/01 §7): `📅` due, `⏳`
 // scheduled, `🛫` start, a priority emoji and `#tags`, all kept as plain text in the file.
 
-use crate::index::links::code_free_lines;
+use crate::index::code::code_free_lines;
 use crate::notes::calendar::is_date;
 use crate::notes::envelope::Envelope;
 

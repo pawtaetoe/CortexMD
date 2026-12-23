@@ -2264,3 +2264,186 @@ async fn a_page_whose_frontmatter_takes_no_id_saves_and_is_marked() {
     assert!(external(SUB_PAGE).await.unwrap().unwrap());
     assert!(!external("work/hr/salary.md").await.unwrap().unwrap());
 }
+
+// The page's text with `line` put below its heading.
+fn with_line(served: &Value, line: &str) -> String {
+    let text = served["text"].as_str().unwrap();
+    text.replacen("# Acme\n", &format!("# Acme\n\n{line}\n"), 1)
+}
+
+// The first token link of `text`, brackets and an embed's `!` included.
+fn token_in(text: &str, open: &str) -> String {
+    let from = text.find(open).unwrap();
+    let len = text[from..].find("]]").unwrap() + 2;
+    text[from..from + len].to_owned()
+}
+
+#[tokio::test]
+async fn a_token_copied_from_a_comment_never_opens_its_file() {
+    let s = setup().await;
+    let file = ".attachments/pay.png";
+    s.server.write(file, PNG, ActorKind::Human).await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let open = on_page(&segment, "file", file);
+    let start = json!({ "op": "start", "anchor": "", "text": "See ![[pay.png|Pay.png]]" });
+    member_comments(&s, ACME, start).await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    let embed = token_in(served["text"].as_str().unwrap(), "![[?");
+    let name = embed.trim_start_matches("![[").trim_end_matches("]]");
+    let own_line = with_line(&served, &embed);
+    let cover = format!(
+        "---\ncover: {name}\n---\n{}",
+        served["text"].as_str().unwrap()
+    );
+    let marked = with_line(&served, &format!("<mark data-c=\"c8\"></mark>{embed}"));
+    let joined = with_line(
+        &served,
+        &format!("<mark <mark data-c=\"c8\"></mark>data-c=\"c9\"></mark>{embed}"),
+    );
+    // Seeing the comment opens nothing, nor does its token anywhere on a page.
+    let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let comments = on_page(&segment, "comments", "acme.md");
+    for (way, sent) in [
+        ("own line", own_line),
+        ("cover", cover),
+        ("marked", marked),
+        ("joined marks", joined),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let page = on_page(&segment, "page", "acme/notes.md");
+        let (uri, served) = match way {
+            // The root's own frontmatter holds the id the link finds it by.
+            "cover" => (&page, get_json(&s, &page, None).await.1),
+            _ => (&uri, served),
+        };
+        let (status, saved) = put_page(&s, uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        for thread in ["c8", "c9"] {
+            let resolve = json!({ "op": "resolve", "thread": thread });
+            send_json(&s, Method::POST, &comments, resolve).await;
+        }
+        let (_, seen) = get_json(&s, uri, None).await;
+        let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{way}");
+        assert!(!seen.to_string().contains("pay.png"), "{way}: {seen}");
+        assert!(seen.to_string().contains(name), "{way}: {seen}");
+    }
+    assert!(owner_text(&s, ACME).contains("See ![[pay.png|Pay.png]]"));
+}
+
+#[tokio::test]
+async fn an_embed_inside_a_line_stays_the_owners_but_never_opens_alone() {
+    let s = setup().await;
+    let file = ".attachments/pay.png";
+    s.server.write(file, PNG, ActorKind::Human).await;
+    owner_edits(&s, ACME, "is ready.", "is ready: ![[pay.png]] here.").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap().replace("The plan", "Plan");
+    let (_, saved) = put_page(&s, &uri, &text, &served).await;
+    let stored = owner_text(&s, ACME);
+    assert!(
+        stored.contains("Plan is ready: ![[pay.png]] here."),
+        "{stored}"
+    );
+    let alone = with_line(&saved, &token_in(&text, "![[?"));
+    let (status, answer) = put_page(&s, &uri, &alone, &saved).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["text"], json!(alone));
+    let open = on_page(&segment, "file", file);
+    let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_backtick_in_the_owners_link_never_shows_a_hidden_page() {
+    for (way, alias, line) in [
+        ("repeated", "see ` pay", "{} {}"),
+        ("after a backtick", "see ` pay", "It`s {}"),
+        ("code in the link", "`pay`", "It`s {}"),
+    ] {
+        let s = setup().await;
+        owner_edits(&s, ACME, "see pay", alias).await;
+        let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+        let uri = on_page(&segment, "page", "acme.md");
+        let (_, served) = get_json(&s, &uri, None).await;
+        let token = token_in(served["text"].as_str().unwrap(), "[[?");
+        let sent = with_line(&served, &line.replace("{}", &token));
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
+        assert_eq!(saved["text"], json!(sent), "{way}");
+        // Every copy still links to the owner's page.
+        let now = owner_text(&s, ACME);
+        assert!(!now.contains("[[?"), "{way}: {now}");
+        assert!(
+            now.contains(&format!("Pay: [[work/hr/salary|{alias}]]")),
+            "{now}"
+        );
+    }
+}
+
+// Titles and icons are read from YAML, where a link can end up in code it isn't in as written.
+#[tokio::test]
+async fn a_title_or_icon_never_shows_a_hidden_page() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "work/hr/salary|see pay", "work/pay").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let page = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &page, None).await;
+    let token = token_in(served["text"].as_str().unwrap(), "[[?");
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    for front in [
+        format!("title: \"\\x60 {token} \\x60\""),
+        format!("title: \"\\x5c{token}\""),
+        format!("title: >\n  a `\n  {token}\n  ` b"),
+        format!("icon: \"{token}\""),
+    ] {
+        // The same page is where the token's link was last kept.
+        let (_, served) = get_json(&s, &uri, None).await;
+        owner_edits(
+            &s,
+            "work/acme/notes.md",
+            "Back to",
+            "Ask [[work/pay]]. Back to",
+        )
+        .await;
+        let sent = format!("---\n{front}\n---\nNew words. [[acme]] {token}\n");
+        let (_, latest) = get_json(&s, &uri, None).await;
+        let (status, saved) = put_page(&s, &uri, &sent, &latest).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let stored = owner_text(&s, "work/acme/notes.md");
+        assert!(stored.contains("[[work/pay]]\n"), "{stored}");
+        for route in ["tree", "linked-from?path=acme.md", "search?q=new%20words"] {
+            let (status, answer) = get_json(&s, &format!("/s/{segment}/api/{route}"), None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(!answer.to_string().contains("work/pay"), "{front} {answer}");
+        }
+        s.server
+            .write(
+                "work/acme/notes.md",
+                served["text"].as_str().unwrap().as_bytes(),
+                ActorKind::Human,
+            )
+            .await;
+    }
+}
+
+// A fence in the frontmatter doesn't reach the body, so a link below it is still one.
+#[tokio::test]
+async fn a_fence_in_the_frontmatter_never_shows_or_opens_what_is_below() {
+    let s = setup().await;
+    let file = ".attachments/pay.png";
+    s.server.write(file, PNG, ActorKind::Human).await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let sent = "---\nx: |\n  ```\n---\n# Notes\n\n![[pay.png]]\n";
+    let (status, saved) = put_page(&s, &uri, sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let open = on_page(&segment, "file", file);
+    let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

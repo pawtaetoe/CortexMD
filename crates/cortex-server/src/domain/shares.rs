@@ -331,7 +331,9 @@ fn level_of(share: &ShareRow) -> DirectoryResult<Level> {
 #[derive(Clone, Debug)]
 pub struct ShareView {
     pub scope: ShareScope,
+    // The root's title as the guest sees it.
     pub title: String,
+    owner_title: String,
     key: Vec<u8>,
     level: Level,
     // The guest's shares on pages below the root, which raise the level under them.
@@ -381,10 +383,17 @@ impl ShareView {
             attachments.insert(owner.clone(), guest.clone());
         }
         let (text, _) = vault.read(&root)?;
-        let title = NoteFacts::extract(&root, &String::from_utf8_lossy(&text)).title;
+        let text = String::from_utf8_lossy(&text);
+        let projection = Projection {
+            scope: &scope,
+            key: &grant.key,
+            attachments: &attachments,
+        };
+        let title = NoteFacts::extract(&root, &projection.project(&text)).title;
         Ok(Resolved::Root(Self {
             scope,
             title,
+            owner_title: NoteFacts::extract(&root, &text).title,
             key: grant.key.clone(),
             level: grant.level,
             nested,
@@ -461,7 +470,7 @@ pub async fn with_view<T: Send + 'static>(
         .run(move |vault| -> Result<_, VaultError> {
             Ok(match ShareView::resolve(vault, &seen)? {
                 Resolved::Root(view) => {
-                    let found = Some((view.scope.root(), view.title.clone()));
+                    let found = Some((view.scope.root(), view.owner_title.clone()));
                     (Some(found), Some(work(vault, &view)))
                 }
                 Resolved::Nested => (None, None),

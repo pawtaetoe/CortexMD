@@ -171,7 +171,7 @@ fn count_open_reviews(review: &str) -> usize {
 
 // `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`; a page embed
 // (`![[page]]`) is a link instead.
-fn embed(line: &str) -> Option<Embed> {
+pub(crate) fn embed(line: &str) -> Option<Embed> {
     let inner = line
         .trim()
         .strip_prefix(EMBED_OPEN)?

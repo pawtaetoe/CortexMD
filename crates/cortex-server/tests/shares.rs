@@ -1483,3 +1483,56 @@ async fn a_hidden_link_an_invitee_cuts_and_pastes_stays_the_owners() {
     }
     assert_eq!(owner_text(&s.server, ACME), raw);
 }
+
+// An invited editor saves the whole file, comments and all, so they can take one apart.
+#[tokio::test]
+async fn an_invitee_never_opens_a_file_or_page_from_a_comment() {
+    let s = setup().await;
+    let uri = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let words = "See ![[secret.pdf]] and [[work/hr/bonus|see ` it]]";
+    let start = json!({ "op": "start", "anchor": "", "text": words });
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("![[?")).unwrap();
+    let tokens = &line[line.find("![[?").unwrap()..];
+    let (embed, link) = tokens.split_once(" and ").unwrap();
+    let sent = text
+        .replace("<!-- cortex-review:start -->", "")
+        .replace("<!-- cortex-review:end -->", "")
+        .replace(line, &format!("{embed}\n\n{link} {link}"));
+    let (status, body) = push(
+        &s.server,
+        &s.bob,
+        &vault_id,
+        "acme.md",
+        sent.as_bytes(),
+        Some(&base),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert_eq!(seen, sent);
+    let (status, _, _) = fetch(&s.server, &s.bob, &vault_id, ".attachments/secret.pdf").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let stored = owner_text(&s.server, ACME);
+    assert_eq!(stored.matches("[[work/hr/bonus|").count(), 2, "{stored}");
+}
+
+#[tokio::test]
+async fn a_shared_pages_name_never_shows_a_hidden_link() {
+    let s = setup().await;
+    let raw = owner_text(&s.server, ACME);
+    let titled = raw.replacen("# Acme", "# Acme [[work/hr/salary]]", 1);
+    s.server
+        .write(ACME, titled.as_bytes(), ActorKind::Human)
+        .await;
+    share_acme(&s, "view").await;
+    let (_, listed) = call(&s.server, Method::GET, VAULTS, &s.bob, None).await;
+    let listed = listed.to_string();
+    assert!(
+        listed.contains("Acme [[?") && !listed.contains("salary"),
+        "{listed}"
+    );
+}

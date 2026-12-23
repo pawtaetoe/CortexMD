@@ -8,7 +8,7 @@ use std::ops::Range;
 use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
-use crate::index::links::{code_free_lines, inline_code_ranges, wikilink_inners};
+use crate::index::links::{code_free_lines, inline_code_ranges, note_link_inners};
 use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
 use crate::store::writer::normalize_text;
 
@@ -865,6 +865,21 @@ fn marks(body: &str) -> Vec<Mark> {
     found
 }
 
+// `line` as it reads once its comment marks are gone; `None` when text around their tags
+// would join into another tag.
+pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
+    let mut parts = line.split(MARK_OPEN);
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once(MARK_ID_END) {
+            Some((id, rest)) if is_comment_id(id) => out.push_str(rest),
+            _ => return None,
+        }
+    }
+    let out = out.replace(MARK_CLOSE, "");
+    (!out.contains(MARK_OPEN) && !out.contains(MARK_CLOSE)).then_some(out)
+}
+
 // The envelope's body with each mark of `id` replaced by `replacement`, or by its passage when
 // `None`, and whether it had one. Text on both sides of a tag can join into Markdown that
 // hides a link from projection, such as a code fence above it, so that stays apart.
@@ -953,9 +968,8 @@ fn separator(before: &str, after: &str) -> Option<char> {
 
 // Whether each link outside code in the kept parts of `body` is still one in `replaced`.
 fn keeps_links(frontmatter: &str, body: &str, replaced: &str, kept: &[Kept]) -> bool {
-    // A code fence in the frontmatter counts for the body too.
     let starts = |body: &str| -> Vec<usize> {
-        wikilink_inners(&[frontmatter, body].concat())
+        note_link_inners(frontmatter, body)
             .into_iter()
             .filter_map(|(inner, _)| inner.start.checked_sub(frontmatter.len()))
             .collect()

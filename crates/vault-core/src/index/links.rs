@@ -269,6 +269,24 @@ pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
     inners
 }
 
+// As `wikilink_inners`, for a note's frontmatter and the body after it. The index reads the
+// body alone, so a code fence in the frontmatter hides nothing below it; a link that only
+// shows when they are read together counts too.
+pub(crate) fn note_link_inners(frontmatter: &str, body: &str) -> Vec<(Range<usize>, bool)> {
+    let mut inners = wikilink_inners(&[frontmatter, body].concat());
+    if frontmatter.contains(FENCE) {
+        let start = frontmatter.len();
+        inners.extend(
+            wikilink_inners(body)
+                .into_iter()
+                .map(|(inner, embed)| (start + inner.start..start + inner.end, embed)),
+        );
+        inners.sort_by_key(|(inner, _)| inner.start);
+        inners.dedup();
+    }
+    inners
+}
+
 // As `wikilink_inners`, leaving out embeds.
 fn plain_wikilink_inners(text: &str) -> impl Iterator<Item = Range<usize>> {
     wikilink_inners(text)

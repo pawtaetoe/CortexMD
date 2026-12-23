@@ -223,11 +223,12 @@ pub async fn tree(
                             Err(VaultError::NotFound(_)) => continue,
                             Err(error) => return Err(guest_error(error, &file.guest)),
                         };
-                        let facts = NoteFacts::extract(&file.owner, &text(&bytes));
+                        let seen = projection.project(&text(&bytes));
+                        let facts = NoteFacts::extract(&file.owner, &seen);
                         pages.push(TreePage {
                             parent: parent_of(&file.guest).filter(|up| known.contains(up)),
                             path: file.guest,
-                            title: projection.project(&facts.title),
+                            title: facts.title,
                             icon: facts.icon,
                         });
                     }

@@ -1,9 +1,13 @@
 // A share root as an invitee's agents see it (docs/06 §10, Agents): notes at root-relative
 // paths with links projected, revs of the projected text, search matching only that text,
 // and edits made on it and mapped back. Callers pass owner paths in the root's namespace.
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use super::agent::moved_event;
 use super::{NoteSlice, Outline, OutlineLink, Vault, slug_of};
 use crate::error::{Result, VaultError};
+use crate::index::extract::NoteFacts;
 use crate::index::index_db::{
     CalendarEvent, CalendarTask, ListedTask, SearchFilter, SearchHit, TaskQuery, is_cjk,
 };
@@ -42,6 +46,60 @@ pub enum ProjectedEdit<'a> {
     MoveEvent {
         date: &'a str,
     },
+}
+
+// What a guest's listings show of the notes they name, each read once. A title, an icon or a
+// task is taken from the projected text: on its own, a link in it could read as code, which
+// projection leaves as stored.
+struct SeenNotes<'a> {
+    vault: &'a Vault,
+    view: &'a Projection<'a>,
+    notes: HashMap<String, SeenNote>,
+}
+
+struct SeenNote {
+    title: String,
+    icon: Option<String>,
+    rev_hash: RevHash,
+    // By line.
+    tasks: HashMap<usize, String>,
+}
+
+impl<'a> SeenNotes<'a> {
+    fn new(vault: &'a Vault, view: &'a Projection<'a>) -> Self {
+        Self {
+            vault,
+            view,
+            notes: HashMap::new(),
+        }
+    }
+
+    // Note `owner`; `None` when it is gone.
+    fn get(&mut self, owner: &str) -> Result<Option<&SeenNote>> {
+        let entry = match self.notes.entry(owner.to_owned()) {
+            Entry::Occupied(entry) => return Ok(Some(entry.into_mut())),
+            Entry::Vacant(entry) => entry,
+        };
+        let path = VaultPath::parse(owner)?;
+        let text = match self.vault.read_text(&path) {
+            Err(VaultError::NotFound(_)) => return Ok(None),
+            result => result?.0,
+        };
+        let seen = self.view.project(&text);
+        let facts = NoteFacts::extract(&path, &seen);
+        Ok(Some(
+            entry.insert(SeenNote {
+                title: facts.title,
+                icon: facts.icon,
+                rev_hash: RevHash::of(seen.as_bytes()),
+                tasks: facts
+                    .tasks
+                    .into_iter()
+                    .map(|task| (task.line, task.text))
+                    .collect(),
+            }),
+        ))
+    }
 }
 
 impl Vault {
@@ -98,7 +156,7 @@ impl Vault {
             let shown = view.project(&referrer_text);
             backlinks.push(OutlineLink {
                 path: guest,
-                title: view.project(&link.title),
+                title: NoteFacts::extract(&referrer, &shown).title,
                 line,
                 snippet: snippet_of(shown.lines().nth(line - 1).unwrap_or_default()),
             });
@@ -136,7 +194,8 @@ impl Vault {
             let Some(guest) = view.scope.to_guest(&hit.path) else {
                 continue;
             };
-            let text = match self.read_text(&VaultPath::parse(&hit.path)?) {
+            let owner = VaultPath::parse(&hit.path)?;
+            let text = match self.read_text(&owner) {
                 Err(VaultError::NotFound(_)) => continue,
                 result => result?.0,
             };
@@ -146,7 +205,7 @@ impl Vault {
             };
             hits.push(SearchHit {
                 path: guest,
-                title: view.project(&hit.title),
+                title: NoteFacts::extract(&owner, &seen).title,
                 snippet,
                 rev_hash: RevHash::of(seen.as_bytes()),
                 ..hit
@@ -164,28 +223,40 @@ impl Vault {
         view: &Projection,
     ) -> Result<(Vec<CalendarEvent>, Vec<CalendarTask>)> {
         let (events, tasks) = self.calendar(from, to)?;
-        let events = events
-            .into_iter()
-            .filter_map(|event| {
-                Some(CalendarEvent {
-                    path: view.scope.to_guest(&event.path)?,
-                    title: view.project(&event.title),
-                    ..event
-                })
-            })
-            .collect();
-        let mut seen = Vec::new();
+        let mut notes = SeenNotes::new(self, view);
+        let mut seen_events = Vec::new();
+        for event in events {
+            let Some(guest) = view.scope.to_guest(&event.path) else {
+                continue;
+            };
+            let Some(note) = notes.get(&event.path)? else {
+                continue;
+            };
+            seen_events.push(CalendarEvent {
+                path: guest,
+                title: note.title.clone(),
+                icon: note.icon.clone(),
+                ..event
+            });
+        }
+        let mut seen_tasks = Vec::new();
         for mut task in tasks {
             let Some(guest) = view.scope.to_guest(&task.path) else {
                 continue;
             };
-            task.rev_hash = self.guest_rev(&VaultPath::parse(&task.path)?, view)?;
+            let Some(note) = notes.get(&task.path)? else {
+                continue;
+            };
+            let Some(text) = note.tasks.get(&task.task.line) else {
+                continue;
+            };
             task.path = guest;
-            task.title = view.project(&task.title);
-            task.task.text = view.project(&task.task.text);
-            seen.push(task);
+            task.title = note.title.clone();
+            task.rev_hash = note.rev_hash.clone();
+            task.task.text = text.clone();
+            seen_tasks.push(task);
         }
-        Ok((events, seen))
+        Ok((seen_events, seen_tasks))
     }
 
     // `tasks` keeping the namespace's, at guest paths, with projected titles, text and revs;
@@ -201,15 +272,23 @@ impl Vault {
             page: page.as_deref(),
             ..*query
         };
+        let mut notes = SeenNotes::new(self, view);
         let mut seen = Vec::new();
         for mut listed in self.tasks(&query)? {
             let Some(guest) = view.scope.to_guest(&listed.path) else {
                 continue;
             };
-            listed.rev_hash = self.guest_rev(&VaultPath::parse(&listed.path)?, view)?;
+            let Some(note) = notes.get(&listed.path)? else {
+                continue;
+            };
+            let Some(text) = note.tasks.get(&listed.task.line) else {
+                continue;
+            };
             listed.path = guest;
-            listed.title = view.project(&listed.title);
-            listed.task.text = view.project(&listed.task.text);
+            listed.title = note.title.clone();
+            listed.icon = note.icon.clone();
+            listed.rev_hash = note.rev_hash.clone();
+            listed.task.text = text.clone();
             seen.push(listed);
         }
         Ok(seen)
@@ -374,10 +453,9 @@ fn snippet_of(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::attachments::text_extractor::TextExtractor;
+    use crate::index::index_db::{DueFilter, TaskStatus};
     use crate::notes::actor::ActorKind;
     use crate::notes::projection::ShareScope;
 
@@ -564,5 +642,49 @@ mod tests {
         assert!(block.contains("|the comment's]]"), "{now}");
         assert!(envelope.body.contains("|the note's]]"), "{now}");
         assert!(!envelope.body.contains("## Agent Review"), "{now}");
+    }
+
+    // A title is read from YAML, whose escapes can put a link in it into code.
+    #[test]
+    fn a_listed_title_or_icon_never_shows_a_hidden_link() {
+        let (_dir, mut vault) = vault_with_acme();
+        put(
+            &mut vault,
+            "work/acme/notes.md",
+            "---\ntitle: \"\\x60 [[work/hr/salary]] \\x60\"\nicon: \"[[work/hr]]\"\n\
+             date: 2026-12-10\n---\nTo [[work/acme]].\n\n- [ ] Ask [[work/hr/salary]] 📅 2026-12-10\n",
+        );
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = Projection {
+            scope: &scope,
+            key: b"k",
+            attachments: &none,
+        };
+        let (events, dated) = vault
+            .guest_calendar("2026-12-10", "2026-12-10", &view)
+            .unwrap();
+        assert_eq!((events.len(), dated.len()), (1, 1));
+        let query = TaskQuery {
+            status: TaskStatus::Open,
+            due: DueFilter::Any,
+            page: None,
+            tag: None,
+            limit: 10,
+        };
+        let listed = vault.guest_tasks(&query, &view).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].task.text.starts_with("Ask [[?"));
+        let rev = vault
+            .guest_rev(&owner("work/acme/notes.md"), &view)
+            .unwrap();
+        assert_eq!((&listed[0].rev_hash, &dated[0].rev_hash), (&rev, &rev));
+        let outline = vault.guest_outline(&owner("work/acme.md"), &view).unwrap();
+        let hits = vault
+            .guest_search("ask", &SearchFilter::default(), 10, &view)
+            .unwrap();
+        let seen = format!("{events:?} {dated:?} {listed:?} {outline:?} {hits:?}");
+        assert!(seen.contains("` [[?"), "{seen}");
+        assert!(!seen.contains("work/hr"), "{seen}");
     }
 }

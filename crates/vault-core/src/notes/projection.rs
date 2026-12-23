@@ -1,14 +1,17 @@
 // Link projection for page shares (docs/06 §10, Link Projection): a share root's pages reach
 // a guest at root-relative paths, and every link outside what the guest can see becomes an
 // opaque `[[?<token>]]`, keyed per guest, so a hidden page and a missing one look the same.
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::index::links::{embeds_file, wikilink_inners};
+use crate::index::extract::embed;
+use crate::index::links::{embeds_file, note_link_inners, wikilink_inners};
 use crate::notes::envelope::Envelope;
+use crate::notes::review::without_mark_tags;
 
 const NOTE_EXT: &str = ".md";
 const CONFLICT_MARK: &str = ".conflict-";
@@ -22,6 +25,7 @@ const ATTACHMENTS_DIR: &str = ".attachments/";
 // Frontmatter keys whose value may name an attachment (docs/01 §2).
 const ATTACHMENT_KEYS: [&str; 2] = ["cover", "icon"];
 const MAX_EXT_CHARS: usize = 10;
+const CODE_MARK: char = '`';
 
 // Where a share root sits in its owner's vault: the folder above it and its file stem. The
 // root's namespace is the page, its sub-page folder and their conflict copies.
@@ -151,12 +155,13 @@ impl Projection<'_> {
             let projected = self.project_inner(&text[link.inner.clone()], link.embed)?;
             Some((link.inner, projected))
         });
-        splice(text, targets)
+        splice(text, targets).0
     }
 
     // A guest's `pushed` text as the owner's: tokens and guest paths mapped back through
     // `known` (the owner's current text, then the base), the k-th use of a token to the k-th
     // link it stands for; an embed of an attachment the guest can't see becomes a token.
+    // Nothing goes back that would then show or open what is hidden (`put_back`).
     pub fn unproject(&self, pushed: &str, known: &[&str]) -> String {
         let mut originals: HashMap<(bool, String), Vec<&str>> = HashMap::new();
         for text in known {
@@ -184,15 +189,131 @@ impl Projection<'_> {
                 let count = used.entry(key).or_default();
                 let raw = raws[(*count).min(raws.len() - 1)];
                 *count += 1;
-                return (raw != inner).then(|| (link.inner, raw.to_owned()));
+                return (raw != inner).then(|| (link, raw.to_owned()));
             }
             let mapped = match link.embed {
                 true => self.owner_embed(inner, &by_guest_name),
                 false => self.owner_link(inner),
             };
-            Some((link.inner, mapped?))
+            Some((link, mapped?))
         });
-        splice(pushed, targets)
+        let current = known.first().copied().unwrap_or_default();
+        self.put_back(pushed, targets.collect(), current)
+    }
+
+    // `pushed` with the owner's text put back in each target. The result must show the guest
+    // each one projected, and open no hidden file that `current` doesn't:
+    // - A backtick in the owner's text can put a link in code, which is shown as stored. On
+    //   such a line the names and aliases that bring one lose it.
+    // - What still wouldn't stay hidden is left as the guest sent it.
+    fn put_back(&self, pushed: &str, targets: Vec<(Wikilink, String)>, current: &str) -> String {
+        if targets.is_empty() {
+            return pushed.to_owned();
+        }
+        let opened: HashSet<&str> = self
+            .hidden_files_opened(current, &spans(current), false)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+        let mut lines = Vec::with_capacity(targets.len());
+        let (mut line, mut counted) = (0, 0);
+        for (link, _) in &targets {
+            line += pushed[counted..link.inner.start].matches('\n').count();
+            counted = link.inner.start;
+            lines.push(line);
+        }
+        let mut forms = vec![Form::Whole; targets.len()];
+        // Each pass only takes forms down, so a few settle it.
+        loop {
+            let (indices, chosen): (Vec<usize>, Vec<_>) = targets
+                .iter()
+                .zip(&forms)
+                .enumerate()
+                .filter_map(|(index, ((link, raw), form))| {
+                    let raw = form.of(raw, &pushed[link.inner.clone()], link.embed)?;
+                    Some((index, (link.inner.clone(), raw.into_owned())))
+                })
+                .unzip();
+            let (text, places) = splice(pushed, chosen.into_iter());
+            let shown = spans(&text);
+            let is_shown = |place: &Range<usize>| {
+                shown
+                    .binary_search_by_key(&place.start, |link| link.inner.start)
+                    .is_ok_and(|at| shown[at].inner == *place)
+            };
+            let exposed: HashSet<usize> = indices
+                .iter()
+                .zip(&places)
+                .filter(|(_, place)| !is_shown(place))
+                .map(|(index, _)| lines[*index])
+                .collect();
+            let opens: HashSet<usize> = self
+                .hidden_files_opened(&text, &shown, true)
+                .into_iter()
+                .filter(|(_, name)| !opened.contains(name))
+                .map(|(start, _)| start)
+                .collect();
+            let mut settled = exposed.is_empty();
+            for (index, place) in indices.iter().zip(&places) {
+                if opens.contains(&place.start) {
+                    forms[*index] = Form::Left;
+                    settled = false;
+                }
+            }
+            if settled {
+                return text;
+            }
+            for (form, line) in forms.iter_mut().zip(&lines) {
+                if exposed.contains(line) {
+                    *form = form.next();
+                }
+            }
+        }
+    }
+
+    // The files the guest can't see that `links`, the `spans` of `text`, would open to them:
+    // where each is named, and its name. An embed opens its file alone on a line, as the index
+    // reads it, or once the line's comment marks are gone; `unsure` answers for marks forged
+    // to leave another one behind.
+    fn hidden_files_opened<'t>(
+        &self,
+        text: &'t str,
+        links: &[Wikilink],
+        unsure: bool,
+    ) -> Vec<(usize, &'t str)> {
+        let mut found = Vec::new();
+        // The last line looked at: where it ends, and the file it opens, `Err` when unsure.
+        let mut line = (0, Ok(None));
+        for link in links.iter().filter(|link| link.embed) {
+            let raw = &text[link.inner.clone()];
+            let name = split_target(raw, true).0.trim();
+            let hidden = !is_token(name) && !self.attachments.contains_key(name);
+            if !hidden || !(link.value || embeds_file(raw)) {
+                continue;
+            }
+            if !link.value && link.inner.start >= line.0 {
+                let start = text[..link.inner.start].rfind('\n').map_or(0, |at| at + 1);
+                let end = text[link.inner.end..]
+                    .find('\n')
+                    .map_or(text.len(), |at| link.inner.end + at);
+                let opened = without_mark_tags(&text[start..end])
+                    .map(|line| embed(&line).map(|file| file.path))
+                    .ok_or(());
+                line = (end, opened);
+            }
+            let opens = link.value
+                || match &line.1 {
+                    Ok(path) => path
+                        .as_deref()
+                        .and_then(|path| path.strip_prefix(ATTACHMENTS_DIR))
+                        .is_some_and(|file| file == name),
+                    Err(()) => unsure,
+                };
+            if opens {
+                found.push((link.inner.start, name));
+            }
+        }
+        found
     }
 
     // Puts back the links whose tokens `unproject` found in no `known` text, as after a cut, a
@@ -227,7 +348,7 @@ impl Projection<'_> {
                 let name = split_target(raw, link.embed).0.trim();
                 let file = link.embed && (embeds_file(raw) || is_attachment_name(name));
                 // A backtick could put the link after it in code, which is shown as stored.
-                if file || raw.contains('`') {
+                if file || raw.contains(CODE_MARK) {
                     continue;
                 }
                 let key = self
@@ -249,9 +370,9 @@ impl Projection<'_> {
             let count = used.entry(key).or_default();
             let raw = raws[(*count).min(raws.len() - 1)].clone();
             *count += 1;
-            Some((link.inner, raw))
+            Some((link, raw))
         });
-        splice(&text, targets)
+        self.put_back(&text, targets.collect(), "")
     }
 
     // A link's or embed's inner text as the guest sees it; `None` when unchanged.
@@ -326,24 +447,69 @@ fn split_target(inner: &str, embed: bool) -> (&str, &str) {
 struct Wikilink {
     inner: Range<usize>,
     embed: bool,
+    // Whether it is a frontmatter value rather than in brackets.
+    value: bool,
+}
+
+// How much of the owner's text goes back into a guest's.
+#[derive(Clone, Copy)]
+enum Form {
+    Whole,
+    // Without the backticks it would bring.
+    Plain,
+    // None of it: what the guest sent stays.
+    Left,
+}
+
+impl Form {
+    fn next(self) -> Self {
+        match self {
+            Self::Whole => Self::Plain,
+            Self::Plain | Self::Left => Self::Left,
+        }
+    }
+
+    // The owner's `raw` in this form, in place of the guest's `inner`.
+    fn of<'t>(self, raw: &'t str, inner: &str, embed: bool) -> Option<Cow<'t, str>> {
+        let ticks = |text: &str| text.matches(CODE_MARK).count();
+        match self {
+            Self::Whole => Some(Cow::Borrowed(raw)),
+            Self::Plain if ticks(raw) == ticks(inner) => Some(Cow::Borrowed(raw)),
+            Self::Plain => {
+                let (target, rest) = split_target(raw, embed);
+                let plain = format!("{target}{}", rest.replace(CODE_MARK, ""));
+                (!target.contains(CODE_MARK)).then_some(Cow::Owned(plain))
+            }
+            Self::Left => None,
+        }
+    }
 }
 
 // Every place projection rewrites, in order: wikilinks and embeds, and frontmatter values
 // naming an attachment, which are projected as embeds. The review block is read on its own,
 // so a code fence left open in the body can't hide its links.
 fn spans(text: &str) -> Vec<Wikilink> {
-    let review = Envelope::split(text).review.unwrap_or_default();
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
     let block = text.len() - review.len();
-    let mut spans: Vec<Wikilink> = wikilinks(&text[..block]).collect();
-    spans.extend(wikilinks(review).map(|link| Wikilink {
-        inner: block + link.inner.start..block + link.inner.end,
-        ..link
-    }));
-    spans.extend(
-        attachment_values(text)
+    let in_review = wikilink_inners(review)
+        .into_iter()
+        .map(|(inner, embed)| (block + inner.start..block + inner.end, embed));
+    let mut spans: Vec<Wikilink> =
+        note_link_inners(envelope.frontmatter.unwrap_or_default(), envelope.body)
             .into_iter()
-            .map(|inner| Wikilink { inner, embed: true }),
-    );
+            .chain(in_review)
+            .map(|(inner, embed)| Wikilink {
+                inner,
+                embed,
+                value: false,
+            })
+            .collect();
+    spans.extend(attachment_values(text).into_iter().map(|inner| Wikilink {
+        inner,
+        embed: true,
+        value: true,
+    }));
     spans.sort_by_key(|span| span.inner.start);
     spans
 }
@@ -401,24 +567,22 @@ fn is_attachment_name(value: &str) -> bool {
         && ext.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-// `[[...]]` and `![[...]]` outside fenced and inline code, leaving out escaped `\[[`.
-fn wikilinks(text: &str) -> impl Iterator<Item = Wikilink> {
-    wikilink_inners(text)
-        .into_iter()
-        .map(|(inner, embed)| Wikilink { inner, embed })
-}
-
-// `text` with each range, in order, replaced.
-fn splice(text: &str, targets: impl Iterator<Item = (Range<usize>, String)>) -> String {
+// `text` with each range, in order, replaced, and where each replacement is.
+fn splice(
+    text: &str,
+    targets: impl Iterator<Item = (Range<usize>, String)>,
+) -> (String, Vec<Range<usize>>) {
     let mut out = String::with_capacity(text.len());
+    let mut places = Vec::new();
     let mut copied = 0;
     for (range, replacement) in targets {
         out.push_str(&text[copied..range.start]);
+        places.push(out.len()..out.len() + replacement.len());
         out.push_str(&replacement);
         copied = range.end;
     }
     out.push_str(&text[copied..]);
-    out
+    (out, places)
 }
 
 #[cfg(test)]
@@ -606,5 +770,41 @@ mod tests {
         assert!(!projected.contains("salary"), "{projected}");
         assert!(projected.contains("and [[acme/x]]"), "{projected}");
         assert_eq!(p.unproject(&projected, &[raw]), raw);
+    }
+
+    #[test]
+    fn a_line_keeps_the_owners_backticks_unless_they_would_show_a_link() {
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = projection(&scope, &none);
+        let text = "It`s [[work/pay|a ` b]] and [[work/hr]]\n\n[[work/`x`]]\n";
+        let seen = view.project(text);
+        let edited = seen.replace("and", "or");
+        assert_eq!(view.unproject(&edited, &[text]), text.replace("and", "or"),);
+        // A target can't lose its backticks, so that copy stays a token.
+        let token = seen.lines().last().unwrap();
+        let copied = format!("{seen}\n` {token}\n");
+        let stored = view.unproject(&copied, &[text]);
+        assert_eq!(stored, format!("{text}\n` {token}\n"));
+        assert_eq!(view.project(&stored), copied);
+    }
+
+    #[test]
+    fn putting_back_many_links_on_one_line_stays_quick() {
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = projection(&scope, &none);
+        let known = "[[work/pay|a ` b]]\n\n> ![[pay.png]]\n";
+        let seen = view.project(known);
+        let link = seen.lines().next().unwrap();
+        let embed = seen.lines().last().unwrap().trim_start_matches("> ");
+        let started = std::time::Instant::now();
+        for (start, token) in [("", link), ("", embed), ("<mark data-c=\"", embed)] {
+            let line = format!("{start}{}\n", token.repeat(20_000));
+            let stored = view.unproject(&line, &[known]);
+            assert!(view.project(&stored) == line, "{start}{token}");
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 }

@@ -33,8 +33,8 @@ use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
 use crate::http::share_root::{
-    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, link_text, need, owner_note,
-    save_projected, text,
+    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, holds_tokens, link_text, need,
+    owner_note, save_projected, text,
 };
 use crate::http::{ApiError, AppState, blocking};
 
@@ -338,10 +338,17 @@ pub async fn save(
         })?;
         let directory = Arc::clone(&state.directory);
         let (link_id, served) = (linked.link().link_id.clone(), base.as_str().to_owned());
-        let raw_base = blocking(move || Ok(directory.link_raw_base(&link_id, &served)?))
-            .await
-            .map_err(IntoResponse::into_response)?
-            .and_then(|raw| RevHash::parse(&raw));
+        let holds_tokens = holds_tokens(&save.text);
+        let (raw_base, earlier) = blocking(move || {
+            let earlier = match holds_tokens {
+                true => directory.recent_link_bases(&link_id)?,
+                false => Vec::new(),
+            };
+            Ok((directory.link_raw_base(&link_id, &served)?, earlier))
+        })
+        .await
+        .map_err(IntoResponse::into_response)?;
+        let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
         let actor = actor(&link_writer(save.display_name.as_deref()));
         let outcome = linked
             .run(&state, move |vault, view| {
@@ -354,6 +361,7 @@ pub async fn save(
                 let pushing = Pushing {
                     base: Some(&base),
                     raw_base: raw_base.as_ref(),
+                    earlier: &earlier,
                     actor: &actor,
                     keep_comments: true,
                 };

@@ -21,7 +21,7 @@ use crate::domain::directory::{Directory, DirectoryError, DirectoryResult};
 use crate::domain::link_guard::LinkGuard;
 use crate::domain::passwords::Passwords;
 use crate::domain::secrets::{hash, random_bytes, random_hex};
-use crate::domain::shares::{Grant, Level, SUSPENDED_SHARE_KEEP_SECS};
+use crate::domain::shares::{Grant, Level, MAX_RECENT_BASES, SUSPENDED_SHARE_KEEP_SECS};
 
 // 10 base62 characters, about 59 bits (Decided Defaults 7).
 pub const CODE_LEN: usize = 10;
@@ -667,6 +667,15 @@ impl Directory {
 
     pub fn link_raw_base(&self, link_id: &str, projected: &str) -> DirectoryResult<Option<String>> {
         Ok(links::raw_base(self.db().conn(), link_id, projected)?)
+    }
+
+    // The owner's versions `link_id` was served of late, newest first.
+    pub fn recent_link_bases(&self, link_id: &str) -> DirectoryResult<Vec<String>> {
+        Ok(links::recent_bases(
+            self.db().conn(),
+            link_id,
+            MAX_RECENT_BASES,
+        )?)
     }
 }
 

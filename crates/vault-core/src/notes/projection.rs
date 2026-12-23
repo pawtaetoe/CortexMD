@@ -1,17 +1,15 @@
 // Link projection for page shares (docs/06 §10, Link Projection): a share root's pages reach
 // a guest at root-relative paths, and every link outside what the guest can see becomes an
 // opaque `[[?<token>]]`, keyed per guest, so a hidden page and a missing one look the same.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use crate::index::links::{code_free_lines, inline_code_ranges};
+use crate::index::links::{embeds_file, wikilink_inners};
 use crate::notes::envelope::Envelope;
 
-const OPEN: &str = "[[";
-const CLOSE: &str = "]]";
 const NOTE_EXT: &str = ".md";
 const CONFLICT_MARK: &str = ".conflict-";
 // Starts every token; never in a page name (docs/03 §2).
@@ -197,6 +195,65 @@ impl Projection<'_> {
         splice(pushed, targets)
     }
 
+    // Puts back the links whose tokens `unproject` found in no `known` text, as after a cut, a
+    // save and a paste: from the `earlier` texts this guest was served, the first that has the
+    // link. A token of a file stays, as embedding the file would let the guest open it.
+    pub fn restore_links(
+        &self,
+        text: String,
+        known: &[&str],
+        earlier: impl IntoIterator<Item = String>,
+    ) -> String {
+        let tokens = |text: &str| -> HashSet<(bool, String)> {
+            spans(text)
+                .into_iter()
+                .filter(|link| is_token(&text[link.inner.clone()]))
+                .map(|link| (link.embed, text[link.inner].to_owned()))
+                .collect()
+        };
+        let mut lost = tokens(&text);
+        for known in known {
+            for token in tokens(known) {
+                lost.remove(&token);
+            }
+        }
+        let mut found: HashMap<(bool, String), Vec<String>> = HashMap::new();
+        let mut earlier = earlier.into_iter();
+        while !lost.is_empty()
+            && let Some(served) = earlier.next()
+        {
+            for link in spans(&served) {
+                let raw = &served[link.inner];
+                let name = split_target(raw, link.embed).0.trim();
+                let file = link.embed && (embeds_file(raw) || is_attachment_name(name));
+                // A backtick could put the link after it in code, which is shown as stored.
+                if file || raw.contains('`') {
+                    continue;
+                }
+                let key = self
+                    .project_inner(raw, link.embed)
+                    .map(|token| (link.embed, token));
+                if let Some(key) = key.filter(|key| lost.contains(key)) {
+                    found.entry(key).or_default().push(raw.to_owned());
+                }
+            }
+            lost.retain(|token| !found.contains_key(token));
+        }
+        if found.is_empty() {
+            return text;
+        }
+        let mut used: HashMap<(bool, String), usize> = HashMap::new();
+        let targets = spans(&text).into_iter().filter_map(|link| {
+            let key = (link.embed, text[link.inner.clone()].to_owned());
+            let raws = found.get(&key)?;
+            let count = used.entry(key).or_default();
+            let raw = raws[(*count).min(raws.len() - 1)].clone();
+            *count += 1;
+            Some((link.inner, raw))
+        });
+        splice(&text, targets)
+    }
+
     // A link's or embed's inner text as the guest sees it; `None` when unchanged.
     fn project_inner(&self, inner: &str, embed: bool) -> Option<String> {
         let (target, rest) = split_target(inner, embed);
@@ -277,8 +334,8 @@ struct Wikilink {
 fn spans(text: &str) -> Vec<Wikilink> {
     let review = Envelope::split(text).review.unwrap_or_default();
     let block = text.len() - review.len();
-    let mut spans = wikilinks(&text[..block]);
-    spans.extend(wikilinks(review).into_iter().map(|link| Wikilink {
+    let mut spans: Vec<Wikilink> = wikilinks(&text[..block]).collect();
+    spans.extend(wikilinks(review).map(|link| Wikilink {
         inner: block + link.inner.start..block + link.inner.end,
         ..link
     }));
@@ -345,30 +402,10 @@ fn is_attachment_name(value: &str) -> bool {
 }
 
 // `[[...]]` and `![[...]]` outside fenced and inline code, leaving out escaped `\[[`.
-fn wikilinks(text: &str) -> Vec<Wikilink> {
-    let mut links = Vec::new();
-    for (offset, line) in code_free_lines(text) {
-        let code = inline_code_ranges(line);
-        let mut from = 0;
-        while let Some(found) = line[from..].find(OPEN) {
-            let open = from + found;
-            let inner_start = open + OPEN.len();
-            let Some(close) = line[inner_start..].find(CLOSE) else {
-                break;
-            };
-            let inner_end = inner_start + close;
-            from = inner_end + CLOSE.len();
-            let before = line[..open].chars().last();
-            if before == Some('\\') || code.iter().any(|span| span.contains(&open)) {
-                continue;
-            }
-            links.push(Wikilink {
-                inner: offset + inner_start..offset + inner_end,
-                embed: before == Some('!'),
-            });
-        }
-    }
-    links
+fn wikilinks(text: &str) -> impl Iterator<Item = Wikilink> {
+    wikilink_inners(text)
+        .into_iter()
+        .map(|(inner, embed)| Wikilink { inner, embed })
 }
 
 // `text` with each range, in order, replaced.

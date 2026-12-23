@@ -258,6 +258,15 @@ impl Vault {
                 current,
             });
         }
+        // A review joins the comments there are, wherever their block sits.
+        let (text, seen) = match edit {
+            ProjectedEdit::Review { .. } => {
+                let text = review::block_last(&text).into_owned();
+                let seen = view.project(&text);
+                (text, seen)
+            }
+            _ => (text, seen),
+        };
         let (edited, ids) = match edit {
             ProjectedEdit::PatchSection {
                 heading,
@@ -511,5 +520,49 @@ mod tests {
             hidden,
             Err(VaultError::AmbiguousQuote { matches: 0, ref path, .. }) if path == "acme.md"
         ));
+    }
+
+    #[test]
+    fn a_guests_review_joins_comments_that_have_text_below_them() {
+        let (_dir, mut vault) = vault_with_acme();
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = Projection {
+            scope: &scope,
+            key: b"k",
+            attachments: &none,
+        };
+        // The comment's link comes last once the block moves, so the aliases must not swap.
+        let (commented, _) = review::start_thread(
+            "work/acme.md",
+            ACME,
+            "",
+            "me",
+            "See [[work/hr/salary|the comment's]]",
+        )
+        .unwrap();
+        let below = format!("{commented}\nAlso [[work/hr/salary|the note's]].\n");
+        put(&mut vault, "work/acme.md", &below);
+        let acme = owner("work/acme.md");
+        let rev = vault.guest_rev(&acme, &view).unwrap();
+        let edit = ProjectedEdit::Review {
+            mode: ReviewMode::CommentOnly,
+            annotations: &[Annotation {
+                quote: "Ship".to_owned(),
+                comment: "When?".to_owned(),
+                suggestion: None,
+            }],
+        };
+        let agent = Actor::new("bob", ActorKind::Agent);
+        let (after, ids) = vault.guest_edit(&acme, &edit, &rev, &view, &agent).unwrap();
+        assert_eq!(ids, ["c2"]);
+        assert_eq!(after, vault.guest_rev(&acme, &view).unwrap());
+        let now = text(&vault, "work/acme.md");
+        let envelope = crate::notes::envelope::Envelope::split(&now);
+        let block = envelope.review.unwrap();
+        assert_eq!(review::review_threads(block).len(), 2);
+        assert!(block.contains("|the comment's]]"), "{now}");
+        assert!(envelope.body.contains("|the note's]]"), "{now}");
+        assert!(!envelope.body.contains("## Agent Review"), "{now}");
     }
 }

@@ -191,9 +191,13 @@ impl Vault {
     }
 
     // Flags note `path` as written through a public link, giving it a page id first if it
-    // has none (docs/06 §10, Outside Text).
+    // has none (docs/06 §10, Outside Text). One whose frontmatter can't hold an id is flagged
+    // by its path, never the same as an id: paths end in `.md`.
     pub fn mark_external(&mut self, path: &VaultPath, actor: &Actor) -> Result<()> {
-        let id = self.assign_page_id(path, actor)?;
+        let id = match self.assign_page_id(path, actor) {
+            Err(VaultError::FrontmatterInvalid) => path.as_str().to_owned(),
+            result => result?,
+        };
         self.writer_mut()?.mark_external(&id)
     }
 
@@ -205,6 +209,9 @@ impl Vault {
         };
         if !path.is_note() {
             return Ok(false);
+        }
+        if writer.is_external(path.as_str())? {
+            return Ok(true);
         }
         let (text, _) = self.read_text(path)?;
         match page_id(&text) {

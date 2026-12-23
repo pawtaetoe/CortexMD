@@ -226,7 +226,8 @@ pub(crate) struct LineLink {
 
 // The links and embeds of one line, outside its inline code, in order.
 pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
-    let code = inline_code_ranges(line);
+    // Spans and links both come in order, so each span is passed once.
+    let mut code = inline_code_ranges(line).into_iter().peekable();
     let mut links = Vec::new();
     let mut from = 0;
     while let Some(found) = line[from..].find(OPEN) {
@@ -238,7 +239,8 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
         let inner_end = inner_start + close;
         from = inner_end + CLOSE.len();
         let before = line[..open].chars().last();
-        if before == Some('\\') || code.iter().any(|span| span.contains(&open)) {
+        while code.next_if(|span| span.end <= open).is_some() {}
+        if before == Some('\\') || code.peek().is_some_and(|span| span.contains(&open)) {
             continue;
         }
         let embedded = before == Some('!');
@@ -254,7 +256,7 @@ pub(crate) fn line_links(line: &str) -> Vec<LineLink> {
 
 // Byte ranges of what sits between `[[` and `]]`, outside fenced and inline code, leaving
 // out escaped `\[[`; `true` marks an embed's `![[`.
-fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
+pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
     let mut inners = Vec::new();
     for (offset, line) in code_free_lines(text) {
         for link in line_links(line) {
@@ -539,5 +541,17 @@ Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[
         // Slug at char 202 of 205: the last 160 chars are kept.
         let near_end = link_snippet(&format!("{}[[x]]", "b".repeat(200)), "x").unwrap();
         assert_eq!(near_end, format!("…{}[[x]]", "b".repeat(155)));
+    }
+
+    // Checking every link against every code span took minutes on such a page.
+    #[test]
+    fn a_long_line_of_links_and_backticks_is_read_quickly() {
+        let started = std::time::Instant::now();
+        // Links are outside code and inside it by turns.
+        let links = line_links(&"[[a]]`".repeat(200_000));
+        assert_eq!(links.len(), 100_000);
+        assert_eq!(links[1].inner, 14..15);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 }

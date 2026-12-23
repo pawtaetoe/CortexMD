@@ -2104,3 +2104,163 @@ async fn a_save_that_would_take_in_the_comments_is_refused() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(owner_text(&s, ACME), stored);
 }
+
+const PAY: &str = "Pay: [[work/hr/salary|see pay]]";
+
+// Text a tag kept apart joins once its mark goes, into Markdown that would show the link.
+#[tokio::test]
+async fn resolving_a_planted_mark_never_shows_a_hidden_link() {
+    let tag = "<mark data-c=\"c1\"></mark>";
+    for (name, front, before) in [
+        ("fence", "", format!("{tag}```\n")),
+        ("indented fence", "", format!("  {tag}{tag}  ```\n")),
+        ("split fence", "", format!("`{tag}{tag}``\n")),
+        (
+            "fence in frontmatter",
+            "---\n```\n---\n",
+            format!("```\n{tag}```\n"),
+        ),
+        ("escape", "", format!("\\{tag}")),
+        ("link", "", format!("[{tag}[acme#")),
+    ] {
+        for own in [false, true] {
+            let s = setup().await;
+            let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+            let page = match front {
+                "" => ACME,
+                // The root's own frontmatter holds the id the link finds it by.
+                _ => {
+                    owner_edits(&s, SUB_PAGE, "Back", &format!("{PAY}\n\nBack")).await;
+                    SUB_PAGE
+                }
+            };
+            let guest = page.strip_prefix("work/").unwrap();
+            let uri = on_page(&segment, "page", guest);
+            let key = "ab".repeat(16);
+            let start = json!({ "op": "start", "anchor": "", "text": "Typo", "authorKey": key });
+            let comments = on_page(&segment, "comments", guest);
+            let (_, thread) = send_json(&s, Method::POST, &comments, start).await;
+            let (_, served) = get_json(&s, &uri, None).await;
+            let text = served["text"].as_str().unwrap();
+            let sent = format!("{front}{}", text.replace("[[?", &format!("\n{before}[[?")));
+            let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+            assert_eq!(status, StatusCode::OK, "{name}: {saved}");
+            assert!(!saved.to_string().contains("salary"), "{name}: {saved}");
+            let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+            match own {
+                true => {
+                    let (status, _) = send_json(&s, Method::POST, &comments, resolve).await;
+                    assert_eq!(status, StatusCode::OK);
+                }
+                false => {
+                    member_comments(&s, page, resolve).await;
+                }
+            }
+            let (_, seen) = get_json(&s, &uri, None).await;
+            let shown = seen["text"].as_str().unwrap();
+            assert!(!shown.contains("salary"), "{name}: {shown}");
+            assert!(!shown.contains(tag), "{name}: {shown}");
+            let now = owner_text(&s, page);
+            assert!(now.contains("[[work/hr/salary|see pay]]"), "{name}: {now}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_link_cut_then_pasted_after_a_save_stays_the_owners() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let line = text.lines().find(|line| line.starts_with("Pay:")).unwrap();
+    let cut = text.replace(&format!("{line}\n\n"), "");
+    let (status, mut saved) = put_page(&s, &uri, &cut, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!owner_text(&s, ACME).contains("salary"));
+    // Typing goes on for some saves; a token nobody was served stays as typed.
+    for words in ["More", "More words", "More words [[?0123456789abcdef]]"] {
+        let sent = cut.replace("Notes:", &format!("{words}\n\nNotes:"));
+        (_, saved) = put_page(&s, &uri, &sent, &saved).await;
+    }
+    let pasted = format!("{}\n{line}\n", saved["text"].as_str().unwrap());
+    let (status, answer) = put_page(&s, &uri, &pasted, &saved).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["text"], json!(pasted));
+    let now = owner_text(&s, ACME);
+    assert!(now.contains(PAY), "{now}");
+    assert_eq!(now.matches("[[?").count(), 1, "{now}");
+    assert!(now.contains("[[?0123456789abcdef]]"), "{now}");
+    // Also on another page of the link, and where someone else edits meanwhile.
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    owner_edits(&s, SUB_PAGE, "# Notes", "# Our notes").await;
+    let sent = format!("{}\n{line}\n", served["text"].as_str().unwrap());
+    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let now = owner_text(&s, SUB_PAGE);
+    assert!(now.contains(PAY) && now.contains("# Our notes"), "{now}");
+}
+
+#[tokio::test]
+async fn a_pasted_link_never_puts_the_next_one_in_code() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "see pay", "see ` pay").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let line = text.lines().find(|line| line.starts_with("Pay:")).unwrap();
+    let (_, saved) = put_page(&s, &uri, &text.replace(line, "Gone."), &served).await;
+    let pasted = text.replace(line, &format!("{line} {line}"));
+    let (status, _) = put_page(&s, &uri, &pasted, &saved).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, seen) = get_json(&s, &uri, None).await;
+    assert_eq!(seen["text"], json!(pasted));
+}
+
+#[tokio::test]
+async fn a_pasted_token_never_opens_a_file_again() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let start = json!({ "op": "start", "anchor": "", "text": "![[pay.pdf]] [[work/hr/bonus]]" });
+    let thread = member_comments(&s, ACME, start).await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    let block = block_of(served["text"].as_str().unwrap()).to_owned();
+    let line = block.lines().find(|line| line.contains("![[?")).unwrap();
+    let tokens = line.split_once(":** ").unwrap().1;
+    let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+    member_comments(&s, ACME, resolve).await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    let sent = format!("{}\n{tokens}\n", served["text"].as_str().unwrap());
+    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let now = owner_text(&s, ACME);
+    assert!(now.contains("![[?") && !now.contains("pay.pdf"), "{now}");
+    assert!(now.contains("[[work/hr/bonus]]"), "{now}");
+}
+
+#[tokio::test]
+async fn a_page_whose_frontmatter_takes_no_id_saves_and_is_marked() {
+    let s = setup().await;
+    let text = "---\n- a\n---\n# Notes\n\nOne.\n";
+    s.server
+        .write(SUB_PAGE, text.as_bytes(), ActorKind::Human)
+        .await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let sent = text.replace("One.", "Two.");
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(owner_text(&s, SUB_PAGE), sent);
+    let hosted = s.server.vaults.get(&s.vault).unwrap();
+    let external = |path: &'static str| {
+        hosted
+            .service
+            .run(move |vault| vault.is_external(&VaultPath::parse(path).unwrap()))
+    };
+    assert!(external(SUB_PAGE).await.unwrap().unwrap());
+    assert!(!external("work/hr/salary.md").await.unwrap().unwrap());
+}

@@ -1459,3 +1459,27 @@ async fn a_push_appending_text_keeps_a_first_comment_made_meanwhile() {
         assert_eq!(vault_core::review_threads(review).len(), 1);
     }
 }
+
+#[tokio::test]
+async fn a_hidden_link_an_invitee_cuts_and_pastes_stays_the_owners() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("[[?")).unwrap();
+    let raw = owner_text(&s.server, ACME);
+    let mut base = RevHash::of(text.as_bytes()).as_str().to_owned();
+    for sent in [text.replace(line, "Gone."), text.clone()] {
+        let (status, body) = push(
+            &s.server,
+            &s.bob,
+            &vault_id,
+            "acme.md",
+            sent.as_bytes(),
+            Some(&base),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        base = body["hash"].as_str().unwrap().to_owned();
+    }
+    assert_eq!(owner_text(&s.server, ACME), raw);
+}

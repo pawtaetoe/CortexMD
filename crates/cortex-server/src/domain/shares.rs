@@ -22,6 +22,8 @@ pub const SHARE_VAULT_PREFIX: &str = "p-";
 pub const SUSPENDED_SHARE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 // Served bases are kept as long as sync keeps versions (docs/02 §4).
 const SHARE_BASE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
+// Served versions looked through for a pasted link's target.
+pub const MAX_RECENT_BASES: i64 = 1000;
 const SHARE_KEY_BYTES: usize = 32;
 // An applied comment operation's id is remembered this long; a queued one is resent sooner.
 const COMMENT_OP_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
@@ -265,6 +267,15 @@ impl Directory {
 
     pub fn raw_base(&self, user_id: i64, projected: &str) -> DirectoryResult<Option<String>> {
         Ok(shares::raw_base(self.db().conn(), user_id, projected)?)
+    }
+
+    // The owner's versions `user_id` was served of late, newest first.
+    pub fn recent_bases(&self, user_id: i64) -> DirectoryResult<Vec<String>> {
+        Ok(shares::recent_bases(
+            self.db().conn(),
+            user_id,
+            MAX_RECENT_BASES,
+        )?)
     }
 
     pub fn record_upload(&self, upload: &shares::Upload) -> DirectoryResult<()> {

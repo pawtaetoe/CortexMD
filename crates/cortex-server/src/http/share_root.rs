@@ -28,6 +28,10 @@ use crate::http::{ApiError, AppState, blocking};
 pub(crate) const ATTACHMENTS_DIR: &str = ".attachments/";
 // Random bytes in a guest upload's fresh attachment id: 12 hex characters.
 pub(crate) const UPLOAD_ID_BYTES: usize = 6;
+// Opens a link or embed of a token (docs/06 §10, Link Projection).
+const TOKEN_LINK: &str = "[[?";
+// Most bytes of earlier versions one save looks through for a pasted link's target.
+const MAX_EARLIER_BYTES: usize = 4 * 1024 * 1024;
 
 // A share root the caller has a share of, before it is resolved on the owner's vault.
 pub struct Root {
@@ -132,6 +136,11 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 
 fn projected(projection: &Projection, bytes: &[u8]) -> String {
     projection.project(&text(bytes))
+}
+
+// Whether `text` may hold a token that stands for a hidden link.
+pub(crate) fn holds_tokens(text: &str) -> bool {
+    text.contains(TOKEN_LINK)
 }
 
 // A note as link holders see and save it: its comments last, so a save can keep them apart.
@@ -256,16 +265,22 @@ pub async fn put_file(
     if path.as_str().starts_with(ATTACHMENTS_DIR) {
         return upload(state, &root, user, path, bytes, actor).await;
     }
-    let raw_base = match &base {
-        Some(base) => {
-            let directory = Arc::clone(&state.directory);
-            let (user_id, base) = (user.id, base.as_str().to_owned());
-            blocking(move || Ok(directory.raw_base(user_id, &base)?))
-                .await?
-                .and_then(|raw| RevHash::parse(&raw))
-        }
-        None => None,
-    };
+    let directory = Arc::clone(&state.directory);
+    let (user_id, served) = (user.id, base.clone());
+    let holds_tokens = holds_tokens(&String::from_utf8_lossy(&bytes));
+    let (raw_base, earlier) = blocking(move || {
+        let raw_base = match served {
+            Some(served) => directory.raw_base(user_id, served.as_str())?,
+            None => None,
+        };
+        let earlier = match holds_tokens {
+            true => directory.recent_bases(user_id)?,
+            false => Vec::new(),
+        };
+        Ok((raw_base, earlier))
+    })
+    .await?;
+    let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
     let (reply, served) = root
         .run(state, move |vault, view| {
             let owner = owner_note(view, &path)?;
@@ -286,6 +301,7 @@ pub async fn put_file(
                 Pushing {
                     base: base.as_ref(),
                     raw_base: raw_base.as_ref(),
+                    earlier: &earlier,
                     actor: &actor,
                     keep_comments: false,
                 },
@@ -308,6 +324,9 @@ pub(crate) struct Pushing<'a> {
     pub base: Option<&'a RevHash>,
     // The owner's hash that projected base was served from, when known.
     pub raw_base: Option<&'a RevHash>,
+    // Hashes of the owner's versions the guest was served, newest first, for links they paste
+    // back after a save without them; needed only when the text holds tokens.
+    pub earlier: &'a [String],
     pub actor: &'a Actor,
     // Whether the note's review block stays as stored, whatever the pushed text holds.
     pub keep_comments: bool,
@@ -336,6 +355,7 @@ pub(crate) fn save_projected(
     let Pushing {
         base,
         raw_base,
+        earlier,
         actor,
         keep_comments,
     } = pushing;
@@ -359,13 +379,24 @@ pub(crate) fn save_projected(
         Err(VaultError::NotFound(_)) => None,
         Err(error) => return Err(guest_error(error, guest)),
     };
+    let mut left = MAX_EARLIER_BYTES;
+    // A version no longer kept, or unreadable, only leaves a token as it is.
+    let earlier = earlier
+        .iter()
+        .filter_map(|raw| vault.sync_base(&RevHash::parse(raw)?).ok()?)
+        .map_while(|bytes| {
+            left = left.checked_sub(bytes.len())?;
+            Some(text(&bytes))
+        });
     let raw = match &current {
-        None => projection.unproject(&incoming(""), &[]),
+        None => projection.restore_links(projection.unproject(&incoming(""), &[]), &[], earlier),
         Some((current, _)) => {
             let seen = projection.project(current);
             let seen_hash = RevHash::of(seen.as_bytes());
             if base == Some(&seen_hash) || seen == pushed {
-                projection.unproject(&incoming(current), &[current])
+                let known = [current.as_str()];
+                let raw = projection.unproject(&incoming(current), &known);
+                projection.restore_links(raw, &known, earlier)
             } else {
                 let base_text = raw_base
                     .map(|raw| vault.sync_base(raw))
@@ -384,7 +415,7 @@ pub(crate) fn save_projected(
                     return Err(conflict(guest, seen_hash));
                 };
                 let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
-                projection.unproject(&merged, &known)
+                projection.restore_links(projection.unproject(&merged, &known), &known, earlier)
             }
         }
     };

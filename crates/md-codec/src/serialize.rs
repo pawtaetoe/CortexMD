@@ -2,6 +2,7 @@
 // extensions' `renderMarkdown` handlers write it.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -13,7 +14,9 @@ use crate::escape::{
 };
 use crate::js::{self, WS, re, test};
 use crate::lexer::HEADING_LINE;
-use crate::links::{joins_reference, reads_as_plain_definitions, reads_as_plain_links};
+use crate::links::{
+    definition_labels, joins_reference, reads_as_definitions, reads_as_plain_links,
+};
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
@@ -217,6 +220,23 @@ impl<'a> Parent<'a> {
         match self {
             Parent::Doc(_) => None,
             Parent::Node(kind) => Some(kind),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    // Lists open around the node.
+    level: usize,
+    // Labels the note defines, which text in brackets must not name.
+    labels: &'a HashSet<String>,
+}
+
+impl Context<'_> {
+    fn nested(self) -> Self {
+        Self {
+            level: self.level + 1,
+            ..self
         }
     }
 }
@@ -425,7 +445,12 @@ fn round_width(width: f64) -> String {
 
 pub(crate) fn serialize(doc: &Document) -> String {
     let doc = edge_whitespace::trim(doc);
-    let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", 0);
+    let labels = definition_labels(&doc.content);
+    let context = Context {
+        level: 0,
+        labels: &labels,
+    };
+    let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", context);
     let without_nbsp = markdown.replace(EMPTY_PARAGRAPH, "").replace('\u{A0}', "");
     if js::is_blank(&markdown) || js::is_blank(&without_nbsp) {
         return String::new();
@@ -447,7 +472,7 @@ fn encode_text(
     marks: &[Mark],
     parent: Parent<'_>,
     next: Option<&Node>,
-    brackets: &mut OpenBrackets,
+    brackets: &mut OpenBrackets<'_>,
 ) -> String {
     if is_code_parent(parent) || marks.iter().any(|mark| matches!(mark, Mark::Code)) {
         return text.to_string();
@@ -469,8 +494,8 @@ fn encode_text(
     )
 }
 
-// Whether a link no app opens is written as it stands: it still reads as one, or, on the first
-// lines of a paragraph, as its definition.
+// Whether a link kept as text is written as it stands: it still reads as one, or, on the first
+// lines of a paragraph, as a definition.
 fn is_plain_source(node: &Node, leads_paragraph: bool, next: Option<&Node>) -> bool {
     let NodeKind::Text { text, .. } = &node.kind else {
         return false;
@@ -484,18 +509,23 @@ fn is_plain_source(node: &Node, leads_paragraph: bool, next: Option<&Node>) -> b
             .is_some_and(|text| text.is_empty() || text.starts_with('\n'))
     };
     let leads_lines = leads_paragraph && next.is_none_or(ends_line);
-    reads_as_plain_links(text) || (leads_lines && reads_as_plain_definitions(text))
+    reads_as_plain_links(text) || (leads_lines && reads_as_definitions(text))
 }
 
 // `renderNodesWithMarkBoundaries`.
-fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usize) -> String {
+fn render_nodes(
+    nodes: &[Node],
+    parent: Parent<'_>,
+    separator: &str,
+    context: Context<'_>,
+) -> String {
     let pieces = expel_mark_whitespace(nodes);
     let piece_nodes: Vec<&Node> = pieces.iter().map(|p| p.node.as_ref()).collect();
     let spans = collect_mark_span_texts(&piece_nodes);
     let mut active: MarkMap<Mark> = MarkMap::default();
     let mut reopen_html: Vec<&'static str> = Vec::new();
     let mut modes: MarkMap<Mode> = MarkMap::default();
-    let mut brackets = OpenBrackets::default();
+    let mut brackets = OpenBrackets::new(context.labels);
     let mut result: Vec<(usize, String)> = Vec::new();
     let mut put = |index: usize, text: String, append: bool| match result.last_mut() {
         Some((last, existing)) if *last == index => {
@@ -526,7 +556,10 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         let node = piece.node.as_ref();
         let next = pieces.get(i + 1).map(|p| p.node.as_ref());
         let next_marks: Option<&[Mark]> = next.map(|n| n.kind.marks());
-        let next_has = |mark: &Mark| next_marks.is_some_and(|marks| marks.contains(mark));
+        // Each kept link ends with its own node, so none crosses the marks that open next.
+        let next_has = |mark: &Mark| {
+            *mark != Mark::PlainLink && next_marks.is_some_and(|marks| marks.contains(mark))
+        };
 
         let NodeKind::Text { text, .. } = &node.kind else {
             let node_types: Vec<&str> = node.kind.marks().iter().map(Mark::type_name).collect();
@@ -545,7 +578,7 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
             }
             active.clear();
             modes.clear();
-            let content = render_node(node, parent, piece.index, level);
+            let content = render_node(node, parent, piece.index, context);
             let mut after = String::new();
             if !matches!(node.kind, NodeKind::HardBreak { .. }) {
                 for (key, mark, mode) in reopen {
@@ -741,11 +774,11 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
 }
 
 // `renderNodeToMarkdown`: one node under `parent` at `index`.
-fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> String {
+fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'_>) -> String {
     let kind = &node.kind;
     let me = Parent::Node(kind);
-    let children = |content: &[Node], separator: &str, child_level: usize| {
-        render_nodes(content, me, separator, child_level)
+    let children = |content: &[Node], separator: &str, child_context: Context<'_>| {
+        render_nodes(content, me, separator, child_context)
     };
     let previous = index.checked_sub(1).and_then(|i| parent.content().get(i));
     match kind {
@@ -754,7 +787,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             marks.as_deref().unwrap_or(&[]),
             parent,
             None,
-            &mut OpenBrackets::default(),
+            &mut OpenBrackets::new(context.labels),
         ),
         NodeKind::Paragraph {
             content: Some(content),
@@ -771,7 +804,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let trimmed = Node::from(NodeKind::Paragraph {
                 content: Some(rest),
             });
-            render_node(&trimmed, parent, index, level)
+            render_node(&trimmed, parent, index, context)
         }
         NodeKind::Paragraph { content } => match content.as_deref() {
             None | Some([]) => {
@@ -782,7 +815,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 }
             }
             Some(content) => {
-                let markdown = escape_block_starts(&children(content, "", level));
+                let markdown = escape_block_starts(&children(content, "", context));
                 // An item escapes its own text, by how its list reads it.
                 let is_item_text = index == 0
                     && matches!(
@@ -804,7 +837,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 } else {
                     usize::from(attrs.level)
                 });
-                let mut markdown = format!("{level_marks} {}", children(content, "", level));
+                let mut markdown = format!("{level_marks} {}", children(content, "", context));
                 // The parser would drop a last `#` run as the heading's closing sequence.
                 let body = markdown.trim_end_matches('#');
                 if body.len() < markdown.len() && body.ends_with(js::is_ws) {
@@ -815,7 +848,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
         },
         NodeKind::Blockquote { content } => match content {
             None => String::new(),
-            Some(content) => render_quote(content, me, level),
+            Some(content) => render_quote(content, me, context),
         },
         NodeKind::Callout { attrs, content } => {
             let title = js::trim(&attrs.title);
@@ -828,7 +861,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             if blocks.iter().all(is_empty_paragraph) {
                 header
             } else {
-                format!("{header}\n{}", render_quote(blocks, me, level))
+                format!("{header}\n{}", render_quote(blocks, me, context))
             }
         }
         NodeKind::Details { content, .. } => {
@@ -844,16 +877,18 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let body = if blocks.iter().all(is_empty_paragraph) {
                 String::new()
             } else {
-                format!("{}\n\n", children(blocks, "\n\n", level))
+                format!("{}\n\n", children(blocks, "\n\n", context))
             };
             format!(
                 "<details>\n<summary>{}</summary>\n\n{body}</details>",
-                children(title, "", level)
+                children(title, "", context)
             )
         }
-        NodeKind::BulletList { content } | NodeKind::TaskList { content } => content
-            .as_ref()
-            .map_or_else(String::new, |content| children(content, "\n", level + 1)),
+        NodeKind::BulletList { content } | NodeKind::TaskList { content } => {
+            content.as_ref().map_or_else(String::new, |content| {
+                children(content, "\n", context.nested())
+            })
+        }
         NodeKind::OrderedList { attrs, content } => {
             let start = attrs
                 .as_ref()
@@ -866,24 +901,24 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             items
                 .map(|(at, item)| {
                     let prefix = list_marker(marker, start - 1 + at as i64, delimiter);
-                    render_list_item(item, &prefix, true, level + 1)
+                    render_list_item(item, &prefix, true, context.nested())
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
         }
-        NodeKind::ListItem { .. } => render_list_item(node, "- ", false, level),
+        NodeKind::ListItem { .. } => render_list_item(node, "- ", false, context),
         NodeKind::TaskItem { attrs, content } => {
             let Some(content) = content else {
                 return String::new();
             };
             let prefix = if attrs.checked { "- [x] " } else { "- [ ] " };
-            render_nested(content, me, prefix, level, false, true)
+            render_nested(content, me, prefix, context, false, true)
         }
         NodeKind::CodeBlock { attrs, content } => {
             let language = attrs.language.as_deref().unwrap_or("");
             let code = content
                 .as_ref()
-                .map_or_else(String::new, |content| children(content, "", level));
+                .map_or_else(String::new, |content| children(content, "", context));
             let fence = code_block_fence(&code, language);
             format!("{fence}{language}\n{code}\n{fence}")
         }
@@ -894,7 +929,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             None => format!("![[{}]]", attrs.src),
         },
         NodeKind::Table { content } => {
-            render_table(content.as_deref().unwrap_or(&[]), me, index, level)
+            render_table(content.as_deref().unwrap_or(&[]), me, index, context)
         }
         NodeKind::HardBreak { .. } => hard_break(parent, previous).to_string(),
         NodeKind::InlineMath { attrs, .. } => format!("${}$", attrs.latex),
@@ -914,7 +949,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
 }
 
 // One item of a bullet or ordered list behind `prefix`.
-fn render_list_item(item: &Node, prefix: &str, ordered: bool, level: usize) -> String {
+fn render_list_item(item: &Node, prefix: &str, ordered: bool, context: Context<'_>) -> String {
     let NodeKind::ListItem {
         content: Some(content),
     } = &item.kind
@@ -924,7 +959,7 @@ fn render_list_item(item: &Node, prefix: &str, ordered: bool, level: usize) -> S
     // A bullet item's lazy lines can end it (after a line holding `#`), so its
     // first block is indented. Ordered items keep lazy lines in the item.
     let me = Parent::Node(&item.kind);
-    let output = render_nested(content, me, prefix, level, ordered, !ordered);
+    let output = render_nested(content, me, prefix, context, ordered, !ordered);
     // An empty first paragraph is written as `&nbsp;` when nested or followed by
     // another block: a lone `- ` line reads back as text and drops the item.
     // A heading goes on the marker line instead, where it reads back the same.
@@ -941,7 +976,7 @@ fn render_list_item(item: &Node, prefix: &str, ordered: bool, level: usize) -> S
         });
     if let Some(blocks) = heading {
         format!("{prefix}{blocks}")
-    } else if leading_empty && (level > 1 || output != prefix) {
+    } else if leading_empty && (context.level > 1 || output != prefix) {
         format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
     } else if output == "- " {
         // A lone `- ` line reads back as text; a bare `-` stays an empty item.
@@ -967,12 +1002,12 @@ fn hard_break(parent: Parent<'_>, previous: Option<&Node>) -> &'static str {
 }
 
 // Blockquote body: `> ` on each line, a bare `>` on blank ones.
-fn render_quote(content: &[Node], me: Parent<'_>, level: usize) -> String {
+fn render_quote(content: &[Node], me: Parent<'_>, context: Context<'_>) -> String {
     content
         .iter()
         .enumerate()
         .map(|(index, child)| {
-            render_node(child, me, index, level)
+            render_node(child, me, index, context)
                 .split('\n')
                 .map(|line| {
                     if js::is_blank(line) {
@@ -1052,12 +1087,12 @@ fn render_nested(
     content: &[Node],
     me: Parent<'_>,
     prefix: &str,
-    level: usize,
+    context: Context<'_>,
     align_to_prefix: bool,
     indent_main: bool,
 ) -> String {
     let main = content.first().map_or_else(String::new, |first| {
-        let main = render_nodes(std::slice::from_ref(first), me, "", level);
+        let main = render_nodes(std::slice::from_ref(first), me, "", context);
         if !matches!(first.kind, NodeKind::Paragraph { .. }) {
             return main;
         }
@@ -1087,7 +1122,7 @@ fn render_nested(
     let mut output = format!("{prefix}{main}");
     let mut previous = 0;
     for (index, child) in content.iter().enumerate().skip(1) {
-        let rendered = render_node(child, me, index, level);
+        let rendered = render_node(child, me, index, context);
         // Reads back as nothing, and its indent would drift: an empty quote, or an empty
         // paragraph in an ordered item. Between bullet items the paragraph is kept.
         let empty_quote = rendered.chars().all(|c| c == '>' || js::is_ws(c));
@@ -1130,7 +1165,7 @@ struct TableCellText<'a> {
 }
 
 // `renderTableToMarkdown`, then the width comment of `CanonicalTable`.
-fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, level: usize) -> String {
+fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, context: Context<'_>) -> String {
     let mut rows: Vec<Vec<TableCellText<'_>>> = Vec::new();
     for row in rows_in {
         let mut cells = Vec::new();
@@ -1139,12 +1174,12 @@ fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, level: usize) ->
                 Some(blocks) if blocks.len() > 1 => blocks
                     .iter()
                     .map(|child| match child.kind.content() {
-                        Some(inner) => render_nodes(inner, me, "", level),
-                        None => render_node(child, me, index, level),
+                        Some(inner) => render_nodes(inner, me, "", context),
+                        None => render_node(child, me, index, context),
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
-                Some(blocks) => render_nodes(blocks, me, "", level),
+                Some(blocks) => render_nodes(blocks, me, "", context),
                 None => String::new(),
             };
             let joined = CELL_LINE_BREAK.replace_all(&raw, "<br>");

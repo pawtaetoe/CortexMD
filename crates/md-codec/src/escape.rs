@@ -3,12 +3,13 @@
 // - Neighbours are read as JS reads UTF-16: half of an astral character is
 //   neither a letter nor punctuation.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
 use crate::js::{self, WS, re, test};
-use crate::lexer::opens_table;
+use crate::lexer::{opens_table, reference_label};
 
 // Inline math `$x$`, not followed by a digit or `$`.
 pub(crate) static INLINE_MATH: LazyLock<Regex> =
@@ -46,15 +47,31 @@ pub(crate) fn encode_html_entities(text: &str) -> String {
 }
 
 // Unescaped `[` still open in a text block, across its text nodes.
-#[derive(Default)]
-pub(crate) struct OpenBrackets {
+pub(crate) struct OpenBrackets<'a> {
+    // Labels the note defines.
+    labels: &'a HashSet<String>,
     count: usize,
     // The outermost one opens the block, so `]:` would make it a definition.
     leads_block: bool,
     past_start: bool,
 }
 
-impl OpenBrackets {
+impl<'a> OpenBrackets<'a> {
+    pub(crate) fn new(labels: &'a HashSet<String>) -> Self {
+        Self {
+            labels,
+            count: 0,
+            leads_block: false,
+            past_start: false,
+        }
+    }
+
+    // Whether `text` starts with a reference to a definition.
+    fn starts_reference(&self, text: &str) -> bool {
+        !self.labels.is_empty()
+            && reference_label(text).is_some_and(|label| self.labels.contains(&label))
+    }
+
     fn open(&mut self, before: &str) {
         if self.count == 0 {
             self.leads_block = !self.past_start && js::is_blank(before);
@@ -80,7 +97,7 @@ pub(crate) fn escape_inline_text(
     text: &str,
     in_link: bool,
     before_wikilink: bool,
-    brackets: &mut OpenBrackets,
+    brackets: &mut OpenBrackets<'_>,
 ) -> String {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let has_tilde_pair = text.matches('~').count() > 1;
@@ -117,7 +134,11 @@ pub(crate) fn escape_inline_text(
             }
             '[' => {
                 let joins_wikilink = before_wikilink && next.is_none();
-                if in_link || joins_wikilink || test(&LINK_LIKE_BRACKET, &text[at..]) {
+                if in_link
+                    || joins_wikilink
+                    || test(&LINK_LIKE_BRACKET, &text[at..])
+                    || brackets.starts_reference(&text[at..])
+                {
                     out.push_str("\\[");
                 } else {
                     brackets.open(&text[..at]);
@@ -250,7 +271,7 @@ mod tests {
     use super::*;
 
     fn escaped(text: &str) -> String {
-        escape_inline_text(text, false, false, &mut OpenBrackets::default())
+        escape_inline_text(text, false, false, &mut OpenBrackets::new(&HashSet::new()))
     }
 
     #[test]

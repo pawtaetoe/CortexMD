@@ -282,7 +282,7 @@ pub enum Mark {
         #[serde(default)]
         attrs: ReviewAttrs,
     },
-    // Text holding the source of a link no app opens, such as `[a](obsidian://b)`.
+    // Text holding the source of a link, image or definition, such as `[a](obsidian://b)`.
     PlainLink,
     #[serde(other)]
     Unknown,

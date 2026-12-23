@@ -170,14 +170,18 @@ fn uneven_table() -> impl Strategy<Value = String> {
         })
 }
 
-// Links and definitions no app opens.
+// Links, images and definitions kept as text.
 fn plain_link() -> impl Strategy<Value = String> {
-    (word(), word(), 0..5).prop_map(|(label, address, form)| match form {
+    (word(), word(), 0..10).prop_map(|(label, address, form)| match form {
         0 => format!("x [{label}](obsidian://{address}) y"),
-        1 => format!("![{label}](slack://{address} \"t\")"),
+        1 => format!("![{label}](https://{address} \"t\")"),
         2 => format!("<obsidian://{address}>"),
         3 => format!("[*{label}*][{address}]\n\n[{address}]: obsidian://{label}"),
-        _ => format!("[{label}]: obsidian://{address}"),
+        4 => format!("x [![{label}](img/{address})](https://{address}) y"),
+        5 => format!("![{label}][{address}] [{label}][{address}]\n\n[{address}]: {label}"),
+        6 => format!("\\[{label}] [](https://{address})\n\n[{label}]: {address}"),
+        7 => format!("[{label}]: obsidian://{address}"),
+        _ => format!("[{label}]: https://{address}"),
     })
 }
 

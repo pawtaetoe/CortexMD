@@ -433,6 +433,74 @@ describe.each([
     })
   })
 
+  describe('images and unused definitions are saved as written', () => {
+    it.each([
+      ['image', '![a](https://x.y/i.png)\n'],
+      ['image with a title and formatting', 't ![a *b* \\_c](https://x.y/i.png "t") u\n'],
+      ['image without alt text', '![](https://x.y/i.png)\n'],
+      ['relative image', '![a](img/x.png)\n'],
+      ['image path with a space', `![a](<img/x y.png> 't')\n`],
+      ['reference images', '![a][r] ![r][] ![r]\n\n[r]: https://x.y/i.png "t"\n'],
+      ['badge', '[![a](https://i.j/k.svg "t")](https://x.y "u")\n'],
+      ['badge with brackets', '[![a \\[x\\]](k.svg) \\[b\\](c)](https://x.y)\n'],
+      ['images in lists', '- ![a](i)\n  - b ![c](d)\n'],
+      ['image in a numbered item', '1. ![a](i)\n'],
+      ['image in a task', '- [ ] ![a](i)\n'],
+      ['image in a quote', '> ![a](i)\n'],
+      ['image in a heading', '## a ![b](i) c\n'],
+      [
+        'images in a table',
+        '| ![a](i)    | b            |\n| ---------- | ------------ |\n| ![a\\|b](i) | [![c](d)](e) |\n',
+      ],
+      ['images in bold', '**![a](i)![b](j) c**\n'],
+      ['image beside other formatting', '![a](i)**![b](j) c**\n'],
+      ['images on lines of their own', '![a](i)\n![b](j)\n'],
+      ['image beside an embed', '![a](i)\n\n![[b.png]]\n'],
+      ['link after an exclamation mark', 'a\\![b](https://x.y)\n'],
+      ['image escaped by hand', '!\\[a](i)\n'],
+      ['link without text', 'a [](https://x.y "t") b\n'],
+      ['unused definitions', 'a\n\n[r]: https://x.y "t"\n[s]: <b c>\ntext\n'],
+      ['unused definition in a list', '- a\n\n  [r]: https://x.y\n- b\n'],
+      ['unused definition in a quote', '> a\n>\n> [r]: https://x.y\n'],
+      ['unused definition above an escaped embed', '[r]: u\n\\![[p]] b\n'],
+      ['definitions with one label', '[r]: https://x.y\n[r]: https://x.z\n'],
+      ['definition named by escaped text', '\\[r] !\\[r]\n\n[r]: https://x.y\n'],
+      ['definition named in an image', '![a [r] b](i)\n\n[r]: https://x.y\n'],
+    ])('%s', (_name, markdown) => {
+      expect(roundTrip(markdown)).toBe(markdown)
+    })
+  })
+
+  describe('a definition goes once only links with its address use it', () => {
+    it.each([
+      ['only used by a link', '[a][r]\n\n[r]: https://x.y "t"\n', '[a](https://x.y "t")\n'],
+      ['repeated', '[a][r]\n\n[r]: https://x.y\n[r]: https://x.y\n', '[a](https://x.y)\n'],
+      [
+        'used by a link and an image',
+        '[a][r] ![b][r]\n\n[r]: https://x.y\n',
+        '[a](https://x.y) ![b][r]\n\n[r]: https://x.y\n',
+      ],
+      [
+        'used by a badge’s image',
+        '[![a][i]][p]\n\n[i]: https://i.j\n[p]: https://x.y\n',
+        '[![a][i]](https://x.y)\n\n[i]: https://i.j\n',
+      ],
+      [
+        'used in a tag',
+        '<b>[a][r]</b>\n\n[r]: https://x.y\n',
+        '&lt;b&gt;\\[a]\\[r]&lt;/b&gt;\n\n[r]: https://x.y\n',
+      ],
+      [
+        'used in a task beside a bullet',
+        '- x\n- [ ] b\n\n  [a][r]\n\n[r]: https://x.y\n',
+        '- x\n\n- [ ] b\n\n  [a](https://x.y)\n',
+      ],
+    ])('%s', (_name, markdown, expected) => {
+      expect(roundTrip(markdown)).toBe(expected)
+      expect(roundTrip(expected)).toBe(expected)
+    })
+  })
+
   it('an edited link no app opens is saved as its text', () => {
     const plain = { type: 'text', text: '[a](obsidian://x', marks: [{ type: 'plainLink' }] }
     const content = [plain, { type: 'text', text: ' *b*' }]

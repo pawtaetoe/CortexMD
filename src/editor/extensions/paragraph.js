@@ -1,14 +1,13 @@
 import Paragraph from '@tiptap/extension-paragraph'
 import { escapeBlockStarts, escapeTableStarts } from '../escapeMarkdownText.js'
-import { isPlainLink } from '../linkAddress.js'
 
 // Paragraph whose lines never reparse as headings, lists, or rules.
 export const CanonicalParagraph = Paragraph.extend({
   parseMarkdown(token, h) {
-    const [only, ...others] = token.tokens ?? []
+    const { tokens = [] } = token
     // Upstream takes a lone image out of its paragraph.
-    return only?.type === 'image' && !others.length && isPlainLink(only)
-      ? h.createNode('paragraph', undefined, h.parseInline([only]))
+    return tokens.length === 1 && tokens[0].type === 'image'
+      ? h.createNode('paragraph', undefined, h.parseInline(tokens))
       : this.parent(token, h)
   },
 

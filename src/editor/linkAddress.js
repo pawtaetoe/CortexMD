@@ -17,11 +17,23 @@ export function isSafeHref(href) {
   return !scheme || OPENABLE_SCHEMES.has(scheme.toLowerCase())
 }
 
-// Whether marked's `token` is a link, image or definition no app opens.
-export function isPlainLink({ type, href, raw }) {
-  if (type === 'html') {
-    const [, address] = AUTOLINK.exec(raw) ?? []
-    return address !== undefined && !isSafeHref(address)
+// Whether marked's inline `token` is a link or image kept as text with the `plainLink` mark,
+// and saved as written:
+// - a link no app opens;
+// - a link with nothing to click, `[](address)`;
+// - an image, which is never loaded: that would tell its server the note was opened.
+// Mirrors md-codec's `is_plain_link`.
+export function isPlainLink({ type, href, raw, text }) {
+  switch (type) {
+    case 'html': {
+      const [, address] = AUTOLINK.exec(raw) ?? []
+      return address !== undefined && !isSafeHref(address)
+    }
+    case 'image':
+      return true
+    case 'link':
+      return !text?.trim() || !isSafeHref(href)
+    default:
+      return false
   }
-  return ['link', 'image', 'def'].includes(type) && !isSafeHref(href)
 }

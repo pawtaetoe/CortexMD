@@ -362,6 +362,75 @@ fn links_with_other_schemes_are_saved_as_written() {
 }
 
 #[test]
+fn images_and_unused_definitions_are_saved_as_written() {
+    for markdown in [
+        "![a](https://x.y/i.png)\n",
+        "t ![a *b* \\_c](https://x.y/i.png \"t\") u\n",
+        "![](https://x.y/i.png)\n",
+        "![a](img/x.png)\n",
+        "![a](<img/x y.png> 't')\n",
+        "![a][r] ![r][] ![r]\n\n[r]: https://x.y/i.png \"t\"\n",
+        "[![a](https://i.j/k.svg \"t\")](https://x.y \"u\")\n",
+        "[![a \\[x\\]](k.svg) \\[b\\](c)](https://x.y)\n",
+        "- ![a](i)\n  - b ![c](d)\n",
+        "1. ![a](i)\n",
+        "- [ ] ![a](i)\n",
+        "> ![a](i)\n",
+        "## a ![b](i) c\n",
+        "| ![a](i)    | b            |\n| ---------- | ------------ |\n| ![a\\|b](i) | [![c](d)](e) |\n",
+        "**![a](i)![b](j) c**\n",
+        "![a](i)**![b](j) c**\n",
+        "![a](i)\n![b](j)\n",
+        "![a](i)\n\n![[b.png]]\n",
+        "a\\![b](https://x.y)\n",
+        "!\\[a](i)\n",
+        "a [](https://x.y \"t\") b\n",
+        "a\n\n[r]: https://x.y \"t\"\n[s]: <b c>\ntext\n",
+        "- a\n\n  [r]: https://x.y\n- b\n",
+        "> a\n>\n> [r]: https://x.y\n",
+        "[r]: u\n\\![[p]] b\n",
+        "[r]: https://x.y\n[r]: https://x.z\n",
+        "\\[r] !\\[r]\n\n[r]: https://x.y\n",
+        "![a [r] b](i)\n\n[r]: https://x.y\n",
+    ] {
+        assert_eq!(round_trip(markdown), markdown);
+    }
+}
+
+#[test]
+fn a_definition_goes_once_only_links_with_its_address_use_it() {
+    for (markdown, expected) in [
+        (
+            "[a][r]\n\n[r]: https://x.y \"t\"\n",
+            "[a](https://x.y \"t\")\n",
+        ),
+        (
+            "[a][r]\n\n[r]: https://x.y\n[r]: https://x.y\n",
+            "[a](https://x.y)\n",
+        ),
+        (
+            "[a][r] ![b][r]\n\n[r]: https://x.y\n",
+            "[a](https://x.y) ![b][r]\n\n[r]: https://x.y\n",
+        ),
+        (
+            "[![a][i]][p]\n\n[i]: https://i.j\n[p]: https://x.y\n",
+            "[![a][i]](https://x.y)\n\n[i]: https://i.j\n",
+        ),
+        (
+            "<b>[a][r]</b>\n\n[r]: https://x.y\n",
+            "&lt;b&gt;\\[a]\\[r]&lt;/b&gt;\n\n[r]: https://x.y\n",
+        ),
+        (
+            "- x\n- [ ] b\n\n  [a][r]\n\n[r]: https://x.y\n",
+            "- x\n\n- [ ] b\n\n  [a](https://x.y)\n",
+        ),
+    ] {
+        assert_eq!(round_trip(markdown), expected);
+        assert_eq!(round_trip(expected), expected);
+    }
+}
+
+#[test]
 fn an_edited_link_with_another_scheme_is_saved_as_its_text() {
     let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
         { "type": "text", "text": "[a](obsidian://x", "marks": [{ "type": "plainLink" }] },

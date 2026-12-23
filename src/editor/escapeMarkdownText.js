@@ -19,6 +19,11 @@ export class OpenBrackets {
   #leadsBlock = false
   #pastStart = false
 
+  // `startsReference`: whether text starting with `[` names a definition of the note.
+  constructor(startsReference = () => false) {
+    this.startsReference = startsReference
+  }
+
   open(before) {
     if (this.#count === 0) {
       this.#leadsBlock = !this.#pastStart && !before.trim()
@@ -150,7 +155,11 @@ function escapeCharAt(text, i, inLink, brackets) {
       brackets.close()
       return char
     case '[':
-      if (inLink || LINK_LIKE_BRACKET.test(text.slice(i))) {
+      if (
+        inLink ||
+        LINK_LIKE_BRACKET.test(text.slice(i)) ||
+        brackets.startsReference(text.slice(i))
+      ) {
         return '\\['
       }
       brackets.open(text.slice(0, i))

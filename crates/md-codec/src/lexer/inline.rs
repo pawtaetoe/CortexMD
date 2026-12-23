@@ -12,10 +12,15 @@ use super::rules::{
     EM_STRONG_LDELIM, EM_STRONG_RDELIM_AST, EM_STRONG_RDELIM_UND, ESCAPE, INLINE_TEXT, LINK,
     NOLINK, PUNCTUATION, REFLINK, REFLINK_SEARCH, TAG_RULE,
 };
-use super::{Kind, Lexer, LinkDef, Token, shared};
+use super::{Kind, Lexer, LinkDef, Token, Uses, shared};
 use crate::escape::INLINE_MATH;
-use crate::js::{self, Captures, captures, find_at, find_at_starts, group, re, test};
+use crate::js::{self, Captures, WS, captures, find_at, find_at_starts, group, re, test};
+use crate::links::is_plain_link;
 
+static HTML_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i)^<[{WS}]*([A-Za-z0-9_-]+)(?:[{WS}]|>|/|$)")));
+static HTML_CLOSE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i)^</[{WS}]*[A-Za-z0-9_-]+")));
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
 
 // The character before a delimiter run, as JS sees `raw.slice(-1)`.
@@ -277,6 +282,9 @@ impl Lexer {
             // marked throws here; inline text matches any non-empty source.
             break;
         }
+        if !self.links.is_empty() {
+            note_html_pairs(&tokens);
+        }
         tokens
     }
 
@@ -392,24 +400,34 @@ impl Lexer {
         let target = LinkDef {
             href: remove_escapes(&link.href),
             title: (!link.title.is_empty()).then(|| remove_escapes(&link.title)),
+            ..LinkDef::default()
         };
         Some(self.output_link(&link.raw, &link.label, &target))
     }
 
     fn output_link(&mut self, raw: &str, label: &str, link: &LinkDef) -> Token {
-        let text = label.replace("\\[", "[").replace("\\]", "]");
-        self.in_link = true;
-        let children = self.inline_tokens(&text);
-        self.in_link = false;
         let kind = if raw.starts_with('!') {
             Kind::Image
         } else {
             Kind::Link
         };
-        let mut token = link_text(kind, raw, &text);
+        let mut token = link_text(kind, raw, label);
         token.href = link.href.clone();
         token.title = link.title.clone().filter(|t| !t.is_empty());
-        token.tokens = shared(children);
+
+        // Escapes stay, where marked drops those of brackets and reads `\[a\](b)` as a link.
+        self.in_link = true;
+        token.tokens = shared(self.inline_tokens(label));
+        self.in_link = false;
+
+        token.uses = link.uses.clone();
+        token.uses.set(Uses {
+            as_inline_link: true,
+            ..token.uses.get()
+        });
+        if is_plain_link(&token) {
+            note_written(&token);
+        }
         token
     }
 
@@ -428,14 +446,14 @@ impl Lexer {
     pub(crate) fn define_references(&mut self, src: &str, href: &str) {
         for (at, _) in src.match_indices('[') {
             let rest = &src[at..];
-            let Some(caps) = captures(&REFLINK, rest).or_else(|| captures(&NOLINK, rest)) else {
+            let Some(label) = reference_label(rest) else {
                 continue;
             };
             let link = LinkDef {
                 href: href.to_string(),
-                title: None,
+                ..LinkDef::default()
             };
-            self.links.insert(reference_key(&caps), link);
+            self.links.insert(label, link);
         }
     }
 
@@ -613,6 +631,50 @@ impl Lexer {
     }
 }
 
+// Notes that `token` is saved as written, so the definitions named in it have to stay.
+fn note_written(token: &Token) {
+    token.uses.set(Uses {
+        as_written: true,
+        ..token.uses.get()
+    });
+    token.tokens.borrow().iter().for_each(note_written);
+}
+
+// A tag up to its closing one is saved as written.
+fn note_html_pairs(tokens: &[Token]) {
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(close_at) = closing_html(tokens, index) {
+            tokens[index..close_at].iter().for_each(note_written);
+            index = close_at;
+        }
+        index += 1;
+    }
+}
+
+// Index of the closing tag that pairs with the opening tag at `index`.
+pub(crate) fn closing_html(tokens: &[Token], index: usize) -> Option<usize> {
+    let raw = &tokens[index].raw;
+    if tokens[index].kind != Kind::Html || test(&HTML_CLOSE, raw) || raw.ends_with("/>") {
+        return None;
+    }
+    let caps = captures(&HTML_OPEN, raw)?;
+    let name = group(&caps, 1)?;
+    // JS `\b` with ASCII word characters.
+    let boundary = if name.ends_with('-') {
+        "(?=[A-Za-z0-9_])"
+    } else {
+        "(?![A-Za-z0-9_])"
+    };
+    let closing = re(&format!(
+        r"(?i)^</[{WS}]*{}{boundary}",
+        fancy_regex::escape(name)
+    ));
+    let is_closing = |token: &Token| token.kind == Kind::Html && test(&closing, &token.raw);
+    let after = index + 1;
+    Some(after + tokens[after..].iter().position(is_closing)?)
+}
+
 // The definition a reference link's match names.
 fn reference_key(caps: &Captures) -> String {
     let reference = group(caps, 2)
@@ -620,6 +682,12 @@ fn reference_key(caps: &Captures) -> String {
         .or_else(|| group(caps, 1))
         .unwrap_or("");
     collapse_ws(reference).to_lowercase()
+}
+
+// The definition the reference link opening `src` names.
+pub(crate) fn reference_label(src: &str) -> Option<String> {
+    let caps = captures(&REFLINK, src).or_else(|| captures(&NOLINK, src))?;
+    Some(reference_key(&caps))
 }
 
 // `raw.slice(n, -n)` for ASCII delimiters.

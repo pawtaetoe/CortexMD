@@ -9,9 +9,8 @@ use super::rules::{
     ANY_LINE, BLOCK_CODE, BLOCKQUOTE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE,
     PARAGRAPH, TABLE, TABLE_DELIMITER, TEXT,
 };
-use super::{Align, Cell, Kind, Lexer, LinkDef, Token, shared};
+use super::{Align, Cell, Kind, Lexer, LinkDef, SharedUses, Token, shared};
 use crate::js::{self, captures, group, re, test};
-use crate::links::is_safe_href;
 
 // `src.substring(n)` for a token raw that is a prefix of `src`.
 pub(super) fn advance(src: &str, n: usize) -> &str {
@@ -422,7 +421,7 @@ impl Lexer {
             tokens.push(token);
             return true;
         }
-        if let Some((token, tag)) = Self::def(src) {
+        if let Some((mut token, tag)) = Self::def(src) {
             *src = advance(src, token.raw.len());
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
@@ -437,17 +436,16 @@ impl Lexer {
                     }
                 }
                 _ => {
-                    let repeated = self.links.contains_key(&tag);
-                    if !repeated {
-                        let link = LinkDef {
-                            href: token.href.clone(),
-                            title: token.title.clone(),
-                        };
-                        self.links.insert(tag, link);
+                    let link = self.links.entry(tag).or_insert_with(|| LinkDef {
+                        href: token.href.clone(),
+                        title: token.title.clone(),
+                        uses: SharedUses::default(),
+                    });
+                    // Another address under the same label is never referred to.
+                    if link.href == token.href && link.title == token.title {
+                        token.uses = link.uses.clone();
                     }
-                    if !repeated || !is_safe_href(&token.href) {
-                        tokens.push(token);
-                    }
+                    tokens.push(token);
                 }
             }
             return true;

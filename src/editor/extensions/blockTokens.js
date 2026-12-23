@@ -1,22 +1,25 @@
-import { isPlainLink } from '../linkAddress.js'
-
 const textTokens = (text) => (text ? [{ type: 'text', raw: text, text }] : [])
 
-export const isPlainDefinition = (token) => token?.type === 'def' && isPlainLink(token)
+// Whether `token` is a definition the note still needs, or that nothing refers to.
+export function isKeptDefinition(token) {
+  if (token?.type !== 'def') return false
+  const { asInlineLink, asWritten } = token.findUses()
+  return Boolean(asWritten || !asInlineLink)
+}
 
-// Definitions of links no app opens as paragraphs, joined with the text on the next line.
+// Kept definitions as paragraphs, joined with the text on the next line.
 // Mirrors md-codec's `definitions_as_paragraphs`.
 export function definitionsAsParagraphs(tokens) {
-  if (!tokens.some(isPlainDefinition)) return tokens
+  if (!tokens.some(isKeptDefinition)) return tokens
   const result = []
   for (let at = 0; at < tokens.length; at += 1) {
     const token = tokens[at]
-    if (!isPlainDefinition(token)) {
+    if (!isKeptDefinition(token)) {
       result.push(token)
       continue
     }
     let { raw } = token
-    while (!raw.endsWith('\n\n') && isPlainDefinition(tokens[at + 1])) {
+    while (!raw.endsWith('\n\n') && isKeptDefinition(tokens[at + 1])) {
       at += 1
       raw += tokens[at].raw
     }
@@ -25,12 +28,16 @@ export function definitionsAsParagraphs(tokens) {
     const [indent, trailing] = raw.split(source)
     const inline = [
       ...textTokens(indent),
-      { ...token, type: 'link', raw: source },
+      // Read as an image is, which is always text.
+      { type: 'image', raw: source },
       ...textTokens(trailing.replace(/\n+$/, '')),
     ]
     if (!raw.endsWith('\n\n') && ['paragraph', 'text'].includes(tokens[at + 1]?.type)) {
       at += 1
-      inline.push(...textTokens('\n'), ...(tokens[at].tokens ?? []))
+      // A break leading a paragraph reads as nothing.
+      const rest = tokens[at].tokens ?? []
+      const start = rest.findIndex(({ type }) => type !== 'br')
+      inline.push(...textTokens('\n'), ...(start < 0 ? [] : rest.slice(start)))
       raw += tokens[at].raw
     }
     result.push({ type: 'paragraph', raw, text: raw, tokens: inline })

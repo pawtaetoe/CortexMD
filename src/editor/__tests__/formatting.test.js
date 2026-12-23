@@ -105,6 +105,8 @@ describe('links written in a note', () => {
     '[a](obsidian://x)\n',
     '<obsidian://x>\n',
     '![a](slack://x)\n',
+    '![a](https://x.y/i.png)\n',
+    '![a](img/x.png)\n',
     '[a][r]\n\n[r]: obsidian://x\n',
     '[a](JaVaScript:alert(1))\n',
     '[a](java&#115;cript:x)\n',

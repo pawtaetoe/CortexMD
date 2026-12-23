@@ -1,8 +1,9 @@
 import { Mark } from '@tiptap/core'
-import { isPlainLink } from '../linkAddress.js'
 
-// Text holding the source of a link no app opens, such as `[a](obsidian://b)`. It shows as
-// plain text and is saved as written. Reads images too, whose tokens no other extension takes.
+export const plainLinkNode = (token, h) => h.createTextNode(token.raw, [{ type: 'plainLink' }])
+
+// Text holding the source of a link, image or definition, such as `[a](obsidian://b)`. It shows
+// as plain text and is saved as written. Reads images, whose tokens no other extension takes.
 export const PlainLink = Mark.create({
   name: 'plainLink',
   inclusive: false,
@@ -12,13 +13,7 @@ export const PlainLink = Mark.create({
 
   renderHTML: () => ['span', { 'data-plain-link': '' }, 0],
 
-  parseMarkdown: (token, h) =>
-    isPlainLink(token) ? plainLinkNode(token, h) : h.parseInline(token.tokens ?? []),
+  parseMarkdown: plainLinkNode,
 
   renderMarkdown: (node, h) => h.renderChildren(node),
 })
-
-export const plainLinkNode = (token, h) => h.createTextNode(token.raw, [{ type: 'plainLink' }])
-
-export const withoutPlainLink = (node) =>
-  node.marks ? { ...node, marks: node.marks.filter(({ type }) => type !== 'plainLink') } : node

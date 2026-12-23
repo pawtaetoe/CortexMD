@@ -7,8 +7,8 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, DOT, WS, captures, group, re, test};
-use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token};
-use crate::links::{definitions_as_paragraphs, is_plain_definition, is_plain_link};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_html};
+use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -24,10 +24,6 @@ static TASK_ITEM_START: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^([{WS}]*)[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static TASK_ITEM_LINE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+({DOT}*)$")));
-static HTML_OPEN: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i)^<[{WS}]*([A-Za-z0-9_-]+)(?:[{WS}]|>|/|$)")));
-static HTML_CLOSE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i)^</[{WS}]*[A-Za-z0-9_-]+")));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| re(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(lt|gt|quot|amp));"));
 
@@ -117,7 +113,7 @@ fn text(text: impl Into<String>) -> Node {
     })
 }
 
-// The source of a link no app opens.
+// The source of a link kept as text.
 fn plain_link(token: &Token) -> Node {
     node(NodeKind::Text {
         text: token.raw.clone(),
@@ -246,21 +242,6 @@ fn apply_mark(mark: &Mark, content: Vec<Node>) -> Vec<Node> {
             child
         })
         .collect()
-}
-
-fn without_plain_links(mut content: Vec<Node>) -> Vec<Node> {
-    for child in &mut content {
-        if let Some(marks) = child.kind.marks_mut() {
-            *marks = marks
-                .take()
-                .map(|marks| {
-                    let kept = marks.into_iter().filter(|mark| *mark != Mark::PlainLink);
-                    kept.collect::<Vec<_>>()
-                })
-                .filter(|marks| !marks.is_empty());
-        }
-    }
-    content
 }
 
 // `marksEqual`: same marks in any order.
@@ -437,7 +418,7 @@ impl Parser {
                 .join("\n");
             let content = js::trim(&content);
             if !content.is_empty() {
-                nested_tokens = Lexer::new().lex(&format!("{content}\n"));
+                nested_tokens = self.lexer.lex(&format!("{content}\n"));
             }
         }
         let mut token = Token::new(Kind::TaskItem, "");
@@ -453,10 +434,6 @@ impl Parser {
         let tokens = token.tokens.borrow();
         let kind = match token.kind {
             Kind::Paragraph => {
-                if tokens.len() == 1 && tokens[0].kind == Kind::Image && !is_plain_link(&tokens[0])
-                {
-                    return Some(self.parse_tokens(&tokens, false));
-                }
                 let content = self.parse_inline(&tokens);
                 let is_nbsp = |s: &str| s == NBSP_MARKDOWN || s == NBSP;
                 let empty_marker = tokens.len() == 1
@@ -609,7 +586,8 @@ impl Parser {
             | Kind::Del
             | Kind::Underline
             | Kind::ReviewHighlight
-            | Kind::Link => {
+            | Kind::Link
+            | Kind::Image => {
                 return Some(self.mark_content(token, &tokens));
             }
             Kind::Codespan => return Some(vec![text(token.text.clone())]),
@@ -694,11 +672,7 @@ impl Parser {
         // An empty item (`1.`) or one opening with a block still gets its leading
         // paragraph, as bullet items do: the schema needs one and the writer expects it.
         // A definition is no item text either.
-        let defines = item
-            .tokens
-            .borrow()
-            .first()
-            .is_some_and(is_plain_definition);
+        let defines = item.tokens.borrow().first().is_some_and(is_kept_definition);
         if content.is_empty() || defines {
             content.insert(0, paragraph(Vec::new()));
         }
@@ -770,12 +744,7 @@ impl Parser {
                 Kind::Text => result.push(text(decode_entities(&token.text))),
                 Kind::Escape => result.push(text(token.text.clone())),
                 Kind::Html => {
-                    let raw = if token.raw.is_empty() {
-                        token.text.as_str()
-                    } else {
-                        token.raw.as_str()
-                    };
-                    if let Some(close_at) = self.closing_html(tokens, index, raw) {
+                    if let Some(close_at) = closing_html(tokens, index) {
                         let merged: String = tokens[index..=close_at]
                             .iter()
                             .map(|t| {
@@ -806,13 +775,6 @@ impl Parser {
                             vec![text(token.text.clone())]
                         } else {
                             self.parse_inline(&children)
-                        };
-                        // The label's own escapes are gone by now, so a link inside one that
-                        // has any may have been written as text.
-                        let content = if token.kind == Kind::Link && token.raw.contains("\\[") {
-                            without_plain_links(content)
-                        } else {
-                            content
                         };
                         result.extend(apply_mark(&mark, content));
                     } else if matches!(token.kind, Kind::Br | Kind::InlineMath | Kind::Wikilink) {
@@ -847,32 +809,5 @@ impl Parser {
         }
         merged.reverse();
         merged
-    }
-
-    // Index of the closing tag that pairs with the opening tag at `index`.
-    fn closing_html(&self, tokens: &[Token], index: usize, raw: &str) -> Option<usize> {
-        if test(&HTML_CLOSE, raw) || raw.ends_with("/>") {
-            return None;
-        }
-        let caps = captures(&HTML_OPEN, raw)?;
-        let name = group(&caps, 1)?;
-        // JS `\b` with ASCII word characters.
-        let boundary = if name.ends_with('-') {
-            "(?=[A-Za-z0-9_])"
-        } else {
-            "(?![A-Za-z0-9_])"
-        };
-        let closing = re(&format!(
-            r"(?i)^</[{WS}]*{}{boundary}",
-            fancy_regex::escape(name)
-        ));
-        tokens
-            .iter()
-            .enumerate()
-            .skip(index + 1)
-            .find_map(|(j, t)| {
-                let t_raw = if t.raw.is_empty() { &t.text } else { &t.raw };
-                (t.kind == Kind::Html && test(&closing, t_raw)).then_some(j)
-            })
     }
 }

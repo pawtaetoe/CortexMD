@@ -7,7 +7,7 @@ const atomChar = '￼';
 const _hardBreak = 'hardBreak';
 
 // A Tiptap mark: `bold`, `italic`, `strike`, `code`, `underline`, `link` (href, title),
-// `reviewHighlight` (commentId), `plainLink` (source of a link no app opens), or another kind kept as read.
+// `reviewHighlight` (commentId), `plainLink` (source of a link, image or definition), or another kind kept as read.
 @immutable
 class Mark {
   const Mark(this.type, [this.attrs]);

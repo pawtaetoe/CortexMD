@@ -8,9 +8,9 @@ pub(crate) mod rules;
 
 pub(crate) use block::opens_table;
 pub(crate) use extensions::{FENCE_LINE, HEADING_LINE, to_roman};
-pub(crate) use inline::{autolink_address, starts_inline_link};
+pub(crate) use inline::{autolink_address, closing_html, reference_label, starts_inline_link};
 
-use std::cell::RefCell;
+use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -93,6 +93,8 @@ pub(crate) struct Token {
     // Links.
     pub href: String,
     pub title: Option<String>,
+    // Of a definition, and of a reference to one.
+    pub uses: SharedUses,
     // Tables.
     pub header: Vec<Cell>,
     pub align: Vec<Option<Align>>,
@@ -120,10 +122,22 @@ impl Token {
     }
 }
 
-#[derive(Clone, Debug)]
+// How references to a definition are saved, known once all inline text is read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Uses {
+    // With the address in place, so the definition can go.
+    pub as_inline_link: bool,
+    // As a reference, which needs the definition.
+    pub as_written: bool,
+}
+
+pub(crate) type SharedUses = Rc<Slot<Uses>>;
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct LinkDef {
     pub href: String,
     pub title: Option<String>,
+    pub uses: SharedUses,
 }
 
 // Nesting levels lexed as containers; deeper content stays plain text.
@@ -171,6 +185,12 @@ impl Lexer {
         }
         self.queue.clear();
         tokens
+    }
+
+    // The labels of the definitions in `src`.
+    pub(crate) fn definition_labels(mut self, src: &str) -> impl Iterator<Item = String> {
+        self.lex(src);
+        self.links.into_keys()
     }
 
     // `lexer.inline`: queues `src` to fill `tokens` after the block pass.

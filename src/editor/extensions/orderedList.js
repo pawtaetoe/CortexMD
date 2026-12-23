@@ -4,7 +4,7 @@ import {
   detectMarkerType,
   markerToStart,
 } from '@tiptap/extension-list'
-import { isPlainDefinition, itemBlocks, itemTokens } from './blockTokens.js'
+import { isKeptDefinition, itemBlocks, itemTokens } from './blockTokens.js'
 import { FENCE_LINE, HEADING_LINE, indentOf, startsTable, stripIndent } from './itemLines.js'
 
 const ITEM_LINE = new RegExp(`^(\\s*)(${ORDERED_LIST_MARKER_PATTERN})([.)])\\s+(.*)$`)
@@ -158,7 +158,7 @@ export const CanonicalOrderedList = OrderedList.extend({
     const list = this.parent({ ...token, items }, helpers)
     if (!list?.content) return list
     const content = list.content.map((item, index) =>
-      withLeadingParagraph(item, isPlainDefinition(token.items[index].tokens?.[0])),
+      withLeadingParagraph(item, isKeptDefinition(token.items[index].tokens?.[0])),
     )
     return { ...list, content }
   },

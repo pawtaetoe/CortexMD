@@ -1,7 +1,7 @@
 import Link from '@tiptap/extension-link'
 import { linkDestination, linkTitle } from '../escapeMarkdownText.js'
 import { isPlainLink, isSafeHref } from '../linkAddress.js'
-import { plainLinkNode, withoutPlainLink } from './plainLink.js'
+import { plainLinkNode } from './plainLink.js'
 
 // Link whose href and title reparse as written, even with spaces, quotes or parentheses.
 export const CanonicalLink = Link.extend({
@@ -10,13 +10,7 @@ export const CanonicalLink = Link.extend({
   },
 
   parseMarkdown(token, h) {
-    if (isPlainLink(token)) return plainLinkNode(token, h)
-    const link = this.parent(token, h)
-    // The label's own escapes are gone by now, so a link inside one that has any may have been
-    // written as text.
-    return token.raw?.includes('\\[')
-      ? { ...link, content: link.content.map(withoutPlainLink) }
-      : link
+    return isPlainLink(token) ? plainLinkNode(token, h) : this.parent(token, h)
   },
 
   renderMarkdown(node, h) {

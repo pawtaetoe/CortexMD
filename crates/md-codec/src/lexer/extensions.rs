@@ -31,7 +31,7 @@ static WIDTHS_LINE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^<!-- column-widths:((?: +(?:[0-9]+|-))+) -->[ \t]*\n"));
 static TASK_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^([{WS}]*)([-+*])[{WS}]+\[([ xX])\][{WS}]+({DOT}*)$"
+        r"^([{WS}]*)([-+*])[{WS}]+\[([ xX])\][{WS}]+([^\n]*)$"
     ))
 });
 static TASK_START: LazyLock<Regex> =
@@ -206,8 +206,8 @@ impl<'a> BlockStarts<'a> {
         test(&TASK_ITEM, first_line(&self.base[line..]))
     }
 
-    // `src` up to its next blank line, when escaping the pipes in code spans changes it.
-    fn with_code_pipes<'t>(&mut self, src: &'t str) -> Option<&'t str> {
+    // Whether escaping the pipes in code spans changes `src` before its next blank line.
+    fn has_code_pipes(&mut self, src: &str) -> bool {
         let at = self.offset_of(src);
         let changes = |line: &str| {
             line.contains('|') && line.contains('`') && escape_table_cell_pipes(line) != line
@@ -224,8 +224,7 @@ impl<'a> BlockStarts<'a> {
             })
         });
         let end = blank.unwrap_or(self.base.len());
-        (changes(first_line(src)) || changed.is_some_and(|changed| changed < end))
-            .then(|| &src[..end - at])
+        changes(first_line(src)) || changed.is_some_and(|changed| changed < end)
     }
 
     // First line after `after`, in the same run of text, over a delimiter row of another width.
@@ -863,22 +862,24 @@ impl Lexer {
     }
 
     fn upstream_table(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Token> {
-        if !starts.opens_table(src) {
+        if !starts.opens_table(src) || !starts.has_code_pipes(src) {
             return None;
         }
-        // Of the text before a blank line, the table alone, as only its token is used.
-        let table = captures(&TABLE, starts.with_code_pipes(src)?)?.get(0)?;
-        let preprocessed = preprocess_table_pipes(table.as_str());
-        let mut table = self.helper_block_tokens(&preprocessed).into_iter().next()?;
-        if table.kind != Kind::Table || table.raw.is_empty() {
+        // The table alone, as what is lexed past its rows would count as the table's. It is found
+        // in all of `src`, as whether a line ends a table can hang on the line end after it.
+        let caps = captures(&TABLE, src)?;
+        let table = group(&caps, 0)?;
+        let text = table.find("\n\n").map_or(table, |end| &table[..end]);
+        let escaped = preprocess_table_pipes(text);
+        if escaped == text {
             return None;
         }
-        let line_count = table.raw.split('\n').count();
-        table.raw = src
-            .split('\n')
-            .take(line_count)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut table = self.helper_block_tokens(&escaped).into_iter().next()?;
+        if table.kind != Kind::Table {
+            return None;
+        }
+        // Escaped pipes add no lines, so its rows are those of `text`.
+        table.raw = text.to_string();
         Some(table)
     }
 

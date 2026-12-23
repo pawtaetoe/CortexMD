@@ -873,3 +873,15 @@ fn letters_typed_in_a_lettered_list_stay_in_their_item() {
     assert_eq!(markdown, "a. x\n   b. y\nb. z\n\nc\\. w\n");
     assert_eq!(to_json(&parse(&markdown)), doc);
 }
+
+// Notes whose save once dropped text, read by both codecs from one file.
+#[test]
+fn text_next_to_tables_lists_and_links_is_kept() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../src/editor/__tests__/keptText.json"))
+            .expect("cases");
+    for case in &cases {
+        let text = |key: &str| case[key].as_str().expect("text");
+        assert_saves_as(text("markdown"), text("saved"));
+    }
+}

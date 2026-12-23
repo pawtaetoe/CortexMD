@@ -9,7 +9,7 @@ import { definitionsAsParagraphs } from './extensions/blockTokens.js'
 import { blockquote } from './extensions/quoteTokenizer.js'
 import { escapeLetters, listDelimiter } from './letteredLists.js'
 import { isPlainLink } from './linkAddress.js'
-import { tableTokenizer } from './tableRows.js'
+import { opensTable, tableTokenizer } from './tableRows.js'
 
 // Containers opened inside each other before the rest stays text, as md-codec's `MAX_NESTING`.
 const MAX_NESTING = 100
@@ -23,6 +23,11 @@ const LINE_BREAK = /[ \t]*\n[ \t]*/g
 
 // A code fence on a task item's marker line.
 const FENCED_TASK = /^([^\S\n]*)([-+*]\s+\[[ xX]\]\s+)(`{3,}[^`\n]*(?=\n|$)|~{3,})/
+
+// `raw` of a task item, its marker line without separators upstream's rule for it stops at,
+// which would drop the text.
+const withoutSeparators = (raw) =>
+  raw.replace(/^[^\n]*/, (line) => line.replace(/[\u2028\u2029]/g, ' '))
 
 // The label of the definition named by the reference link that opens `src`.
 function referenceLabel({ reflink, nolink }, src) {
@@ -206,7 +211,14 @@ class CanonicalMarkdownManager extends MarkdownManager {
       this.markedInstance.defaults.tokenizer.lexer = lexer
       return continues
     }
-    return { ...helpers, itemBlockTokens, attempt, inline, isParagraphContinuation }
+    // The table `src` starts with, and nothing after it.
+    const tableText = (src) => {
+      const [header, delimiter = ''] = src.split('\n', 2)
+      return opensTable(header, delimiter)
+        ? lexer.tokenizer.rules.block.table.exec(src)?.[0]
+        : undefined
+    }
+    return { ...helpers, itemBlockTokens, attempt, inline, isParagraphContinuation, tableText }
   }
 
   // A mixed list's task items are read from `raw`: a code fence on the marker line moves to
@@ -214,7 +226,7 @@ class CanonicalMarkdownManager extends MarkdownManager {
   parseListToken(token) {
     const items = token.items?.map((item) => ({
       ...item,
-      raw: item.raw?.replace(FENCED_TASK, '$1$2\n$1  $3'),
+      raw: item.raw && withoutSeparators(item.raw).replace(FENCED_TASK, '$1$2\n$1  $3'),
     }))
     const { lexer: upstream } = this.markedInstance
     this.markedInstance.lexer = (src) => {

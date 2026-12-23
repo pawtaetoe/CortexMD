@@ -187,9 +187,13 @@ impl Lexer {
         let mut index = 0;
         while index < self.queue.len() {
             let (text, target) = self.queue[index].clone();
+            index += 1;
+            // Text of a dropped token, read again in another, must not count as using links.
+            if Rc::strong_count(&target) == 2 {
+                continue;
+            }
             let lexed = self.inline_tokens(&text);
             target.borrow_mut().extend(lexed);
-            index += 1;
         }
         self.queue.clear();
         tokens

@@ -17,6 +17,7 @@ export function blockquote(src) {
       .replace(this.rules.other.blockquoteSetextReplace2, '')
     raw = raw ? `${raw}\n${part}` : part
     text = text ? `${text}\n${partText}` : partText
+    const queued = this.lexer.inlineQueue.length
     lexAtTop(this.lexer, partText, tokens)
 
     const last = tokens.at(-1)
@@ -27,6 +28,7 @@ export function blockquote(src) {
     const source = `${last.raw}\n${lines.join('\n')}`
     const longer = isQuote ? this.blockquote(source) : this.list(source)
     if (!longer) break
+    dropQueued(this.lexer, last, queued)
     tokens[tokens.length - 1] = longer
     const inner = isQuote ? 'text' : 'raw'
     raw = raw.slice(0, raw.length - last.raw.length) + longer.raw
@@ -43,6 +45,19 @@ function quotedEnd(lines, quoteStart) {
   if (first < 0) return lines.length
   const end = lines.findIndex((line, at) => at > first && !quoteStart.test(line))
   return end < 0 ? lines.length : end
+}
+
+// Unqueues the text of `token`, read again in another: it must not count as using links.
+function dropQueued(lexer, token, start) {
+  const lists = new Set()
+  const collect = (value) => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) lists.add(value)
+    Object.values(value).forEach(collect)
+  }
+  collect(token)
+  const added = lexer.inlineQueue.splice(start)
+  lexer.inlineQueue.push(...added.filter(({ tokens }) => !lists.has(tokens)))
 }
 
 function lexAtTop(lexer, text, tokens) {

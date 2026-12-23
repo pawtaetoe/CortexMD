@@ -1,0 +1,112 @@
+[
+  {
+    "name": "a quote right below a table with a bare pipe in code",
+    "markdown": "| `a|b` | c |\n|-|-|\n> q",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n> q\n"
+  },
+  {
+    "name": "a row, then a quote",
+    "markdown": "| `a|b` | c |\n|-|-|\n| d | e |\n> q",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n| d      | e   |\n\n> q\n"
+  },
+  {
+    "name": "a list",
+    "markdown": "| `a|b` | c |\n|-|-|\n- q",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n- q\n"
+  },
+  {
+    "name": "a heading",
+    "markdown": "| `a|b` | c |\n|-|-|\n# q",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n# q\n"
+  },
+  {
+    "name": "a code fence",
+    "markdown": "| `a|b` | c |\n|-|-|\n```\nq\n```",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n```\nq\n```\n"
+  },
+  {
+    "name": "text without a pipe, which is a row",
+    "markdown": "| `a|b` | c |\n|-|-|\nq",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n| q      |     |\n"
+  },
+  {
+    "name": "a rule",
+    "markdown": "| `a|b` | c |\n|-|-|\n---\nq",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n---\n\nq\n"
+  },
+  {
+    "name": "a pipe in code in the quote alone",
+    "markdown": "| a | c |\n|-|-|\n> `x|y`",
+    "saved": "| a   | c   |\n| --- | --- |\n\n> `x|y`\n"
+  },
+  {
+    "name": "lines ending in CRLF",
+    "markdown": "| `a|b` | c |\r\n|-|-|\r\n> q",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n\n> q\n"
+  },
+  {
+    "name": "the end of the file",
+    "markdown": "| `a|b` | c |\n|-|-|\n| d | e |",
+    "saved": "| `a\\|b` | c   |\n| ------ | --- |\n| d      | e   |\n"
+  },
+  {
+    "name": "a table in a list item",
+    "markdown": "- x\n\n  | `a|b` | c |\n  |-|-|\n  > q",
+    "saved": "- x\n  | `a\\|b` | c   |\n  | ------ | --- |\n  > q\n"
+  },
+  {
+    "name": "a table in a quote",
+    "markdown": "> | `a|b` | c |\n> |-|-|\n> - q",
+    "saved": "> | `a\\|b` | c   |\n> | ------ | --- |\n>\n> - q\n"
+  },
+  {
+    "name": "a row with more cells than the header",
+    "markdown": "| `a|b` | c |\n|-|-|\n| d | e | f |",
+    "saved": "| `a\\|b` | c   |     |\n| ------ | --- | --- |\n| d      | e   | f   |\n"
+  },
+  {
+    "name": "escaped pipes outside code",
+    "markdown": "| `a|b` | x\\|y |\n|-|-|\n> q",
+    "saved": "| `a\\|b` | x\\|y |\n| ------ | ---- |\n\n> q\n"
+  },
+  {
+    "name": "a header and delimiter row of different lengths",
+    "markdown": "| `a|b` | c |\n|-|\n> q",
+    "saved": "| `a|b` | c |\n|-|\n\n> q\n"
+  },
+  {
+    "name": "a definition in a quoted list item that goes on below",
+    "markdown": ">- [w]:\nx",
+    "saved": "> - [w]:\n>   x\n"
+  },
+  {
+    "name": "a line separator in a task item",
+    "markdown": "- c\n- [ ] a\u2028b",
+    "saved": "- c\n\n- [ ] a b\n"
+  },
+  {
+    "name": "a link around a formula",
+    "markdown": "[$x$](u)",
+    "saved": "[$x$](u)\n"
+  },
+  {
+    "name": "a link around bold math",
+    "markdown": "[**$x$**](u)",
+    "saved": "[**$x$**](u)\n"
+  },
+  {
+    "name": "a link in a link",
+    "markdown": "[[a](b)](c)",
+    "saved": "[[a](b)](c)\n"
+  },
+  {
+    "name": "a reference link around a wikilink",
+    "markdown": "[$x$][r]\n\n[r]: /u",
+    "saved": "[$x$][r]\n\n[r]: /u\n"
+  },
+  {
+    "name": "a link of text and a formula",
+    "markdown": "[a $x$](b)",
+    "saved": "[a](b) $x$\n"
+  }
+]

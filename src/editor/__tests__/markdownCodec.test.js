@@ -9,6 +9,8 @@ const FIXTURES_DIR = join(import.meta.dirname, 'fixtures')
 const LETTERS_AND_NUMBERS = JSON.parse(
   readFileSync(join(import.meta.dirname, 'lettersAndNumbers.json'), 'utf8'),
 )
+// Notes whose save once dropped text, also read by md-codec's codec_cases.rs.
+const KEPT_TEXT = JSON.parse(readFileSync(join(import.meta.dirname, 'keptText.json'), 'utf8'))
 loadCodecFrom(readFileSync(join(import.meta.dirname, '../../webview/codec/md_codec_bg.wasm')))
 
 // The JS codec the app's editor writes with, and md-codec's WASM build the web view uses,
@@ -26,6 +28,11 @@ describe.each([
       const markdown = readFileSync(join(FIXTURES_DIR, name), 'utf8')
       expect(roundTrip(markdown)).toBe(markdown)
     })
+  })
+
+  it.each(KEPT_TEXT)('keeps all text of $name', ({ markdown, saved }) => {
+    expect(roundTrip(markdown)).toBe(saved)
+    expect(roundTrip(saved)).toBe(saved)
   })
 
   describe('non-canonical input normalizes, then stays stable', () => {

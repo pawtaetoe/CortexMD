@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use crate::js::{self, DOT, WS, captures, group, re, test};
+use crate::js::{self, WS, captures, group, re, test};
 use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_tags};
 use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
 use crate::model::{
@@ -23,7 +23,7 @@ static TRAILING_BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| {
 static TASK_ITEM_START: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^([{WS}]*)[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static TASK_ITEM_LINE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+({DOT}*)$")));
+    LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+([^\n]*)$")));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| re(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(lt|gt|quot|amp));"));
 
@@ -411,7 +411,8 @@ impl Parser {
         };
         let lines: Vec<&str> = source.split('\n').collect();
         let mut main = captures(&TASK_ITEM_LINE, lines[0])
-            .and_then(|c| group(&c, 2).map(str::to_string))
+            // As the JS codec, whose rule for this line stops at these separators.
+            .and_then(|c| group(&c, 2).map(|text| text.replace(['\u{2028}', '\u{2029}'], " ")))
             .unwrap_or_default();
         // A code fence on the marker line opens a block under an empty first line.
         let fence = test(&FENCE_LINE, &main).then(|| {

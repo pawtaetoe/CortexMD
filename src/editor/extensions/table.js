@@ -1,10 +1,27 @@
-import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
+import {
+  Table,
+  TableCell,
+  TableHeader,
+  TableRow,
+  TableView,
+  escapeTableCellPipes,
+} from '@tiptap/extension-table'
 import { unevenTableStart } from '../tableRows.js'
 
 // Column widths live in a comment line just above the table, in pixels, `-` for a column
 // left to share the rest: `<!-- column-widths: 160 - 240 -->` (docs/03 §3).
 const WIDTHS_LINE = /^<!-- column-widths:((?: +(?:\d+|-))+) -->[ \t]*\n/
-const upstream = Table.config.markdownTokenizer
+
+// The table `src` starts with, when it has bare pipes in code, which marked splits cells at.
+// Upstream's tokenizer took one line too many when more followed the table.
+function tableWithCodePipes(src, helper) {
+  const text = helper.tableText(src)?.replace(/\n{2,}$/, '')
+  const escaped = text?.split('\n').map(escapeTableCellPipes).join('\n')
+  if (escaped === text) return undefined
+  const [table] = helper.blockTokens(escaped)
+  // Escaped pipes add no lines, so its rows are those of `text`.
+  return table?.type === 'table' ? { ...table, raw: text } : undefined
+}
 
 // Pixel width per column from the comment's values, null where unset.
 export function parseColumnWidths(values) {
@@ -56,16 +73,17 @@ export const CanonicalTable = Table.extend({
   },
 
   markdownTokenizer: {
-    ...upstream,
+    name: 'table',
+    level: 'block',
     start: (src) => {
       const comment = src.search(/^<!-- column-widths:/m)
       const table = unevenTableStart(src)
       if (comment < 0) return table
       return table < 0 ? comment : Math.min(comment, table)
     },
-    tokenize(src, tokens, helper) {
+    tokenize(src, _tokens, helper) {
       const line = WIDTHS_LINE.exec(src)
-      if (!line) return helper.attempt(() => upstream.tokenize(src, tokens, helper))
+      if (!line) return helper.attempt(() => tableWithCodePipes(src, helper))
       // Only a table right below the comment takes it; otherwise it stays text. Lexing
       // just up to the blank line keeps later tables from being lexed again and again.
       const rest = src.slice(line[0].length)

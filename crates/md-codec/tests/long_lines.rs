@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 use md_codec::{parse, parse_to_json, serialize};
 use serde_json::Value;
 
-// Debug-build budget for one parse and save.
-const BUDGET: Duration = Duration::from_secs(2);
+// Most a line four times as long may take, in times the shorter one: work that grows with the
+// line takes 4, with its square 16 and with its cube 64.
+const LINEAR: u32 = 9;
+const QUADRATIC: u32 = 32;
 
 // Generous, so a busy machine does not fail it; quadratic lexing needs hours here.
 const OPEN_BRACKETS_BUDGET: Duration = Duration::from_secs(60);
@@ -31,25 +33,39 @@ fn collect_text(node: &Value, out: &mut String) {
     }
 }
 
-// Parses and saves `markdown` within budget, and the saved form is stable.
-fn assert_fast_and_stable(markdown: &str) {
+fn time_to_save(markdown: &str) -> Duration {
     let start = Instant::now();
-    let saved = serialize(&parse(markdown));
-    let elapsed = start.elapsed();
-    assert!(elapsed < BUDGET, "took {elapsed:?}");
+    serialize(&parse(markdown));
+    start.elapsed()
+}
+
+// Parses and saves `markdown(count)` in at most `growth` times what a quarter of it takes, and
+// the saved form is stable. A busy machine slows both; the quickest of a few rounds count.
+fn assert_fast_and_stable(growth: u32, count: usize, markdown: impl Fn(usize) -> String) {
+    let (short, long) = (markdown(count / 4), markdown(count));
+    let mut quickest = [Duration::MAX; 2];
+    let fast = (0..8).any(|_| {
+        for _ in 0..3 {
+            quickest[0] = quickest[0].min(time_to_save(&short));
+        }
+        quickest[1] = quickest[1].min(time_to_save(&long));
+        quickest[1] < quickest[0] * growth
+    });
+    assert!(fast, "a quarter and the whole took {quickest:?}");
+    let saved = serialize(&parse(&long));
     assert_eq!(serialize(&parse(&saved)), saved);
 }
 
 #[test]
 fn long_line_of_plain_text() {
     let markdown = "a".repeat(100_000);
-    assert_fast_and_stable(&markdown);
+    assert_fast_and_stable(LINEAR, markdown.len(), |count| "a".repeat(count));
     assert_eq!(text_of(&markdown), markdown);
 }
 
 #[test]
 fn many_uneven_tables_in_one_paragraph() {
-    assert_fast_and_stable(&"| a | b |\n| --- |\n".repeat(1_000));
+    assert_fast_and_stable(LINEAR, 1_000, |count| "| a | b |\n| --- |\n".repeat(count));
 }
 
 // Past the regex backtrack limit, which once dropped the whole run.
@@ -62,31 +78,35 @@ fn very_long_line_of_plain_text() {
 #[test]
 fn long_line_of_literal_characters() {
     for unit in ["a]", "&a", "|a", "a "] {
-        let markdown = format!("{}b", unit.repeat(50_000));
-        assert_fast_and_stable(&markdown);
+        let line = |count| format!("{}b", unit.repeat(count));
+        assert_fast_and_stable(LINEAR, 50_000, line);
+        let markdown = line(50_000);
         assert_eq!(text_of(&markdown), markdown, "{unit:?}");
     }
 }
 
 #[test]
 fn long_line_with_one_unclosed_backtick() {
-    let markdown = format!("`{}", "a".repeat(100_000));
-    assert_fast_and_stable(&markdown);
+    let line = |count| format!("`{}", "a".repeat(count));
+    assert_fast_and_stable(LINEAR, 100_000, line);
+    let markdown = line(100_000);
     assert_eq!(text_of(&markdown), markdown);
 }
 
 #[test]
 fn long_line_of_backslashes() {
     // Each pair is one escaped backslash.
-    let markdown = "\\".repeat(100_000);
-    assert_fast_and_stable(&markdown);
+    let line = |count| "\\".repeat(count);
+    assert_fast_and_stable(LINEAR, 100_000, line);
+    let markdown = line(100_000);
     assert_eq!(text_of(&markdown), "\\".repeat(50_000));
 }
 
 #[test]
 fn long_line_url() {
-    let markdown = format!("https://example.com/{}", "a".repeat(100_000));
-    assert_fast_and_stable(&markdown);
+    let line = |count| format!("https://example.com/{}", "a".repeat(count));
+    assert_fast_and_stable(LINEAR, 100_000, line);
+    let markdown = line(100_000);
     assert_eq!(text_of(&markdown), markdown);
 }
 
@@ -97,20 +117,20 @@ fn long_line_of_links_with_nothing_between() {
         "![a](https://b.example/c_(d).png)![](https://b.example)",
         "[a](https://b.example)[c](https://d.example)",
     ] {
+        assert_fast_and_stable(LINEAR, 500, |count| unit.repeat(count));
         let markdown = unit.repeat(500);
-        assert_fast_and_stable(&markdown);
         assert_eq!(serialize(&parse(&markdown)), format!("{markdown}\n"));
     }
 }
 
-// Inline lexing of these is quadratic, as in marked, so they stay short.
+// Inline lexing of most of these is quadratic, as in marked, so they stay short.
 #[test]
 fn long_line_of_delimiters_keeps_letters() {
-    for unit in [
-        "*a", "_a", "**a", "[a", "[[a", "![a", "``a", "<a", "$a", "~~a", "<u>a",
-    ] {
+    let quadratic = ["*a", "_a", "**a", "[a", "[[a", "![a", "``a", "~~a", "<u>a"];
+    let units = quadratic.map(|unit| (unit, QUADRATIC));
+    for (unit, growth) in units.into_iter().chain([("<a", LINEAR), ("$a", LINEAR)]) {
+        assert_fast_and_stable(growth, 1_000, |count| unit.repeat(count));
         let markdown = unit.repeat(1_000);
-        assert_fast_and_stable(&markdown);
         let letters = text_of(&markdown).matches('a').count();
         assert_eq!(letters, 1_000, "{unit:?}");
     }

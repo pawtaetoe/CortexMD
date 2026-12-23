@@ -1,7 +1,7 @@
 // Opening a vault whose index an older build made.
 use std::fs::{self, File};
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use vault_core::{Actor, ActorKind, TextExtractor, Vault, VaultPath};
 
@@ -49,4 +49,23 @@ fn a_version_12_index_is_rebuilt_and_loses_nothing_else() {
     let batch = vault.bin_entries().unwrap()[0].batch;
     assert_eq!(vault.restore_binned(batch, &actor).unwrap(), gone);
     assert_eq!(vault.read(&gone).unwrap().0, b"Gone\n");
+}
+
+#[test]
+fn a_page_with_frontmatter_too_much_to_read_is_indexed_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    let text = format!(
+        "---\n{}---\n# Deep\n\nTo [[b]].\n",
+        "x: [[[\n".repeat(15_000)
+    );
+    fs::write(root.join("a.md"), &text).unwrap();
+    fs::write(root.join("b.md"), "Text\n").unwrap();
+    let started = Instant::now();
+    let vault = open(&root);
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "took {took:?}");
+    assert_eq!(vault.backlinks(&note("b.md")).unwrap(), ["a.md"]);
+    assert_eq!(vault.read(&note("a.md")).unwrap().0, text.as_bytes());
 }

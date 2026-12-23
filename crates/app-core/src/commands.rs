@@ -1844,6 +1844,11 @@ mod tests {
         let base = NoteParts::from_bytes(&path, file.into_bytes()).unwrap();
         assert_eq!(base.edited("", planted), format!("---\n---\n{planted}"));
         assert_eq!(base.edited("", "Text.\n"), "Text.\n");
+        // How the codec writes a rule that opens a page.
+        assert_eq!(
+            base.edited("", "***\n\nid: a\n\n---\n"),
+            "***\n\nid: a\n\n---\n"
+        );
     }
 
     #[test]

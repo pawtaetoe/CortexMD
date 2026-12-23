@@ -20,6 +20,7 @@ use crate::notes::view_rows::{RelationLink, ViewRow, excerpt, relations};
 use crate::notes::views::{
     SavedView, ViewFilter, ViewSort, ViewsFile, read_views, views_problem, views_yaml,
 };
+use crate::notes::yaml::read_yaml;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 
@@ -270,6 +271,7 @@ impl Vault {
             // Turned to text before anything is written, so a value that can't be kept stops it.
             let kept =
                 serde_norway::to_string(&value).map_err(|_| VaultError::FrontmatterInvalid)?;
+            read_yaml::<serde_norway::Value>(&kept).map_err(|_| VaultError::FrontmatterInvalid)?;
             changes.push(page_change(path.clone(), &text, rev, &[(name, None)])?);
             values.push((path.as_str().to_owned(), kept));
         }
@@ -304,7 +306,7 @@ impl Vault {
         let mut changes = Vec::new();
         for (path, value) in &deleted.values {
             let value: serde_norway::Value =
-                serde_norway::from_str(value).map_err(|_| VaultError::FrontmatterInvalid)?;
+                read_yaml(value).map_err(|_| VaultError::FrontmatterInvalid)?;
             let path = VaultPath::parse(path)?;
             let (text, rev) = match self.read_text(&path) {
                 Ok(read) => read,

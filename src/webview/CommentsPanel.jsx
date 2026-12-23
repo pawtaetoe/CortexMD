@@ -102,6 +102,8 @@ export function CommentsPanel({
         <div className="flex-1 space-y-4 overflow-y-auto px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           {draft && (
             <NewThread
+              // Another passage chosen for the same draft starts without the last one's problem.
+              key={draft.anchor}
               anchor={draft.anchor}
               drafts={drafts}
               askName={askName}

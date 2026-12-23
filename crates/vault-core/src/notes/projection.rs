@@ -1019,26 +1019,35 @@ mod tests {
             "[[work/pay|a ` b]] [[work/hr]] ` x ` ",
             "[[work/pay|a ` b]] ` [[work/hr]] ` x ` ",
         ] {
-            let own = pair.repeat(10_000);
-            let started = std::time::Instant::now();
-            let seen = view.project(&own);
-            assert!(!seen.contains("work/"), "{pair}");
-            assert!(view.unproject(&seen, &[&own]) == own, "{pair}");
-            // Pairs moved by one more backtick, and copies that are all in code.
-            let token = &seen[seen.rfind("[[").unwrap()..seen.rfind("]]").unwrap() + 2];
-            for line in [
-                format!("` {seen}"),
-                format!("`{}`", token.repeat(20_000)),
-                format!("`{token}` [[").repeat(10_000),
-            ] {
-                let stored = view.unproject(&line, &[&own]);
-                assert!(!view.project(&stored).contains("work/"), "{pair}");
-            }
-            let took = started.elapsed();
-            assert!(
-                took < std::time::Duration::from_secs(10),
-                "{pair} took {took:?}"
-            );
+            let time_for = |count: usize| {
+                let own = pair.repeat(count);
+                let started = std::time::Instant::now();
+                let seen = view.project(&own);
+                assert!(!seen.contains("work/"), "{pair}");
+                assert!(view.unproject(&seen, &[&own]) == own, "{pair}");
+                // Pairs moved by one more backtick, and copies that are all in code.
+                let token = &seen[seen.rfind("[[").unwrap()..seen.rfind("]]").unwrap() + 2];
+                for line in [
+                    format!("` {seen}"),
+                    format!("`{}`", token.repeat(count * 2)),
+                    format!("`{token}` [[").repeat(count),
+                ] {
+                    let stored = view.unproject(&line, &[&own]);
+                    assert!(!view.project(&stored).contains("work/"), "{pair}");
+                }
+                started.elapsed()
+            };
+            // Four times the links take about 4 times as long; quadratic work would take 16. A
+            // busy machine slows both sizes; the quickest of a few rounds count.
+            let mut quickest = [std::time::Duration::MAX; 2];
+            let quick = (0..5).any(|_| {
+                for _ in 0..2 {
+                    quickest[0] = quickest[0].min(time_for(2_500));
+                }
+                quickest[1] = quickest[1].min(time_for(10_000));
+                quickest[1] < quickest[0] * 8
+            });
+            assert!(quick, "{pair}: a quarter and the whole took {quickest:?}");
         }
     }
 

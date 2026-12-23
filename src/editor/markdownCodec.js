@@ -372,6 +372,7 @@ export class MarkdownCodec {
 
   serialize(doc) {
     const markdown = this.#manager.serialize(trimEdgeWhitespace(doc)).replace(/\n+$/, '')
-    return markdown ? `${markdown}\n` : ''
+    // A rule opening the note as `---` would start frontmatter.
+    return markdown ? `${markdown.replace(/^---(?=\n|$)/, '***')}\n` : ''
   }
 }

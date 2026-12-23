@@ -3,11 +3,11 @@
 mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json};
+use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json, slow_frontmatter};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -1674,6 +1674,28 @@ async fn an_invitees_push_never_changes_a_write_policy() {
     let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitees_frontmatter_never_holds_up_the_vault() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    for yaml in slow_frontmatter() {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("---\nid: aaaaaaaaaaaa\n{yaml}---\n# Acme\n");
+        let bytes = sent.as_bytes();
+        let started = Instant::now();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        fetch_text(&s.server, &s.alice, &s.vault, "work/hr/salary.md").await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+        let kept = format!("---\nid: \"{id}\"\n{yaml}---\n# Acme\n");
+        assert!(owner_text(&s.server, ACME) == kept);
+        let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert!(seen == kept);
+    }
 }
 
 #[tokio::test]

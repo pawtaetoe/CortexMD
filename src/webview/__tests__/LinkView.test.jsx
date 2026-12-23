@@ -338,6 +338,113 @@ describe('LinkView', () => {
     })
   })
 
+  describe('what the server refuses', () => {
+    const refused = (reason) =>
+      json(400, { code: 'PATH_INVALID', message: `invalid path "plan.md": ${reason}` })
+    const editorOf = () => container.querySelector('.note-content').editor
+    const alerts = () => [...container.querySelectorAll('[role="alert"]')]
+    const untilSaves = async (count) => {
+      const saves = () => calls.filter(({ method }) => method === 'PUT')
+      await act(() => vi.waitFor(() => expect(saves()).toHaveLength(count), { timeout: 3000 }))
+      await settle()
+    }
+
+    it.each([
+      ["only its owner can change a page's id or write policy", 'Only the page’s owner'],
+      ["the page's text would take in its comments", 'would hide its comments'],
+    ])('says why a save can’t go through: %s', async (reason, words) => {
+      serve({ level: 'write' })
+      let answer = () => refused(reason)
+      routes['PUT api/page'] = (_url, init) => answer(init)
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await untilSaves(1)
+      expect(text()).toContain('Not saved')
+      expect(alerts()).toHaveLength(1)
+      expect(alerts()[0].textContent).toContain(words)
+      expect(text()).not.toContain('That name can’t be used')
+      expect(button('Retry')).toBeUndefined()
+      expect(editorOf().getText()).toContain('Typed. ')
+
+      // The reason stays while the next try runs, and goes once one is stored.
+      let store
+      answer = (init) =>
+        new Promise((resolve) => {
+          const { text: sent } = JSON.parse(init.body)
+          store = () => resolve(json(200, { text: sent, rev: 'r2' }))
+        })
+      await act(async () => editorOf().commands.insertContentAt(1, 'More. '))
+      await untilSaves(2)
+      expect(alerts()).toHaveLength(1)
+      await act(async () => store())
+      await settle()
+      expect(text()).not.toContain('Not saved')
+      expect(alerts()).toHaveLength(0)
+      expect(editorOf().getText()).toContain('More. Typed. ')
+    })
+
+    it('still offers Retry for a save another try may get through', async () => {
+      serve({ level: 'write' })
+      routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await untilSaves(1)
+      expect(text()).toContain('Couldn’t save.')
+      expect(button('Retry')).toBeDefined()
+    })
+
+    it('keeps a comment refused inside a link for another passage', async () => {
+      serve({ level: 'comment' })
+      const answers = [refused('a comment there would break a link'), json(200, null)]
+      routes['POST api/comments'] = () => answers.shift()
+      Range.prototype.getBoundingClientRect = () => new DOMRect()
+      const select = (words) =>
+        act(async () => {
+          const walker = document.createTreeWalker(container.querySelector('.note-content'), 4)
+          while (!walker.nextNode()?.data?.includes(words)) if (!walker.currentNode) return
+          const at = walker.currentNode.data.indexOf(words)
+          document
+            .getSelection()
+            .setBaseAndExtent(walker.currentNode, at, walker.currentNode, at + words.length)
+          document.dispatchEvent(new Event('selectionchange'))
+        })
+      const field = () => container.querySelector('textarea[aria-label="New comment"]')
+      await render()
+      await select('This is')
+      await act(async () => button('Comment').click())
+      await act(async () => type(field(), 'Which one?'))
+      await act(async () => field().form.requestSubmit())
+      await settle()
+      expect(alerts()[0].textContent).toContain('That passage cuts a link in two')
+      expect(field().value).toBe('Which one?')
+
+      await select('See')
+      await act(async () => button('Comment').click())
+      expect(alerts()).toHaveLength(0)
+      expect(field().value).toBe('Which one?')
+      await act(async () => field().form.requestSubmit())
+      await settle()
+      const sent = calls.filter((call) => call.path.endsWith('/api/comments')).at(-1)
+      expect(JSON.parse(sent.init.body)).toMatchObject({ anchor: 'See', text: 'Which one?' })
+      expect(field()).toBeNull()
+      delete Range.prototype.getBoundingClientRect
+    })
+
+    it('tells a reader who can only comment to ask the owner', async () => {
+      serve({ level: 'comment' })
+      routes['POST api/comments'] = () =>
+        refused("only its owner can change a page's id or write policy")
+      await render()
+      await act(async () => button('Comments 1').click())
+      const reply = () => container.querySelector('aside[aria-label="Comments"] textarea')
+      await act(async () => type(reply(), 'Final now.'))
+      await act(async () => reply().form.requestSubmit())
+      await settle()
+      expect(alerts()[0].textContent).toContain('Ask the owner')
+      expect(reply().value).toBe('Final now.')
+    })
+  })
+
   it('lists the comment threads and replies with this browser’s key and name', async () => {
     serve({ level: 'comment' })
     await render()

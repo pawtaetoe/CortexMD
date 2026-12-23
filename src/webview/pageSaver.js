@@ -85,7 +85,11 @@ export class PageSaver {
   async #saveLoop() {
     do {
       this.#again = false
-      if (!this.hasUnsaved) return
+      if (!this.hasUnsaved) {
+        // What failed to save was taken back.
+        if (this.state?.kind === 'error') this.#report({ kind: 'saved' })
+        return
+      }
       await this.#saveOnce()
     } while (this.#again && this.state?.kind !== 'error')
   }

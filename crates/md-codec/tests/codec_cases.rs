@@ -165,6 +165,11 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n",
         ),
         ("a\nb\n---\n", "## a b\n"),
+        ("***\n\na\n\n***\n", "***\n\na\n\n---\n"),
+        ("---\n", "***\n"),
+        ("--- \n---\na\n", "***\n\n---\n\na\n"),
+        // Below a blank line it opens no frontmatter.
+        ("\n\n---\n", "\n\n---\n"),
         (
             "- x\n\n- [x] a\n\n  b [c ](u)\n- [x] d\n",
             "- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n",
@@ -174,6 +179,21 @@ fn non_canonical_input_normalizes_then_stays_stable() {
         assert_eq!(round_trip(input), canonical, "input {input:?}");
         assert_eq!(round_trip(canonical), canonical, "canonical {canonical:?}");
     }
+}
+
+// Left first by an edit, a rule must not turn the text below it into frontmatter.
+#[test]
+fn a_rule_never_opens_a_note_as_a_fence() {
+    let doc = parse("a\n\n---\n\nid: b\n\n---\n");
+    let without_text = Document {
+        content: doc.content[1..].to_vec(),
+    };
+    assert_eq!(serialize(&without_text), "***\n\nid: b\n\n---\n");
+    let mut emptied = doc;
+    emptied.content[0] = Node::from(NodeKind::Paragraph { content: None });
+    let markdown = serialize(&emptied);
+    assert_ne!(markdown.lines().next(), Some("---"), "{markdown:?}");
+    assert_eq!(round_trip(&markdown), markdown);
 }
 
 #[test]

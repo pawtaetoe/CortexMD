@@ -186,6 +186,10 @@ describe.each([
         '- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n',
       ],
       ['underlined heading over two lines', 'a\nb\n---\n', '## a b\n'],
+      ['rule opening the note', '***\n\na\n\n***\n', '***\n\na\n\n---\n'],
+      ['rule alone', '---\n', '***\n'],
+      ['rules together at the top', '--- \n---\na\n', '***\n\n---\n\na\n'],
+      ['rule below blank lines', '\n\n---\n', '\n\n---\n'],
       [
         'emphasis after a code span holding backticks',
         '`` 0 ``` `` *a* `b`\n',
@@ -632,6 +636,21 @@ describe('the WASM codec matches the JS codec through the editor', () => {
     const markdown = readFileSync(join(FIXTURES_DIR, name), 'utf8')
     expect(wasmCodec.serialize(js.parse(markdown))).toBe(markdown)
     expect(js.serialize(wasmCodec.parse(markdown))).toBe(markdown)
+  })
+})
+
+// Left first by an edit, a rule must not turn the text below it into frontmatter.
+describe('a rule never opens a note as a fence', () => {
+  it.each([
+    ['JS', new MarkdownCodec()],
+    ['WASM', wasmCodec],
+  ])('%s codec', (_name, codec) => {
+    const [text, ...rest] = codec.parse('a\n\n---\n\nid: b\n\n---\n').content
+    expect(codec.serialize({ type: 'doc', content: rest })).toBe('***\n\nid: b\n\n---\n')
+    const emptied = { type: 'doc', content: [{ type: text.type }, ...rest] }
+    const markdown = codec.serialize(emptied)
+    expect(markdown.split('\n')[0]).not.toBe('---')
+    expect(codec.serialize(codec.parse(markdown))).toBe(markdown)
   })
 })
 

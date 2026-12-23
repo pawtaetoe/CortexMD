@@ -3,11 +3,11 @@
 // anyone holding a link reaches on the public listener.
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use common::{ADMIN, ASSET, PUBLIC_URL, SHELL, TestServer, bytes};
+use common::{ADMIN, ASSET, PUBLIC_URL, SHELL, TestServer, bytes, slow_frontmatter};
 use cortex_server::db::ServerDb;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -2102,7 +2102,38 @@ async fn a_save_that_would_take_in_the_comments_is_refused() {
     let (_, served) = get_json(&s, &uri, None).await;
     let (status, answer) = put_page(&s, &uri, "---\ntitle: x\n", &served).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_reason(&answer, "the page's text would take in its comments");
     assert_eq!(owner_text(&s, ACME), stored);
+}
+
+// A refusal as the web view reads it, to say what to do instead (src/webview/problems.js).
+fn assert_reason(answer: &Value, reason: &str) {
+    assert_eq!(answer["code"], "PATH_INVALID", "{answer}");
+    let message = answer["message"].as_str().unwrap();
+    assert!(message.ends_with(reason), "{message}");
+}
+
+#[tokio::test]
+async fn a_comment_ending_inside_a_link_is_refused() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    owner_edits(
+        &s,
+        ACME,
+        "# Acme",
+        "# Acme\n\nSee [[work/acme/notes|our list]].",
+    )
+    .await;
+    let stored = owner_text(&s, ACME);
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    for anchor in ["See [", "]."] {
+        let start =
+            json!({ "op": "start", "anchor": anchor, "text": "Hm", "authorKey": "ab".repeat(16) });
+        let (status, answer) = send_json(&s, Method::POST, &uri, start).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{anchor}: {answer}");
+        assert_reason(&answer, "a comment there would break a link");
+        assert_eq!(owner_text(&s, ACME), stored);
+    }
 }
 
 const PAY: &str = "Pay: [[work/hr/salary|see pay]]";
@@ -2691,6 +2722,34 @@ async fn a_page_keeps_its_write_policy_without_readable_frontmatter() {
 }
 
 #[tokio::test]
+async fn frontmatter_too_much_to_read_never_holds_up_the_vault() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "# Acme", "---\nwrite_policy: hybrid\n---\n# Acme").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let id = id_of(&s, ACME).unwrap();
+    for yaml in slow_frontmatter() {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = format!("---\nwrite_policy: agent_managed\n{yaml}---\n# Acme\n");
+        let started = Instant::now();
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let (status, seen) = get_json(&s, &uri, None).await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+        assert_eq!(status, StatusCode::OK);
+        assert!(seen["text"] == saved["text"]);
+        // Every byte typed is stored, below the page's own id and policy.
+        let kept = format!("---\nid: \"{id}\"\nwrite_policy: \"hybrid\"\n{yaml}---\n# Acme\n");
+        assert!(owner_text(&s, ACME) == kept);
+        let seen_text = seen["text"].as_str().unwrap();
+        let (status, _) = put_page(&s, &uri, &seen_text.replace(&yaml, ""), &seen).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(policy_of(&s, ACME).as_deref(), Some("hybrid"));
+    }
+}
+
+#[tokio::test]
 async fn a_guest_never_gives_a_page_a_write_policy() {
     let s = setup().await;
     let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
@@ -3043,6 +3102,10 @@ async fn a_hidden_links_text_never_sets_an_id_or_write_policy() {
         let sent = format!("---\nx: '{token}\n{line}\nz: ' #'\n{own}\n---\n# Notes\n");
         let (status, refused) = put_page(&s, &uri, &sent, &served).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{key}: {refused}");
+        assert_reason(
+            &refused,
+            "only its owner can change a page's id or write policy",
+        );
         assert!(!refused.to_string().contains("zzz"), "{refused}");
         assert_eq!(owner_text(&s, SUB_PAGE), stored);
         // The same link still saves where it changes neither.

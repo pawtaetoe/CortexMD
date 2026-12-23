@@ -185,6 +185,17 @@ describe('PageSaver', () => {
     expect(events.states.at(-1)).toBe('saved')
   })
 
+  it('is saved again once what failed to save is taken back', async () => {
+    const savePage = vi.fn().mockRejectedValue(new LinkError(400, { code: 'PATH_INVALID' }))
+    const { saver, editor, events } = saverFor(savePage)
+    editor.body = 'Two.\n'
+    await saver.flush()
+    editor.body = 'One.\n'
+    await saver.flush()
+    expect(savePage).toHaveBeenCalledTimes(1)
+    expect(events.states).toEqual(['saving', 'error', 'saved'])
+  })
+
   it('takes a page changed elsewhere only while nothing is unsaved', () => {
     const { saver, editor, events } = saverFor(vi.fn(), { text: 'One.\n', rev: 'r1' })
     expect(saver.takeIfIdle({ text: 'One, edited elsewhere.\n', rev: 'r2' })).toBe(true)

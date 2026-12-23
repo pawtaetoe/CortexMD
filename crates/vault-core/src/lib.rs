@@ -53,6 +53,7 @@ pub use notes::views::{
     Condition, SavedView, ViewFilter, ViewLayout, ViewSort, ViewsFile, read_views, view_value,
     views_yaml,
 };
+pub use notes::yaml::{YamlError, read_yaml};
 pub use serde_norway::{Mapping as YamlMapping, Value as YamlValue};
 pub use store::hash::RevHash;
 pub use store::service::{VaultGone, VaultQueue, VaultService};

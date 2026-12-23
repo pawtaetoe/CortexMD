@@ -513,9 +513,12 @@ pub(crate) fn serialize(doc: &Document) -> String {
     }
     let trimmed = markdown.trim_end_matches('\n');
     if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("{trimmed}\n")
+        return String::new();
+    }
+    // A rule opening the note as `---` would start frontmatter.
+    match trimmed.strip_prefix("---") {
+        Some(rest) if rest.is_empty() || rest.starts_with('\n') => format!("***{rest}\n"),
+        _ => format!("{trimmed}\n"),
     }
 }
 

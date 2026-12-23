@@ -21,3 +21,4 @@ pub(crate) mod tasks;
 pub(crate) mod template;
 pub(crate) mod view_rows;
 pub(crate) mod views;
+pub(crate) mod yaml;

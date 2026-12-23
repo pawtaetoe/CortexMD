@@ -4,6 +4,7 @@ use serde_norway::{Mapping, Value};
 
 use crate::error::{Result, VaultError};
 use crate::notes::path::VaultPath;
+use crate::notes::yaml::{MAX_BYTES, read_yaml};
 
 const FENCE: &str = "---";
 pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
@@ -14,6 +15,8 @@ pub(crate) const PAGE_ID_KEY: &str = "id";
 pub(crate) const WRITE_POLICY_KEY: &str = "write_policy";
 // Keys only a page's own members set.
 const MEMBER_KEYS: [&str; 2] = [PAGE_ID_KEY, WRITE_POLICY_KEY];
+// Far more than unreadable frontmatter has entries for one key.
+const MAX_ENTRY_READS: usize = 1000;
 
 // A note split into frontmatter, body, and trailing review block.
 // Concatenating the three raw slices reproduces the file byte-for-byte.
@@ -54,7 +57,7 @@ impl<'a> Envelope<'a> {
 
     // Parsed frontmatter keys; `None` when absent or not a YAML mapping.
     pub fn frontmatter_map(&self) -> Option<Mapping> {
-        serde_norway::from_str(self.frontmatter_yaml()?).ok()
+        read_yaml(self.frontmatter_yaml()?).ok()
     }
 
     // The page id in the frontmatter, `map` once parsed.
@@ -68,8 +71,9 @@ impl<'a> Envelope<'a> {
         if let Some(map) = map {
             return map.get(key).cloned();
         }
+        let mut reader = EntryReader::new(key);
         let mut given = entries(self.frontmatter_yaml()?)
-            .filter_map(|entry| entry_value(entry, key))
+            .filter_map(|entry| reader.value(entry))
             .filter(|value| !value.is_null())
             .peekable();
         let first = given.peek().cloned();
@@ -129,7 +133,7 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
             return Err(invalid());
         }
         let yaml = envelope.frontmatter_yaml().ok_or_else(invalid)?;
-        let map = match serde_norway::from_str::<Option<Mapping>>(yaml) {
+        let map = match read_yaml::<Option<Mapping>>(yaml) {
             Ok(map) => map.unwrap_or_default(),
             Err(_) => return Err(invalid()),
         };
@@ -214,7 +218,7 @@ pub fn check_member_keys(path: &VaultPath, text: &str, stored: &str) -> Result<(
 }
 
 // The keys only members set, as `text` gives them. Frontmatter left open counts as closed at
-// the end, as a rule typed below would close it.
+// the end, as a rule typed below would close it. A key left blank gives no value.
 fn member_keys(text: &str) -> [Option<Value>; 2] {
     let mut text = Cow::Borrowed(without_bom(text));
     if Envelope::split(&text).has_unreadable_frontmatter() {
@@ -222,7 +226,11 @@ fn member_keys(text: &str) -> [Option<Value>; 2] {
     }
     let envelope = Envelope::split(&text);
     let map = envelope.frontmatter_map();
-    MEMBER_KEYS.map(|key| envelope.value(map.as_ref(), key))
+    MEMBER_KEYS.map(|key| {
+        envelope
+            .value(map.as_ref(), key)
+            .filter(|value| !value.is_null())
+    })
 }
 
 // The frontmatter block `text` has once stored.
@@ -317,8 +325,9 @@ pub fn with_frontmatter(block: &str, rest: &str) -> String {
 fn without_entries(yaml: &str, kept: &[(&str, Option<Value>)]) -> (String, Vec<usize>) {
     let mut others = String::with_capacity(yaml.len());
     let mut given = vec![0; kept.len()];
+    let mut readers: Vec<_> = kept.iter().map(|(key, _)| EntryReader::new(key)).collect();
     for entry in entries(yaml) {
-        match kept.iter().position(|(key, _)| gives_only(entry, key)) {
+        match readers.iter_mut().position(|key| key.gives_only(entry)) {
             Some(index) => given[index] += 1,
             None => others.push_str(entry),
         }
@@ -340,20 +349,52 @@ fn entries(yaml: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-// Whether `entry` gives `key` and no other, readable or not.
-fn gives_only(entry: &str, key: &str) -> bool {
-    let first = entry.lines().next().unwrap_or_default();
-    is_key_line(first, key) || entry_value(entry, key).is_some()
+// Reads the entries of one frontmatter that may give `key`. Each is parsed on its own, so past
+// `MAX_ENTRY_READS` of them, or `MAX_BYTES` in all, the rest count as giving no value.
+struct EntryReader<'k> {
+    key: &'k str,
+    reads: usize,
+    bytes: usize,
 }
 
-// The value `entry` gives `key`, when it gives no other. A plain key's first line is enough.
-fn entry_value(entry: &str, key: &str) -> Option<Value> {
-    let read = |yaml: &str| {
-        let mut map: Mapping = serde_norway::from_str(yaml).ok()?;
-        map.remove(key).filter(|_| map.is_empty())
-    };
-    let first = entry.lines().next().filter(|line| is_key_line(line, key));
-    read(entry).or_else(|| read(first?))
+impl<'k> EntryReader<'k> {
+    fn new(key: &'k str) -> Self {
+        Self {
+            key,
+            reads: MAX_ENTRY_READS,
+            bytes: MAX_BYTES,
+        }
+    }
+
+    // Whether `entry` gives the key and no other, readable or not.
+    fn gives_only(&mut self, entry: &str) -> bool {
+        let first = entry.lines().next().unwrap_or_default();
+        is_key_line(first, self.key) || self.value(entry).is_some()
+    }
+
+    // The value `entry` gives the key, when it gives no other. A plain key's first line is enough.
+    fn value(&mut self, entry: &str) -> Option<Value> {
+        // Written out or, between double quotes, with escapes.
+        if !entry.contains(self.key) && !entry.contains('\\') {
+            return None;
+        }
+        // A plain key is the first thing in its entry, comments and document marks aside.
+        let start = entry.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let marks = ['?', '{', '"', '\'', '!', '&', '#', '-'];
+        if !start.starts_with(self.key) && !start.starts_with(marks) {
+            return None;
+        }
+        let key = self.key;
+        let first = entry.lines().next().filter(|line| is_key_line(line, key));
+        self.read(entry).or_else(|| self.read(first?))
+    }
+
+    fn read(&mut self, yaml: &str) -> Option<Value> {
+        self.reads = self.reads.checked_sub(1)?;
+        self.bytes = self.bytes.checked_sub(yaml.len())?;
+        let mut map: Mapping = read_yaml(yaml).ok()?;
+        map.remove(self.key).filter(|_| map.is_empty())
+    }
 }
 
 // `text` with its page id set to `id`.
@@ -701,6 +742,7 @@ mod tests {
         let path = VaultPath::parse("a.md").unwrap();
         let keys = "id: aaaaaaaaaaaa\nwrite_policy: hybrid\n";
         let own = format!("---\n{keys}---\nText.\n");
+        let deep = "x: [[[\n".repeat(5_000);
         for (text, stored, allowed) in [
             (own.clone(), own.as_str(), true),
             (format!("---\ntitle: T\n{keys}---\nOther.\n"), &own, true),
@@ -714,9 +756,15 @@ mod tests {
             (format!("---\n{keys}Text.\n"), "Text.\n", false),
             // Keys in the page's words are only words.
             (format!("Text.\n---\n{keys}---\n"), "Text.\n", true),
+            // Too large or nested to read.
+            (format!("---\n{keys}{deep}---\nText.\n"), &own, true),
+            (format!("---\n{deep}{keys}---\nText.\n"), "Text.\n", false),
+            (format!("---\n{deep}---\nText.\n"), &own, false),
+            (format!("---\nid:\n{deep}---\nText.\n"), "Text.\n", true),
         ] {
             let result = check_member_keys(&path, &text, stored);
-            assert_eq!(result.is_ok(), allowed, "{text:?}");
+            let start: String = text.chars().take(80).collect();
+            assert_eq!(result.is_ok(), allowed, "{start:?}");
         }
     }
 
@@ -748,7 +796,14 @@ mod tests {
     #[test]
     fn keeping_the_id_of_long_frontmatter_stays_quick() {
         let started = std::time::Instant::now();
-        for line in ["id: z\n", "\"id\": z\n", "a: b: c\n", "- x\n"] {
+        for line in [
+            "id: z\n",
+            "\"id\": z\n",
+            "a: b: c\n",
+            "- x\n",
+            "x: [[[\n",
+            "? id: [[[\n",
+        ] {
             let text = format!("---\n{}---\nBody\n", line.repeat(50_000));
             let kept = keep_page_id(&text, Some("abc"));
             assert_eq!(page_id(&kept).as_deref(), Some("abc"));

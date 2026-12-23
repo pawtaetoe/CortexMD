@@ -17,7 +17,7 @@ import { PageLink } from './PageLink.jsx'
 import { headingsOf, sameHeadings } from './pageOutline.js'
 import { splitNote, threadsOf } from './noteText.js'
 import { PageSaver } from './pageSaver.js'
-import { problemText } from './problems.js'
+import { problemText, saveRefusal } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
 import { useOwnComments } from './useOwnComments.js'
@@ -60,6 +60,8 @@ export function PageContent({
   const [drafts] = useState(() => new Map())
   const [saveState, setSaveState] = useState({ kind: 'saved' })
   const [conflict, setConflict] = useState(null)
+  // Why the server won't take the page as typed; stays while the next save runs.
+  const [refusal, setRefusal] = useState(null)
   const [problem, setProblem] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [askName, setAskName] = useState(() => identity.displayName === null)
@@ -123,6 +125,7 @@ export function PageContent({
       onChange: (state) => {
         setSaveState(state)
         if (state.kind === 'conflict') setConflict(state.mine)
+        if (state.kind !== 'saving') setRefusal(saveRefusal(state.error))
       },
       onMerge: merge,
       onReplace: show,
@@ -312,7 +315,13 @@ export function PageContent({
               </span>
             ))}
           </nav>
-          {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
+          {writable && (
+            <SaveStatus
+              state={saveState}
+              refused={refusal !== null}
+              onRetry={() => saver.current?.flush()}
+            />
+          )}
           <div className="flex basis-full items-center gap-1 overflow-x-auto @2xl:basis-auto @2xl:shrink-0">
             <CopyLinkButton
               onFailed={() =>
@@ -361,6 +370,19 @@ export function PageContent({
             )}
           </div>
         </div>
+        {/* In the sticky bar, so it is seen wherever on the page the typing is. */}
+        {refusal && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"
+          >
+            <span aria-hidden="true">⚠</span>
+            <span>
+              Your latest changes aren’t saved. {refusal} The page saves by itself once that’s
+              fixed.
+            </span>
+          </p>
+        )}
       </div>
       <article className="mx-auto max-w-(--note-width) px-6 pt-8 pb-24">
         {problem && (
@@ -409,7 +431,9 @@ export function PageContent({
         {writable && <MathEditor editor={editor} />}
         <LinkedFromList api={api} path={path} change={change} onOpen={onOpen} />
       </article>
-      {passage && !draft && <CommentButton passage={passage} onStart={startThread} />}
+      {passage && passage.text !== draft?.anchor && (
+        <CommentButton passage={passage} onStart={startThread} />
+      )}
       {panelOpen && (
         <CommentsPanel
           threads={threads}
@@ -455,7 +479,11 @@ export function PageContent({
   )
 }
 
-function SaveStatus({ state, onRetry }) {
+// - `refused`: the server won't take the text as it is, and the bar says why.
+function SaveStatus({ state, refused, onRetry }) {
+  if (refused) {
+    return <span className="shrink-0 text-sm text-red-700 dark:text-red-300">Not saved</span>
+  }
   if (state.kind === 'error') {
     return (
       <span

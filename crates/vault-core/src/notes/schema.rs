@@ -4,6 +4,7 @@ use crate::error::{Result, VaultError};
 use crate::notes::envelope::Envelope;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::notes::yaml::{YamlError, read_yaml};
 
 // What a known frontmatter key holds (docs/01 §2).
 enum Shape {
@@ -47,8 +48,13 @@ pub fn check_frontmatter(path: &VaultPath, text: &str, replaced: Option<&str>) -
     let Some(yaml) = envelope.frontmatter_yaml() else {
         return Ok(());
     };
-    let map = serde_norway::from_str::<Option<Mapping>>(yaml)
-        .map_err(|_| rejected("isn't valid YAML `key: value` lines".to_owned()))?
+    let map = read_yaml::<Option<Mapping>>(yaml)
+        .map_err(|error| {
+            rejected(match error {
+                YamlError::TooMuch => error.to_string(),
+                YamlError::Invalid(_) => "isn't valid YAML `key: value` lines".to_owned(),
+            })
+        })?
         .unwrap_or_default();
     let old = replaced.and_then(|text| Envelope::split(text).frontmatter_map());
     for (key, shape) in KNOWN_KEYS {

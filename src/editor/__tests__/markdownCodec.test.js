@@ -685,6 +685,30 @@ describe('both codecs stop nesting at 100 levels', () => {
     expect(js.parse(markdown)).toEqual(doc)
   })
 
+  // Letters tell opening marks from closing ones.
+  it('100 levels of emphasis', () => {
+    const nest = (levels) =>
+      Array.from({ length: levels }).reduce(
+        (inner, _, i) => (i % 2 ? `_a ${inner} a_` : `*a ${inner} a*`),
+        'x',
+      )
+    const text = (doc) =>
+      doc.content[0].content
+        .map((node) => node.text)
+        .join('')
+        .replace(/[a ]/g, '')
+    const kept = wasmCodec.parse(nest(100))
+    expect(text(kept)).toBe('x')
+    const doc = wasmCodec.parse(nest(103))
+    expect(text(doc)).toBe('*_*x*_*')
+    for (const each of [kept, doc]) {
+      expect(js.serialize(each)).toBe(wasmCodec.serialize(each))
+      expect(text(wasmCodec.parse(wasmCodec.serialize(each)))).toBe(text(each))
+    }
+    expect(js.parse(nest(100))).toEqual(kept)
+    expect(js.parse(nest(103))).toEqual(doc)
+  })
+
   // Upstream's ordered and task list tokenizers nest items themselves, not through the lexer.
   it.todo('101 ordered or task list items: the JS codec still opens the 101st list')
 })

@@ -21,7 +21,7 @@ fn heading_interrupt() -> String {
 }
 
 const BLOCKQUOTE_INTERRUPT: &str = r" {0,3}>";
-const FENCES_INTERRUPT: &str = r" {0,3}(?:`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n";
+const FENCES_INTERRUPT: &str = r" {0,3}(?:`{3,}+(?=[^`\n]*\n)|~{3,}+)(?>[^\n]*)\n";
 const LIST_INTERRUPT: &str = r" {0,3}(?:[*+-]|1[.)])[ \t]";
 
 fn html_interrupt() -> String {
@@ -66,6 +66,10 @@ fn paragraph_body(with_table: bool) -> String {
     )
 }
 
+fn lheading_interrupts() -> &'static str {
+    r" {0,3}(?:[*+-]|[0-9]{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>\n| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*\n"
+}
+
 pub(crate) static NEWLINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[ \t]*(?:\n|$))+"));
 pub(crate) static BLOCK_CODE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+"));
@@ -83,12 +87,16 @@ pub(crate) static HEADING: LazyLock<Regex> = LazyLock::new(|| {
 // Unlimited, as are PARAGRAPH and TABLE: each line's lookahead counts as backtracks.
 // The default limit gave up near 70,000 lines, splitting the block slowly.
 pub(crate) static LHEADING: LazyLock<Regex> = LazyLock::new(|| {
-    let interrupts = format!(
-        r"{bull} |(?: {{4}}| {{0,3}}\t)| {{0,3}}(?:`{{3,}}|~{{3,}})| {{0,3}}>| {{0,3}}#{{1,6}}| {{0,3}}<[^\n>]+>\n| {{0,3}}\|?(?:[:\- ]*\|)+[:\- ]*\n",
-        bull = r" {0,3}(?:[*+-]|[0-9]{1,9}[.)])",
-    );
+    let interrupts = lheading_interrupts();
     re_unlimited(&format!(
         r"^(?!{interrupts})((?:(?>{DOT}+)|\n(?![{WS}]*?\n|{interrupts}))+?)\n {{0,3}}(=+|-+) *(?:\n+|$)"
+    ))
+});
+// A line that `LHEADING` does not read over.
+pub(crate) static LHEADING_STOP: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"^(?:[{WS}]*?\n|{}|{DOT}*[\r\x{{2028}}\x{{2029}}])",
+        lheading_interrupts()
     ))
 });
 pub(crate) static PARAGRAPH: LazyLock<Regex> =
@@ -131,11 +139,6 @@ pub(crate) static TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\n]+"));
 // Alternatives share one leading `^`: fancy_regex searches `^a|^b` from every position.
 
 const PUNCT: &str = r"[\p{P}\p{S}]";
-const GFM_PUNCT: &str = r"(?!~)[\p{P}\p{S}]";
-
-fn inline_label() -> &'static str {
-    r"(?:\[(?:\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?"
-}
 
 pub(crate) static ESCAPE: LazyLock<Regex> =
     LazyLock::new(|| re(r##"^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])"##));
@@ -147,67 +150,15 @@ pub(crate) static TAG_RULE: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:<!--(?:-?>|[\s\S]*?-->)|</[a-zA-Z][A-Za-z0-9_:-]*[{WS}]*>|<[a-zA-Z][A-Za-z0-9_-]*(?:{attribute})*?[{WS}]*/?>|<\?[\s\S]*?\?>|<![a-zA-Z]+[{WS}][\s\S]*?>|<!\[CDATA\[[\s\S]*?\]\]>)"
     ))
 });
-pub(crate) static LINK: LazyLock<Regex> = LazyLock::new(|| {
+// What follows an inline link's address: its title and `)`.
+pub(crate) static LINK_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r#"^!?\[({label})\]\([{WS}]*(<(?:\\{DOT}|[^\n<>\\])+>|[^ \t\n\x00-\x1f]*)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)("(?:\\"?|[^"\\])*"|'(?:\\'?|[^'\\])*'|\((?:\\\)?|[^)\\])*\)))?[{WS}]*\)"#,
-        label = inline_label(),
+        r#"^(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)("(?:\\"?|[^"\\])*"|'(?:\\'?|[^'\\])*'|\((?:\\\)?|[^)\\])*\)))?[{WS}]*\)"#
     ))
 });
-pub(crate) static REFLINK: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"^!?\[({})\]\[({})\]",
-        inline_label(),
-        block_label()
-    ))
-});
-pub(crate) static NOLINK: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^!?\[({})\](?:\[\])?", block_label())));
-pub(crate) static REFLINK_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"!?\[({label})\]\[({block})\]|!?\[({block})\](?:\[\])?(?!\()",
-        label = inline_label(),
-        block = block_label(),
-    ))
-});
-pub(crate) static EM_STRONG_LDELIM: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"^(?:\*+(?:((?!\*){GFM_PUNCT})|([^{WS}*]))?|_+(?:((?!_){GFM_PUNCT})|([^{WS}_]))?)"
-    ))
-});
-pub(crate) static EM_STRONG_RDELIM_AST: LazyLock<Regex> = LazyLock::new(|| {
-    let not_punct_space = format!(r"(?:[^{WS}\p{{P}}\p{{S}}]|~)");
-    let punct_space = format!(r"(?!~)[{WS}\p{{P}}\p{{S}}]");
-    let punct = GFM_PUNCT;
-    re(&format!(
-        r"^[^_*]*?__[^_*]*?\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\*){punct}(\*+)(?=[{WS}]|$)|{nps}(\*+)(?!\*)(?=(?:{ps})|$)|(?!\*){ps}(\*+)(?={nps})|[{WS}](\*+)(?!\*)(?={punct})|(?!\*){punct}(\*+)(?!\*)(?={punct})|{nps}(\*+)(?={nps})",
-        nps = not_punct_space,
-        ps = punct_space,
-    ))
-});
-pub(crate) static EM_STRONG_RDELIM_UND: LazyLock<Regex> = LazyLock::new(|| {
-    let not_punct_space = format!(r"[^{WS}\p{{P}}\p{{S}}]");
-    let punct_space = format!(r"[{WS}\p{{P}}\p{{S}}]");
-    let punct = PUNCT;
-    re(&format!(
-        r"^[^_*]*?\*\*[^_*]*?_[^_*]*?(?=\*\*)|[^_]+(?=[^_])|(?!_){punct}(_+)(?=[{WS}]|$)|{nps}(_+)(?!_)(?=(?:{ps})|$)|(?!_){ps}(_+)(?={nps})|[{WS}](_+)(?!_)(?={punct})|(?!_){punct}(_+)(?!_)(?={punct})",
-        nps = not_punct_space,
-        ps = punct_space,
-    ))
-});
-pub(crate) static PUNCTUATION: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^((?![*_])[{WS}\p{{P}}\p{{S}}])")));
-pub(crate) static DEL_LDELIM: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^~~?(?:((?!~){PUNCT})|[^{WS}~])")));
-pub(crate) static DEL_RDELIM: LazyLock<Regex> = LazyLock::new(|| {
-    let not_punct_space = format!(r"[^{WS}\p{{P}}\p{{S}}]");
-    let punct_space = format!(r"[{WS}\p{{P}}\p{{S}}]");
-    let punct = PUNCT;
-    re(&format!(
-        r"^[^~]+(?=[^~])|(?!~){punct}(~~?)(?=[{WS}]|$)|{nps}(~~?)(?!~)(?=(?:{ps})|$)|(?!~){ps}(~~?)(?={nps})|[{WS}](~~?)(?!~)(?={punct})|(?!~){punct}(~~?)(?!~)(?={punct})|{nps}(~~?)(?={nps})",
-        nps = not_punct_space,
-        ps = punct_space,
-    ))
-});
+// What may stand before an opening `*`, `_` or `~` that punctuation follows.
+pub(crate) static BEFORE_PUNCTUATED: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"^(?![*_])[{WS}\p{{P}}\p{{S}}]")));
 pub(crate) static ANY_PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\\({PUNCT})")));
 // marked's `blockSkip` without its code spans, which `mask` hides first.
 pub(crate) static BLOCK_SKIP: LazyLock<Regex> = LazyLock::new(|| {
@@ -223,19 +174,6 @@ pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_]))"
     ))
 });
-pub(crate) static BACKPEDAL: LazyLock<Regex> = LazyLock::new(|| {
-    re(r#"(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+"#)
-});
 pub(crate) static BR: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^( {{2,}}|\\)\n(?![{WS}]*$)")));
-pub(crate) static CODESPAN: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"));
-// - `\b_` is left out: `_` is already in the stop class beside it.
-// - Unlimited: the default limit dropped text runs over about 300 KB.
-pub(crate) static INLINE_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    let email = r"[a-zA-Z0-9.!#$%&'*+/=?_`{|}~\-]";
-    re_unlimited(&format!(
-        r"^([`~]+|[^`~])(?:(?= {{2,}}\n)|(?={email}+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|[hH][tT][tT][pP][sS]?|[fF][tT][pP]://|www\.|$)|[^ ](?= {{2,}}\n)|[^a-zA-Z0-9.!#$%&'*+/=?_`{{|}}~\-](?={email}+@)))"
-    ))
-});
 pub(crate) static ANY_LINE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\n{DOT}*\n")));

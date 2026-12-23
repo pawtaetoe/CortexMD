@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::iter::repeat_n;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -321,49 +323,19 @@ fn expel_mark_whitespace(nodes: &[Node]) -> Vec<Piece<'_>> {
     pieces
 }
 
-// `collectMarkSpanTexts`: each node's text runs per mark type.
-fn collect_mark_span_texts(nodes: &[&Node]) -> Vec<MarkMap<String>> {
-    let mut spans: Vec<MarkMap<String>> = vec![MarkMap::default(); nodes.len()];
-    let mut open: MarkMap<(Vec<usize>, String)> = MarkMap::default();
-    let flush = |open: &mut MarkMap<(Vec<usize>, String)>,
-                 spans: &mut Vec<MarkMap<String>>,
-                 key: &'static str| {
-        if let Some((indexes, text)) = open.get(key).cloned() {
-            for index in indexes {
-                spans[index].set(key, text.clone());
-            }
-            open.delete(key);
-        }
-    };
-    for (index, node) in nodes.iter().enumerate() {
-        let Some(text) = node_text(node) else {
-            for key in open.keys() {
-                flush(&mut open, &mut spans, key);
-            }
-            continue;
-        };
-        let types: Vec<&'static str> = node.kind.marks().iter().map(Mark::type_name).collect();
-        for key in open.keys() {
-            if !types.contains(&key) {
-                flush(&mut open, &mut spans, key);
-            }
-        }
-        let mut seen: Vec<&'static str> = Vec::new();
-        for key in types {
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            let mut run = open.get(key).cloned().unwrap_or_default();
-            run.0.push(index);
-            run.1.push_str(text);
-            open.set(key, run);
-        }
+// `collectMarkSpanTexts`, for code alone, the only mark written by its text: for each node,
+// that of the code it is part of.
+fn code_span_texts(nodes: &[&Node]) -> Vec<Option<Rc<str>>> {
+    fn code_text<'a>(node: &&'a Node) -> Option<&'a str> {
+        node_text(node).filter(|_| node.kind.marks().contains(&Mark::Code))
     }
-    for key in open.keys() {
-        flush(&mut open, &mut spans, key);
-    }
-    spans
+    nodes
+        .chunk_by(|a, b| code_text(a).is_some() == code_text(b).is_some())
+        .flat_map(|run| {
+            let text: Option<String> = run.iter().map(code_text).collect();
+            repeat_n(text.map(Rc::from), run.len())
+        })
+        .collect()
 }
 
 fn is_empty_paragraph(node: &Node) -> bool {
@@ -580,7 +552,7 @@ fn render_nodes(
 ) -> String {
     let pieces = expel_mark_whitespace(nodes);
     let piece_nodes: Vec<&Node> = pieces.iter().map(|p| p.node.as_ref()).collect();
-    let spans = collect_mark_span_texts(&piece_nodes);
+    let spans = code_span_texts(&piece_nodes);
     let mut active: MarkMap<Mark> = MarkMap::default();
     let mut reopen_html: Vec<&'static str> = Vec::new();
     let mut modes: MarkMap<Mode> = MarkMap::default();
@@ -596,11 +568,7 @@ fn render_nodes(
         }
         _ => result.push((index, text)),
     };
-    let span = |i: Option<usize>, key: &str| {
-        i.and_then(|i| spans.get(i))
-            .and_then(|s| s.get(key))
-            .map(String::as_str)
-    };
+    let span = |i: Option<usize>| spans.get(i?)?.as_deref();
 
     // Whether a paragraph starts with piece `at`, but for its indent.
     let leads_paragraph = |at: usize| {
@@ -631,8 +599,8 @@ fn render_nodes(
             let mut before = String::new();
             for key in active.keys().into_iter().rev() {
                 if let Some(mark) = active.get(key) {
-                    before = mark_closing(mark, mode_of(&modes, key), span(i.checked_sub(1), key))
-                        + &before;
+                    before =
+                        mark_closing(mark, mode_of(&modes, key), span(i.checked_sub(1))) + &before;
                 }
             }
             active.clear();
@@ -642,7 +610,7 @@ fn render_nodes(
             if !matches!(node.kind, NodeKind::HardBreak { .. }) {
                 for (key, mark, mode) in reopen {
                     modes.set(key, mode);
-                    after.push_str(&mark_opening(&mark, mode, span(Some(i + 1), key)));
+                    after.push_str(&mark_opening(&mark, mode, span(Some(i + 1))));
                     active.set(key, mark);
                 }
             }
@@ -708,11 +676,7 @@ fn render_nodes(
                     continue;
                 }
                 if let Some(mark) = current.get(key) {
-                    content.push_str(&mark_closing(
-                        mark,
-                        mode_of(&modes, key),
-                        span(Some(i), key),
-                    ));
+                    content.push_str(&mark_closing(mark, mode_of(&modes, key), span(Some(i))));
                 }
                 active.delete(key);
                 modes.delete(key);
@@ -733,7 +697,7 @@ fn render_nodes(
             } else {
                 Mode::Markdown
             };
-            content = mark_opening(mark, mode, span(Some(i), key)) + &content;
+            content = mark_opening(mark, mode, span(Some(i))) + &content;
             modes.set(key, mode);
             reopen_html.retain(|k| k != key);
         }
@@ -786,11 +750,7 @@ fn render_nodes(
         };
         for key in close_at_end {
             if let Some(mark) = active.get(key).or_else(|| current.get(key)) {
-                content.push_str(&mark_closing(
-                    mark,
-                    mode_of(&modes, key),
-                    span(Some(i), key),
-                ));
+                content.push_str(&mark_closing(mark, mode_of(&modes, key), span(Some(i))));
             }
             active.delete(key);
             modes.delete(key);

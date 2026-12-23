@@ -93,6 +93,20 @@ const linkTokenizer = (upstream) =>
 
 const hasMark = (node, type) => Boolean(node?.marks?.some((mark) => mark.type === type))
 
+// Emphasis opened inside each other before the rest stays text, as md-codec's `delimited`.
+const nestingTokenizer = (upstream) =>
+  function (...args) {
+    const { state } = this.lexer
+    const { emphasis = 0 } = state
+    if (emphasis >= MAX_NESTING) return undefined
+    state.emphasis = emphasis + 1
+    try {
+      return upstream.apply(this, args)
+    } finally {
+      state.emphasis = emphasis
+    }
+  }
+
 // Replaces upstream's escape-everything pass with context-aware escaping.
 // Overrides non-public methods: @tiptap/markdown is pinned and the fixture tests guard upgrades.
 class CanonicalMarkdownManager extends MarkdownManager {
@@ -109,11 +123,12 @@ class CanonicalMarkdownManager extends MarkdownManager {
   // On the marked instance, as upstream lexes the task items of a mixed list with its own lexer.
   constructor(options) {
     super(options)
-    const { def, link, reflink, table } = this.markedInstance.Tokenizer.prototype
+    const { def, del, link, reflink, table } = this.markedInstance.Tokenizer.prototype
     this.markedInstance.use({
       tokenizer: {
         blockquote,
-        emStrong,
+        emStrong: nestingTokenizer(emStrong),
+        del: nestingTokenizer(del),
         def: definitionTokenizer(def),
         link: linkTokenizer(link),
         reflink: linkTokenizer(reflink),

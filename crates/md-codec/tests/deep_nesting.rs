@@ -144,6 +144,36 @@ fn deep_callouts_do_not_overflow() {
     });
 }
 
+// `levels` of emphasis, whose letters tell opening marks from closing ones.
+fn nested_emphasis(levels: usize) -> String {
+    (0..levels).fold("x".to_string(), |inner, level| {
+        let mark = if level % 2 == 0 { '*' } else { '_' };
+        format!("{mark}a {inner} a{mark}")
+    })
+}
+
+#[test]
+fn emphasis_past_the_cap_stays_as_text() {
+    let marks = |doc: &Value| texts(doc).concat().replace(['a', ' '], "");
+    assert_eq!(marks(&doc_json(&nested_emphasis(CAP))), "x");
+    let markdown = nested_emphasis(CAP + 3);
+    let doc = doc_json(&markdown);
+    assert_eq!(marks(&doc), "*_*x*_*");
+    let saved = serialize(&parse(&markdown));
+    assert_eq!(texts(&doc_json(&saved)).concat(), texts(&doc).concat());
+}
+
+#[test]
+fn thousands_of_emphasis_levels_do_not_overflow() {
+    on_small_stack(|| {
+        let markdown = nested_emphasis(5000);
+        let text = texts(&doc_json(&markdown)).concat();
+        assert_eq!(text.matches(['*', '_']).count(), 2 * (5000 - CAP));
+        let saved = serialize(&parse(&markdown));
+        assert_eq!(serialize(&parse(&saved)), saved);
+    });
+}
+
 #[test]
 fn list_nested_40_deep_saves() {
     let markdown = nested_list(40, 2, "-");

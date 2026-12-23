@@ -1,14 +1,16 @@
 // marked's block loop (`Lexer.blockTokens`) and block tokenizers.
 
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use super::extensions::{BlockStarts, escape_table_cell_pipes};
+use super::extensions::BlockStarts;
 use super::rules::{
     ANY_LINE, BLOCK_CODE, BLOCKQUOTE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE,
     PARAGRAPH, TABLE, TABLE_DELIMITER, TEXT,
 };
+use super::table_header::HeaderCells;
 use super::{Align, Cell, Kind, Lexer, LinkDef, SharedUses, Token, shared};
 use crate::js::{self, captures, group, re, test};
 
@@ -30,7 +32,7 @@ fn cut_end(s: &str, n: usize) -> &str {
     &s[..end]
 }
 
-fn first_line(s: &str) -> &str {
+pub(super) fn first_line(s: &str) -> &str {
     s.split('\n').next().unwrap_or("")
 }
 
@@ -266,20 +268,7 @@ pub(super) fn split_cells(row: &str, count: Option<usize>) -> Vec<String> {
 
 // Whether `header` over `delimiter` starts a table, which takes as many cells in both.
 pub(crate) fn opens_table(header: &str, delimiter: &str) -> bool {
-    table_columns(delimiter).is_some_and(|columns| {
-        !js::is_blank(header) && {
-            let cells = |row: &str| split_cells(row, None).len();
-            cells(header) == columns || cells(&escape_table_cell_pipes(header)) == columns
-        }
-    })
-}
-
-pub(super) fn starts_with_table(src: &str) -> bool {
-    let mut lines = src.split('\n');
-    lines
-        .next()
-        .zip(lines.next())
-        .is_some_and(|(header, delimiter)| opens_table(header, delimiter))
+    table_columns(delimiter).is_some_and(|columns| HeaderCells::new(header).has(0, columns))
 }
 
 // How many columns a table's delimiter row has; `None` for any other line.
@@ -319,7 +308,10 @@ impl Lexer {
         let containers = !self.too_deep();
         // Containers recurse here, so the big leaf frames stay off the stack.
         while !src.is_empty() {
-            if containers && self.use_extensions && self.extension_block(&mut src, tokens) {
+            if containers
+                && self.use_extensions
+                && self.extension_block(&mut src, tokens, &mut starts)
+            {
                 continue;
             }
             if self.leading_leaf_block(&mut src, tokens) {
@@ -345,8 +337,13 @@ impl Lexer {
     }
 
     #[inline(never)]
-    fn extension_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
-        let Some(token) = self.block_extension(src) else {
+    fn extension_block(
+        &mut self,
+        src: &mut &str,
+        tokens: &mut Vec<Token>,
+        starts: &mut BlockStarts,
+    ) -> bool {
+        let Some(token) = self.block_extension(src, starts) else {
             return false;
         };
         *src = advance(src, token.raw.len());
@@ -380,15 +377,7 @@ impl Lexer {
             *src = advance(src, token.raw.len());
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.text);
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.text);
                 }
                 _ => tokens.push(token),
             }
@@ -404,6 +393,24 @@ impl Lexer {
         *src = advance(src, token.raw.len());
         tokens.push(token);
         true
+    }
+
+    // Adds lines to the paragraph or text `last`, whose inline tokens the last queue entry fills.
+    fn continue_text(&mut self, last: &mut Token, raw: &str, text: &str) {
+        if !last.raw.ends_with('\n') {
+            last.raw.push('\n');
+        }
+        last.raw.push_str(raw);
+        last.text.push('\n');
+        last.text.push_str(text);
+        if let Some((queued, tokens)) = self.queue.last_mut() {
+            if Rc::ptr_eq(tokens, &last.tokens) {
+                queued.push('\n');
+                queued.push_str(text);
+            } else {
+                queued.clone_from(&last.text);
+            }
+        }
     }
 
     // Html, def, table, setext heading, paragraph and text, in marked's order.
@@ -425,15 +432,7 @@ impl Lexer {
             *src = advance(src, token.raw.len());
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.raw);
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.raw);
                 }
                 // A one-word footnote, which `[^1]` does not link to.
                 _ if tag.starts_with('^') => tokens.push(token),
@@ -452,7 +451,12 @@ impl Lexer {
             }
             return true;
         }
-        if let Some(token) = self.builtin_table(src).or_else(|| self.lheading(src)) {
+        if let Some(token) = starts
+            .opens_table(src)
+            .then(|| self.builtin_table(src))
+            .flatten()
+            .or_else(|| starts.try_lheading(src, || self.lheading(src)))
+        {
             *src = advance(src, token.raw.len());
             tokens.push(token);
             return true;
@@ -474,16 +478,8 @@ impl Lexer {
         {
             match tokens.last_mut() {
                 Some(last) if *last_paragraph_clipped && last.kind == Kind::Paragraph => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.text);
                     self.queue.pop();
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.text);
                 }
                 _ => tokens.push(token.clone()),
             }
@@ -498,16 +494,8 @@ impl Lexer {
         *src = advance(src, token.raw.len());
         match tokens.last_mut() {
             Some(last) if last.kind == Kind::Text => {
-                if !last.raw.ends_with('\n') {
-                    last.raw.push('\n');
-                }
-                last.raw.push_str(&token.raw);
-                last.text.push('\n');
-                last.text.push_str(&token.text);
                 self.queue.pop();
-                if let Some(entry) = self.queue.last_mut() {
-                    entry.0 = last.text.clone();
-                }
+                self.continue_text(last, &token.raw, &token.text);
             }
             _ => tokens.push(token),
         }
@@ -886,10 +874,6 @@ impl Lexer {
     }
 
     pub(super) fn builtin_table(&mut self, src: &str) -> Option<Token> {
-        // First, as the rule reads every row.
-        if !starts_with_table(src) {
-            return None;
-        }
         let caps = captures(&TABLE, src)?;
         let delimiter = group(&caps, 2)?;
         if !delimiter.contains([':', '|']) {

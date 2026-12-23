@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, DOT, WS, captures, group, re, test};
-use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_html};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_tags};
 use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
@@ -762,6 +762,7 @@ impl Parser {
 
     // `parseInlineTokens`, then adjacent text with equal marks merged.
     fn parse_inline(&mut self, tokens: &[Token]) -> Vec<Node> {
+        let closing = closing_tags(tokens);
         let mut result: Vec<Node> = Vec::new();
         let mut index = 0;
         while index < tokens.len() {
@@ -772,7 +773,7 @@ impl Parser {
                 Kind::Text => result.push(text(decode_entities(&token.text))),
                 Kind::Escape => result.push(text(token.text.clone())),
                 Kind::Html => {
-                    if let Some(close_at) = closing_html(tokens, index) {
+                    if let Some(close_at) = closing[index] {
                         let merged: String = tokens[index..=close_at]
                             .iter()
                             .map(|t| {
@@ -815,27 +816,25 @@ impl Parser {
             index += 1;
         }
         let mut merged: Vec<Node> = Vec::with_capacity(result.len());
-        for item in result.into_iter().rev() {
-            if let Some(next) = merged.last_mut()
+        for item in result {
+            if let Some(last) = merged.last_mut()
                 && let (
                     NodeKind::Text {
-                        text: next_text,
-                        marks: next_marks,
+                        text: last_text,
+                        marks: last_marks,
                     },
                     NodeKind::Text { text, marks },
-                ) = (&mut next.kind, &item.kind)
+                ) = (&mut last.kind, &item.kind)
                 && marks_equal(
-                    next_marks.as_deref().unwrap_or(&[]),
+                    last_marks.as_deref().unwrap_or(&[]),
                     marks.as_deref().unwrap_or(&[]),
                 )
             {
-                *next_text = format!("{text}{next_text}");
-                *next_marks = marks.clone();
+                last_text.push_str(text);
                 continue;
             }
             merged.push(item);
         }
-        merged.reverse();
         merged
     }
 }

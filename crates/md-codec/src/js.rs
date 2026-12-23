@@ -115,15 +115,6 @@ pub(crate) fn byte_at_utf16(s: &str, units: usize) -> usize {
     s.len()
 }
 
-// JS `str.slice(-n)` with `n` in UTF-16 units.
-pub(crate) fn slice_last_utf16(s: &str, units: usize) -> &str {
-    let total = utf16_len(s);
-    if units >= total {
-        return s;
-    }
-    &s[byte_at_utf16(s, total - units)..]
-}
-
 // JS `str.replace(/c*$/, '')` for one character.
 pub(crate) fn rtrim_char(s: &str, c: char) -> &str {
     s.trim_end_matches(c)

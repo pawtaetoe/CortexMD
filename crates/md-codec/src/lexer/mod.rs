@@ -1,15 +1,21 @@
 // Port of marked v17's lexer as the JS codec configures it: GFM, plus the
 // CortexMD and Tiptap tokenizer extensions in the order marked runs them.
 
+mod ahead;
 mod block;
+mod delimiters;
 mod extensions;
 mod inline;
+mod link;
 mod markers;
 pub(crate) mod rules;
+mod table_header;
 
+pub(crate) use ahead::NextMatch;
 pub(crate) use block::opens_table;
 pub(crate) use extensions::{FENCE_LINE, HEADING_LINE};
-pub(crate) use inline::{autolink_address, closing_html, reference_label, starts_inline_link};
+pub(crate) use inline::{autolink_address, closing_tags, starts_inline_link};
+pub(crate) use link::Labels;
 pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 
 use std::cell::{Cell as Slot, RefCell};

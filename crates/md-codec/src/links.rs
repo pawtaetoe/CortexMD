@@ -1,7 +1,8 @@
 // Links kept as text with the `plainLink` mark, and saved as written:
 // - links no app opens: any scheme but http, https and mailto (docs/03 §3, Untrusted Markdown);
 // - links with nothing to click, `[](address)`;
-// - images, which are never loaded: that would tell their server the note was opened;
+// - images, which the apps load only when the reader asks: that tells their server the note
+//   was opened;
 // - definitions, unless every reference to them is written as an inline link.
 
 use std::borrow::Cow;

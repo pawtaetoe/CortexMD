@@ -28,6 +28,7 @@ import 'atom_block.dart';
 import 'block_handle.dart';
 import 'line_hint.dart';
 import 'thread_margin.dart';
+import 'web_pictures.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
@@ -307,7 +308,7 @@ class LineBody extends StatelessWidget {
         ),
       ),
     );
-    return switch (shape.kind) {
+    final text = switch (shape.kind) {
       LineKind.code => CodeBox(
         text: '',
         label: shape.language,
@@ -333,6 +334,15 @@ class LineBody extends StatelessWidget {
         ),
       _ => editable,
     };
+    final images = editor.webImages;
+    if (images == null || shape.kind == LineKind.code) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        text,
+        WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
+      ],
+    );
   }
 
   Widget _marker(Palette palette) {

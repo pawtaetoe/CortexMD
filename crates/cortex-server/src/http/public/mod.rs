@@ -34,9 +34,20 @@ use crate::http::{ApiError, AppState, blocking, log_request};
 
 // `wasm-unsafe-eval` lets the page compile md-codec's WASM module from its own origin, which
 // browsers refuse under `script-src 'self'` alone; it allows no `eval` of JavaScript.
-const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-                   style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
-                   frame-ancestors 'none'; form-action 'self'";
+macro_rules! csp {
+    ($images:literal) => {
+        concat!(
+            "default-src 'self'; ",
+            $images,
+            "script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; ",
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        )
+    };
+}
+const CSP: &str = csp!("");
+// The page itself may also show images from any secure address, for the web view's Load
+// images. A page's policy can't widen after it loads, so the view asks for none before.
+const SHELL_CSP: &str = csp!("img-src 'self' https:; ");
 // The one answer for a revoked, expired or unknown link's API routes.
 const GONE: &str = r#"{"code":"NOT_FOUND"}"#;
 const ROBOTS: &str = "User-agent: *\nDisallow: /\n";

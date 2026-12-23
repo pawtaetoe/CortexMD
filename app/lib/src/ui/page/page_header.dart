@@ -30,7 +30,7 @@ class _Header extends StatelessWidget {
   // The cover and icon, above the title.
   final Widget art;
   final Widget properties;
-  // About conflict copies, under the properties.
+  // About conflict copies and web images, under the properties.
   final Widget notices;
 
   @override

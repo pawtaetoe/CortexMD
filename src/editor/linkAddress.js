@@ -21,7 +21,8 @@ export function isSafeHref(href) {
 // and saved as written:
 // - a link no app opens;
 // - a link with nothing to click, `[](address)`;
-// - an image, which is never loaded: that would tell its server the note was opened.
+// - an image, loaded only when the reader asks (webImageView.js): that tells its server the
+//   note was opened.
 // Mirrors md-codec's `is_plain_link`.
 export function isPlainLink({ type, href, raw, text }) {
   switch (type) {

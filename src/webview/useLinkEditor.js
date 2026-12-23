@@ -12,6 +12,7 @@ import { PagePicker } from '../editor/extensions/pagePicker.js'
 import { ReadOnlyDocument } from '../editor/extensions/readOnlyDocument.js'
 import { ReviewMarks } from '../editor/extensions/reviewMarks.js'
 import { SlashMenu } from '../editor/extensions/slashMenu.js'
+import { WebImageView } from '../editor/extensions/webImageView.js'
 import { codec } from './codec.js'
 import { embedOf, linkEmbeds } from './linkFiles.js'
 import { hashFor } from './pageAddress.js'
@@ -59,6 +60,7 @@ export function useLinkEditor({
             tab ? window.open(hashFor(linked), '_blank', 'noopener') : onOpen(linked),
         }),
         EmbedView.configure(linkEmbeds(api)),
+        WebImageView,
         ReviewMarks.configure({ onOpen: onThread }),
         ...(writable
           ? [

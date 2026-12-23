@@ -265,6 +265,14 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
                 && !csp.contains("script-src 'self' 'unsafe-inline'"),
             "{csp}"
         );
+        // Images from other websites, over https alone, and only on the page itself.
+        assert_eq!(
+            csp,
+            "default-src 'self'; img-src 'self' https:; script-src 'self' 'wasm-unsafe-eval'; \
+             style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
+             frame-ancestors 'none'; form-action 'self'"
+        );
+        assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
         assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
     }
     // Assets are the only cacheable answers; nothing else in the folder is reachable.
@@ -278,6 +286,15 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
         headers[header::CACHE_CONTROL],
         "public, max-age=31536000, immutable"
     );
+    assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
+    for uri in [
+        format!("/s/_assets/{ASSET}"),
+        format!("/s/{segment}/api/tree"),
+    ] {
+        let (_, headers, _) = public(&s, Method::GET, &uri, None, None).await;
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(!csp.contains("img-src"), "{uri}: {csp}");
+    }
     assert!(
         headers[header::CONTENT_TYPE]
             .to_str()

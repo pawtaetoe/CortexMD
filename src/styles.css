@@ -1052,6 +1052,100 @@ body {
   outline-offset: 1px;
 }
 
+/* Images from other websites, below the block naming them, once the reader loads them. */
+.note-content .web-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.note-content .web-picture {
+  position: relative;
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.note-content .web-picture:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: 2px;
+}
+
+/* Holds some space while it loads; the image is laid out unseen, as a lazy one must be. */
+.note-content .web-picture.is-loading {
+  display: flex;
+  width: 14rem;
+  height: 7rem;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0.75rem;
+  background: var(--color-stone-100);
+}
+
+.note-content .web-picture.is-loading img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.note-content .web-picture.is-loaded img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.note-content .web-picture.is-failed {
+  display: flex;
+  min-height: 3.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  border: 1px solid var(--color-stone-200);
+  padding: 0.5rem 0.75rem;
+}
+
+.note-content .web-picture-note {
+  overflow: hidden;
+  max-height: 100%;
+  color: var(--color-stone-600);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.note-content .web-picture-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.note-content .web-picture-problem {
+  color: var(--color-red-700);
+}
+
+.note-content .web-picture-retry {
+  min-height: 2.75rem;
+  border: 1px solid var(--color-stone-300);
+  border-radius: 8px;
+  padding: 0 0.75rem;
+  transition: background-color 120ms;
+}
+
+.note-content .web-picture-retry:hover {
+  background: var(--color-stone-100);
+}
+
+.note-content .web-picture-retry:focus-visible {
+  outline: 2px solid var(--color-indigo-400);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .note-content .file-embed img,
   .image-viewer img,
@@ -1165,8 +1259,19 @@ body {
   .note-content .embed-loading,
   .note-content .embed-image:has(img:not(.is-loaded)),
   .note-content .embed-pdf canvas,
-  .note-content .embed-open:hover {
+  .note-content .embed-open:hover,
+  .note-content .web-picture.is-loading,
+  .note-content .web-picture-retry:hover {
     background: var(--color-stone-800);
+  }
+
+  .note-content .web-picture.is-failed,
+  .note-content .web-picture-retry {
+    border-color: var(--color-stone-700);
+  }
+
+  .note-content .web-picture-note {
+    color: var(--color-stone-300);
   }
 
   .note-content .embed-pdf,
@@ -1180,7 +1285,8 @@ body {
     color: var(--color-stone-400);
   }
 
-  .note-content .embed-problem {
+  .note-content .embed-problem,
+  .note-content .web-picture-problem {
     color: var(--color-red-300);
   }
 

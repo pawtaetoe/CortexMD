@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/editor/web_image_source.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/files.dart';
@@ -178,6 +179,15 @@ class FakeBackend implements Backend {
   final savedFrontmatter = <String>[];
   // Embeddable files, by `src`.
   final attachments = <String, Attachment>{};
+
+  // What web images give, by address: the picture, a WebImageProblem, or a completer for one.
+  final webPictures = <String, Object>{};
+  // Every address asked of a website, in order, and how many pages opened a way to ask.
+  final webRequests = <String>[];
+  var webSources = 0;
+
+  @override
+  WebImageSource webImages() => _FakeImageSource(this);
 
   @override
   final DeviceStore device;
@@ -1995,4 +2005,23 @@ class _BinItem extends BinEntry {
   });
 
   final Map<String, String> pages;
+}
+
+class _FakeImageSource implements WebImageSource {
+  _FakeImageSource(this._backend) {
+    _backend.webSources++;
+  }
+
+  final FakeBackend _backend;
+
+  @override
+  Future<WebPicture> load(Uri address) async {
+    _backend.webRequests.add('$address');
+    final answer = _backend.webPictures['$address'] ?? WebImageProblem.failed;
+    if (answer is WebImageProblem) throw answer;
+    return answer is Completer<WebPicture> ? answer.future : answer as WebPicture;
+  }
+
+  @override
+  void close() {}
 }

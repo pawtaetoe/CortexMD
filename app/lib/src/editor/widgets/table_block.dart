@@ -20,6 +20,7 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';
 import '../model/table_ops.dart';
+import 'web_pictures.dart';
 
 part 'table_bars.dart';
 
@@ -365,13 +366,27 @@ class _TableBlockState extends State<TableBlock> {
         ),
       );
     }
+    final images = _editor.webImages;
     final body = Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
       constraints: const BoxConstraints(minHeight: _cellMinHeight),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: content),
+          Expanded(
+            child: images == null
+                ? content
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      content,
+                      WebPictures(
+                        images: images,
+                        spot: (line: widget.lineId, cell: row * columnCount(widget.node) + column),
+                      ),
+                    ],
+                  ),
+          ),
           if (editing)
             Builder(
               builder: (context) => Tooltip(

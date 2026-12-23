@@ -1,0 +1,65 @@
+{
+  "notes": [
+    {
+      "name": "an inline image",
+      "sources": ["![A cat](https://a.example/cat.png)"],
+      "images": [[["A cat", "https://a.example/cat.png"]]]
+    },
+    {
+      "name": "titles, angle brackets, escapes, entities and balanced parentheses",
+      "sources": [
+        "![a](https://a.example/1.png \"One\")![b](<https://a.example/two words.png> 'Two')",
+        "![\\[c\\] &amp; d](https://a.example/a_(b).png?x=1&amp;y=2)",
+        "![e](https://a.example/\\_e.png (Five))"
+      ],
+      "images": [
+        [
+          ["a", "https://a.example/1.png"],
+          ["b", "https://a.example/two words.png"]
+        ],
+        [["[c] & d", "https://a.example/a_(b).png?x=1&y=2"]],
+        [["e", "https://a.example/_e.png"]]
+      ]
+    },
+    {
+      "name": "references, with definitions after them; the first definition wins",
+      "sources": [
+        "![Full][Pic  One]",
+        "![pic one][] and ![PIC ONE] and ![none][missing]",
+        "[pic one]: https://a.example/1.png \"One\"\n[Pic One]: https://a.example/2.png\n[b]: <https://a.example/b.png>"
+      ],
+      "images": [
+        [["Full", "https://a.example/1.png"]],
+        [
+          ["pic one", "https://a.example/1.png"],
+          ["PIC ONE", "https://a.example/1.png"]
+        ],
+        []
+      ]
+    },
+    {
+      "name": "empty alt text",
+      "sources": ["![](http://a.example/x.png)"],
+      "images": [[["", "http://a.example/x.png"]]]
+    },
+    {
+      "name": "links, escaped images, unfinished images and other addresses are not web images",
+      "sources": [
+        "[a](obsidian://b)",
+        "\\![a](https://a.example/x.png)",
+        "![a](https://a.example/x.png",
+        "![a](https://a.example/x.png more)",
+        "![a](javascript:alert(1))",
+        "![a](java&#115;cript:alert(1))",
+        "![a](data:image/png;base64,AAAA)",
+        "![a](file:///etc/passwd)",
+        "![a](//a.example/x.png)",
+        "![a](pictures/x.png)",
+        "![a](https://user:pass@a.example/x.png)",
+        "![a](ftp://a.example/x.png)",
+        "![a](https://)"
+      ],
+      "images": [[], [], [], [], [], [], [], [], [], [], [], [], []]
+    }
+  ]
+}

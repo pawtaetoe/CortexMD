@@ -21,6 +21,7 @@ import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
 import { useOwnComments } from './useOwnComments.js'
 import { useSelectedPassage } from './useSelectedPassage.js'
+import { WebImagesBar } from './WebImagesBar.jsx'
 
 // What More holds on a narrow bar; each id names the dialog it opens.
 const NEW_PAGE = { id: 'new', label: 'New page' }
@@ -386,6 +387,7 @@ export function PageContent({
           )}
           {title}
         </h1>
+        <WebImagesBar editor={editor} />
         <EditorContent editor={editor} />
         {writable && <FormattingToolbar editor={editor} />}
         {writable && <MathEditor editor={editor} />}

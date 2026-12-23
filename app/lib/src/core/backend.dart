@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../editor/editor_backend.dart';
+import '../editor/web_image_source.dart';
 import '../rust/api/agents.dart';
 import '../rust/api/app.dart';
 import '../rust/api/diagram.dart' as rust_diagram;

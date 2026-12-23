@@ -34,6 +34,7 @@ import 'model/line.dart';
 import 'model/selection.dart';
 import 'spell/spell_lines.dart';
 import 'spell/speller.dart';
+import 'web_images.dart';
 
 part 'editor_blocks.dart';
 part 'editor_caret.dart';
@@ -103,6 +104,8 @@ class EditorController {
   PageBlocks? pages;
   // Asks for files to put in (the slash menu's File); set by the page.
   VoidCallback? chooseFiles;
+  // The page's web images, set by the page; none in a page embedded in another.
+  WebImages? webImages;
   PageReview? _review;
   String? _hoveredThread;
   SpellLines? _spell;

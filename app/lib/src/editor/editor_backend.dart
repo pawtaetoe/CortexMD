@@ -10,6 +10,7 @@ import '../rust/api/page.dart';
 import '../rust/api/page_links.dart';
 import '../rust/api/review.dart';
 import 'markdown_codec.dart';
+import 'web_image_source.dart';
 
 abstract interface class EditorBackend implements MarkdownCodec {
   // `tex` laid out in ems; throws a BridgeError when it doesn't parse.
@@ -66,6 +67,9 @@ abstract interface class EditorBackend implements MarkdownCodec {
     String? name,
     required Uint8List bytes,
   });
+
+  // Fetches web images for one open page; it asks for nothing until told to.
+  WebImageSource webImages();
 
   // The desktop clipboard's image as a PNG, null when it holds none.
   Future<Uint8List?> clipboardImage();

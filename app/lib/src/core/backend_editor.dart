@@ -56,6 +56,9 @@ mixin _RustEditor implements Backend {
   }) => _app.moveBlocks(path: path, rev: rev, body: body, blocks: blocks, to: to, title: title);
 
   @override
+  WebImageSource webImages() => HttpImageSource();
+
+  @override
   Future<PdfPage> pdfFirstPage(String file, int width) =>
       rust_files.pdfFirstPage(file: file, width: width);
 

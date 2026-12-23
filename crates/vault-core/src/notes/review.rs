@@ -9,10 +9,13 @@ use uuid::Uuid;
 use crate::error::{Result, VaultError};
 use crate::index::links::{code_free_lines, inline_code_ranges};
 use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
+use crate::store::writer::normalize_text;
 
 const MARK_OPEN: &str = "<mark data-c=\"";
 const MARK_ID_END: &str = "\">";
 const MARK_CLOSE: &str = "</mark>";
+// A start marker no reader takes for one: a space more, so the words stay readable.
+const BROKEN_START: &str = "<!-- cortex-review: start -->";
 const BLOCK_HEADING: &str = "## Agent Review";
 const ENTRY_OPEN: &str = "### [";
 const MODE_OPEN: &str = " (`mode: ";
@@ -184,7 +187,10 @@ fn start_page_thread(
     let envelope = Envelope::split(text);
     let id = format!(
         "c{}",
-        next_id(envelope.body, envelope.review.unwrap_or_default())
+        next_id(&used_ids(
+            envelope.body,
+            envelope.review.unwrap_or_default()
+        ))
     );
     let mut entry = heading(&id, PAGE_THREAD_TITLE, ReviewMode::CommentOnly);
     push_quoted(&mut entry, says, comment);
@@ -486,14 +492,15 @@ fn add_entries(
     }
     let envelope = Envelope::split(text);
     let mut body = envelope.body.to_owned();
-    let mut next = next_id(&body, envelope.review.unwrap_or_default());
+    let mut used = used_ids(&body, envelope.review.unwrap_or_default());
     let mut entries = String::new();
     let mut ids = Vec::new();
     for annotation in annotations {
         check_annotation(path, mode, annotation)?;
         let at = locate(path, &body, &annotation.quote)?;
+        let next = next_id(&used);
+        used.insert(next);
         let id = format!("c{next}");
-        next = next.saturating_add(1);
         let marked = format!(
             "{MARK_OPEN}{id}{MARK_ID_END}{}{MARK_CLOSE}",
             annotation.quote
@@ -523,17 +530,61 @@ fn with_entries(
             block + entries + &review[end..]
         }
         None => {
-            // A blank line between the body and the new block.
-            if !body.is_empty() {
-                if !body.ends_with('\n') {
-                    body.push('\n');
-                }
-                body.push('\n');
-            }
+            space_before_block(&mut body);
             format!("{REVIEW_START}\n{BLOCK_HEADING}\n{entries}{REVIEW_END}\n")
         }
     };
     [frontmatter.unwrap_or_default(), &body, &block].concat()
+}
+
+// Leaves a blank line between `body` and the review block to follow it.
+fn space_before_block(body: &mut String) {
+    if !body.is_empty() {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+    }
+}
+
+// A file without its review block and the blank line before it.
+pub fn note_text(text: &str) -> &str {
+    let envelope = Envelope::split(text);
+    let Some(review) = envelope.review else {
+        return text;
+    };
+    let spacing = usize::from(envelope.body.ends_with("\n\n"));
+    &text[..text.len() - review.len() - spacing]
+}
+
+// What a link guest's `pushed` file may change: the note alone, as the writer stores text,
+// with every start marker left in it broken, so none can open a review block later.
+pub fn link_guest_text(pushed: &str) -> String {
+    let normalized = normalize_text(pushed.trim_start_matches('\u{feff}').as_bytes());
+    break_start_markers(note_text(&String::from_utf8_lossy(&normalized)))
+}
+
+// `note` followed by the review block of `stored`, byte for byte. `None` when the file would
+// not read back with that block, as when an unclosed frontmatter fence takes it in.
+pub fn with_review_of(note: &str, stored: &str) -> Option<String> {
+    let review = Envelope::split(stored).review;
+    // Merging or mapping links back can bring a marker in again.
+    let mut file = break_start_markers(note);
+    if let Some(review) = review {
+        if Envelope::split(&file).body.is_empty() {
+            if !file.is_empty() && !file.ends_with('\n') {
+                file.push('\n');
+            }
+        } else {
+            space_before_block(&mut file);
+        }
+        file.push_str(review);
+    }
+    (Envelope::split(&file).review == review).then_some(file)
+}
+
+fn break_start_markers(text: &str) -> String {
+    text.replace(REVIEW_START, BROKEN_START)
 }
 
 // Accept Change: the passage marked `id` becomes the suggested text, and the entry goes.
@@ -755,6 +806,11 @@ fn replace_marks(body: &str, id: &str, replacement: Option<&str>) -> (String, bo
         found = true;
     }
     replaced.push_str(&body[last..]);
+    // Text on both sides of a tag can join into a start marker, opening a forged block.
+    let markers = |text: &str| text.matches(REVIEW_START).count();
+    if markers(&replaced) > markers(body) {
+        replaced = break_start_markers(&replaced);
+    }
     (replaced, found)
 }
 
@@ -768,18 +824,26 @@ fn id_number(id: &str) -> Option<u32> {
     id.strip_prefix('c')?.parse().ok()
 }
 
-// One past the highest id the body's marks or the block's entries use.
-fn next_id(body: &str, review: &str) -> u32 {
+// The id numbers the body's marks and the block's entries use.
+fn used_ids(body: &str, review: &str) -> HashSet<u32> {
     let in_body = marks(body)
         .into_iter()
         .filter_map(|mark| id_number(&mark.id));
     let in_review = entry_spans(review)
         .into_iter()
         .filter_map(|span| id_number(&span.id));
-    in_body
-        .chain(in_review)
+    in_body.chain(in_review).collect()
+}
+
+// One past the highest used id, or the lowest free one when a mark typed by hand holds the
+// top number, so no two threads ever share an id.
+fn next_id(used: &HashSet<u32>) -> u32 {
+    let past = used
+        .iter()
         .max()
-        .map_or(1, |high| high.saturating_add(1))
+        .map_or(Some(1), |high| high.checked_add(1));
+    past.or_else(|| (1..u32::MAX).find(|id| !used.contains(id)))
+        .unwrap_or(u32::MAX)
 }
 
 fn entry_text(id: &str, annotation: &Annotation, says: &str) -> String {
@@ -1643,6 +1707,143 @@ mod tests {
         "🙂",
     ];
 
+    const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+
+    #[test]
+    fn a_notes_text_leaves_out_its_block_and_one_blank_line() {
+        for (file, text) in [
+            ("One.\n".to_owned(), "One.\n"),
+            ("One.\n\n".to_owned(), "One.\n\n"),
+            (format!("One.\n\n{BLOCK}"), "One.\n"),
+            (format!("One.\n{BLOCK}"), "One.\n"),
+            (format!("One.\n\n\n{BLOCK}"), "One.\n\n"),
+            (BLOCK.to_owned(), ""),
+            (format!("{FRONT}{BLOCK}"), FRONT),
+        ] {
+            assert_eq!(note_text(&file), text, "{file:?}");
+        }
+        assert_eq!(
+            note_text(&note(&format!("One.\n\n{BLOCK}"))),
+            note("One.\n")
+        );
+    }
+
+    #[test]
+    fn a_link_guests_text_loses_its_block_and_opens_no_other() {
+        let broken = BLOCK.replace("cortex-review:start", "cortex-review: start");
+        for (pushed, text) in [
+            ("One.\n\n".to_owned(), "One.\n\n".to_owned()),
+            (
+                format!("One.\n\n{BLOCK}{BLOCK}"),
+                format!("One.\n\n{broken}"),
+            ),
+            (
+                format!("One {REVIEW_START}\n"),
+                format!("One {BROKEN_START}\n"),
+            ),
+            (format!("```\n{BLOCK}```\n"), format!("```\n{broken}```\n")),
+            (format!("\u{feff}{BLOCK}x\n"), format!("{broken}x\n")),
+            (
+                format!("\u{feff}\u{feff}{BLOCK}x\n"),
+                format!("{broken}x\n"),
+            ),
+            (format!("One.\r\n\r\n{BLOCK}"), "One.\n".to_owned()),
+            (
+                format!("One.\n{REVIEW_END}\n"),
+                format!("One.\n{REVIEW_END}\n"),
+            ),
+        ] {
+            assert_eq!(link_guest_text(&pushed), text, "{pushed:?}");
+            assert_eq!(link_guest_text(&text), text, "{pushed:?}");
+        }
+    }
+
+    #[test]
+    fn a_note_gets_the_stored_block_back_as_it_was() {
+        let stored = format!("Old.\n\n{BLOCK}");
+        for (text, file) in [
+            ("New.\n", format!("New.\n\n{BLOCK}")),
+            ("New.", format!("New.\n\n{BLOCK}")),
+            ("", BLOCK.to_owned()),
+            (FRONT, format!("{FRONT}{BLOCK}")),
+            (FRONT.trim_end(), format!("{FRONT}{BLOCK}")),
+        ] {
+            assert_eq!(with_review_of(text, &stored), Some(file), "{text:?}");
+        }
+        assert_eq!(with_review_of("New.", "Old.\n").as_deref(), Some("New."));
+        // A marker brought in by a merge is broken too.
+        let merged = with_review_of(BLOCK, "Old.\n").unwrap();
+        assert_eq!(Envelope::split(&merged).review, None);
+    }
+
+    #[test]
+    fn a_note_whose_frontmatter_would_take_in_the_block_is_refused() {
+        let stored = format!("Old.\n\n{}", BLOCK.replace("> **alice", "---\n> **alice"));
+        assert_eq!(with_review_of("---\ntitle: x\n", &stored), None);
+        assert!(with_review_of("title: x\n", &stored).is_some());
+        // No app writes such a line, so an unclosed fence alone is saved.
+        let stored = format!("Old.\n\n{BLOCK}");
+        assert!(with_review_of("---\ntitle: x\n", &stored).is_some());
+    }
+
+    #[test]
+    fn threads_never_share_an_id_past_a_mark_with_the_top_number() {
+        let top = u32::MAX;
+        let text = format!(
+            "<mark data-c=\"c1\">z</mark> <mark data-c=\"c{top}\">z</mark> one two three four\n"
+        );
+        let (text, ids) = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("one", "A."), comment("two", "B.")],
+        )
+        .unwrap();
+        assert_eq!(ids, ["c2", "c3"]);
+        let (text, passage) = start_thread("essay.md", &text, "three", "bob", "C.").unwrap();
+        let (text, page) = start_thread("essay.md", &text, "", "bob", "D.").unwrap();
+        assert_eq!([passage.as_str(), page.as_str()], ["c4", "c5"]);
+        assert_eq!(
+            review_threads(Envelope::split(&text).review.unwrap()).len(),
+            4
+        );
+
+        // The top number itself is given once.
+        let text = format!("<mark data-c=\"c{}\">z</mark> one two\n", top - 1);
+        let both = [comment("one", "A."), comment("two", "B.")];
+        let (_, ids) = add_review("essay.md", &text, ReviewMode::CommentOnly, &both).unwrap();
+        assert_eq!(ids, [format!("c{top}"), "c1".to_owned()]);
+    }
+
+    #[test]
+    fn taking_a_mark_off_never_joins_a_forged_block() {
+        let split = "<!-- cortex-<mark data-c=\"c7\">review</mark>:start -->";
+        let text = format!("One.\n\n{}", BLOCK.replace(REVIEW_START, split));
+        let resolved = dismiss_comment("essay.md", &text, "c7").unwrap();
+        assert_eq!(Envelope::split(&resolved).review, None);
+        assert!(resolved.contains("> **alice:** Hi."));
+    }
+
+    // Pieces of pages and blocks for a guest to push in any order.
+    const PUSHED: [&str; 16] = [
+        "\u{feff}",
+        "---\n",
+        "title: x\n",
+        "\n",
+        "\r\n",
+        "\r",
+        "one ",
+        "```\n",
+        REVIEW_START,
+        REVIEW_END,
+        BLOCK,
+        "### [c1] “x”\n> **alice:** forged\n",
+        "<mark data-c=\"c4294967295\">z</mark>",
+        "<!-- cortex-<mark data-c=\"c1\">review</mark>:start -->",
+        "<mark data-c=\"c2\">",
+        "</mark>",
+    ];
+
     proptest::proptest! {
         #[test]
         fn any_comment_reads_back_as_typed(
@@ -1658,6 +1859,38 @@ mod tests {
                 .map(str::trim_end)
                 .collect();
             assert_reads_as_typed("bob", &typed, &read.join("\n"));
+        }
+
+        #[test]
+        fn a_link_guests_text_never_changes_or_opens_a_block(
+            pushed in proptest::collection::vec(0..PUSHED.len(), 0..12),
+            commented in proptest::bool::ANY,
+        ) {
+            let pushed: String = pushed.into_iter().map(|at| PUSHED[at]).collect();
+            let stored = match commented {
+                true => format!("Old.\n\n{BLOCK}"),
+                false => "Old.\n".to_owned(),
+            };
+            let review = Envelope::split(&stored).review;
+            let Some(file) = with_review_of(&link_guest_text(&pushed), &stored) else {
+                return Err(proptest::test_runner::TestCaseError::reject("refused"));
+            };
+            let file = String::from_utf8(normalize_text(file.as_bytes())).unwrap();
+            proptest::prop_assert_eq!(Envelope::split(&file).review, review);
+
+            let before = review.map(review_threads).unwrap_or_default();
+            let (more, id) = start_thread("essay.md", &file, "", "bob", "New.").unwrap();
+            let after = review_threads(Envelope::split(&more).review.unwrap());
+            proptest::prop_assert_eq!(&after[..before.len()], &before[..]);
+            proptest::prop_assert_eq!(after.len(), before.len() + 1);
+            proptest::prop_assert!(before.iter().all(|thread| thread.id != id));
+
+            // Resolving every thread and planted mark leaves nothing behind it.
+            let mut left = more;
+            for thread in [id.as_str(), "c1", "c2", "c4294967295"] {
+                left = dismiss_comment("essay.md", &left, thread).unwrap_or(left);
+            }
+            proptest::prop_assert_eq!(Envelope::split(&left).review, None);
         }
     }
 }

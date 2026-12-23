@@ -5,12 +5,14 @@
 // visible set answers exactly as one that doesn't exist; an action above the caller's level
 // is POLICY_DENIED. The root itself can't be moved or deleted from a share.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
-    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, merge,
+    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, link_guest_text, merge,
+    note_text, with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -280,6 +282,7 @@ pub async fn put_file(
                     base: base.as_ref(),
                     raw_base: raw_base.as_ref(),
                     actor: &actor,
+                    keep_comments: false,
                 },
             )?;
             let reply = PushReply {
@@ -301,6 +304,8 @@ pub(crate) struct Pushing<'a> {
     // The owner's hash that projected base was served from, when known.
     pub raw_base: Option<&'a RevHash>,
     pub actor: &'a Actor,
+    // Whether the note's review block stays as stored, whatever the pushed text holds.
+    pub keep_comments: bool,
 }
 
 // A save as stored: its projected text and hash, the owner's hash and the sync seq.
@@ -313,7 +318,8 @@ pub(crate) struct Saved {
 
 // Saves projected text `pushed` to owner note `owner`, mapped back to the owner's links and
 // three-way merged in projected text when the note moved on since `base`; `CONFLICT` when
-// the merge can't settle. Errors name the note by guest path `guest`.
+// the merge can't settle. With `keep_comments` the review block takes no part: the stored one
+// goes back as it was. Errors name the note by guest path `guest`.
 pub(crate) fn save_projected(
     vault: &mut Vault,
     view: &ShareView,
@@ -326,7 +332,18 @@ pub(crate) fn save_projected(
         base,
         raw_base,
         actor,
+        keep_comments,
     } = pushing;
+    // The part of a text the save may change.
+    let editable: fn(&str) -> &str = match keep_comments {
+        true => note_text,
+        false => |text| text,
+    };
+    let incoming = match keep_comments {
+        // Before the merge, so it compares what an earlier save of the same text stored.
+        true => Cow::Owned(link_guest_text(pushed)),
+        false => Cow::Borrowed(pushed),
+    };
     let projection = view.projection();
     let current = match vault.read(owner) {
         Ok((bytes, hash)) => Some((text(&bytes), hash)),
@@ -334,12 +351,12 @@ pub(crate) fn save_projected(
         Err(error) => return Err(guest_error(error, guest)),
     };
     let raw = match &current {
-        None => projection.unproject(pushed, &[]),
+        None => projection.unproject(&incoming, &[]),
         Some((current, _)) => {
             let seen = projection.project(current);
             let seen_hash = RevHash::of(seen.as_bytes());
             if base == Some(&seen_hash) || seen == pushed {
-                projection.unproject(pushed, &[current])
+                projection.unproject(&incoming, &[editable(current)])
             } else {
                 let base_text = raw_base
                     .map(|raw| vault.sync_base(raw))
@@ -350,15 +367,28 @@ pub(crate) fn save_projected(
                 let merged = base_text.as_ref().and_then(|base_text| {
                     let base_seen = projection.project(base_text);
                     (Some(&RevHash::of(base_seen.as_bytes())) == base)
-                        .then(|| merge(&base_seen, &seen, pushed))
+                        .then(|| merge(editable(&base_seen), editable(&seen), &incoming))
                 });
                 let Some(Merge::Clean(merged)) = merged else {
                     return Err(conflict(guest, seen_hash));
                 };
-                let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
+                let known =
+                    [current.as_str(), base_text.as_deref().unwrap_or_default()].map(editable);
                 projection.unproject(&merged, &known)
             }
         }
+    };
+    let raw = match keep_comments {
+        true => {
+            let stored = current.as_ref().map_or("", |(text, _)| text.as_str());
+            with_review_of(&raw, stored).ok_or_else(|| {
+                ApiError::Vault(VaultError::PathInvalid {
+                    path: guest.to_owned(),
+                    reason: "the page's text would take in its comments",
+                })
+            })?
+        }
+        false => raw,
     };
     let expected = current.map(|(_, hash)| hash);
     let stored = vault

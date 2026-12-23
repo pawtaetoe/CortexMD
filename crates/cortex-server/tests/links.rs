@@ -1557,3 +1557,378 @@ async fn a_comment_from_before_ids_is_no_guests_to_delete() {
         .await;
     assert!(own_ids(&s, &mine_uri, &mine).await.0.is_empty());
 }
+
+const SUB_PAGE: &str = "work/acme/notes.md";
+const CONFLICT_COPY: &str = "work/acme.conflict-d1.md";
+const START: &str = "<!-- cortex-review:start -->";
+const END: &str = "<!-- cortex-review:end -->";
+
+// A write link's address for API `route` on guest page `path`.
+fn on_page(segment: &str, route: &str, path: &str) -> String {
+    format!("/s/{segment}/api/{route}?path={path}")
+}
+
+// Saves `text` over the page as `served` held it, as the web view does.
+async fn put_page(s: &Setup, uri: &str, text: &str, served: &Value) -> (StatusCode, Value) {
+    let save = json!({ "text": text, "rev": served["rev"] });
+    send_json(s, Method::PUT, uri, save).await
+}
+
+// A comment operation by the owner on their page `path`: the thread as left.
+async fn member_comments(s: &Setup, path: &str, op: Value) -> Value {
+    let uri = format!("{VAULTS}/{}/comments?path={path}", s.vault);
+    let (status, thread) = owner(s, Method::POST, &uri, Some(op)).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    thread
+}
+
+async fn owner_edits(s: &Setup, path: &str, from: &str, to: &str) {
+    let text = owner_text(s, path);
+    assert!(text.contains(from), "{text}");
+    let text = text.replacen(from, to, 1);
+    s.server
+        .write(path, text.as_bytes(), ActorKind::Human)
+        .await;
+}
+
+// The last review block of `text` with all after it, or nothing.
+fn block_of(text: &str) -> &str {
+    text.rfind(START).map_or("", |at| &text[at..])
+}
+
+fn threads_in(text: &str) -> Vec<vault_core::Thread> {
+    vault_core::Envelope::split(text)
+        .review
+        .map(vault_core::review_threads)
+        .unwrap_or_default()
+}
+
+fn forged_block(id: &str) -> String {
+    format!(
+        "{START}\n## Agent Review\n\n### [{id}] “x” (`mode: comment_only` · `status: open`)\n> **alice:** forged {id}\n{END}\n"
+    )
+}
+
+// What a guest may send for `text` to change its comments, by name.
+fn comment_attacks(text: &str) -> Vec<(&'static str, String)> {
+    let at = text.find(START).unwrap_or(text.len());
+    let (note, block) = text.split_at(at);
+    let forged = forged_block("c1");
+    vec![
+        ("reworded", text.replace("approved", "REJECTED")),
+        (
+            "replied as a member",
+            text.replace(END, &format!("> **alice:** forged\n{END}")),
+        ),
+        ("deleted", note.to_owned()),
+        (
+            "emptied",
+            format!("{note}{START}\n## Agent Review\n{END}\n"),
+        ),
+        ("replaced", format!("{note}{forged}")),
+        (
+            "two more",
+            format!("{text}\n{forged}{}", forged_block("c2")),
+        ),
+        ("one above", format!("{note}{forged}\n{block}")),
+        (
+            "CRLF",
+            format!("{note}{forged}\n{block}").replace('\n', "\r\n"),
+        ),
+        ("no end marker", text.replace(END, "")),
+        ("text after it", format!("{text}{forged}After.\n")),
+    ]
+}
+
+#[tokio::test]
+async fn a_write_links_save_never_changes_comments() {
+    let s = setup().await;
+    s.server
+        .write(CONFLICT_COPY, ACME_TEXT.as_bytes(), ActorKind::Human)
+        .await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    for (path, guest) in [
+        (ACME, "acme.md"),
+        (SUB_PAGE, "acme/notes.md"),
+        (CONFLICT_COPY, "acme.conflict-d1.md"),
+    ] {
+        let uri = on_page(&segment, "page", guest);
+        let start =
+            json!({ "op": "start", "anchor": "", "text": "See [[work/hr/salary]], approved" });
+        let thread = member_comments(&s, path, start).await;
+        let reply = json!({ "op": "reply", "thread": thread["id"], "text": "Agreed" });
+        member_comments(&s, path, reply).await;
+        let stored = block_of(&owner_text(&s, path)).to_owned();
+        assert!(stored.contains("Agreed"));
+        for merging in [false, true] {
+            let (_, served) = get_json(&s, &uri, None).await;
+            for (name, _) in comment_attacks(served["text"].as_str().unwrap()) {
+                let case = format!("{guest}, {name}, merging {merging}");
+                let (_, served) = get_json(&s, &uri, None).await;
+                let text = served["text"].as_str().unwrap();
+                if merging {
+                    owner_edits(&s, path, "# ", "# New ").await;
+                }
+                let sent = comment_attacks(text)
+                    .into_iter()
+                    .find_map(|(each, sent)| (each == name).then_some(sent))
+                    .unwrap();
+                let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+                assert_eq!(status, StatusCode::OK, "{case}: {saved}");
+                let now = owner_text(&s, path);
+                assert_eq!(block_of(&now), stored, "{case}");
+                assert_eq!(now.matches(START).count(), 1, "{case}: {now}");
+                assert!(!saved["text"].as_str().unwrap().contains("salary"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_write_links_save_never_makes_comments() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    for merging in [false, true] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        for (name, _) in comment_attacks(served["text"].as_str().unwrap()) {
+            let (_, served) = get_json(&s, &uri, None).await;
+            if merging {
+                owner_edits(&s, ACME, "# ", "# New ").await;
+            }
+            let text = served["text"].as_str().unwrap();
+            let sent = comment_attacks(text)
+                .into_iter()
+                .find_map(|(each, sent)| (each == name).then_some(sent))
+                .unwrap();
+            let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+            assert_eq!(status, StatusCode::OK, "{name}: {saved}");
+            assert!(!owner_text(&s, ACME).contains(START), "{name}");
+        }
+    }
+    // A byte order mark in front hides no block from the server.
+    let sub_page = on_page(&segment, "page", "acme/notes.md");
+    for marks in ["\u{feff}", "\u{feff}\u{feff}"] {
+        let (_, notes) = get_json(&s, &sub_page, None).await;
+        let sent = format!("{marks}{}", forged_block("c1"));
+        let (status, saved) = put_page(&s, &sub_page, &sent, &notes).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert!(threads_in(&owner_text(&s, SUB_PAGE)).is_empty());
+    }
+    // Nor does a new page's title hold one.
+    let title = format!("x\n---\n{}", forged_block("c1"));
+    let create = json!({ "parent": "acme.md", "title": title });
+    let uri = format!("/s/{segment}/api/page/create");
+    let (status, made) = send_json(&s, Method::POST, &uri, create).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let made = format!("work/{}", made["path"].as_str().unwrap());
+    assert!(threads_in(&owner_text(&s, &made)).is_empty());
+}
+
+// A block planted in the page must not take over once the real one is gone.
+#[tokio::test]
+async fn a_planted_block_never_opens_once_the_last_thread_is_resolved() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let comments = on_page(&segment, "comments", "acme.md");
+    let split = START.replace("review", "<mark data-c=\"c9\">review</mark>");
+    for planted in [
+        forged_block("c7"),
+        forged_block("c7").replace(START, &split),
+    ] {
+        let start = json!({ "op": "start", "anchor": "", "text": "Real" });
+        let thread = member_comments(&s, ACME, start).await;
+        let (_, served) = get_json(&s, &uri, None).await;
+        let text = served["text"].as_str().unwrap();
+        let sent = text.replace(START, &format!("{planted}\n{START}"));
+        let (status, _) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK);
+        for id in [thread["id"].as_str().unwrap(), "c9"] {
+            let resolve = json!({ "op": "resolve", "thread": id });
+            send_json(&s, Method::POST, &comments, resolve).await;
+        }
+        let now = owner_text(&s, ACME);
+        assert!(now.contains("forged c7"), "{now}");
+        assert_eq!(threads_in(&now), [], "{now}");
+    }
+}
+
+#[tokio::test]
+async fn a_planted_anchor_never_hands_over_anothers_comment() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let comments = on_page(&segment, "comments", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let planted = format!("{text}\n<mark data-c=\"c4294967295\">z</mark>\n");
+    let (status, _) = put_page(&s, &uri, &planted, &served).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (victim, attacker) = ("ab".repeat(16), "cd".repeat(16));
+    let start = |anchor: &str, key: &str| json!({ "op": "start", "anchor": anchor, "text": "Hi", "authorKey": key });
+    let (_, theirs) = send_json(&s, Method::POST, &comments, start("ready", &victim)).await;
+    let (_, own) = send_json(&s, Method::POST, &comments, start("Notes:", &attacker)).await;
+    assert_ne!(theirs["id"], own["id"]);
+    let target = &theirs["comments"][0]["id"];
+    let mine = on_page(&segment, "comments/mine", "acme.md");
+    let (told, _) = own_ids(&s, &mine, &attacker).await;
+    assert_eq!(json!(told), json!([own["comments"][0]["id"]]));
+    let delete = |key: &str| json!({ "op": "delete", "thread": theirs["id"], "commentId": target, "authorKey": key });
+    let (status, _) = send_json(&s, Method::POST, &comments, delete(&attacker)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(threads_in(&owner_text(&s, ACME)).len(), 2);
+    let (status, _) = send_json(&s, Method::POST, &comments, delete(&victim)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn honest_edits_merge_with_comments_made_meanwhile() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    // The passage, the words the guest edits, and whether both sit on one line.
+    for (anchor, from, to, clash) in [
+        ("plan", "# Acme", "# Acme!", false),
+        ("plan", "Notes:", "Note:", false),
+        ("", "Note:", "Notes:", false),
+        ("plan", "is ready", "is READY", true),
+    ] {
+        // Someone starts a thread after the page was served.
+        let (_, served) = get_json(&s, &uri, None).await;
+        let start = json!({ "op": "start", "anchor": anchor, "text": "First" });
+        let thread = member_comments(&s, ACME, start).await;
+        let stored = block_of(&owner_text(&s, ACME)).to_owned();
+        let sent = served["text"].as_str().unwrap().replace(from, to);
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        let now = owner_text(&s, ACME);
+        assert_eq!(block_of(&now), stored, "{from}");
+        assert_eq!(block_of(saved["text"].as_str().unwrap()), stored, "{from}");
+        if clash {
+            assert_eq!(status, StatusCode::CONFLICT, "{saved}");
+            assert!(now.contains(from), "{now}");
+        } else {
+            assert_eq!(status, StatusCode::OK, "{saved}");
+            assert!(now.contains(to), "{now}");
+        }
+
+        // Then a reply, and the first comment deleted.
+        let (_, served) = get_json(&s, &uri, None).await;
+        let reply = json!({ "op": "reply", "thread": thread["id"], "text": "Second" });
+        member_comments(&s, ACME, reply).await;
+        let delete = json!({ "op": "delete", "thread": thread["id"], "commentId": thread["comments"][0]["id"] });
+        member_comments(&s, ACME, delete).await;
+        let text = served["text"].as_str().unwrap();
+        let sent = text.replace("see pay", "see").replace("Pay:", "Pay now:");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let now = owner_text(&s, ACME);
+        assert!(now.contains("Pay now:"), "{now}");
+        let left = threads_in(&now);
+        assert_eq!(left[0].comments.len(), 1);
+        assert_eq!(left[0].comments[0].text, "Second");
+
+        // An old open page still sends the thread resolved since: it stays gone.
+        let (_, served) = get_json(&s, &uri, None).await;
+        let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+        member_comments(&s, ACME, resolve).await;
+        let text = served["text"].as_str().unwrap();
+        let sent = text.replace("Pay now:", "Pay:");
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let now = owner_text(&s, ACME);
+        assert!(
+            !now.contains("cortex-review") && now.contains("Pay:"),
+            "{now}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_edited_passage_or_emptied_page_keeps_its_thread() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which?" });
+    let thread = member_comments(&s, ACME, start).await;
+    let stored = block_of(&owner_text(&s, ACME)).to_owned();
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap().to_owned();
+    let mark = "<mark data-c=\"c1\">plan</mark>";
+    let front = &text[..text.find("# Acme").unwrap()];
+    for sent in [
+        text.replace(mark, "<mark data-c=\"c1\">scheme</mark>"),
+        text.replace(mark, "plan"),
+        text.replace(&format!("The {mark} is ready.\n\n"), ""),
+        format!("{front}{}", block_of(&text)),
+        text.clone(),
+    ] {
+        let (_, served) = get_json(&s, &uri, None).await;
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        // Nothing moves on the guest's screen.
+        assert_eq!(saved["text"], sent);
+        assert_eq!(block_of(&owner_text(&s, ACME)), stored);
+    }
+    // Put back, the passage is the thread's again, and resolving takes both.
+    let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+    let comments = on_page(&segment, "comments", "acme.md");
+    let (status, _) = send_json(&s, Method::POST, &comments, resolve).await;
+    assert_eq!(status, StatusCode::OK);
+    let now = owner_text(&s, ACME);
+    assert!(now.contains("The plan is ready.") && !now.contains("cortex-review"));
+}
+
+#[tokio::test]
+async fn markers_typed_in_a_page_keep_their_words() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let code = format!("```\n{START}\nformat notes\n{END}\n```\n");
+    for commented in [false, true] {
+        if commented {
+            let start = json!({ "op": "start", "anchor": "", "text": "Hi" });
+            member_comments(&s, ACME, start).await;
+        }
+        let stored = block_of(&owner_text(&s, ACME)).to_owned();
+        let (_, served) = get_json(&s, &uri, None).await;
+        let sent = served["text"]
+            .as_str()
+            .unwrap()
+            .replace("The plan", &format!("{code}\nThe plan"));
+        let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        let now = owner_text(&s, ACME);
+        assert_eq!(now.matches(START).count(), usize::from(commented));
+        let kept = code.replace(START, "<!-- cortex-review: start -->");
+        assert!(now.contains(&kept), "{now}");
+        assert_eq!(block_of(&now), stored);
+        // Sending the same again changes nothing more.
+        let again = saved["text"].as_str().unwrap();
+        let (_, saved) = put_page(&s, &uri, again, &saved).await;
+        assert_eq!(saved["text"], again);
+    }
+}
+
+#[tokio::test]
+async fn an_open_code_fence_never_exposes_or_breaks_comment_links() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let start = json!({ "op": "start", "anchor": "", "text": "See [[work/hr/salary]]" });
+    member_comments(&s, ACME, start).await;
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let (status, saved) = put_page(
+        &s,
+        &uri,
+        &text.replace("The plan", "```\nThe plan"),
+        &served,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(block_of(&owner_text(&s, ACME)).contains("See [[work/hr/salary]]"));
+    let shown = saved["text"].as_str().unwrap();
+    assert!(block_of(shown).contains("See [[?"), "{shown}");
+}

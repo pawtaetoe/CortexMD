@@ -59,6 +59,19 @@ describe('PageSaver', () => {
     expect(saver.hasUnsaved).toBe(false)
   })
 
+  it('takes the comments the server kept over the block it sent', async () => {
+    const kept = REVIEW.replace('Review\n', 'Review\n\n### [c1] “One” (`mode: comment_only`)\n')
+    const text = `---\ntitle: Plan\n---\nOne and two.\n\n${kept}`
+    const savePage = vi.fn(async () => ({ text, rev: 'r2' }))
+    const { saver, editor, events } = saverFor(savePage)
+    editor.body = 'One and two.\n'
+    await saver.flush()
+    expect(events.states).toEqual(['saving', 'saved'])
+    expect(events.replaced).toEqual(['One and two.\n\n'])
+    expect(saver.fileWith('One and two.\n')).toBe(text)
+    expect(saver.hasUnsaved).toBe(false)
+  })
+
   it('merges again from the same base when typing went on during a merged save', async () => {
     const { saver, editor, events } = saverFor(null, { text: 'One.\n', rev: 'r1' })
     saver.api.savePage = vi.fn(async (_path, text, rev) => {

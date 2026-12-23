@@ -1,6 +1,7 @@
 // Saves a write link's open page (docs/06 §10, Editing): online only, each save sending the
 // file with the `rev` it was loaded at, for the server's three-way merge. The frontmatter and
-// review block go back as loaded; only the body is edited here.
+// review block go back as loaded; only the body is edited here. The server ignores the block
+// sent, yet an older server would read a missing one as deleted comments.
 // - `api`, `path`: where it saves.
 // - `loaded`: `{ text, rev }` as `api/page` gave it.
 // - `currentBody()`: the editor's body Markdown, as the codec writes it.

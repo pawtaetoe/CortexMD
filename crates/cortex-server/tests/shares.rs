@@ -464,6 +464,24 @@ async fn levels_gate_edits_and_comments() {
     assert!(owner_text(&s.server, ACME).contains("[[work/hr/salary|see pay]]"));
 }
 
+// Unlike a public link's save, an invited editor's sync push carries the whole file.
+#[tokio::test]
+async fn an_invited_editors_push_still_changes_comments() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let comments = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?" });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = text.replace("Which plan?", "This plan?");
+    let sent = edited.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme.md", sent, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["merged"], false);
+    assert!(owner_text(&s.server, ACME).contains("This plan?"));
+}
+
 #[tokio::test]
 async fn a_push_maps_links_back_and_typed_links_stay_projected() {
     let s = setup().await;

@@ -40,7 +40,8 @@ pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};
 pub use notes::property_defs::{PropertyDef, PropertyKind, name_problem as property_name_problem};
 pub use notes::review::{
     Annotation, PAGE_THREAD_TITLE, ReviewEntry, ReviewMode, Suggestion, Thread, ThreadComment,
-    is_derived_comment_id, review_entries, review_threads,
+    is_derived_comment_id, link_guest_text, note_text, review_entries, review_threads,
+    with_review_of,
 };
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};

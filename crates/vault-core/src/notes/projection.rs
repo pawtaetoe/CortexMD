@@ -8,6 +8,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use crate::index::links::{code_free_lines, inline_code_ranges};
+use crate::notes::envelope::Envelope;
 
 const OPEN: &str = "[[";
 const CLOSE: &str = "]]";
@@ -271,9 +272,16 @@ struct Wikilink {
 }
 
 // Every place projection rewrites, in order: wikilinks and embeds, and frontmatter values
-// naming an attachment, which are projected as embeds.
+// naming an attachment, which are projected as embeds. The review block is read on its own,
+// so a code fence left open in the body can't hide its links.
 fn spans(text: &str) -> Vec<Wikilink> {
-    let mut spans = wikilinks(text);
+    let review = Envelope::split(text).review.unwrap_or_default();
+    let block = text.len() - review.len();
+    let mut spans = wikilinks(&text[..block]);
+    spans.extend(wikilinks(review).into_iter().map(|link| Wikilink {
+        inner: block + link.inner.start..block + link.inner.end,
+        ..link
+    }));
     spans.extend(
         attachment_values(text)
             .into_iter()
@@ -549,5 +557,17 @@ mod tests {
         assert!(lines[2].starts_with("![[?"), "{}", lines[2]);
         assert_eq!(lines[3], "![[aaa.png]]");
         assert_eq!(lines[4], format!("![[{link_token}]]"));
+    }
+
+    #[test]
+    fn a_fence_left_open_in_the_body_never_shows_a_comments_links() {
+        let scope = ShareScope::new("work/clients/acme.md");
+        let none = HashMap::new();
+        let p = projection(&scope, &none);
+        let raw = "```\n[[work/hr/bonus]]\n\n<!-- cortex-review:start -->\n### [c1] “x”\n> **alice:** See [[work/hr/salary]] and [[work/clients/acme/x]]\n<!-- cortex-review:end -->\n";
+        let projected = p.project(raw);
+        assert!(!projected.contains("salary"), "{projected}");
+        assert!(projected.contains("and [[acme/x]]"), "{projected}");
+        assert_eq!(p.unproject(&projected, &[raw]), raw);
     }
 }

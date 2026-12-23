@@ -313,6 +313,7 @@ enum Outcome {
 
 // `PUT api/page?path= { text, rev }`: merged with changes made since `rev`, or `409` with the
 // server's text when the merge can't settle. The page is marked as edited through a link.
+// The review block sent is ignored: comments change only by `comment`.
 pub async fn save(
     State(state): State<AppState>,
     Path(segment): Path<String>,
@@ -354,6 +355,7 @@ pub async fn save(
                     base: Some(&base),
                     raw_base: raw_base.as_ref(),
                     actor: &actor,
+                    keep_comments: true,
                 };
                 let conflicted =
                     match save_projected(vault, view, &owner, guest, &save.text, pushing) {

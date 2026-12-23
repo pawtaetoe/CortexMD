@@ -1,7 +1,7 @@
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { opensTable, tableColumns } from '../tableRows.js'
 import { itemTokens } from './blockTokens.js'
-import { FENCE_LINE, indentOf, startsTable, stripIndent } from './itemLines.js'
+import { FENCE_LINE, indentOf, startsItem, startsTable, stripIndent } from './itemLines.js'
 import { renderItem } from './listItem.js'
 
 const ITEM_LINE = /^(\s*)[-+*]\s+\[([ xX])\]\s+(.*)$/
@@ -55,6 +55,7 @@ function itemToken([, { length: indent }, mark, content], nested, lexer) {
   const end = lines.findIndex(
     (line, at) =>
       !line.trim() ||
+      startsItem(lines, at) ||
       startsTable(line, lines[at + 1]) ||
       !(inUnevenTable(line, at) || lexer.isParagraphContinuation(line)),
   )

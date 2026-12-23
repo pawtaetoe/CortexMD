@@ -2,10 +2,12 @@ import { encodeHtmlEntities, resolveExtensions } from '@tiptap/core'
 import { MarkdownManager } from '@tiptap/markdown'
 import { trimEdgeWhitespace } from './edgeWhitespace.js'
 import { emphasisMask } from './emphasisMask.js'
+import { emStrong } from './emphasisTokenizer.js'
 import { OpenBrackets, escapeInlineText } from './escapeMarkdownText.js'
 import { createExtensions } from './extensions/index.js'
 import { definitionsAsParagraphs } from './extensions/blockTokens.js'
 import { blockquote } from './extensions/quoteTokenizer.js'
+import { escapeLetters, listDelimiter } from './letteredLists.js'
 import { isPlainLink } from './linkAddress.js'
 import { tableTokenizer } from './tableRows.js'
 
@@ -22,18 +24,6 @@ const LINE_BREAK = /[ \t]*\n[ \t]*/g
 // A code fence on a task item's marker line.
 const FENCED_TASK = /^([^\S\n]*)([-+*]\s+\[[ xX]\]\s+)(`{3,}[^`\n]*(?=\n|$)|~{3,})/
 
-// Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
-// one list. Empty paragraphs between them read back as nothing.
-function listDelimiter(parent, index = 0) {
-  // A toggle's blocks render under the toggle itself.
-  const { content = [] } = (parent?.type === 'details' ? parent.content?.[1] : parent) ?? {}
-  const before = content
-    .slice(0, index)
-    .filter((node) => node.type !== 'paragraph' || node.content?.length)
-  const other = before.findLastIndex((node) => node.type !== 'orderedList')
-  return (before.length - 1 - other) % 2 ? ')' : '.'
-}
-
 // The label of the definition named by the reference link that opens `src`.
 function referenceLabel({ reflink, nolink }, src) {
   const match = reflink.exec(src) ?? nolink.exec(src)
@@ -41,7 +31,8 @@ function referenceLabel({ reflink, nolink }, src) {
 }
 
 // marked's definition tokenizer `upstream`, with `findUses` for how references to it are saved.
-// Repeated ones are kept, under a tag no reference names: marked drops them.
+// Repeated ones are kept, under a tag no reference names: marked drops them. So are one-word
+// footnotes, which `[^1]` does not link to.
 const definitionTokenizer = (upstream) =>
   function (src) {
     const token = upstream.call(this, src)
@@ -51,7 +42,8 @@ const definitionTokenizer = (upstream) =>
     // Another address under the same label is never referred to.
     const findUses = () =>
       links[tag]?.href === href && links[tag].title === title ? links[tag] : {}
-    return { ...token, findUses, tag: tag in links ? Symbol(tag) : tag }
+    const isUnnamed = tag in links || tag.startsWith('^')
+    return { ...token, findUses, tag: isUnnamed ? Symbol(tag) : tag }
   }
 
 // Notes that `token` is saved as written, so the definitions named in it have to stay.
@@ -121,6 +113,7 @@ class CanonicalMarkdownManager extends MarkdownManager {
     this.markedInstance.use({
       tokenizer: {
         blockquote,
+        emStrong,
         def: definitionTokenizer(def),
         link: linkTokenizer(link),
         reflink: linkTokenizer(reflink),
@@ -332,6 +325,14 @@ class CanonicalMarkdownManager extends MarkdownManager {
       return super.renderNodeToMarkdown({ ...node, attrs }, parentNode, index, ...args)
     }
     const markdown = super.renderNodeToMarkdown(node, parentNode, index, ...args)
+    if (node.type === 'paragraph') {
+      const inItem = ['listItem', 'taskItem'].includes(parentNode?.type)
+      // - An item escapes its own text.
+      // - Only in an item does a list end a paragraph.
+      return inItem && index === 0
+        ? markdown
+        : escapeLetters(markdown, parentNode, index, (at) => at === 0 || inItem)
+    }
     return node.type === 'heading' ? markdown.replace(CLOSING_HASHES, '$1\\$2') : markdown
   }
 

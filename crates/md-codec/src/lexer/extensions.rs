@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::block::{advance, opens_table, starts_with_table, table_columns};
+use super::markers::{ListMarkers, marker_line, starts_item};
 use super::{Kind, Lexer, MAX_NESTING, Token, shared};
 use crate::escape::INLINE_MATH;
 use crate::js::{self, DOT, WS, captures, group, re, test};
@@ -32,11 +33,6 @@ static TASK_ITEM: LazyLock<Regex> = LazyLock::new(|| {
 });
 static TASK_START: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+")));
-static ORDERED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"^([{WS}]*)([0-9]+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{{1,2}})([.)])[{WS}]+({DOT}*)$"
-    ))
-});
 static THEMATIC_BREAK: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$"));
 static HEADING_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^#{{1,6}}(?:[{WS}]|$)")));
@@ -311,7 +307,7 @@ fn leading_spaces(line: &str) -> usize {
 }
 
 // Leading whitespace in UTF-16 units, as `line.match(/^(\s*)/)[1].length`.
-fn indent_units(line: &str) -> usize {
+pub(super) fn indent_units(line: &str) -> usize {
     let spaces = leading_spaces(line);
     if !line[spaces..].starts_with(js::is_ws) {
         return spaces;
@@ -368,137 +364,22 @@ struct Indented {
 
 // Ordered list item: its marker, and its lines less the marker's width.
 struct OrderedItem {
-    number: i64,
-    kind: Option<String>,
     content_lines: Vec<String>,
     raw: String,
 }
 
-const ROMAN: [(i64, &str); 13] = [
-    (1000, "m"),
-    (900, "cm"),
-    (500, "d"),
-    (400, "cd"),
-    (100, "c"),
-    (90, "xc"),
-    (50, "l"),
-    (40, "xl"),
-    (10, "x"),
-    (9, "ix"),
-    (5, "v"),
-    (4, "iv"),
-    (1, "i"),
-];
-
-pub(crate) fn to_roman(mut value: i64) -> String {
-    let mut out = String::new();
-    for (amount, numeral) in ROMAN {
-        while value >= amount {
-            out.push_str(numeral);
-            value -= amount;
-        }
-    }
-    out
-}
-
-fn from_roman(marker: &str) -> i64 {
-    let lower = marker.to_ascii_lowercase();
-    let mut index = 0;
-    let mut total = 0;
-    while index < lower.len() {
-        let Some((amount, numeral)) = ROMAN
-            .iter()
-            .find(|(_, numeral)| lower[index..].starts_with(numeral))
-        else {
-            return 0;
-        };
-        total += amount;
-        index += numeral.len();
-    }
-    total
-}
-
-fn is_valid_roman(marker: &str) -> bool {
-    if marker.is_empty() || !marker.chars().all(|c| "ivxlcdmIVXLCDM".contains(c)) {
-        return false;
-    }
-    let value = from_roman(marker);
-    if value <= 0 {
-        return false;
-    }
-    let expected = to_roman(value);
-    if marker == marker.to_ascii_lowercase() {
-        expected == marker
-    } else {
-        expected.to_ascii_uppercase() == marker
-    }
-}
-
-fn detect_marker_type(marker: &str) -> Option<&'static str> {
-    if marker.is_empty() || marker.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    if is_valid_roman(marker) {
-        return Some(if marker == marker.to_ascii_lowercase() {
-            "i"
-        } else {
-            "I"
-        });
-    }
-    let short = (1..=2).contains(&marker.len());
-    if short && marker.chars().all(|c| c.is_ascii_lowercase()) {
-        return Some("a");
-    }
-    if short && marker.chars().all(|c| c.is_ascii_uppercase()) {
-        return Some("A");
-    }
-    None
-}
-
-fn marker_to_start(marker: &str) -> i64 {
-    if marker.chars().all(|c| c.is_ascii_digit()) {
-        return marker.parse().unwrap_or(i64::MAX);
-    }
-    match detect_marker_type(marker) {
-        Some("i" | "I") => from_roman(marker),
-        Some(_) => {
-            let bytes = marker.to_ascii_lowercase().into_bytes();
-            let start = match bytes.as_slice() {
-                [one] => i64::from(one - b'a') + 1,
-                [first, second] => {
-                    (i64::from(first - b'a') + 1) * 26 + i64::from(second - b'a') + 1
-                }
-                _ => 0,
-            };
-            if start > 0 { start } else { 1 }
-        }
-        None => 1,
-    }
-}
-
-// `matchOrderedListItemLine`: (indent, marker, delimiter, content).
-fn match_ordered_line(line: &str) -> Option<(String, String, String, String)> {
-    let caps = captures(&ORDERED_ITEM, line)?;
-    let marker = group(&caps, 2)?;
-    if !marker.chars().all(|c| c.is_ascii_digit()) && detect_marker_type(marker).is_none() {
-        return None;
-    }
-    Some((
-        group(&caps, 1)?.to_string(),
-        marker.to_string(),
-        group(&caps, 3)?.to_string(),
-        group(&caps, 4)?.to_string(),
-    ))
-}
-
 // Whether `lines[0]` starts a block that ends an ordered item's paragraph.
 fn starts_block(lines: &[String]) -> bool {
-    let Some(line) = lines.first().map(|line| js::trim_start(line)) else {
+    starts_item(lines) == Some(true) || starts_other_block(lines)
+}
+
+// `starts_block` for any block but an ordered list.
+pub(super) fn starts_other_block<S: AsRef<str>>(lines: &[S]) -> bool {
+    let Some(line) = lines.first().map(|line| js::trim_start(line.as_ref())) else {
         return false;
     };
-    let next = lines.get(1);
+    let next = lines.get(1).map(AsRef::as_ref);
     test(&BULLET_START, line)
-        || match_ordered_line(line).is_some()
         || test(&HEADING_START, line)
         || (test(&THEMATIC_BREAK, line) && !line.starts_with('-'))
         || line.starts_with('>')
@@ -513,11 +394,11 @@ fn starts_block(lines: &[String]) -> bool {
         })
 }
 
-fn starts_table(line: &str, next: Option<&String>) -> bool {
+fn starts_table(line: &str, next: Option<&str>) -> bool {
     line.contains('|') && next.is_some_and(|next| opens_table(line, next))
 }
 
-fn starts_toggle(line: &str, next: &str) -> bool {
+pub(super) fn starts_toggle(line: &str, next: &str) -> bool {
     line.starts_with("<details>") && test(&DETAILS_OPEN, &format!("{line}\n{next}"))
 }
 
@@ -526,7 +407,7 @@ fn opens_item_with_block(content: &str) -> bool {
     test(&FENCE_LINE, content) || test(&HEADING_LINE, content)
 }
 
-fn interrupts_lazy_continuation(line: &str) -> bool {
+pub(super) fn interrupts_lazy_continuation(line: &str) -> bool {
     test(&HEADING_START, line)
         || test(&BULLET_START, line)
         || line.starts_with("```")
@@ -535,37 +416,56 @@ fn interrupts_lazy_continuation(line: &str) -> bool {
         || test(&THEMATIC_BREAK, line)
 }
 
-// The items of the ordered list `lines` start with, and how many lines they take. A marker
-// line indented past its item's own marker is that item's content. Another delimiter after a
-// blank line starts another list, which is how the writer keeps two lists apart.
-fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
+// The ordered list `lines` start with, how many lines it takes, and whether the lines ran
+// out before it was clear how one of them reads.
+struct OrderedLines {
+    markers: ListMarkers,
+    items: Vec<OrderedItem>,
+    consumed: usize,
+    ran_out: bool,
+}
+
+// - A marker line indented past its item's own marker is that item's content.
+// - A lettered list goes on with its next letter only.
+// - Another delimiter after a blank line starts another list, which is how the writer keeps
+//   two lists apart.
+fn collect_ordered_items(lines: &[&str]) -> Option<OrderedLines> {
+    let first = marker_line(lines.first()?)?;
+    let mut ran_out = false;
+    let mut starts = |at: usize| {
+        let starts = starts_item(&lines[at..]);
+        ran_out |= starts.is_none();
+        starts.unwrap_or(false)
+    };
+    let mut markers = ListMarkers::new(first.marker);
     let mut items = Vec::new();
-    let mut list_delimiter = None;
     let mut current = 0;
-    while current < lines.len() {
-        let line = lines[current];
-        let Some((indent, marker, delimiter, content)) = match_ordered_line(line) else {
-            break;
-        };
+    if !starts(0) {
+        return Some(OrderedLines {
+            markers,
+            items,
+            consumed: 0,
+            ran_out,
+        });
+    }
+    while let Some(line) = lines.get(current).copied()
+        && let Some(item) = marker_line(line)
+    {
         let after_blank = current > 0 && js::is_blank(lines[current - 1]);
-        if *list_delimiter.get_or_insert_with(|| delimiter.clone()) != delimiter && after_blank {
+        if after_blank && item.delimiter != first.delimiter {
             break;
         }
-        let indent_level = js::utf16_len(&indent);
-        let opens_with_block = opens_item_with_block(&content);
+        if current > 0 && !markers.advance(item.marker) {
+            break;
+        }
+        let opens_with_block = opens_item_with_block(item.content);
         let content_indent = if opens_with_block {
-            js::utf16_len(line) - js::utf16_len(&content)
+            js::utf16_len(line) - js::utf16_len(item.content)
         } else {
             // Marker, delimiter and one space.
-            indent_level + js::utf16_len(&marker) + 2
+            item.indent + js::utf16_len(item.marker) + 2
         };
-        let is_number = marker.chars().all(|c| c.is_ascii_digit());
-        let kind = if is_number {
-            None
-        } else {
-            detect_marker_type(&marker).map(str::to_string)
-        };
-        let mut content_lines = vec![content];
+        let mut content_lines = vec![item.content.to_string()];
         let mut next = current + 1;
         let mut saw_blank = false;
         while let Some(&next_line) = lines.get(next) {
@@ -574,7 +474,10 @@ fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
                 saw_blank = true;
             } else {
                 let leading = indent_units(next_line);
-                if leading <= indent_level && match_ordered_line(next_line).is_some() {
+                if leading <= item.indent
+                    && let Some(next_item) = marker_line(next_line)
+                    && (markers.goes_on_with(next_item.marker) || starts(next))
+                {
                     break;
                 }
                 if leading == 0
@@ -592,14 +495,17 @@ fn collect_ordered_items(lines: &[&str]) -> (Vec<OrderedItem>, usize) {
             next += 1;
         }
         items.push(OrderedItem {
-            number: marker_to_start(&marker),
-            kind,
             content_lines,
             raw: lines[current..next].join("\n"),
         });
         current = next;
     }
-    (items, current)
+    Some(OrderedLines {
+        markers,
+        items,
+        consumed: current,
+        ran_out,
+    })
 }
 
 // `line` without its first `size` units of leading whitespace, or all it has.
@@ -1082,7 +988,8 @@ impl Lexer {
                 && table_columns(line).is_some()
                 && !opens_table(above, line);
             if js::is_blank(line)
-                || starts_table(line, lines.get(index + 1))
+                || starts_item(&lines[index..]) == Some(true)
+                || starts_table(line, lines.get(index + 1).map(String::as_str))
                 || !(in_uneven_table || self.is_paragraph_continuation(line))
             {
                 break;
@@ -1120,24 +1027,29 @@ impl Lexer {
     }
 
     fn ordered_list(&mut self, src: &str) -> Option<Token> {
-        let first = src.split('\n').next().unwrap_or("");
-        match_ordered_line(first)?;
         let mut window = 64;
-        let (items, consumed, lines) = loop {
+        let (list, raw) = loop {
             let lines: Vec<&str> = src.splitn(window + 1, '\n').take(window).collect();
-            let (items, consumed) = collect_ordered_items(&lines);
-            if consumed == lines.len() && lines.len() == window {
+            let list = collect_ordered_items(&lines)?;
+            if (list.ran_out || list.consumed == lines.len()) && lines.len() == window {
                 window *= 2;
                 continue;
             }
-            break (items, consumed, lines);
+            let raw = lines[..list.consumed].join("\n");
+            break (list, raw);
         };
-        let first_item = items.first()?;
-        let mut token = Token::new(Kind::List, lines[..consumed].join("\n"));
+        if list.items.is_empty() {
+            return None;
+        }
+        let mut token = Token::new(Kind::List, raw);
         token.ordered = true;
-        token.start = Some(first_item.number.max(1));
-        token.type_marker = first_item.kind.clone();
-        token.items = items.iter().map(|item| self.ordered_item(item)).collect();
+        token.start = Some(list.markers.start());
+        token.type_marker = list.markers.kind().map(str::to_string);
+        token.items = list
+            .items
+            .iter()
+            .map(|item| self.ordered_item(item))
+            .collect();
         Some(token)
     }
 
@@ -1209,7 +1121,7 @@ fn item_blocks(lines: &[String]) -> String {
     // An empty last item (`a. `) is text without its space.
     let last_line = format!("{} ", blocks.rsplit('\n').next().unwrap_or(blocks));
     let spaced = js::trim_start(&shifted)[blocks.len()..].starts_with([' ', '\t']);
-    if spaced && match_ordered_line(&last_line).is_some_and(|(.., content)| content.is_empty()) {
+    if spaced && marker_line(&last_line).is_some_and(|line| line.content.is_empty()) {
         return format!("{blocks} ");
     }
     blocks.to_string()
@@ -1250,14 +1162,5 @@ mod tests {
     fn escapes_pipes_inside_code_spans_only() {
         assert_eq!(preprocess_table_pipes("| `a|b` | c |"), "| `a\\|b` | c |");
         assert_eq!(split_cells("| `a\\|b` | c |", None), vec!["`a|b`", "c"]);
-    }
-
-    #[test]
-    fn reads_roman_and_alpha_markers() {
-        assert_eq!(detect_marker_type("iv"), Some("i"));
-        assert_eq!(detect_marker_type("Mr"), None);
-        assert_eq!(marker_to_start("c"), 100);
-        assert_eq!(marker_to_start("b"), 2);
-        assert!(match_ordered_line("I. Introduction").is_some());
     }
 }

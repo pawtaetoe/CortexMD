@@ -185,6 +185,15 @@ fn plain_link() -> impl Strategy<Value = String> {
     })
 }
 
+// Initials, or a lettered list where the letters follow each other.
+fn lettered() -> impl Strategy<Value = String> {
+    let letter = prop::sample::select(vec!["A", "B", "J", "K", "a", "b", "c", "d", "i", "ii"]);
+    let separator = prop::sample::select(vec!["\n", "\n\n"]);
+    let line = (letter, plain()).prop_map(|(letter, text)| format!("{letter}. {text}"));
+    (prop::collection::vec(line, 1..4), separator)
+        .prop_map(|(lines, separator)| lines.join(separator))
+}
+
 fn leaf_block() -> impl Strategy<Value = String> {
     prop_oneof![
         5 => paragraph(),
@@ -193,6 +202,7 @@ fn leaf_block() -> impl Strategy<Value = String> {
         1 => table(),
         1 => uneven_table(),
         1 => plain_link(),
+        1 => lettered(),
         1 => Just("---".to_string()),
         // A list whose only item is empty.
         1 => Just("-".to_string()),
@@ -230,11 +240,11 @@ fn list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
 }
 
 fn ordered_list(item: BoxedStrategy<String>) -> impl Strategy<Value = String> {
-    prop::collection::vec(item, 1..4).prop_map(|items| {
+    (0..3usize, prop::collection::vec(item, 1..4)).prop_map(|(start, items)| {
         items
             .iter()
             .enumerate()
-            .map(|(i, item)| indent(item, "   ", &format!("{}. ", i + 1)))
+            .map(|(i, item)| indent(item, "   ", &format!("{}. ", i + start)))
             .collect::<Vec<_>>()
             .join("\n")
     })

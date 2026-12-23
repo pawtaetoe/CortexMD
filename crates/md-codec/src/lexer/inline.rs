@@ -500,6 +500,8 @@ impl Lexer {
                 delim_total += r_length;
                 continue;
             } else if (present(&m, 5) || present(&m, 6))
+                // Not where it closes emphasis inside this one, which marked gets wrong.
+                && delim_total != l_length as i64 + r_length
                 && l_length % 3 != 0
                 && (l_length as i64 + r_length) % 3 == 0
             {

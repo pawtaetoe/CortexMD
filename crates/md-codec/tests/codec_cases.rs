@@ -780,8 +780,8 @@ fn blocks_in_items_settle_on_the_first_save() {
     for (markdown, expected) in [
         ("1. a\n   - b\n\n   i. c\n", "1. a\n   - b\n\n   i. c\n"),
         (
-            "- a\n  - b\n    # c\n  i. d\n",
-            "- a\n  - b\n    # c\n  i. d\n",
+            "- a\n  - b\n    # c\n  i. d\n  ii. e\n",
+            "- a\n  - b\n    # c\n  i. d\n  ii. e\n",
         ),
         ("1. a\n   >\n2. b\n", "1. a\n2. b\n"),
         ("1.\n   ##\n   a\n", "1. &nbsp;\n   ## \n\n   a\n"),
@@ -810,4 +810,46 @@ fn neighbouring_numbered_lists_from_the_editor_stay_apart() {
     };
     let doc = json!({ "type": "doc", "content": [list("a"), list("b"), list("c")] });
     assert_eq!(stable_markdown(&doc), "1. a\n\n1) b\n\n1. c\n");
+}
+
+// The cases both codecs read from one file.
+#[test]
+fn initials_letters_and_numbers_are_saved_as_written() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../src/editor/__tests__/lettersAndNumbers.json"
+    ))
+    .expect("cases");
+    let text = |value: &Value| value.as_str().expect("text").to_string();
+    for case in cases["saves"].as_array().expect("saves") {
+        assert_saves_as(&text(&case[1]), &text(&case[2]));
+    }
+    for case in cases["typed"].as_array().expect("typed") {
+        let paragraphs = case[1].as_array().expect("paragraphs");
+        let content: Vec<Value> = paragraphs
+            .iter()
+            .map(|paragraph| text_block("paragraph", &text(paragraph)))
+            .collect();
+        let doc = json!({ "type": "doc", "content": content });
+        let markdown = serialize_value(&doc);
+        assert_eq!(markdown, text(&case[2]));
+        assert_eq!(to_json(&parse(&markdown)), doc, "{markdown:?}");
+    }
+}
+
+#[test]
+fn letters_typed_in_a_lettered_list_stay_in_their_item() {
+    let list = |items: &[&str]| {
+        let items: Vec<Value> = items
+            .iter()
+            .map(|text| json!({ "type": "listItem", "content": [text_block("paragraph", text)] }))
+            .collect();
+        json!({ "type": "orderedList", "attrs": { "type": "a" }, "content": items })
+    };
+    let doc = json!({ "type": "doc", "content": [
+        list(&["x\nb. y", "z"]),
+        text_block("paragraph", "c. w"),
+    ] });
+    let markdown = serialize_value(&doc);
+    assert_eq!(markdown, "a. x\n   b. y\nb. z\n\nc\\. w\n");
+    assert_eq!(to_json(&parse(&markdown)), doc);
 }

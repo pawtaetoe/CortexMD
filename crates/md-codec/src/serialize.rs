@@ -13,7 +13,7 @@ use crate::escape::{
     escape_table_starts, link_destination, link_title,
 };
 use crate::js::{self, WS, re, test};
-use crate::lexer::HEADING_LINE;
+use crate::lexer::{HEADING_LINE, ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 use crate::links::{
     definition_labels, joins_reference, reads_as_definitions, reads_as_plain_links,
 };
@@ -381,49 +381,19 @@ fn column_width(text: &str) -> usize {
     })
 }
 
-fn to_alpha(position: i64) -> String {
-    const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
-    let letter = |index: i64| {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| ALPHA.get(i))
-            .map_or("undefined".to_string(), |b| (*b as char).to_string())
+// The blocks `parent` holds. A toggle's blocks render under the toggle itself.
+fn siblings(parent: Parent<'_>) -> &[Node] {
+    let body = match parent.kind() {
+        Some(NodeKind::Details { .. }) => parent.content().get(1).and_then(|c| c.kind.content()),
+        _ => None,
     };
-    if position <= 26 {
-        return letter(position - 1);
-    }
-    let first = (position - 1) / 26 - 1;
-    let second = (position - 1) % 26;
-    if first < 0 {
-        letter(second)
-    } else {
-        format!("{}{}", letter(first), letter(second))
-    }
-}
-
-// `getListMarker`, with the list's `delimiter`.
-fn list_marker(marker: Option<&str>, index: i64, delimiter: char) -> String {
-    let position = index + 1;
-    let number = match marker {
-        Some("a") => to_alpha(position),
-        Some("A") => to_alpha(position).to_uppercase(),
-        Some("i") => crate::lexer::to_roman(position),
-        Some("I") => crate::lexer::to_roman(position).to_uppercase(),
-        _ => position.to_string(),
-    };
-    format!("{number}{delimiter} ")
+    body.map_or(parent.content(), Vec::as_slice)
 }
 
 // Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
 // one list. Empty paragraphs between them read back as nothing.
 fn list_delimiter(parent: Parent<'_>, index: usize) -> char {
-    let siblings = match parent.kind() {
-        // A toggle's blocks render under the toggle itself.
-        Some(NodeKind::Details { .. }) => parent.content().get(1).and_then(|c| c.kind.content()),
-        _ => None,
-    };
-    let siblings = siblings.map_or(parent.content(), Vec::as_slice);
-    let before = siblings
+    let before = siblings(parent)
         .iter()
         .take(index)
         .rev()
@@ -431,6 +401,87 @@ fn list_delimiter(parent: Parent<'_>, index: usize) -> char {
         .take_while(|node| matches!(node.kind, NodeKind::OrderedList { .. }))
         .count();
     if before % 2 == 0 { '.' } else { ')' }
+}
+
+// Escapes the lines of the paragraph at `index` in `parent` that would start a lettered list
+// or go on with the one before it, where `may_start` lets them. Text such as initials, which
+// reads back as text, stays as it is.
+fn escape_letters(
+    markdown: &str,
+    parent: Parent<'_>,
+    index: usize,
+    may_start: impl Fn(usize) -> bool,
+) -> String {
+    let mut lines: Vec<&str> = markdown.split('\n').collect();
+    if lines.iter().all(|line| marker_line(line).is_none()) {
+        return markdown.to_string();
+    }
+    let blocks = siblings(parent);
+    let is_filled = |node: &Node| !is_empty_paragraph(node);
+    let after = blocks[index + 1..].iter().position(is_filled);
+    let after = after.and_then(|skipped| first_marker(parent, index + 1 + skipped));
+    if let Some(after) = &after {
+        lines.extend(["", after]);
+    }
+    let before = blocks[..index].iter().rposition(is_filled);
+    with_marker_lines(markdown, |at, item, line| {
+        let goes_on = || before.is_some_and(|before| goes_on_with(parent, before, item));
+        let starts =
+            may_start(at) && ((at == 0 && goes_on()) || starts_item(&lines[at..]) == Some(true));
+        starts.then(|| {
+            let marker_end = line.len() - js::trim_start(line).len() + item.marker.len();
+            let (marker, rest) = line.split_at(marker_end);
+            format!("{marker}\\{rest}")
+        })
+    })
+}
+
+// `markdown` with each marker line, by number, as `rewrite` gives it.
+fn with_marker_lines(
+    markdown: &str,
+    rewrite: impl Fn(usize, &MarkerLine<'_>, &str) -> Option<String>,
+) -> String {
+    let lines = markdown.split('\n').enumerate().map(|(at, line)| {
+        marker_line(line)
+            .and_then(|item| rewrite(at, &item, line))
+            .map_or(Cow::Borrowed(line), Cow::Owned)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+// The marker the block at `index` in `parent` starts with, as a line of its own.
+fn first_marker(parent: Parent<'_>, index: usize) -> Option<String> {
+    match &siblings(parent)[index].kind {
+        NodeKind::OrderedList { attrs, .. } => {
+            let attrs = attrs.as_ref()?;
+            let marker = marker_at(attrs.marker.as_deref(), attrs.start.unwrap_or(1));
+            Some(format!("{marker}{} x", list_delimiter(parent, index)))
+        }
+        NodeKind::Paragraph { content } => match &content.as_ref()?.first()?.kind {
+            NodeKind::Text { text, marks } if marks.as_ref().is_none_or(Vec::is_empty) => {
+                let line = marker_line(text.split('\n').next()?)?;
+                Some(format!("{}{} x", line.marker, line.delimiter))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// Whether `line` after the block at `index` in `parent` goes on with it, as a lettered list.
+fn goes_on_with(parent: Parent<'_>, index: usize, line: &MarkerLine<'_>) -> bool {
+    let NodeKind::OrderedList {
+        attrs: Some(attrs),
+        content: Some(items),
+    } = &siblings(parent)[index].kind
+    else {
+        return false;
+    };
+    let (Some(kind), Some(last)) = (attrs.marker.as_deref(), items.len().checked_sub(1)) else {
+        return false;
+    };
+    line.delimiter.starts_with(list_delimiter(parent, index))
+        && ListMarkers::up_to(kind, attrs.start.unwrap_or(1), last).goes_on_with(line.marker)
 }
 
 // JS `Math.round` printed as JS prints whole numbers.
@@ -817,14 +868,16 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
             Some(content) => {
                 let markdown = escape_block_starts(&children(content, "", context));
                 // An item escapes its own text, by how its list reads it.
-                let is_item_text = index == 0
-                    && matches!(
-                        parent.kind(),
-                        Some(NodeKind::ListItem { .. } | NodeKind::TaskItem { .. })
-                    );
-                if is_item_text {
+                let in_item = matches!(
+                    parent.kind(),
+                    Some(NodeKind::ListItem { .. } | NodeKind::TaskItem { .. })
+                );
+                if in_item && index == 0 {
                     markdown
                 } else {
+                    // Only in an item does a list end a paragraph.
+                    let markdown =
+                        escape_letters(&markdown, parent, index, |at| at == 0 || in_item);
                     escape_table_starts(&markdown, false)
                 }
             }
@@ -890,17 +943,14 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
             })
         }
         NodeKind::OrderedList { attrs, content } => {
-            let start = attrs
-                .as_ref()
-                .and_then(|a| a.start)
-                .filter(|s| *s != 0)
-                .unwrap_or(1);
+            let start = attrs.as_ref().and_then(|a| a.start).unwrap_or(1);
             let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
             let delimiter = list_delimiter(parent, index);
             let items = content.as_deref().unwrap_or(&[]).iter().enumerate();
             items
                 .map(|(at, item)| {
-                    let prefix = list_marker(marker, start - 1 + at as i64, delimiter);
+                    let number = marker_at(marker, start + at as i64);
+                    let prefix = format!("{number}{delimiter} ");
                     render_list_item(item, &prefix, true, context.nested())
                 })
                 .collect::<Vec<_>>()
@@ -1091,13 +1141,26 @@ fn render_nested(
     align_to_prefix: bool,
     indent_main: bool,
 ) -> String {
+    let indent = if align_to_prefix && column_width(INDENT) < column_width(prefix) {
+        " ".repeat(column_width(prefix))
+    } else {
+        INDENT.to_string()
+    };
     let main = content.first().map_or_else(String::new, |first| {
         let main = render_nodes(std::slice::from_ref(first), me, "", context);
         if !matches!(first.kind, NodeKind::Paragraph { .. }) {
             return main;
         }
         let in_task = matches!(me.kind(), Some(NodeKind::TaskItem { .. }));
-        escape_table_starts(&main, align_to_prefix || in_task)
+        let main = escape_table_starts(&main, align_to_prefix || in_task);
+        // - The marker line's text starts a list in a bullet item only.
+        // - A lettered list that is all of a bullet item reads as text.
+        let on_marker_line = !align_to_prefix && !in_task;
+        let lines: Vec<&str> = main.split('\n').collect();
+        if on_marker_line && content.len() == 1 && starts_item(&lines) == Some(true) {
+            return main;
+        }
+        escape_letters(&main, me, 0, |at| at > 0 || on_marker_line)
     });
     let main = if indent_main {
         main.split('\n')
@@ -1112,12 +1175,10 @@ fn render_nested(
             .collect::<Vec<_>>()
             .join("\n")
     } else {
-        main
-    };
-    let indent = if align_to_prefix && column_width(INDENT) < column_width(prefix) {
-        " ".repeat(column_width(prefix))
-    } else {
-        INDENT.to_string()
+        // Such a line, not set in, would end the item.
+        with_marker_lines(&main, |at, _, line| {
+            (at > 0).then(|| format!("{indent}{line}"))
+        })
     };
     let mut output = format!("{prefix}{main}");
     let mut previous = 0;

@@ -490,7 +490,7 @@ impl Parser {
             Kind::ListItem => return Some(vec![self.list_item(token, &tokens)]),
             Kind::List if token.ordered => NodeKind::OrderedList {
                 attrs: {
-                    let start = token.start.filter(|start| *start != 0).unwrap_or(1);
+                    let start = token.start.unwrap_or(1);
                     let attrs = OrderedListAttrs {
                         start: (start != 1).then_some(start),
                         marker: token.type_marker.clone().filter(|m| !m.is_empty()),

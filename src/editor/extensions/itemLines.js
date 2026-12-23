@@ -1,6 +1,14 @@
 import { opensTable } from '../tableRows.js'
+import { ListMarkers, isNumber, markerLine } from './listMarkers.js'
 
 // Line tests the ordered and task list tokenizers share. Mirrors md-codec's lexer/extensions.rs.
+
+const TOGGLE_START = /^<details>[ \t]*\n<summary>.*?<\/summary>[ \t]*(?:\n|$)/
+const COLUMN_WIDTHS = /^<!-- column-widths:(?: +(?:[0-9]+|-))+ -->[ \t]*$/
+const FILE_EMBED = /^!\[\[[^\]|\n]+(?:\|[^\]\n]+)?\]\][ \t]*$/
+// A heading, bullet item, code fence or block math.
+const BLOCK_START = /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$)/
+const DIVIDER = /^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/
 
 // Backticks after the opening run make it inline code.
 export const FENCE_LINE = /^(?:`{3,}[^`\n]*$|~{3,})/
@@ -15,3 +23,73 @@ export const stripIndent = (line, size) => line.slice(Math.min(indentOf(line), s
 
 export const startsTable = (line, next) =>
   line.includes('|') && next !== undefined && opensTable(line, next)
+
+const startsToggle = (line, next) =>
+  line.startsWith('<details>') && next !== undefined && TOGGLE_START.test(`${line}\n${next}`)
+
+// Whether `line`, above `next`, ends the text above it even where it is not set in.
+export const endsLazyText = (line, next) =>
+  BLOCK_START.test(line) || DIVIDER.test(line) || startsToggle(line, next)
+
+// `startsBlock` for any block but an ordered list.
+function startsOtherBlock(lines, at) {
+  const line = lines[at]?.trimStart() ?? ''
+  const next = lines[at + 1]
+  return (
+    BLOCK_START.test(line) ||
+    // `---` under text stays text.
+    (DIVIDER.test(line) && !line.startsWith('-')) ||
+    line.startsWith('>') ||
+    FILE_EMBED.test(line) ||
+    startsTable(line, next) ||
+    startsToggle(line, next?.trimStart()) ||
+    (next !== undefined && COLUMN_WIDTHS.test(line))
+  )
+}
+
+// Whether `item`, the marker line at `at`, has no text.
+function isEmptyItem(item, lines, at) {
+  if (item.content) return item.content === '&nbsp;'
+  const next = lines[at + 1]
+  return !next?.trim() || markerLine(next) !== null || startsOtherBlock(lines, at + 1)
+}
+
+// Whether an ordered item starts at `lines[at]`, or undefined if they end before that is clear.
+// Any number starts one. Letters do only where the item is empty, holds more than text, or
+// comes before the item with the next letter.
+export function startsItem(lines, at) {
+  const first = markerLine(lines[at] ?? '')
+  if (!first) return false
+  if (isNumber(first.marker) || isEmptyItem(first, lines, at)) return true
+  const markers = new ListMarkers(first.marker)
+  let afterBlank = false
+  let nested
+  for (let next = at + 1; next < lines.length; next += 1) {
+    const line = lines[next]
+    if (!line.trim()) {
+      afterBlank = true
+      continue
+    }
+    const item = markerLine(line)
+    if (indentOf(line) <= first.indent) {
+      if (item) {
+        const sameList = !afterBlank || item.delimiter === first.delimiter
+        return sameList && markers.goesOnWith(item.marker)
+      }
+      if (afterBlank || endsLazyText(line, lines[next + 1])) return false
+    } else if (afterBlank) {
+      return true
+    } else if (item) {
+      const goesOn = nested?.indent === item.indent && nested.markers.goesOnWith(item.marker)
+      if (goesOn || isNumber(item.marker) || isEmptyItem(item, lines, next)) return true
+      nested = { indent: item.indent, markers: new ListMarkers(item.marker) }
+    } else if (startsOtherBlock(lines, next)) {
+      return true
+    }
+  }
+  return undefined
+}
+
+// Whether `lines[at]` starts a block that ends an ordered item's paragraph.
+export const startsBlock = (lines, at) =>
+  startsItem(lines, at) === true || startsOtherBlock(lines, at)

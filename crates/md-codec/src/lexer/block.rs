@@ -435,6 +435,8 @@ impl Lexer {
                         entry.0 = last.text.clone();
                     }
                 }
+                // A one-word footnote, which `[^1]` does not link to.
+                _ if tag.starts_with('^') => tokens.push(token),
                 _ => {
                     let link = self.links.entry(tag).or_insert_with(|| LinkDef {
                         href: token.href.clone(),

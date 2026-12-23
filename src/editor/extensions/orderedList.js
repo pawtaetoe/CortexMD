@@ -1,63 +1,49 @@
-import {
-  ORDERED_LIST_MARKER_PATTERN,
-  OrderedList,
-  detectMarkerType,
-  markerToStart,
-} from '@tiptap/extension-list'
+import { OrderedList } from '@tiptap/extension-list'
 import { isKeptDefinition, itemBlocks, itemTokens } from './blockTokens.js'
-import { FENCE_LINE, HEADING_LINE, indentOf, startsTable, stripIndent } from './itemLines.js'
+import {
+  FENCE_LINE,
+  HEADING_LINE,
+  endsLazyText,
+  indentOf,
+  startsBlock,
+  startsItem,
+  stripIndent,
+} from './itemLines.js'
+import { ListMarkers, markerLine } from './listMarkers.js'
 
-const ITEM_LINE = new RegExp(`^(\\s*)(${ORDERED_LIST_MARKER_PATTERN})([.)])\\s+(.*)$`)
-const TOGGLE_START = /^<details>[ \t]*\n<summary>.*?<\/summary>[ \t]*(?:\n|$)/
-const COLUMN_WIDTHS = /^<!-- column-widths:(?: +(?:[0-9]+|-))+ -->[ \t]*$/
-const FILE_EMBED = /^!\[\[[^\]|\n]+(?:\|[^\]\n]+)?\]\][ \t]*$/
-// A heading, bullet item, code fence or block math.
-const BLOCK_START = /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$)/
-const DIVIDER = /^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/
 // Lines read at first; most lists are short, and the source runs to the end of the note.
 const SCAN_LINES = 64
-
-const matchItemLine = (line) => {
-  const match = ITEM_LINE.exec(line)
-  return match && (/^\d+$/.test(match[2]) || detectMarkerType(match[2])) ? match : null
-}
-
-const startsToggle = (line, next) =>
-  line.startsWith('<details>') && next !== undefined && TOGGLE_START.test(`${line}\n${next}`)
-
-// Whether `lines[at]` starts a block that ends an ordered item's paragraph.
-const startsBlock = (lines, at) => {
-  const line = lines[at]?.trimStart() ?? ''
-  const next = lines[at + 1]
-  return (
-    BLOCK_START.test(line) ||
-    // `---` under text stays text.
-    (DIVIDER.test(line) && !line.startsWith('-')) ||
-    matchItemLine(line) !== null ||
-    line.startsWith('>') ||
-    FILE_EMBED.test(line) ||
-    startsTable(line, next) ||
-    startsToggle(line, next?.trimStart()) ||
-    (next !== undefined && COLUMN_WIDTHS.test(line))
-  )
-}
 
 // A code fence or heading on an item's marker line, which starts the item with that block.
 const opensWithBlock = (content) => FENCE_LINE.test(content) || HEADING_LINE.test(content)
 
-// The items of the ordered list `lines` start with, and how many lines they take. A marker
-// line indented past its item's own marker is that item's content. Another delimiter after a
-// blank line starts another list, which is how the writer keeps two lists apart.
+// The ordered list `lines` start with, how many lines it takes, and whether the lines ran out
+// before it was clear how one of them reads.
+// - A marker line indented past its item's own marker is that item's content.
+// - A lettered list goes on with its next letter only.
+// - Another delimiter after a blank line starts another list, which is how the writer keeps
+//   two lists apart.
 function collectItems(lines) {
   const items = []
-  let listDelimiter
+  let ranOut = false
+  const starts = (at) => {
+    const result = startsItem(lines, at)
+    ranOut ||= result === undefined
+    return result
+  }
+  if (!starts(0)) return { items, consumed: 0, ranOut }
+  const first = markerLine(lines[0])
+  const markers = new ListMarkers(first.marker)
   let current = 0
   while (current < lines.length) {
-    const match = matchItemLine(lines[current])
-    if (!match) break
-    const [line, { length: indent }, marker, delimiter, content] = match
-    listDelimiter ??= delimiter
-    if (delimiter !== listDelimiter && !lines[current - 1].trim()) break
+    const line = lines[current]
+    const item = markerLine(line)
+    if (!item) break
+    const { indent, marker, delimiter, content } = item
+    if (current > 0) {
+      if (delimiter !== first.delimiter && !lines[current - 1].trim()) break
+      if (!markers.advance(marker)) break
+    }
     const blockFirst = opensWithBlock(content)
     // Marker, delimiter and one space.
     const contentIndent = blockFirst ? line.length - content.length : indent + marker.length + 2
@@ -72,23 +58,17 @@ function collectItems(lines) {
         continue
       }
       const leading = indentOf(nextLine)
-      if (leading <= indent && matchItemLine(nextLine)) break
-      if (
-        leading === 0 &&
-        (sawBlank ||
-          blockFirst ||
-          BLOCK_START.test(nextLine) ||
-          DIVIDER.test(nextLine) ||
-          startsToggle(nextLine, lines[next + 1]))
-      ) {
+      const nextItem = leading <= indent ? markerLine(nextLine) : null
+      if (nextItem && (markers.goesOnWith(nextItem.marker) || starts(next))) break
+      if (leading === 0 && (sawBlank || blockFirst || endsLazyText(nextLine, lines[next + 1]))) {
         break
       }
       contentLines.push(stripIndent(nextLine, contentIndent))
     }
-    items.push({ marker, contentLines, raw: lines.slice(current, next).join('\n') })
+    items.push({ contentLines, raw: lines.slice(current, next).join('\n') })
     current = next
   }
-  return { items, consumed: current }
+  return { items, markers, consumed: current, ranOut }
 }
 
 // `collectItems` for `src`, reading only the lines the list needs.
@@ -96,7 +76,9 @@ function itemsOf(src) {
   for (let count = SCAN_LINES; ; count *= 2) {
     const lines = src.split('\n', count)
     const list = collectItems(lines)
-    if (list.consumed < count) return { ...list, raw: lines.slice(0, list.consumed).join('\n') }
+    if (lines.length < count || (list.consumed < count && !list.ranOut)) {
+      return { ...list, raw: lines.slice(0, list.consumed).join('\n') }
+    }
   }
 }
 
@@ -113,8 +95,8 @@ function blockLines(lines) {
   const blocks = shifted.trimEnd()
   // An empty last item (`a. `) is text without its space.
   const spaced = /^[ \t]/.test(shifted.slice(blocks.length))
-  const lastItem = spaced && matchItemLine(`${blocks.slice(blocks.lastIndexOf('\n') + 1)} `)
-  return lastItem && !lastItem[4] ? `${blocks} ` : blocks
+  const lastItem = spaced && markerLine(`${blocks.slice(blocks.lastIndexOf('\n') + 1)} `)
+  return lastItem && !lastItem.content ? `${blocks} ` : blocks
 }
 
 function itemToken({ contentLines, raw }, lexer) {
@@ -160,7 +142,10 @@ export const CanonicalOrderedList = OrderedList.extend({
     const content = list.content.map((item, index) =>
       withLeadingParagraph(item, isKeptDefinition(token.items[index].tokens?.[0])),
     )
-    return { ...list, content }
+    // Upstream takes 0 for no start.
+    return token.start === 0
+      ? { ...list, attrs: { ...list.attrs, start: 0 }, content }
+      : { ...list, content }
   },
 
   markdownTokenizer: {
@@ -168,14 +153,13 @@ export const CanonicalOrderedList = OrderedList.extend({
     level: 'block',
     start: () => -1,
     tokenize(src, _tokens, lexer) {
-      const { items, raw } = itemsOf(src)
+      const { items, markers, raw } = itemsOf(src)
       if (!items.length) return undefined
-      const { marker } = items[0]
       return {
         type: 'list',
         ordered: true,
-        start: markerToStart(marker) || 1,
-        typeMarker: detectMarkerType(marker),
+        start: markers.start,
+        typeMarker: markers.type,
         items: items.map((item) => itemToken(item, lexer)),
         raw,
       }

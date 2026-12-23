@@ -4,11 +4,13 @@
 mod block;
 mod extensions;
 mod inline;
+mod markers;
 pub(crate) mod rules;
 
 pub(crate) use block::opens_table;
-pub(crate) use extensions::{FENCE_LINE, HEADING_LINE, to_roman};
+pub(crate) use extensions::{FENCE_LINE, HEADING_LINE};
 pub(crate) use inline::{autolink_address, closing_html, reference_label, starts_inline_link};
+pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 
 use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;

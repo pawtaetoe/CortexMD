@@ -5,6 +5,10 @@ import { codec as wasmCodec, loadCodecFrom } from '../../webview/codec.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 
 const FIXTURES_DIR = join(import.meta.dirname, 'fixtures')
+// md-codec's codec_cases.rs reads the same file.
+const LETTERS_AND_NUMBERS = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'lettersAndNumbers.json'), 'utf8'),
+)
 loadCodecFrom(readFileSync(join(import.meta.dirname, '../../webview/codec/md_codec_bg.wasm')))
 
 // The JS codec the app's editor writes with, and md-codec's WASM build the web view uses,
@@ -240,8 +244,8 @@ describe.each([
       ],
       [
         'lettered list after a bullet ending in a heading',
-        '- a\n  - b\n    # c\n  i. d\n',
-        '- a\n  - b\n    # c\n  i. d\n',
+        '- a\n  - b\n    # c\n  i. d\n  ii. e\n',
+        '- a\n  - b\n    # c\n  i. d\n  ii. e\n',
       ],
       ['empty quote in a numbered item', '1. a\n   >\n2. b\n', '1. a\n2. b\n'],
       ['empty heading in a numbered item', '1.\n   ##\n   a\n', '1. &nbsp;\n   ## \n\n   a\n'],
@@ -521,6 +525,33 @@ describe.each([
     const markdown = codec.serialize({ type: 'doc', content: ['a', 'b', 'c'].map(list) })
     expect(markdown).toBe('1. a\n\n1) b\n\n1. c\n')
     expect(roundTrip(markdown)).toBe(markdown)
+  })
+
+  describe('initials, letters and numbers are saved as written', () => {
+    const paragraph = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+
+    it.each(LETTERS_AND_NUMBERS.saves)('%s', (_name, markdown, expected) => {
+      expect(roundTrip(markdown)).toBe(expected)
+      expect(roundTrip(expected)).toBe(expected)
+    })
+
+    it.each(LETTERS_AND_NUMBERS.typed)('typed: %s', (_name, paragraphs, expected) => {
+      const doc = { type: 'doc', content: paragraphs.map(paragraph) }
+      expect(codec.serialize(doc)).toBe(expected)
+      expect(codec.parse(expected)).toEqual(doc)
+    })
+
+    it('letters typed in a lettered list stay in their item', () => {
+      const items = ['x\nb. y', 'z'].map((text) => ({
+        type: 'listItem',
+        content: [paragraph(text)],
+      }))
+      const list = { type: 'orderedList', attrs: { type: 'a' }, content: items }
+      const doc = { type: 'doc', content: [list, paragraph('c. w')] }
+      const markdown = codec.serialize(doc)
+      expect(markdown).toBe('a. x\n   b. y\nb. z\n\nc\\. w\n')
+      expect(codec.parse(markdown)).toEqual(doc)
+    })
   })
 
   // Text typed in the editor must come back as the same text, never as syntax.

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
-    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, link_guest_text, merge,
-    note_text, with_review_of,
+    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
+    link_guest_text, merge, note_text, with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -132,6 +132,11 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 
 fn projected(projection: &Projection, bytes: &[u8]) -> String {
     projection.project(&text(bytes))
+}
+
+// A note as link holders see and save it: its comments last, so a save can keep them apart.
+pub(crate) fn link_text(bytes: &[u8]) -> String {
+    block_last(&text(bytes)).into_owned()
 }
 
 // Records each `(projected, raw)` hash pair the caller was served, for merging their pushes.
@@ -339,41 +344,46 @@ pub(crate) fn save_projected(
         true => note_text,
         false => |text| text,
     };
-    let incoming = match keep_comments {
-        // Before the merge, so it compares what an earlier save of the same text stored.
-        true => Cow::Owned(link_guest_text(pushed)),
+    // Cleaned before the merge, so it compares what an earlier save of the same text stored.
+    let incoming = |served: &str| match keep_comments {
+        true => Cow::Owned(link_guest_text(pushed, served)),
         false => Cow::Borrowed(pushed),
+    };
+    let read: fn(&[u8]) -> String = match keep_comments {
+        true => link_text,
+        false => text,
     };
     let projection = view.projection();
     let current = match vault.read(owner) {
-        Ok((bytes, hash)) => Some((text(&bytes), hash)),
+        Ok((bytes, hash)) => Some((read(&bytes), hash)),
         Err(VaultError::NotFound(_)) => None,
         Err(error) => return Err(guest_error(error, guest)),
     };
     let raw = match &current {
-        None => projection.unproject(&incoming, &[]),
+        None => projection.unproject(&incoming(""), &[]),
         Some((current, _)) => {
             let seen = projection.project(current);
             let seen_hash = RevHash::of(seen.as_bytes());
             if base == Some(&seen_hash) || seen == pushed {
-                projection.unproject(&incoming, &[editable(current)])
+                projection.unproject(&incoming(current), &[current])
             } else {
                 let base_text = raw_base
                     .map(|raw| vault.sync_base(raw))
                     .transpose()
                     .map_err(|error| guest_error(error, guest))?
                     .flatten()
-                    .map(|bytes| text(&bytes));
+                    .map(|bytes| read(&bytes));
                 let merged = base_text.as_ref().and_then(|base_text| {
                     let base_seen = projection.project(base_text);
-                    (Some(&RevHash::of(base_seen.as_bytes())) == base)
-                        .then(|| merge(editable(&base_seen), editable(&seen), &incoming))
+                    (Some(&RevHash::of(base_seen.as_bytes())) == base).then(|| {
+                        let incoming = incoming(base_text);
+                        merge(editable(&base_seen), editable(&seen), &incoming)
+                    })
                 });
                 let Some(Merge::Clean(merged)) = merged else {
                     return Err(conflict(guest, seen_hash));
                 };
-                let known =
-                    [current.as_str(), base_text.as_deref().unwrap_or_default()].map(editable);
+                let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
                 projection.unproject(&merged, &known)
             }
         }
@@ -398,7 +408,7 @@ pub(crate) fn save_projected(
         Pushed::Accepted { seq, .. } => (raw.into_bytes(), seq),
         Pushed::Merged { bytes, seq, .. } => (bytes, seq),
     };
-    let seen = projected(&projection, &stored);
+    let seen = projection.project(&read(&stored));
     Ok(Saved {
         hash: RevHash::of(seen.as_bytes()),
         raw: RevHash::of(&stored),

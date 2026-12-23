@@ -5,6 +5,9 @@ use std::vec::IntoIter;
 
 use diffy::{DiffOptions, Line};
 
+use crate::notes::envelope::Envelope;
+use crate::notes::review::{note_text, with_block};
+
 // Merge outcome; on conflict the caller keeps both versions whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Merge {
@@ -32,7 +35,38 @@ type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
 // - `current`: version stored on disk or server; its insertions go first.
 // - `incoming`: version being saved or pushed.
 // - Texts must use LF line endings; a missing final newline is added.
+// - A review block that ended a side still ends the result.
 pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
+    let merged = merge_lines(base, current, incoming);
+    let Merge::Clean(text) = &merged else {
+        return merged;
+    };
+    let sides = [base, current, incoming];
+    let blocks = sides.map(|side| Envelope::split(side).review.unwrap_or_default());
+    if let ["", ours, theirs] = blocks
+        && !ours.is_empty()
+        && !theirs.is_empty()
+        && ours.trim_end() != theirs.trim_end()
+    {
+        // Two first blocks both count from c1, so they can't be joined.
+        return Merge::Conflict;
+    }
+    let Merge::Clean(block) = merge_lines(blocks[0], blocks[1], blocks[2]) else {
+        return merged;
+    };
+    let kept = Envelope::split(text).review.unwrap_or_default();
+    if block.is_empty() || kept.trim_end() == block.trim_end() {
+        return merged;
+    }
+    // Text landed below the block, so the note and its block merge apart.
+    let [base, current, incoming] = sides.map(note_text);
+    match merge_lines(base, current, incoming) {
+        Merge::Clean(note) => with_block(note, &block).map_or(merged, Merge::Clean),
+        Merge::Conflict => Merge::Conflict,
+    }
+}
+
+fn merge_lines(base: &str, current: &str, incoming: &str) -> Merge {
     if current == incoming || incoming == base {
         return Merge::Clean(current.to_owned());
     }
@@ -206,11 +240,65 @@ mod tests {
 
     use super::*;
 
+    const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+
     fn clean(base: &str, current: &str, incoming: &str) -> String {
         match merge(base, current, incoming) {
             Merge::Clean(text) => text,
             Merge::Conflict => panic!("expected a clean merge"),
         }
+    }
+
+    #[test]
+    fn a_block_stays_last_when_text_lands_below_it() {
+        let base = "One.\n\nTwo.\n";
+        let commented = format!("{base}\n{BLOCK}");
+        let appended = format!("{base}\nMore.\n");
+        let kept = format!("{appended}\n{BLOCK}");
+        assert_eq!(clean(base, &commented, &appended), kept);
+        assert_eq!(clean(base, &appended, &commented), kept);
+        // Sent again, the same push adds nothing.
+        assert_eq!(clean(base, &kept, &appended), kept);
+        // With the comment's mark: above the new text, then on the line next to it.
+        let marked = |text: &str, word: &str| {
+            text.replace(word, &format!("<mark data-c=\"c1\">{word}</mark>"))
+        };
+        assert_eq!(
+            clean(base, &marked(&commented, "One"), &appended),
+            marked(&kept, "One")
+        );
+        assert_eq!(
+            merge(base, &marked(&commented, "Two"), &appended),
+            Merge::Conflict
+        );
+        // Nothing but frontmatter in the note.
+        let front = "---\ntitle: x\n---\n";
+        assert_eq!(
+            clean(front, &format!("{front}{BLOCK}"), &format!("{front}Hi.\n")),
+            format!("{front}Hi.\n\n{BLOCK}"),
+        );
+    }
+
+    #[test]
+    fn two_first_blocks_conflict() {
+        let other = BLOCK.replace("Hi", "Yo");
+        assert_eq!(
+            merge("a\n", &format!("a\n\n{BLOCK}"), &format!("a\n\n{other}")),
+            Merge::Conflict,
+        );
+        let both = format!("a\n\n{BLOCK}");
+        assert_eq!(clean("a\n", &both, &both), both);
+    }
+
+    // Only text a merge puts below a block is moved, not text a side had there.
+    #[test]
+    fn text_a_side_wrote_below_its_block_stays() {
+        let base = format!("a\n\nb\n\n{BLOCK}");
+        let below = format!("{base}after\n");
+        let edited = base.replace("a\n", "A\n");
+        let merged = below.replace("a\n\nb", "A\n\nb");
+        assert_eq!(clean(&base, &below, &edited), merged);
+        assert_eq!(clean(&base, &edited, &below), merged);
     }
 
     #[test]
@@ -410,6 +498,31 @@ mod tests {
         }
 
         // Insertions alone never conflict, and both sides survive in order.
+        // Whatever the other side does to the text, a new block ends a clean merge.
+        #[test]
+        fn a_first_block_always_ends_a_clean_merge(
+            ops in prop::collection::vec(op(), 0..20),
+            append in any::<bool>(),
+            blocks_first in proptest::bool::ANY,
+        ) {
+            let base = base_text(ops.len());
+            let (edited, _) = apply(ops.len(), &ops, "e", append);
+            let mut commented = base.clone();
+            if !commented.is_empty() {
+                commented.push('\n');
+            }
+            commented.push_str(BLOCK);
+            let merged = match blocks_first {
+                true => merge(&base, &commented, &edited),
+                false => merge(&base, &edited, &commented),
+            };
+            if let Merge::Clean(merged) = merged {
+                prop_assert_eq!(Envelope::split(&merged).review, Some(BLOCK));
+                let note = note_text(&merged).trim_end();
+                prop_assert_eq!(note, edited.trim_end());
+            }
+        }
+
         #[test]
         fn insertions_only_always_merge(
             current_ops in prop::collection::vec(prop_oneof![Just(Op::Keep), Just(Op::InsertBefore)], 0..20),

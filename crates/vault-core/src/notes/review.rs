@@ -1,6 +1,7 @@
 // Agent review annotations (docs/01 §4): `<mark data-c="cN">` anchors in a note's body, and one
 // review block closing the file with an entry per open comment. Each operation takes the whole
 // file and returns it changed, so the vault commits it as one compare-and-swap write.
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -558,29 +559,93 @@ pub fn note_text(text: &str) -> &str {
 }
 
 // What a link guest's `pushed` file may change: the note alone, as the writer stores text,
-// with every start marker left in it broken, so none can open a review block later.
-pub fn link_guest_text(pushed: &str) -> String {
+// with every start marker left in it broken, so none can open a review block later. A block
+// at its end goes only when `served`, the file it was edited from, had one to send back.
+pub fn link_guest_text(pushed: &str, served: &str) -> String {
     let normalized = normalize_text(pushed.trim_start_matches('\u{feff}').as_bytes());
-    break_start_markers(note_text(&String::from_utf8_lossy(&normalized)))
+    let text = String::from_utf8_lossy(&normalized);
+    break_start_markers(match Envelope::split(served).review {
+        Some(_) => note_text(&text),
+        None => &text,
+    })
 }
 
-// `note` followed by the review block of `stored`, byte for byte. `None` when the file would
-// not read back with that block, as when an unclosed frontmatter fence takes it in.
-pub fn with_review_of(note: &str, stored: &str) -> Option<String> {
-    let review = Envelope::split(stored).review;
-    // Merging or mapping links back can bring a marker in again.
-    let mut file = break_start_markers(note);
-    if let Some(review) = review {
-        if Envelope::split(&file).body.is_empty() {
-            if !file.is_empty() && !file.ends_with('\n') {
-                file.push('\n');
-            }
-        } else {
-            space_before_block(&mut file);
-        }
-        file.push_str(review);
+// The file with its review block last, when another program wrote note text below it.
+// Anything but one whole block of comments outside code stays as it is.
+pub fn block_last(text: &str) -> Cow<'_, str> {
+    moved_block(text).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+fn moved_block(text: &str) -> Option<String> {
+    let envelope = Envelope::split(text);
+    let body = envelope.body;
+    let (before, rest) = body.split_once(REVIEW_START)?;
+    let alone = before.is_empty() || before.ends_with('\n');
+    if envelope.review.is_some() || !alone || rest.contains(REVIEW_START) || ends_in_code(before) {
+        return None;
     }
-    (Envelope::split(&file).review == review).then_some(file)
+    let mut len = 0;
+    let closed = body[before.len()..].split_inclusive('\n').any(|line| {
+        len += line.len();
+        line.trim_end() == REVIEW_END
+    });
+    let (block, after) = body[before.len()..].split_at(len);
+    let mut lines = block.lines().map(str::trim_end);
+    let written = lines.next() == Some(REVIEW_START) && lines.next() == Some(BLOCK_HEADING);
+    if !closed || !written || entry_spans(block).is_empty() {
+        return None;
+    }
+    // The blank line before the block goes with it.
+    let before = match before.strip_suffix('\n') {
+        Some(cut) if cut.ends_with('\n') => cut,
+        _ => before,
+    };
+    let note = [envelope.frontmatter.unwrap_or_default(), before, after].concat();
+    with_block(note, block)
+}
+
+// Whether `text` ends inside a fenced code block.
+fn ends_in_code(text: &str) -> bool {
+    let mut open: Option<(char, usize)> = None;
+    for line in text.lines().map(str::trim) {
+        let Some(mark) = line.chars().next().filter(|mark| ['`', '~'].contains(mark)) else {
+            continue;
+        };
+        let rest = line.trim_start_matches(mark);
+        let run = line.len() - rest.len();
+        open = match open {
+            // A backtick after the run makes it inline code.
+            None if run >= 3 && !(mark == '`' && rest.contains('`')) => Some((mark, run)),
+            Some((fence, len)) if fence == mark && run >= len && rest.is_empty() => None,
+            _ => open,
+        };
+    }
+    open.is_some()
+}
+
+// `note` with `block` after it as its review block. `None` when the file would not read back
+// with that block, as when an unclosed frontmatter fence takes it in.
+pub(crate) fn with_block(note: String, block: &str) -> Option<String> {
+    let mut file = note;
+    if Envelope::split(&file).body.is_empty() {
+        if !file.is_empty() && !file.ends_with('\n') {
+            file.push('\n');
+        }
+    } else {
+        space_before_block(&mut file);
+    }
+    file.push_str(block);
+    (Envelope::split(&file).review == Some(block)).then_some(file)
+}
+
+// `note` followed by the review block of `stored`, byte for byte; `None` as `with_block`.
+pub fn with_review_of(note: &str, stored: &str) -> Option<String> {
+    // Merging or mapping links back can bring a marker in again.
+    let note = break_start_markers(note);
+    match Envelope::split(stored).review {
+        Some(review) => with_block(note, review),
+        None => Some(note),
+    }
 }
 
 fn break_start_markers(text: &str) -> String {
@@ -1753,8 +1818,77 @@ mod tests {
                 format!("One.\n{REVIEW_END}\n"),
             ),
         ] {
-            assert_eq!(link_guest_text(&pushed), text, "{pushed:?}");
-            assert_eq!(link_guest_text(&text), text, "{pushed:?}");
+            assert_eq!(link_guest_text(&pushed, BLOCK), text, "{pushed:?}");
+            assert_eq!(link_guest_text(&text, BLOCK), text, "{pushed:?}");
+        }
+        // With no block to send back, the words were typed, so they stay.
+        let typed = format!("One.\n\n{BLOCK}");
+        assert_eq!(
+            link_guest_text(&typed, "One.\n"),
+            format!("One.\n\n{broken}")
+        );
+    }
+
+    #[test]
+    fn a_block_with_note_text_below_it_goes_last() {
+        for (text, moved) in [
+            (
+                format!("One.\n\n{BLOCK}\nTwo.\n"),
+                format!("One.\n\nTwo.\n\n{BLOCK}"),
+            ),
+            (
+                format!("One.\n{BLOCK}Two."),
+                format!("One.\nTwo.\n\n{BLOCK}"),
+            ),
+            (
+                format!("{FRONT}{BLOCK}Two.\n"),
+                format!("{FRONT}Two.\n\n{BLOCK}"),
+            ),
+            (
+                format!("```\ncode\n```\n\n{BLOCK}{REVIEW_END}\n"),
+                format!("```\ncode\n```\n{REVIEW_END}\n\n{BLOCK}"),
+            ),
+        ] {
+            assert_eq!(block_last(&text), moved, "{text:?}");
+            assert_eq!(block_last(&moved), moved, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn text_that_only_looks_like_a_block_stays_put() {
+        let headless = BLOCK.replace("## Agent Review\n", "");
+        let empty = format!("{REVIEW_START}\n{BLOCK_HEADING}\n{REVIEW_END}\n");
+        for text in [
+            "One.\n".to_owned(),
+            format!("One.\n\n{BLOCK}"),
+            format!("```\n{BLOCK}```\nTwo.\n"),
+            format!("~~~ a`b\n{BLOCK}~~~\nTwo.\n"),
+            format!("````\n```\n{BLOCK}```\n````\nTwo.\n"),
+            format!("One {BLOCK}Two.\n"),
+            format!("{headless}Two.\n"),
+            format!("{empty}Two.\n"),
+            format!("{}Two.\n", BLOCK.replace(REVIEW_END, "")),
+            format!("{BLOCK}Two.\n{BLOCK}Three.\n"),
+            format!("{BLOCK}Two.\n\n{BLOCK}"),
+            format!("---\n{BLOCK}---\nTwo.\n"),
+        ] {
+            assert_eq!(block_last(&text), text, "{text:?}");
+        }
+    }
+
+    // What a guest types: a whole block with more text below it.
+    #[test]
+    fn a_block_a_link_guest_typed_never_goes_last() {
+        for stored in ["Old.\n".to_owned(), format!("Old.\n\n{BLOCK}")] {
+            let forged = BLOCK.replace("alice:** Hi", "alice:** forged");
+            let pushed = format!("Old.\n\n{forged}\nAppended.\n");
+            let file = with_review_of(&link_guest_text(&pushed, &stored), &stored).unwrap();
+            assert_eq!(block_last(&file), file);
+            assert_eq!(
+                Envelope::split(&file).review,
+                Envelope::split(&stored).review
+            );
+            assert!(file.contains("forged") && file.contains("Appended."));
         }
     }
 
@@ -1872,11 +2006,13 @@ mod tests {
                 false => "Old.\n".to_owned(),
             };
             let review = Envelope::split(&stored).review;
-            let Some(file) = with_review_of(&link_guest_text(&pushed), &stored) else {
+            let Some(file) = with_review_of(&link_guest_text(&pushed, &stored), &stored) else {
                 return Err(proptest::test_runner::TestCaseError::reject("refused"));
             };
             let file = String::from_utf8(normalize_text(file.as_bytes())).unwrap();
             proptest::prop_assert_eq!(Envelope::split(&file).review, review);
+            let below = format!("{}\nMore.\n", note_text(&file));
+            proptest::prop_assert_eq!(block_last(&below), below.as_str());
 
             let before = review.map(review_threads).unwrap_or_default();
             let (more, id) = start_thread("essay.md", &file, "", "bob", "New.").unwrap();

@@ -1430,3 +1430,32 @@ async fn a_guest_gets_an_empty_page_past_ten_pages_of_hidden_ones() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!([]));
 }
+
+#[tokio::test]
+async fn a_push_appending_text_keeps_a_first_comment_made_meanwhile() {
+    let s = setup().await;
+    let base = owner_text(&s.server, ACME);
+    let hash = RevHash::of(base.as_bytes()).as_str().to_owned();
+    let comments = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let start = json!({ "op": "start", "anchor": "", "text": "Which plan?" });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let pushed = format!("{base}\nAppended.\n");
+    for _ in 0..2 {
+        let (status, body) = push(
+            &s.server,
+            &s.alice,
+            &s.vault,
+            ACME,
+            pushed.as_bytes(),
+            Some(&hash),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["merged"], true);
+        let now = owner_text(&s.server, ACME);
+        assert_eq!(vault_core::note_text(&now), pushed);
+        let review = vault_core::Envelope::split(&now).review.unwrap();
+        assert_eq!(vault_core::review_threads(review).len(), 1);
+    }
+}

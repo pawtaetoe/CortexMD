@@ -137,6 +137,7 @@ impl Vault {
             });
         }
         let (text, rev) = self.read_text(path)?;
+        let text = review::block_last(&text).into_owned();
         let seen = match view {
             Some(view) => view.project(&text),
             None => text.clone(),
@@ -181,9 +182,10 @@ impl Vault {
         view: Option<&Projection>,
     ) -> Result<Option<Thread>> {
         let (text, _) = self.read_text(path)?;
+        let text = review::block_last(&text);
         let seen = match view {
             Some(view) => view.project(&text),
-            None => text,
+            None => text.into_owned(),
         };
         Ok(review::thread(&seen, id))
     }
@@ -461,6 +463,37 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(text(&vault, "rehearsal.md"), event);
+    }
+
+    #[test]
+    fn comments_work_with_text_below_their_block() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "a.md", "One.\n");
+        let path = VaultPath::parse("a.md").unwrap();
+        let start = |text: &str| CommentOp::Start {
+            quote: String::new(),
+            text: text.to_owned(),
+        };
+        vault
+            .comment(&path, &start("First"), "bob", None, &human())
+            .unwrap();
+        let below = format!("{}\nTwo.\n", text(&vault, "a.md"));
+        put(&mut vault, "a.md", &below);
+        assert!(vault.comment_thread(&path, "c1", None).unwrap().is_some());
+        vault
+            .comment(&path, &start("Second"), "bob", None, &human())
+            .unwrap();
+        let stored = text(&vault, "a.md");
+        assert!(stored.starts_with("One.\n\nTwo.\n\n<!--"), "{stored}");
+        for id in ["c1", "c2"] {
+            let resolve = CommentOp::Resolve {
+                thread: id.to_owned(),
+            };
+            vault
+                .comment(&path, &resolve, "bob", None, &human())
+                .unwrap();
+        }
+        assert_eq!(text(&vault, "a.md"), "One.\n\nTwo.\n");
     }
 
     #[test]

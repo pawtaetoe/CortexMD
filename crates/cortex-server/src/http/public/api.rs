@@ -33,7 +33,7 @@ use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
 use crate::http::share_root::{
-    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, need, owner_note,
+    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, link_text, need, owner_note,
     save_projected, text,
 };
 use crate::http::{ApiError, AppState, blocking};
@@ -274,7 +274,7 @@ pub async fn page(
                     let (bytes, raw) = vault
                         .read(&owner)
                         .map_err(|error| guest_error(error, path.as_str()))?;
-                    let seen = view.projection().project(&text(&bytes));
+                    let seen = view.projection().project(&link_text(&bytes));
                     let rev = RevHash::of(seen.as_bytes()).as_str().to_owned();
                     let body = PageBody {
                         path: path.as_str().to_owned(),
@@ -371,7 +371,7 @@ pub async fn save(
                 let (bytes, raw) = vault
                     .read(&owner)
                     .map_err(|error| guest_error(error, guest))?;
-                let seen = view.projection().project(&text(&bytes));
+                let seen = view.projection().project(&link_text(&bytes));
                 let body = PageBody {
                     path: guest.to_owned(),
                     rev: RevHash::of(seen.as_bytes()).as_str().to_owned(),
@@ -859,7 +859,7 @@ pub async fn own_comments(
                     let (bytes, _) = vault
                         .read(&owner)
                         .map_err(|error| guest_error(error, path.as_str()))?;
-                    let text = text(&bytes);
+                    let text = link_text(&bytes);
                     let threads = Envelope::split(&text).review.map(review_threads);
                     Ok(provable_ids(&threads.unwrap_or_default()))
                 })

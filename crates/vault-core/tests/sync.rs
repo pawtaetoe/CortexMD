@@ -55,6 +55,47 @@ fn concurrent_appends_to_one_note_merge_with_the_servers_first() {
     );
 }
 
+const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] On the page (`mode: comment_only` · `status: open`)\n> **bob:** Hi.\n<!-- cortex-review:end -->\n";
+
+#[test]
+fn a_first_comment_stays_last_when_another_device_appends() {
+    // Which device reaches the server first.
+    for first in [0, 1] {
+        let mut cluster = Cluster::new(2);
+        put(cluster.device(0), "plan.md", "# Plan\n");
+        cluster.settle();
+        put(cluster.device(0), "plan.md", &format!("# Plan\n\n{BLOCK}"));
+        put(cluster.device(1), "plan.md", "# Plan\n\nAppended.\n");
+        cluster.sync(first);
+        assert_eq!(cluster.sync(1 - first).merged, ["plan.md"]);
+        cluster.settle();
+        cluster.assert_converged();
+        assert_eq!(
+            text(cluster.device(first), "plan.md").unwrap(),
+            format!("# Plan\n\nAppended.\n\n{BLOCK}"),
+        );
+        assert!(cluster.sync(0).is_quiet() && cluster.sync(1).is_quiet());
+    }
+}
+
+#[test]
+fn two_first_comments_conflict_and_both_are_kept() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    cluster.settle();
+    let (ours, theirs) = (
+        format!("# Plan\n\n{BLOCK}"),
+        format!("# Plan\n\n{}", BLOCK.replace("Hi", "Yo")),
+    );
+    put(cluster.device(0), "plan.md", &ours);
+    put(cluster.device(1), "plan.md", &theirs);
+    cluster.settle();
+    cluster.assert_converged();
+    let device = cluster.device(0);
+    assert_eq!(text(device, "plan.md").unwrap(), ours);
+    assert_eq!(text(device, "plan.conflict-alice-d1.md").unwrap(), theirs);
+}
+
 #[test]
 fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
     let mut cluster = Cluster::new(2);

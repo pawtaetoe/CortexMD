@@ -4605,6 +4605,25 @@ mod tests {
     }
 
     #[test]
+    fn editor_save_keeps_a_first_comment_below_appended_text() {
+        let (_dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+        let start = CommentOp::Start {
+            quote: String::new(),
+            text: "Hi".to_owned(),
+        };
+        vault.comment(&path, &start, "bob", None, &sync()).unwrap();
+        let commented = text(&vault, "notes/a.md");
+        let saved = vault
+            .save_editor(&path, (b"a\n", &base), b"a\n\nb\n", "me", &human())
+            .unwrap();
+        assert!(matches!(saved, EditorSave::Saved { merged: true, .. }));
+        let block = commented.strip_prefix("a\n\n").unwrap();
+        assert_eq!(text(&vault, "notes/a.md"), format!("a\n\nb\n\n{block}"));
+    }
+
+    #[test]
     fn editor_save_overlap_keeps_disk_and_writes_a_conflict_copy() {
         let (_dir, mut vault) = setup();
         let path = note("notes/a.md");

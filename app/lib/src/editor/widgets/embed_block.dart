@@ -1,10 +1,13 @@
 // An `![[…]]` embed: an image shows in the page, scaled down to fit and decoded at the
-// size shown; a PDF shows its first page, drawn natively by hayro in Rust, over its name
-// and size; any other file is a card with its name and size. Each file is looked up once
-// per page and name, and a missing one again once the vault's files change.
+// size shown. An SVG is drawn by flutter_svg; an AVIF the platform can't decode stays a
+// card. A PDF shows its first page, drawn natively by hayro in Rust, over its name and
+// size; any other file is a card with its name and size. Each file is looked up once per
+// page and name, and a missing one again once the vault's files change.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
 import '../../rust/api/files.dart';
@@ -12,14 +15,18 @@ import '../../ui/kit/motion.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
 import '../editor_controller.dart';
+import '../image_files.dart';
 
-const _images = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _maxHeight = 480.0;
 // A PDF's first page shows this wide at most, and this tall before it is drawn (A4).
 const _pdfWidth = 360.0;
 const _pdfAspect = 1 / 1.414;
+// A PDF page is drawn a whole number of these pixels wide, for a small resize to keep it.
+const _pdfStep = 160;
+// PDF pages kept drawn; the least recently shown goes first.
+const _pdfKept = 24;
 
-// Files embeds name, and PDF pages drawn, kept for the session.
+// Files embeds name, kept for the session, and the PDF pages drawn last.
 abstract final class EmbedLookups {
   static final _found = <(String, String), Future<Attachment>>{};
   static final _missing = <(String, String)>{};
@@ -41,8 +48,22 @@ abstract final class EmbedLookups {
     });
   }
 
-  static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) =>
-      _pages.putIfAbsent((file, width), () => backend.pdfFirstPage(file, width));
+  // A page that fails to draw is dropped, for the next look to draw it again.
+  static Future<PdfPage> firstPage(EditorBackend backend, String file, int width) {
+    final key = (file, width);
+    final kept = _pages.remove(key);
+    if (kept != null) return _pages[key] = kept;
+    final drawn = backend.pdfFirstPage(file, width);
+    _pages[key] = drawn;
+    if (_pages.length > _pdfKept) _pages.remove(_pages.keys.first);
+    drawn.then<void>(
+      (_) {},
+      onError: (Object _) {
+        if (identical(_pages[key], drawn)) _pages.remove(key);
+      },
+    );
+    return drawn;
+  }
 
   // Another vault opened: what was found was found in the last one.
   static void vaultOpened() {
@@ -86,16 +107,15 @@ class EmbedBlock extends StatelessWidget {
           if (_type == 'pdf') {
             return _PdfPreview(backend: editor.backend, file: file, name: shown);
           }
-          if (!_images.contains(_type)) {
-            return _Card(name: shown, note: _size(file.size.toInt()), palette: palette);
-          }
-          return _image(file, shown, palette);
+          final card = _Card(name: shown, note: _size(file.size.toInt()), palette: palette);
+          if (!isImageFile(src)) return card;
+          return _image(file, shown, palette, card);
         },
       ),
     );
   }
 
-  Widget _image(Attachment file, String shown, Palette palette) => LayoutBuilder(
+  Widget _image(Attachment file, String shown, Palette palette, Widget card) => LayoutBuilder(
     builder: (context, constraints) {
       final ratio = MediaQuery.devicePixelRatioOf(context);
       final width = constraints.maxWidth;
@@ -103,6 +123,9 @@ class EmbedBlock extends StatelessWidget {
           ? file.width! / file.height!
           : null;
       final height = aspect == null ? null : (width / aspect).clamp(0.0, _maxHeight);
+      Widget broken(BuildContext context, Object _, StackTrace? _) => _type == 'avif'
+          ? card
+          : _Card(name: shown, note: 'This image can’t be shown', palette: palette, missing: true);
       return Semantics(
         image: true,
         label: shown,
@@ -110,19 +133,24 @@ class EmbedBlock extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radius),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: _maxHeight),
-            child: Image.file(
-              File(file.path),
-              height: height,
-              fit: BoxFit.contain,
-              alignment: Alignment.centerLeft,
-              cacheWidth: (width * ratio).round(),
-              errorBuilder: (context, _, _) => _Card(
-                name: shown,
-                note: 'This image can’t be shown',
-                palette: palette,
-                missing: true,
-              ),
-            ),
+            child: isSvgFile(src)
+                ? SvgPicture.file(
+                    File(file.path),
+                    height: height,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.centerLeft,
+                    excludeFromSemantics: true,
+                    placeholderBuilder: (context) => SizedBox(width: width, height: height),
+                    errorBuilder: broken,
+                  )
+                : Image.file(
+                    File(file.path),
+                    height: height,
+                    fit: BoxFit.contain,
+                    alignment: Alignment.centerLeft,
+                    cacheWidth: (width * ratio).round(),
+                    errorBuilder: broken,
+                  ),
           ),
         ),
       );
@@ -152,7 +180,11 @@ class _PdfPreview extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth.clamp(0.0, _pdfWidth);
-        final pixels = (width * MediaQuery.devicePixelRatioOf(context)).round();
+        final ratio = MediaQuery.devicePixelRatioOf(context);
+        final pixels = math.min(
+          _pdfStep * (width * ratio / _pdfStep).ceil(),
+          (_pdfWidth * ratio).ceil(),
+        );
         return FutureBuilder<PdfPage>(
           future: EmbedLookups.firstPage(backend, file.path, pixels),
           builder: (context, snapshot) {

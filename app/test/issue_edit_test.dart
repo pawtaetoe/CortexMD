@@ -1,5 +1,8 @@
 // Editing an issue's title, labels and assignees on its screen (docs/04 §3, Phase B of the
 // space repositories plan): each edit sends only its own field, and a conflict names it.
+import 'dart:async';
+
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
@@ -128,6 +131,30 @@ void main() {
 
       expect(fake.github.edits, isEmpty);
     });
+  });
+
+  group('while a picker loads', () {
+    for (final (field, label, choice) in [
+      ('Labels', 'Loading labels', 'import'),
+      ('Assigned to', 'Loading people', '@ada'),
+    ]) {
+      testWidgets('$field shows a spinner a screen reader names, then the choices', (tester) async {
+        final fake = await _openIssue(tester);
+        final gate = fake.github.pickerGate = Completer<void>();
+        await tester.tap(_field(field));
+        // The spinner turns until the gate opens, so the frames are pumped by hand.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+        expect(find.byType(PickRow), findsNothing);
+
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(label), findsNothing);
+        expect(_pick(choice), findsOneWidget);
+      });
+    }
   });
 
   group('Labels', () {
@@ -272,6 +299,43 @@ void main() {
 
       expect(find.textContaining('doesn’t look like a GitHub username'), findsOneWidget);
       expect(fake.github.edits, isEmpty);
+    });
+
+    testWidgets('people that can’t be read are said so, and a typed username still works', (
+      tester,
+    ) async {
+      final fake = withPeers();
+      fake.github.seenAssignees = const [];
+      final opened = await _openIssue(tester, backend: fake);
+      fake.people.peersFailure = const BridgeError(
+        code: 'SERVER_OFFLINE',
+        message: 'The server can’t be reached.',
+      );
+      await tester.tap(_field('Assigned to'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Couldn’t read the people on this repository. '
+          'You can still type a GitHub username below.',
+        ),
+        findsOneWidget,
+      );
+      await tester.enterText(_typedLogin(), 'ada');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(_sent(opened), [
+        {
+          'assignees': ['ada'],
+        },
+      ]);
+    });
+
+    testWidgets('the picker says nothing of failure when everyone was read', (tester) async {
+      await _openIssue(tester, backend: withPeers());
+      await tester.tap(_field('Assigned to'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Couldn’t read the people'), findsNothing);
     });
 
     testWidgets('clearing everyone sends an empty list', (tester) async {

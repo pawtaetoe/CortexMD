@@ -4,11 +4,15 @@
 mod block;
 mod extensions;
 mod inline;
+mod markers;
 pub(crate) mod rules;
 
-pub(crate) use extensions::to_roman;
+pub(crate) use block::opens_table;
+pub(crate) use extensions::{FENCE_LINE, HEADING_LINE};
+pub(crate) use inline::{autolink_address, closing_html, reference_label, starts_inline_link};
+pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 
-use std::cell::RefCell;
+use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -86,12 +90,13 @@ pub(crate) struct Token {
     pub depth: usize,
     // Code.
     pub lang: Option<String>,
-    pub indented: bool,
     // HTML.
     pub block: bool,
     // Links.
     pub href: String,
     pub title: Option<String>,
+    // Of a definition, and of a reference to one.
+    pub uses: SharedUses,
     // Tables.
     pub header: Vec<Cell>,
     pub align: Vec<Option<Align>>,
@@ -119,15 +124,33 @@ impl Token {
     }
 }
 
-#[derive(Clone, Debug)]
+// How references to a definition are saved, known once all inline text is read.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Uses {
+    // With the address in place, so the definition can go.
+    pub as_inline_link: bool,
+    // As a reference, which needs the definition.
+    pub as_written: bool,
+}
+
+pub(crate) type SharedUses = Rc<Slot<Uses>>;
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct LinkDef {
     pub href: String,
     pub title: Option<String>,
+    pub uses: SharedUses,
 }
+
+// Nesting levels lexed as containers; deeper content stays plain text.
+// Bounds recursion so hostile files cannot overflow the stack.
+pub(crate) const MAX_NESTING: usize = 100;
 
 // Lexer state, one per parse, as marked keeps it.
 pub(crate) struct Lexer {
     pub top: bool,
+    // Container levels currently open (block passes and nested lists).
+    depth: usize,
     in_link: bool,
     use_extensions: bool,
     queue: Vec<(String, Shared)>,
@@ -142,6 +165,7 @@ impl Lexer {
     fn with_extensions(use_extensions: bool) -> Self {
         Self {
             top: true,
+            depth: 0,
             in_link: false,
             use_extensions,
             queue: Vec::new(),
@@ -165,11 +189,22 @@ impl Lexer {
         tokens
     }
 
+    // The labels of the definitions in `src`.
+    pub(crate) fn definition_labels(mut self, src: &str) -> impl Iterator<Item = String> {
+        self.lex(src);
+        self.links.into_keys()
+    }
+
     // `lexer.inline`: queues `src` to fill `tokens` after the block pass.
     fn queue_inline(&mut self, src: &str) -> Shared {
         let tokens = shared(Vec::new());
         self.queue.push((src.to_string(), tokens.clone()));
         tokens
+    }
+
+    // Past `MAX_NESTING`, containers are not opened.
+    fn too_deep(&self) -> bool {
+        self.depth > MAX_NESTING
     }
 
     // The block helper extensions get: keeps `top` as it was.

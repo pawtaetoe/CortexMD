@@ -1,6 +1,8 @@
 // Public links and what serving them keeps (docs/06 §10, Public Links). Levels, scopes and
 // states are stored as their text; the domain reads them into its own types.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::db::{DbResult, now};
@@ -236,6 +238,18 @@ pub fn comment_key_hashes(
     let mut statement = conn
         .prepare("SELECT key_hash FROM link_comment_keys WHERE link_id = ?1 AND comment_id = ?2")?;
     let rows = statement.query_map(params![link_id, comment_id], |row| row.get(0))?;
+    rows.collect()
+}
+
+// The comments kept with `key_hash` through `link_id`.
+pub fn comments_of_key(
+    conn: &Connection,
+    link_id: &str,
+    key_hash: &str,
+) -> DbResult<HashSet<String>> {
+    let mut statement = conn
+        .prepare("SELECT comment_id FROM link_comment_keys WHERE link_id = ?1 AND key_hash = ?2")?;
+    let rows = statement.query_map(params![link_id, key_hash], |row| row.get(0))?;
     rows.collect()
 }
 

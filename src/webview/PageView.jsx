@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { PageContent } from './PageContent.jsx'
 import { problemText } from './problems.js'
 import { MUTED, PRIMARY_BUTTON } from './styles.js'
+import { withinTime } from './withinTime.js'
 
 // One page of the link: its file read once it opens, then shown by `PageContent`.
 // - `change`: the last live update, `{ paths }` (null: anything).
@@ -13,7 +14,7 @@ export function PageView(props) {
 
   useEffect(() => {
     let live = true
-    api.page(path).then(
+    withinTime(api.page(path)).then(
       (loaded) => live && setState({ loaded }),
       (error) => {
         if (!live) return
@@ -47,7 +48,10 @@ export function PageView(props) {
       <PageMessage title="Couldn’t open this page" text={problemText(state.error)}>
         <button
           type="button"
-          onClick={() => setAttempt((count) => count + 1)}
+          onClick={() => {
+            setState('loading')
+            setAttempt((count) => count + 1)
+          }}
           className={PRIMARY_BUTTON}
         >
           Try again

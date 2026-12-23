@@ -142,8 +142,13 @@ String networkSummary(String name) =>
     'if the connection drops or another computer changes the same files. To keep them safe, '
     'move the folder to a drive in this computer.';
 
-// Why a page kept a name some systems don't allow.
+// vault-core's reason for a file whose name ends in .md with capital letters.
+const _miscased = 'miscasedExtension';
+
+// Why a page was left out: it kept a name some systems don't allow, or its name ends in .md
+// with capital letters (`.MD`), which CortexMD doesn't open.
 String keptReason(String reason) => switch (reason) {
+  _miscased => 'its name doesn’t end in a lowercase .md; rename it to open it',
   'inUse' => 'open in another app',
   'noPermission' => 'CortexMD isn’t allowed to change it',
   'noFreeName' => 'every other name for it is taken',
@@ -174,7 +179,20 @@ String renamedSummary(VaultRenames said) {
       'to hold $them. Shorten a folder’s name to bring $them in.',
     );
   }
-  final kept = said.kept;
+  final miscased = said.kept.where((page) => page.reason == _miscased).length;
+  if (miscased > 0) {
+    words.add(
+      miscased == 1
+          ? 'A page is left out because its name ends in .md with capital letters. Rename it to '
+                'end in a lowercase .md to open it.'
+          : '$miscased pages are left out because their names end in .md with capital letters. '
+                'Rename them to end in a lowercase .md to open them.',
+    );
+  }
+  final kept = [
+    for (final page in said.kept)
+      if (page.reason != _miscased) page,
+  ];
   if (kept.isNotEmpty) {
     words.add(
       kept.length == 1

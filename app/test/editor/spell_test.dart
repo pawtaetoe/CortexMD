@@ -10,6 +10,7 @@ import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/spell_menu.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/spelling.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
@@ -325,6 +326,44 @@ void main() {
 
     expect(find.text('English (UK)'), findsOneWidget);
     expect(find.text('English (US)'), findsOneWidget);
+  });
+
+  group('a dictionary listing that fails', () {
+    const unreadable = 'The dictionaries folder can’t be read.';
+    const said = 'Couldn’t list the dictionaries. $unreadable';
+
+    Future<void> settingsWithFailedListing(WidgetTester tester) async {
+      final backend = FakeBackend()
+        ..spell.languagesFailure = const BridgeError(code: 'INTERNAL', message: unreadable);
+      await pumpShell(tester, backend: backend);
+      tester.widget<Shell>(find.byType(Shell)).workspace.openSettings();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text(said),
+        300,
+        scrollable: find
+            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a failed dictionary listing still shows after the checker opens', (tester) async {
+      await settingsWithFailedListing(tester);
+
+      expect(find.text(said), findsOneWidget);
+      expect(find.text('System (English (US))'), findsNothing);
+    });
+
+    testWidgets('Try again lists the dictionaries', (tester) async {
+      await settingsWithFailedListing(tester);
+
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(said), findsNothing);
+      expect(find.text('System (English (US))'), findsOneWidget);
+    });
   });
 
   testWidgets('Settings picks the language from a menu that ticks the one in use', (tester) async {

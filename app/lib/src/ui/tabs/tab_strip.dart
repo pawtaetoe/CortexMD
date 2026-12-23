@@ -54,11 +54,13 @@ double tabHeightOf(BuildContext context) {
 const _fadeWidth = 28.0;
 
 class TabStrip extends StatefulWidget {
-  const TabStrip({super.key, required this.tabs, this.icons});
+  const TabStrip({super.key, required this.tabs, this.icons, this.sidebar});
 
   final TabsState tabs;
   // The pages' emoji, shown on their tabs.
   final SidebarState? icons;
+  // The sidebar a button before the tabs hides and shows, in sight either way.
+  final SidebarState? sidebar;
 
   @override
   State<TabStrip> createState() => _TabStripState();
@@ -129,7 +131,8 @@ class _TabStripState extends State<TabStrip> {
     if (shown != null) Scrollable.ensureVisible(shown, alignment: 0.5);
   }
 
-  // ←/→, Home, End and Delete on a focused tab (Alt+←/→ the tab takes first, to move it).
+  // ←/→, Home, End and Delete or Backspace (the Mac delete key) on a focused tab (Alt+←/→ the
+  // tab takes first, to move it).
   KeyEventResult _key(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final ids = [for (final tab in _tabs.tabs.value) tab.id];
@@ -147,7 +150,9 @@ class _TabStripState extends State<TabStrip> {
       _focusTab(ids[to]);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.delete && event is KeyDownEvent) {
+    final closes = key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace;
+    // Only the tab itself, never a field inside it, takes the close.
+    if (closes && event is KeyDownEvent && _focus[ids[at]]!.hasPrimaryFocus) {
       _tabs.close(ids[at]);
       // Once the strip has rebuilt, focus goes to the tab shown now.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -260,13 +265,17 @@ class _TabStripState extends State<TabStrip> {
             builder: (context, constraints) {
               // Tabs share the room the end buttons leave, down to their narrowest; past
               // that the strip scrolls and "⌄" lists them.
+              final sidebar = widget.sidebar;
               var room = constraints.maxWidth - _endDrop - _endButton;
+              if (sidebar != null) room -= _endButton;
               final overflows = list.length * minTabWidth > room;
               if (overflows) room -= _endButton;
-              _width = (room / list.length).clamp(minTabWidth, tabWidth);
+              // Whole pixels, so the tabs' sum never passes the room and scrolls a hair.
+              _width = (room / list.length).floorToDouble().clamp(minTabWidth, tabWidth);
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  if (sidebar != null) _SidebarButton(sidebar: sidebar),
                   SizedBox(
                     width: (list.length * _width).clamp(0, room),
                     child: _list(list, palette),
@@ -393,6 +402,27 @@ class _EndButton extends StatelessWidget {
       ),
     );
   }
+}
+
+// Hides the sidebar, or shows it again; Ctrl (⌘)+\ does the same.
+class _SidebarButton extends StatelessWidget {
+  const _SidebarButton({required this.sidebar});
+
+  final SidebarState sidebar;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: sidebar.shown,
+    builder: (context, shown, _) {
+      final label = shown ? 'Hide sidebar' : 'Show sidebar';
+      return _EndButton(
+        onPressed: (_) => sidebar.toggleShown(),
+        label: label,
+        tooltip: '$label (${keyLabel(r'\')})',
+        icon: shown ? Icons.menu_open : Icons.menu,
+      );
+    },
+  );
 }
 
 // The strip's colour fading over tabs hidden past an end.

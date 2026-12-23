@@ -3,6 +3,7 @@
 // (docs/05 §6, render scope).
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +30,7 @@ import 'keys.dart';
 import 'layout.dart';
 import 'kit/motion.dart';
 import 'page/breadcrumbs.dart';
+import 'page/look_names.dart';
 import 'page/move_picker.dart';
 import 'page/note_view.dart';
 import 'page/page_access.dart';
@@ -75,6 +77,11 @@ const _digits = [
   LogicalKeyboardKey.digit9,
 ];
 
+// Ctrl (⌘) with these make the text larger, smaller, or the default size.
+const _larger = [LogicalKeyboardKey.equal, LogicalKeyboardKey.add, LogicalKeyboardKey.numpadAdd];
+const _smaller = [LogicalKeyboardKey.minus, LogicalKeyboardKey.numpadSubtract];
+const _reset = [LogicalKeyboardKey.digit0, LogicalKeyboardKey.numpad0];
+
 // Opens a page, its title flying from where it was clicked; a new tab opens as asked.
 void openFromClick(Workspace workspace, String path, String title, [OpenIn where = OpenIn.here]) {
   if (where != OpenIn.here) {
@@ -115,6 +122,14 @@ class Shell extends StatelessWidget {
         command(LogicalKeyboardKey.keyT): () => tabs.open(const NewTabTarget()),
         command(LogicalKeyboardKey.keyT, shift: true): workspace.reopenTab,
         command(LogicalKeyboardKey.keyW): () => tabs.close(tabs.activeId.value),
+        if (!isPhone(context)) command(LogicalKeyboardKey.backslash): workspace.sidebar.toggleShown,
+        // Text size, as a browser's zoom: = or + larger, - smaller, 0 back to the default.
+        for (final key in _larger) ...{
+          command(key): () => _stepTextSize(1),
+          command(key, shift: true): () => _stepTextSize(1),
+        },
+        for (final key in _smaller) command(key): () => _stepTextSize(-1),
+        for (final key in _reset) command(key): _resetTextSize,
         // Ctrl+Tab on every platform, as browsers have it.
         const SingleActivator(LogicalKeyboardKey.tab, control: true): () => tabs.step(1),
         const SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true): () =>
@@ -140,7 +155,7 @@ class Shell extends StatelessWidget {
             workspace: workspace,
             child: isPhone(context)
                 ? PhoneShell(workspace: workspace, onOpen: _open)
-                : Listener(onPointerDown: _sideButton, child: _desktop(palette)),
+                : Listener(onPointerDown: _sideButton, child: _desktop()),
           ),
         ),
       ),
@@ -153,22 +168,26 @@ class Shell extends StatelessWidget {
     if (event.buttons == kForwardMouseButton) workspace.goForward();
   }
 
-  Widget _desktop(Palette palette) => Stack(
+  Widget _desktop() => Stack(
     children: [
       LayoutBuilder(
         builder: (context, constraints) => Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
+            SidebarPane(
+              shown: workspace.sidebar.shown,
               width: sidebarWidth(constraints.maxWidth),
               child: Sidebar(workspace: workspace, onOpen: _open),
             ),
-            VerticalDivider(width: 1, thickness: 1, color: palette.border),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TabStrip(tabs: workspace.tabs, icons: workspace.sidebar),
+                  TabStrip(
+                    tabs: workspace.tabs,
+                    icons: workspace.sidebar,
+                    sidebar: workspace.sidebar,
+                  ),
                   Expanded(
                     child: Stack(
                       children: [
@@ -190,9 +209,103 @@ class Shell extends StatelessWidget {
     ],
   );
 
+  void _stepTextSize(int by) {
+    final appearance = workspace.appearance;
+    final changed = appearance.stepSize(by);
+    final size = sizeSpoken(appearance.size.value);
+    workspace.notices.say(changed ? size : '$size is the ${by > 0 ? 'largest' : 'smallest'}');
+  }
+
+  void _resetTextSize() {
+    workspace.appearance.setSize(defaultTextSize);
+    workspace.notices.say(sizeSpoken(defaultTextSize));
+  }
+
   void _togglePalette() {
     final palette = workspace.palette;
     palette.open.value ? palette.hide() : palette.show();
+  }
+}
+
+// The sidebar and the line after it, sliding shut to the left or open again (instant under
+// reduced motion). Shut, it leaves the tree, and the focus it held goes to the window.
+class SidebarPane extends StatefulWidget {
+  const SidebarPane({super.key, required this.shown, required this.width, required this.child});
+
+  final ValueListenable<bool> shown;
+  final double width;
+  final Widget child;
+
+  @override
+  State<SidebarPane> createState() => _SidebarPaneState();
+}
+
+class _SidebarPaneState extends State<SidebarPane> {
+  final _inside = FocusNode(debugLabel: 'Sidebar', skipTraversal: true);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.shown.addListener(_toggled);
+  }
+
+  @override
+  void didUpdateWidget(SidebarPane old) {
+    super.didUpdateWidget(old);
+    if (old.shown == widget.shown) return;
+    old.shown.removeListener(_toggled);
+    widget.shown.addListener(_toggled);
+  }
+
+  @override
+  void dispose() {
+    widget.shown.removeListener(_toggled);
+    _inside.dispose();
+    super.dispose();
+  }
+
+  // Hiding the sidebar with the focus in it hands the focus to the window, so the window's
+  // shortcuts still reach it.
+  void _toggled() {
+    if (!widget.shown.value && _inside.hasFocus) Focus.maybeOf(context)?.requestFocus();
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.shown.value;
+    final palette = Palette.of(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: shown ? 1 : 0),
+      duration: Motion.switchFor(context),
+      curve: Motion.curve,
+      builder: (context, open, child) => open == 0
+          ? const SizedBox.shrink()
+          : ClipRect(
+              child: Align(alignment: Alignment.centerRight, widthFactor: open, child: child),
+            ),
+      child: ExcludeFocus(
+        excluding: !shown,
+        child: ExcludeSemantics(
+          excluding: !shown,
+          child: Focus(
+            focusNode: _inside,
+            canRequestFocus: false,
+            child: SizedBox(
+              width: widget.width + 1,
+              height: double.infinity,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: widget.child),
+                  VerticalDivider(width: 1, thickness: 1, color: palette.border),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

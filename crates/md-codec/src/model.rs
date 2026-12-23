@@ -282,6 +282,8 @@ pub enum Mark {
         #[serde(default)]
         attrs: ReviewAttrs,
     },
+    // Text holding the source of a link, image or definition, such as `[a](obsidian://b)`.
+    PlainLink,
     #[serde(other)]
     Unknown,
 }
@@ -310,6 +312,7 @@ impl Mark {
             Mark::Underline => "underline",
             Mark::Link { .. } => "link",
             Mark::ReviewHighlight { .. } => "reviewHighlight",
+            Mark::PlainLink => "plainLink",
             Mark::Unknown => "unknown",
         }
     }
@@ -335,6 +338,29 @@ impl NodeKind {
             | NodeKind::TableRow { content }
             | NodeKind::TableHeader { content, .. }
             | NodeKind::TableCell { content, .. } => content.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn content_mut(&mut self) -> Option<&mut Vec<Node>> {
+        match self {
+            NodeKind::Paragraph { content }
+            | NodeKind::Heading { content, .. }
+            | NodeKind::Blockquote { content }
+            | NodeKind::Callout { content, .. }
+            | NodeKind::Details { content, .. }
+            | NodeKind::DetailsSummary { content }
+            | NodeKind::DetailsContent { content }
+            | NodeKind::BulletList { content }
+            | NodeKind::OrderedList { content, .. }
+            | NodeKind::ListItem { content }
+            | NodeKind::TaskList { content }
+            | NodeKind::TaskItem { content, .. }
+            | NodeKind::CodeBlock { content, .. }
+            | NodeKind::Table { content }
+            | NodeKind::TableRow { content }
+            | NodeKind::TableHeader { content, .. }
+            | NodeKind::TableCell { content, .. } => content.as_mut(),
             _ => None,
         }
     }

@@ -29,6 +29,8 @@ class Spelling implements SpellSource {
   final ValueNotifier<String?> language;
   // The dictionaries on this device; null on a phone, or until they are listed.
   final languages = ValueNotifier<SpellLanguages?>(null);
+  // Why the dictionaries couldn't be listed, in words for Settings.
+  final listProblem = ValueNotifier<String?>(null);
   // Why spelling isn't being checked when it is on, in words for Settings.
   final problem = ValueNotifier<String?>(null);
   // Told of a failure while editing (a word that couldn't be added).
@@ -71,12 +73,18 @@ class Spelling implements SpellSource {
 
   // Lists the dictionaries, then opens the checker if spelling is on.
   Future<void> start() async {
+    await listLanguages();
+    await _open();
+  }
+
+  // Lists the dictionaries; a failure is kept apart from the checker's own.
+  Future<void> listLanguages() async {
+    listProblem.value = null;
     try {
       languages.value = await _calls.languages();
     } on Object catch (error) {
-      problem.value = 'Couldn’t list the dictionaries. ${failureWords(error)}';
+      listProblem.value = 'Couldn’t list the dictionaries. ${failureWords(error)}';
     }
-    await _open();
   }
 
   void setEnabled(bool on) {
@@ -115,7 +123,14 @@ class Spelling implements SpellSource {
 
   void dispose() {
     _opening++;
-    for (final ChangeNotifier notifier in [enabled, language, languages, problem, speller]) {
+    for (final ChangeNotifier notifier in [
+      enabled,
+      language,
+      languages,
+      listProblem,
+      problem,
+      speller,
+    ]) {
       notifier.dispose();
     }
   }

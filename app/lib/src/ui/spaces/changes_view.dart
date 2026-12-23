@@ -8,6 +8,7 @@ import '../../rust/api/spaces.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../diff_hunk.dart';
+import '../kit/app_progress.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
@@ -34,8 +35,10 @@ class ChangesView extends StatelessWidget {
   );
 }
 
-// Changes read by `read` 50 at a time, newest first, each page past the last commit shown;
-// `empty` says why there are none.
+// Changes read by `read` a page at a time, newest first, each page past the last commit shown;
+// `empty` says why there are none. A page can hold fewer than 50 changes while older ones
+// remain, as the server ends a page before a commit that doesn't fit, so only an empty page
+// ends the list.
 class ChangeList extends StatefulWidget {
   const ChangeList({
     super.key,
@@ -61,9 +64,6 @@ class _ChangeListState extends State<ChangeList> {
   var _more = false;
   String? _failure;
 
-  // A page of changes from the server.
-  static const _page = 50;
-
   @override
   void initState() {
     super.initState();
@@ -80,7 +80,7 @@ class _ChangeListState extends State<ChangeList> {
       if (!mounted) return;
       setState(() {
         _changes.addAll(found);
-        _more = found.length >= _page;
+        _more = found.isNotEmpty;
         _loading = false;
       });
     } on Object catch (error) {
@@ -118,7 +118,15 @@ class _ChangeListState extends State<ChangeList> {
             child: LabelButton('Try again', onPressed: _load),
           ),
         ],
-        if (_more && !_loading)
+        if (_changes.isNotEmpty && _loading)
+          const Padding(
+            padding: EdgeInsets.only(top: Space.md),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: AppProgress.spinner(label: 'Reading older changes'),
+            ),
+          ),
+        if (_more && !_loading && _failure == null)
           Padding(
             padding: const EdgeInsets.only(top: Space.md),
             child: Align(
@@ -161,10 +169,15 @@ class _ChangeRowState extends State<ChangeRow> {
     return known ?? _change.path.split(RegExp('[/:]')).last.replaceFirst(RegExp(r'\.md$'), '');
   }
 
+  Future<ChangeDiff> _read() =>
+      widget.workspace.backend.spaceChangeDiff(_change.path, _change.commit);
+
   void _toggle() => setState(() {
-    _diff = _diff == null
-        ? widget.workspace.backend.spaceChangeDiff(_change.path, _change.commit)
-        : null;
+    _diff = _diff == null ? _read() : null;
+  });
+
+  void _retry() => setState(() {
+    _diff = _read();
   });
 
   void _openPage() => widget.workspace.openPage(_change.path, _title);
@@ -224,14 +237,27 @@ class _ChangeRowState extends State<ChangeRow> {
             child: FutureBuilder<ChangeDiff>(
               future: _diff,
               builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Text(
-                    'Couldn’t read the change. ${failureWords(snapshot.error!)}',
-                    style: TextStyle(fontSize: Font.ui, color: palette.error),
+                // A new future after Try again keeps the old error until it settles.
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Align(
+                    alignment: Alignment.centerLeft,
+                    child: AppProgress.spinner(label: 'Loading change'),
                   );
                 }
-                final diff = snapshot.data;
-                if (diff == null) return const SizedBox(height: 24);
+                if (snapshot.hasError) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Couldn’t read the change. ${failureWords(snapshot.error!)}',
+                        style: TextStyle(fontSize: Font.ui, color: palette.error),
+                      ),
+                      const SizedBox(height: Space.sm),
+                      LabelButton('Try again', onPressed: _retry),
+                    ],
+                  );
+                }
+                final diff = snapshot.data!;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

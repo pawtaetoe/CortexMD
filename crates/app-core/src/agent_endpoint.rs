@@ -92,6 +92,10 @@ pub struct AgentInfo {
     pub token_saved: bool,
 }
 
+// A new token is in use, but the credential store could not forget the old one.
+#[derive(Debug)]
+pub struct OldTokenKept;
+
 struct Running {
     stop: CancellationToken,
     task: JoinHandle<()>,
@@ -172,14 +176,20 @@ impl AgentAccess {
         self.change(|settings| settings.port = port).await
     }
 
-    // A new token; the old one stops working at once. Its store may wait on the OS.
-    pub async fn renew_token(&self) -> AgentInfo {
+    // A new token; the old one stops working at once. Its store may wait on the OS. `Err`
+    // when the store still holds the old token, which would work again after a restart.
+    pub async fn renew_token(&self) -> Result<AgentInfo, OldTokenKept> {
         let endpoint = self.endpoint.lock().await;
         let (token, store) = (self.token.clone(), Arc::clone(&self.store));
-        if let Err(error) = tokio::task::spawn_blocking(move || token.renew(store.as_ref())).await {
-            eprintln!("Couldn't make a new agent token: {error}");
+        match tokio::task::spawn_blocking(move || token.renew(store.as_ref())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                eprintln!("Couldn't forget the old agent token in the credential store: {error}");
+                return Err(OldTokenKept);
+            }
+            Err(error) => eprintln!("Couldn't make a new agent token: {error}"),
         }
-        self.info_of(&endpoint)
+        Ok(self.info_of(&endpoint))
     }
 
     // A client config for Claude Code and other MCP clients, with the URL and header.
@@ -657,6 +667,23 @@ mod tests {
             .local_addr()
             .unwrap()
             .port()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_token_reports_an_old_one_the_store_still_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = VaultService::start(None).unwrap();
+        let (mcp, _) = tools(&service, &service);
+        let store = Arc::new(MemoryStore::new(true));
+        let agents = AgentAccess::new(dir.path().to_path_buf(), mcp, Arc::clone(&store) as _);
+        agents.token.load(store.as_ref());
+        let old = agents.token.value();
+        store
+            .available
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(agents.renew_token().await.is_err());
+        assert!(!agents.token.matches(&old));
+        assert!(!agents.info().await.token_saved);
     }
 
     #[tokio::test(flavor = "multi_thread")]

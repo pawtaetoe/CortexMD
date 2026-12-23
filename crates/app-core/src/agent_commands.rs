@@ -2,8 +2,10 @@
 use vault_core::ErrorCode;
 
 use crate::App;
-use crate::agent_endpoint::{AgentInfo, MIN_PORT};
+use crate::agent_endpoint::{AgentInfo, MIN_PORT, OldTokenKept};
 use crate::commands::{CommandError, CommandResult};
+
+const OLD_TOKEN_KEPT: &str = "Made a new token, but this computer’s password store still holds the old one, so it would work again after a restart. Try New token again.";
 
 impl App {
     pub async fn agent_access_info(&self) -> CommandResult<AgentInfo> {
@@ -29,7 +31,10 @@ impl App {
     }
 
     pub async fn new_agent_token(&self) -> CommandResult<AgentInfo> {
-        Ok(self.agents.renew_token().await)
+        self.agents
+            .renew_token()
+            .await
+            .map_err(|OldTokenKept| CommandError::new(ErrorCode::Internal, OLD_TOKEN_KEPT))
     }
 
     // The JSON an MCP client such as Claude Code takes, with the token; only for the clipboard.

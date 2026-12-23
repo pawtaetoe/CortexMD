@@ -1,10 +1,10 @@
 // The tools over a page (docs/03 §4): History, Share, and its ⋯ menu, the one menu a page has,
 // opened from the page's ⋯, a sidebar row's ⋯, a right-click on the row or a long press on
-// a phone. Its groups: open, edit and Move to Bin, the properties, the strips for the page's
-// layout, the notes' width and the page's font and text size, the agent entries (access and
-// asking for a review), then a More submenu of the file's own entries. Pages that can't change
-// offer only what leaves them as they are; a page shared with the user can't be moved,
-// renamed, duplicated or binned.
+// a phone. Its groups: open, the outline, edit and Move to Bin, the properties, the strips for
+// the page's layout, the notes' width and the page's font and text size, the agent entries
+// (access and asking for a review), then a More submenu of the file's own entries. Pages
+// that can't change offer only what leaves them as they are; a page shared with the user
+// can't be moved, renamed, duplicated or binned.
 import 'package:flutter/material.dart';
 
 import '../../folder/folder_rows.dart' show accessHints, accessLevels;
@@ -23,6 +23,7 @@ import '../share/share_dialog.dart';
 import '../spaces/space_dialogs.dart';
 import '../kit/tokens.dart';
 import 'look_names.dart';
+import 'page_outline.dart';
 import 'move_picker.dart';
 import 'property_bar.dart';
 
@@ -133,6 +134,11 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         MenuEntry('Open in new tab', () => workspace.openInNewTab(path, listed ?? 'Untitled')),
       if (workspace.calendar.list.infoOf(path) != null)
         MenuEntry('Open as calendar', () => workspace.openCalendarOnly(path)),
+    ],
+    // Its headings, while it is open in an editor.
+    [
+      if (workspace.pages.editorOf(path) != null)
+        MenuEntry('Outline…', () => showOutline(context, workspace.pages, path)),
     ],
     [if (canShare(path)) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
     [

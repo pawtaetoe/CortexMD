@@ -17,11 +17,11 @@
             "createdAt": "2026-11-30T09:05:00Z",
             "updatedAt": "2026-12-03T08:00:00Z",
             "author": null,
-            "labels": { "nodes": [{ "name": "docs" }] },
+            "labels": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [{ "name": "docs" }] },
             "assignees": { "nodes": [] },
             "milestone": null,
             "issueType": null,
-            "subIssues": { "nodes": [] },
+            "subIssues": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
             "comments": { "nodes": [] }
           }
         ]

@@ -292,14 +292,25 @@ fn relation_link(text: &str) -> Option<RelationLink> {
 // A gallery card's text: the start of the body's prose, Markdown marks dropped, on one line.
 pub fn excerpt(body: &str) -> String {
     let mut words = String::new();
-    let mut fenced = false;
+    let mut open_fence: Option<(char, usize)> = None;
     for line in body.lines() {
         let line = line.trim();
-        if line.starts_with("```") {
-            fenced = !fenced;
-            continue;
+        let run = fence_run(line);
+        match (open_fence, run) {
+            (None, Some(run)) => {
+                open_fence = Some(run);
+                continue;
+            }
+            // Closes only on the same mark, at least as long, with nothing after it.
+            (Some((mark, length)), Some((run_mark, run_length)))
+                if run_mark == mark && run_length >= length && line.len() == run_length =>
+            {
+                open_fence = None;
+                continue;
+            }
+            _ => {}
         }
-        if fenced || line.is_empty() || is_markup_line(line) {
+        if open_fence.is_some() || line.is_empty() || is_markup_line(line) {
             continue;
         }
         let text = plain_line(line);
@@ -318,6 +329,13 @@ pub fn excerpt(body: &str) -> String {
         Some((cut, _)) => format!("{}…", words[..cut].trim_end()),
         None => words,
     }
+}
+
+// The backtick or tilde run of three or more opening `line`, as `(mark, length)`.
+fn fence_run(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = line.len() - line.trim_start_matches(mark).len();
+    (length >= 3).then_some((mark, length))
 }
 
 // Lines with no prose of their own: embeds, rules, tables, math and HTML.
@@ -621,5 +639,15 @@ mod tests {
         assert!(cut.ends_with('…'));
         assert_eq!(cut.chars().count(), EXCERPT_CHARS);
         assert_eq!(excerpt("![[x.png]]\n"), "");
+    }
+
+    #[test]
+    fn an_excerpt_skips_a_code_block_until_its_own_fence_closes_it() {
+        let nested = "````md\n```\ninner code\n```\n````\nAfter\n";
+        assert_eq!(excerpt(nested), "After");
+        let tilde = "~~~\n```\nstill code\n~~~\nAfter\n";
+        assert_eq!(excerpt(tilde), "After");
+        let info = "```\ncode\n```rust\nstill code\n```\nAfter\n";
+        assert_eq!(excerpt(info), "After");
     }
 }

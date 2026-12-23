@@ -37,9 +37,26 @@ pub struct AgentContext {
 
 // Each user's MCP service with its sessions, made on the user's first request.
 pub struct McpServices {
-    services: Mutex<HashMap<String, McpService>>,
+    services: Mutex<HashMap<String, Served>>,
     // Ends open MCP streams at shutdown, which would otherwise hold it open.
     stop: CancellationToken,
+}
+
+// A user's service and the account row it was made for.
+struct Served {
+    account: UserRow,
+    service: McpService,
+    // Ends this service's open streams once it is replaced.
+    stop: CancellationToken,
+}
+
+// Whether `row` is the account `kept` was made for, as it stands. A promoted user gets a
+// personal vault, and a removed name re-added is a new account (ids can be reused).
+fn same_account(kept: &UserRow, row: &UserRow) -> bool {
+    kept.id == row.id
+        && kept.created_at == row.created_at
+        && kept.vault_id == row.vault_id
+        && kept.guest == row.guest
 }
 
 impl McpServices {
@@ -54,7 +71,17 @@ impl McpServices {
     fn for_agent(&self, context: &AgentContext, state: &AppState) -> McpService {
         let user = &context.user.name;
         let mut services = self.services.lock().unwrap_or_else(PoisonError::into_inner);
-        let service = services.entry(user.clone()).or_insert_with(|| {
+        if let Some(served) = services.get(user)
+            && same_account(&served.account, &context.user)
+        {
+            return served.service.clone();
+        }
+        // A changed account starts afresh; its agents' open sessions end with the old one.
+        if let Some(stale) = services.remove(user) {
+            stale.stop.cancel();
+        }
+        let stop = self.stop.child_token();
+        let service = {
             let identity = AgentIdentity {
                 user: user.clone(),
                 device_id: DEVICE_ID.to_owned(),
@@ -74,10 +101,16 @@ impl McpServices {
             let config = StreamableHttpServerConfig::default()
                 .disable_allowed_hosts()
                 .enforce_origin_validation()
-                .with_cancellation_token(self.stop.child_token());
+                .with_cancellation_token(stop.clone());
             streamable_http_service(tools, config)
-        });
-        service.clone()
+        };
+        let served = Served {
+            account: context.user.clone(),
+            service: service.clone(),
+            stop,
+        };
+        services.insert(user.clone(), served);
+        service
     }
 }
 

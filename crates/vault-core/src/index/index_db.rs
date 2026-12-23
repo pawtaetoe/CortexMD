@@ -4,7 +4,10 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
+    params_from_iter,
+};
 
 use crate::error::Result;
 use crate::index::extract::NoteFacts;
@@ -95,6 +98,9 @@ const CALENDAR_LIMIT: i64 = 1000;
 const PREVIEW_BODY_CHARS: i64 = 1500;
 // Trigram matching needs at least three characters.
 const MIN_TRIGRAM_CHARS: usize = 3;
+// A literal match's snippet: characters kept before the first term, and in all.
+const LITERAL_SNIPPET_LEAD: i64 = 40;
+const LITERAL_SNIPPET_CHARS: i64 = 100;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 // When a file was last indexed, to skip unchanged files on scan.
@@ -378,11 +384,38 @@ impl IndexDb {
         filter: &SearchFilter,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
+        // SQLite ends a query string at a NUL, so control characters only separate words.
+        let query: String = query
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let query = query.as_str();
         let limit = limit as i64;
         let (note_type, status) = (filter.note_type, filter.status);
         let under = filter
             .under
             .map(|prefix| format!("{}%", escape_like(prefix)));
+        // The word index drops punctuation and most emoji, so such a query matches literally.
+        if !query.trim().is_empty() && !query.chars().any(char::is_alphanumeric) {
+            let terms: Vec<&str> = query.split_whitespace().collect();
+            let each_found: String = (6..6 + terms.len())
+                .map(|index| {
+                    format!(" AND (instr(n.title, ?{index}) > 0 OR instr(c.body, ?{index}) > 0)")
+                })
+                .collect();
+            let mut values: Vec<&dyn ToSql> = vec![&"", &limit, &note_type, &status, &under];
+            values.extend(terms.iter().map(|term| term as &dyn ToSql));
+            return self.hits(
+                &format!(
+                    "SELECT {HIT_COLUMNS},
+                     substr(c.body, max(instr(c.body, ?6) - {LITERAL_SNIPPET_LEAD}, 1), {LITERAL_SNIPPET_CHARS})
+                     FROM notes_cjk c JOIN notes n ON n.id = c.rowid
+                     WHERE {HIT_FILTER}{each_found}
+                     ORDER BY instr(n.title, ?6) = 0, n.title LIMIT ?2"
+                ),
+                params_from_iter(values),
+            );
+        }
         if !query.chars().any(is_cjk) {
             return match fts_query(query) {
                 Some(fts) => self.hits(
@@ -397,25 +430,36 @@ impl IndexDb {
                 None => Ok(Vec::new()),
             };
         }
-        let query = query.trim();
-        if query.chars().count() >= MIN_TRIGRAM_CHARS {
-            return self.hits(
-                &format!(
-                    "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
-                     FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
-                     WHERE notes_cjk MATCH ?1 AND {HIT_FILTER} ORDER BY rank LIMIT ?2"
-                ),
-                params![quote_phrase(query), limit, note_type, status, under],
-            );
-        }
-        self.hits(
-            &format!(
+        // Each word must appear, not the whole query as one run:
+        // - Words of 3+ chars match as trigram phrases in title or body.
+        // - Shorter words, too short for trigrams, must be in the title.
+        let (phrases, short): (Vec<&str>, Vec<&str>) = query
+            .split_whitespace()
+            .partition(|word| word.chars().count() >= MIN_TRIGRAM_CHARS);
+        let matched = phrases
+            .into_iter()
+            .map(quote_phrase)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let short: Vec<String> = short.into_iter().map(escape_like).collect();
+        let in_title: String = (6..6 + short.len())
+            .map(|index| format!(" AND n.title LIKE '%' || ?{index} || '%' ESCAPE '\\'"))
+            .collect();
+        let mut values: Vec<&dyn ToSql> = vec![&matched, &limit, &note_type, &status, &under];
+        values.extend(short.iter().map(|word| word as &dyn ToSql));
+        let sql = if matched.is_empty() {
+            format!(
                 "SELECT {HIT_COLUMNS}, '' FROM notes n
-                 WHERE n.title LIKE '%' || ?1 || '%' ESCAPE '\\' AND {HIT_FILTER}
-                 ORDER BY n.title LIMIT ?2"
-            ),
-            params![escape_like(query), limit, note_type, status, under],
-        )
+                 WHERE {HIT_FILTER}{in_title} ORDER BY n.title LIMIT ?2"
+            )
+        } else {
+            format!(
+                "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
+                 FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+                 WHERE notes_cjk MATCH ?1 AND {HIT_FILTER}{in_title} ORDER BY rank LIMIT ?2"
+            )
+        };
+        self.hits(&sql, params_from_iter(values))
     }
 
     // Notes linking to `path` via `[[folder/slug]]`, case-insensitively.
@@ -1033,8 +1077,13 @@ fn delete_rows(tx: &Transaction, id: i64) -> Result<()> {
 }
 
 // Quotes every term so user text is never FTS syntax; the last term matches as a prefix.
+// Terms without letters or digits are dropped, as the word index holds no such words.
 fn fts_query(query: &str) -> Option<String> {
-    let terms: Vec<String> = query.split_whitespace().map(quote_phrase).collect();
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .filter(|term| term.chars().any(char::is_alphanumeric))
+        .map(quote_phrase)
+        .collect();
     let last = terms.last()?;
     let mut quoted = terms[..terms.len() - 1].to_vec();
     quoted.push(format!("{last}*"));
@@ -1102,6 +1151,53 @@ mod tests {
         assert_eq!(paths(db.search("consen", 10).unwrap()).len(), 2);
         assert!(db.search("\"unbalanced (", 10).unwrap().is_empty());
         assert!(db.search("   ", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_for_punctuation_or_emoji_only_text_matches_it_literally() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "a.md",
+            "---\ntitle: Arrows\n---\nAlpha -> beta!!! 🙂 👍 ❤️ 👨\u{200d}👩\u{200d}👧\n",
+        );
+        index_note(
+            &mut db,
+            "b.md",
+            "---\ntitle: Plain\n---\nNo symbols here.\n",
+        );
+        index_note(&mut db, "c.md", "---\ntitle: Done 👍\n---\nBody.\n");
+        for query in ["!!!", "->", "🙂", "❤️", "👨\u{200d}👩\u{200d}👧", "-> 🙂"] {
+            assert_eq!(
+                paths(db.search(query, 10).unwrap()),
+                vec!["a.md"],
+                "{query:?}"
+            );
+        }
+        assert_eq!(paths(db.search("👍", 10).unwrap()), vec!["c.md", "a.md"]);
+        let hit = &db.search("->", 10).unwrap()[0];
+        assert!(
+            hit.snippet.starts_with("Alpha -> beta"),
+            "{:?}",
+            hit.snippet
+        );
+        for query in ["#", "...", "🎉", "-> 🎉", "\"", "%", "_", "* ^ :"] {
+            assert!(db.search(query, 10).unwrap().is_empty(), "{query:?}");
+        }
+    }
+
+    #[test]
+    fn search_ignores_symbol_terms_beside_words_and_control_characters() {
+        let (_dir, mut db) = open();
+        index_note(&mut db, "a.md", "---\ntitle: Alpha\n---\nBody.\n");
+        index_note(&mut db, "b.md", "---\ntitle: Beta 🙂\n---\nBody.\n");
+        assert_eq!(paths(db.search("alpha -", 10).unwrap()), vec!["a.md"]);
+        assert!(db.search("alpha - beta", 10).unwrap().is_empty());
+        assert_eq!(paths(db.search("- beta 🎉", 10).unwrap()), vec!["b.md"]);
+        assert_eq!(paths(db.search("alpha!!!", 10).unwrap()), vec!["a.md"]);
+        assert_eq!(paths(db.search("alpha\u{0}", 10).unwrap()), vec!["a.md"]);
+        assert!(db.search("\u{0}", 10).unwrap().is_empty());
+        assert!(db.search("\u{0}\u{0}", 10).unwrap().is_empty());
     }
 
     #[test]
@@ -1303,6 +1399,47 @@ mod tests {
         assert_eq!(paths(db.search("共識演算", 10).unwrap()), vec!["zh.md"]);
         assert_eq!(paths(db.search("分散", 10).unwrap()), Vec::<String>::new());
         assert_eq!(paths(db.search("會議", 10).unwrap()), vec!["zh.md"]);
+    }
+
+    #[test]
+    fn a_cjk_search_finds_words_apart() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "zh.md",
+            "---\ntitle: 會議紀錄\n---\n共識演算法的討論，以及分散式系統。\n",
+        );
+        index_note(
+            &mut db,
+            "other.md",
+            "---\ntitle: 筆記\n---\n共識演算法的討論。\n",
+        );
+        assert_eq!(
+            paths(db.search("共識演算 分散式", 10).unwrap()),
+            vec!["zh.md"]
+        );
+        assert_eq!(
+            paths(db.search("共識演算 會議", 10).unwrap()),
+            vec!["zh.md"]
+        );
+        assert_eq!(paths(db.search("會議 紀錄", 10).unwrap()), vec!["zh.md"]);
+        assert!(db.search("共識演算 不存在", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mixed_cjk_and_latin_search_needs_both() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "both.md",
+            "---\ntitle: Notes\n---\nThe API needs a 設計方案 first.\n",
+        );
+        index_note(&mut db, "cjk.md", "---\ntitle: Plan\n---\n設計方案 only.\n");
+        index_note(&mut db, "latin.md", "---\ntitle: Api\n---\nAPI only.\n");
+        assert_eq!(
+            paths(db.search("api 設計方案", 10).unwrap()),
+            vec!["both.md"]
+        );
     }
 
     #[test]

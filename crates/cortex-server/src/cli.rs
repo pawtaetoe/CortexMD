@@ -39,7 +39,7 @@ enum Command {
         #[arg(long, help = PASSWORD_STDIN_HELP)]
         password_stdin: bool,
     },
-    #[command(about = "Set or reset a user's password; a reset signs out their devices")]
+    #[command(about = "Set or reset a user's password; a reset signs out their devices and agents")]
     Password {
         user: String,
         #[arg(long, help = PASSWORD_STDIN_HELP)]

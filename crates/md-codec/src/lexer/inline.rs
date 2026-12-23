@@ -6,14 +6,21 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::block::{advance, collapse_ws, remove_escapes};
+use super::extensions::Ahead;
 use super::rules::{
     ANY_PUNCTUATION, AUTOLINK, BACKPEDAL, BLOCK_SKIP, BR, CODESPAN, DEL_LDELIM, DEL_RDELIM,
     EM_STRONG_LDELIM, EM_STRONG_RDELIM_AST, EM_STRONG_RDELIM_UND, ESCAPE, INLINE_TEXT, LINK,
     NOLINK, PUNCTUATION, REFLINK, REFLINK_SEARCH, TAG_RULE,
 };
-use super::{Kind, Lexer, LinkDef, Token, shared};
-use crate::js::{self, Captures, captures, find_at, group, re, test};
+use super::{Kind, Lexer, LinkDef, Token, Uses, shared};
+use crate::escape::INLINE_MATH;
+use crate::js::{self, Captures, WS, captures, find_at, find_at_starts, group, re, test};
+use crate::links::is_plain_link;
 
+static HTML_OPEN: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i)^<[{WS}]*([A-Za-z0-9_-]+)(?:[{WS}]|>|/|$)")));
+static HTML_CLOSE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r"(?i)^</[{WS}]*[A-Za-z0-9_-]+")));
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
 
 // The character before a delimiter run, as JS sees `raw.slice(-1)`.
@@ -87,6 +94,116 @@ fn link_text(token_kind: Kind, raw: &str, text: &str) -> Token {
     token
 }
 
+// An inline link or image as written, escapes kept.
+struct LinkParts {
+    raw: String,
+    label: String,
+    href: String,
+    title: String,
+}
+
+// Whether `src` starts with an inline link or image.
+pub(crate) fn starts_inline_link(src: &str) -> bool {
+    link_parts(src).is_some()
+}
+
+// The address in `<...>` when that is all of `src`.
+pub(crate) fn autolink_address(src: &str) -> Option<&str> {
+    let caps = captures(&AUTOLINK, src)?;
+    group(&caps, 1).filter(|address| address.len() + 2 == src.len())
+}
+
+// Where the link or image leading `src` ends, when it is one with a plain address, or None
+// when only the whole rule can tell. The rule reads an address to the last `)` before a
+// space, so in a long run of links it would read the rest of the run for each of them.
+fn plain_link_end(src: &str) -> Option<usize> {
+    if !src.starts_with(['[', '!']) {
+        return None;
+    }
+    let start = src.find("](")? + 2;
+    let address = &src[start..];
+    let is_plain = !address.starts_with(|c: char| c == '<' || c == '\u{feff}' || c.is_whitespace());
+    // A code span in the label may hold the `](`.
+    if !is_plain || src[..start].contains('`') {
+        return None;
+    }
+    let mut open = 0;
+    let mut chars = address.char_indices().take_while(|(_, c)| *c > ' ');
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => open += 1,
+            ')' if open == 0 => return Some(start + index + 1),
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn link_parts(src: &str) -> Option<LinkParts> {
+    let caps = plain_link_end(src)
+        .and_then(|end| captures(&LINK, &src[..end]))
+        .or_else(|| captures(&LINK, src))?;
+    let mut whole = group(&caps, 0)?.to_string();
+    let label = group(&caps, 1)?.to_string();
+    let mut href = group(&caps, 2).unwrap_or("").to_string();
+    let mut title_group = group(&caps, 3).map(str::to_string);
+
+    let trimmed_url = js::trim(&href).to_string();
+    if trimmed_url.starts_with('<') {
+        if !trimmed_url.ends_with('>') {
+            return None;
+        }
+        let before = &trimmed_url[..trimmed_url.len() - 1];
+        let slashes = before.len() - before.trim_end_matches('\\').len();
+        if (slashes + 1).is_multiple_of(2) {
+            return None;
+        }
+    } else {
+        match find_closing_paren(&href) {
+            Err(()) => return None,
+            Ok(Some(index)) => {
+                let start = if whole.starts_with('!') { 5 } else { 4 };
+                let link_len = start + label.len() + index;
+                href.truncate(index);
+                let mut end = link_len.min(whole.len());
+                while !whole.is_char_boundary(end) {
+                    end += 1;
+                }
+                whole = js::trim(&whole[..end]).to_string();
+                title_group = Some(String::new());
+            }
+            Ok(None) => {}
+        }
+    }
+
+    let title = match title_group {
+        Some(t) if !t.is_empty() => {
+            let mut chars = t.chars();
+            chars.next();
+            chars.next_back();
+            chars.as_str().to_string()
+        }
+        _ => String::new(),
+    };
+    let mut href = js::trim(&href).to_string();
+    if href.starts_with('<') {
+        let mut chars = href.chars();
+        chars.next();
+        chars.next_back();
+        href = chars.as_str().to_string();
+    }
+    Some(LinkParts {
+        raw: whole,
+        label,
+        href,
+        title,
+    })
+}
+
 impl Lexer {
     pub(crate) fn inline_tokens(&mut self, src: &str) -> Vec<Token> {
         let masked = self.mask(src);
@@ -94,6 +211,7 @@ impl Lexer {
         let mut rest = src;
         let mut keep_prev = false;
         let mut prev = Prev::None;
+        let mut ahead = Ahead::new(src);
 
         while !rest.is_empty() {
             if !keep_prev {
@@ -102,7 +220,7 @@ impl Lexer {
             keep_prev = false;
 
             if self.use_extensions
-                && let Some(token) = self.inline_extension(rest)
+                && let Some(token) = self.inline_extension(rest, &mut ahead)
             {
                 rest = advance(rest, token.raw.len());
                 tokens.push(token);
@@ -169,11 +287,12 @@ impl Lexer {
             }
 
             let mut cut = rest;
+            let offset = ahead.offset_of(rest);
             if self.use_extensions
                 && let Some(first) = rest.chars().next()
-                && let Some(index) = Self::inline_start(&rest[first.len_utf8()..])
+                && let Some(index) = Self::inline_start(&mut ahead, offset + first.len_utf8())
             {
-                cut = &rest[..first.len_utf8() + index];
+                cut = &rest[..index - offset];
             }
             if let Some(caps) = captures(&INLINE_TEXT, cut) {
                 let raw = group(&caps, 0).unwrap_or("");
@@ -195,6 +314,9 @@ impl Lexer {
             // marked throws here; inline text matches any non-empty source.
             break;
         }
+        if !self.links.is_empty() {
+            note_html_pairs(&tokens);
+        }
         tokens
     }
 
@@ -204,7 +326,7 @@ impl Lexer {
 
         if !self.links.is_empty() {
             let mut pos = 0;
-            while let Some(caps) = find_at(&REFLINK_SEARCH, &masked, pos) {
+            while let Some(caps) = find_at_starts(&REFLINK_SEARCH, &masked, pos, &['!', '[']) {
                 let whole = caps
                     .get(0)
                     .map(|m| (m.start(), m.end(), m.as_str().to_string()));
@@ -225,21 +347,21 @@ impl Lexer {
             }
         }
 
+        masked = Self::hide_code_spans(&masked);
+
         let mut pos = 0;
         while let Some(caps) = find_at(&ANY_PUNCTUATION, &masked, pos) {
             let Some(m) = caps.get(0) else { break };
             let (start, end) = (m.start(), m.end());
-            let skipped = js::utf16_len(m.as_str()).saturating_sub(2);
-            masked.replace_range(start..end, "++");
-            // JS resumes past the old match, skipping the units an astral match lost.
-            pos = start + 2;
-            for c in masked[pos..].chars().take(skipped) {
-                pos += c.len_utf8();
-            }
+            // As wide as the escape, where marked writes `++` even for an emoji and
+            // shifts every later offset.
+            let replacement = "+".repeat(js::utf16_len(m.as_str()));
+            masked.replace_range(start..end, &replacement);
+            pos = start + replacement.len();
         }
 
         let mut pos = 0;
-        while let Some(caps) = find_at(&BLOCK_SKIP, &masked, pos) {
+        while let Some(caps) = find_at_starts(&BLOCK_SKIP, &masked, pos, &['[', '<']) {
             let Some(m) = caps.get(0) else { break };
             let (start, end) = (m.start(), m.end());
             let replacement = bracket_mask(js::utf16_len(m.as_str()));
@@ -247,6 +369,45 @@ impl Lexer {
             pos = start + replacement.len();
         }
         masked
+    }
+
+    // Hides the code spans the inline loop will read, and links, whose parts may hold
+    // backticks. Matching backticks in the masked text alone pairs them wrongly when a
+    // span holds backticks or ends in a backslash.
+    fn hide_code_spans(src: &str) -> String {
+        if !src.contains('`') {
+            return src.to_string();
+        }
+        let mut hidden = String::with_capacity(src.len());
+        let mut ahead = Ahead::new(src);
+        let mut rest = src;
+        while let Some(at) = rest.find(['\\', '`', '<', '[', '$']) {
+            hidden.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let end_of = |regex: &Regex| captures(regex, rest)?.get(0).map(|m| m.end());
+            let (end, hide) = match rest.as_bytes()[0] {
+                b'\\' => (end_of(&ESCAPE), false),
+                b'`' => (end_of(&CODESPAN), true),
+                b'<' => (end_of(&TAG_RULE).or_else(|| end_of(&AUTOLINK)), false),
+                b'$' => (end_of(&INLINE_MATH), false),
+                _ => match Self::wikilink(rest, &mut ahead) {
+                    Some(token) => (Some(token.raw.len()), false),
+                    None => (link_parts(rest).map(|link| link.raw.len()), true),
+                },
+            };
+            // An unclosed backtick run is skipped whole: no shorter one starts inside it.
+            let run = rest.len() - rest.trim_start_matches('`').len();
+            let (token, after) = rest.split_at(end.unwrap_or(run.max(1)));
+            if hide && end.is_some() {
+                let inside = js::utf16_len(token).saturating_sub(2);
+                hidden.push_str(&format!("+{}+", "a".repeat(inside)));
+            } else {
+                hidden.push_str(token);
+            }
+            rest = after;
+        }
+        hidden.push_str(rest);
+        hidden
     }
 
     fn escape(src: &str) -> Option<Token> {
@@ -267,77 +428,38 @@ impl Lexer {
     }
 
     fn link(&mut self, src: &str) -> Option<Token> {
-        let caps = captures(&LINK, src)?;
-        let mut whole = group(&caps, 0)?.to_string();
-        let label = group(&caps, 1)?.to_string();
-        let mut href = group(&caps, 2).unwrap_or("").to_string();
-        let mut title_group = group(&caps, 3).map(str::to_string);
-
-        let trimmed_url = js::trim(&href).to_string();
-        if trimmed_url.starts_with('<') {
-            if !trimmed_url.ends_with('>') {
-                return None;
-            }
-            let before = &trimmed_url[..trimmed_url.len() - 1];
-            let slashes = before.len() - before.trim_end_matches('\\').len();
-            if (slashes + 1).is_multiple_of(2) {
-                return None;
-            }
-        } else {
-            match find_closing_paren(&href) {
-                Err(()) => return None,
-                Ok(Some(index)) => {
-                    let start = if whole.starts_with('!') { 5 } else { 4 };
-                    let link_len = start + label.len() + index;
-                    href.truncate(index);
-                    let mut end = link_len.min(whole.len());
-                    while !whole.is_char_boundary(end) {
-                        end += 1;
-                    }
-                    whole = js::trim(&whole[..end]).to_string();
-                    title_group = Some(String::new());
-                }
-                Ok(None) => {}
-            }
-        }
-
-        let title = match title_group {
-            Some(t) if !t.is_empty() => {
-                let mut chars = t.chars();
-                chars.next();
-                chars.next_back();
-                chars.as_str().to_string()
-            }
-            _ => String::new(),
+        let link = link_parts(src)?;
+        let target = LinkDef {
+            href: remove_escapes(&link.href),
+            title: (!link.title.is_empty()).then(|| remove_escapes(&link.title)),
+            ..LinkDef::default()
         };
-        let mut href = js::trim(&href).to_string();
-        if href.starts_with('<') {
-            let mut chars = href.chars();
-            chars.next();
-            chars.next_back();
-            href = chars.as_str().to_string();
-        }
-        let link = LinkDef {
-            href: remove_escapes(&href),
-            title: (!title.is_empty()).then(|| remove_escapes(&title)),
-        };
-        Some(self.output_link(&whole, &label, &link))
+        Some(self.output_link(&link.raw, &link.label, &target))
     }
 
     fn output_link(&mut self, raw: &str, label: &str, link: &LinkDef) -> Token {
-        let text = label.replace("\\[", "[").replace("\\]", "]");
-        self.in_link = true;
-        let children = self.inline_tokens(&text);
-        self.in_link = false;
         let kind = if raw.starts_with('!') {
             Kind::Image
         } else {
             Kind::Link
         };
-        let mut token = link_text(kind, raw, &text);
+        let mut token = link_text(kind, raw, label);
         token.href = link.href.clone();
         token.title = link.title.clone().filter(|t| !t.is_empty());
-        token.tokens = shared(children);
+
+        // Escapes stay, where marked drops those of brackets and reads `\[a\](b)` as a link.
+        self.in_link = true;
+        token.tokens = shared(self.inline_tokens(label));
+        self.in_link = false;
+
+        token.uses = link.uses.clone();
+        token.uses.set(Uses {
+            as_inline_link: true,
+            ..token.uses.get()
+        });
+        if is_plain_link(&token) {
+            note_written(&token);
+        }
         token
     }
 
@@ -345,13 +467,26 @@ impl Lexer {
         let caps = captures(&REFLINK, src).or_else(|| captures(&NOLINK, src))?;
         let whole = group(&caps, 0)?;
         let label = group(&caps, 1).unwrap_or("");
-        let reference = group(&caps, 2).filter(|r| !r.is_empty()).unwrap_or(label);
-        let key = collapse_ws(reference).to_lowercase();
-        let Some(link) = self.links.get(&key).cloned() else {
+        let Some(link) = self.links.get(&reference_key(&caps)).cloned() else {
             let first = whole.chars().next().map(String::from).unwrap_or_default();
             return Some(link_text(Kind::Text, &first, &first));
         };
         Some(self.output_link(whole, label, &link))
+    }
+
+    // Gives every reference in `src` an address, for text read apart from its note.
+    pub(crate) fn define_references(&mut self, src: &str, href: &str) {
+        for (at, _) in src.match_indices('[') {
+            let rest = &src[at..];
+            let Some(label) = reference_label(rest) else {
+                continue;
+            };
+            let link = LinkDef {
+                href: href.to_string(),
+                ..LinkDef::default()
+            };
+            self.links.insert(label, link);
+        }
     }
 
     fn em_strong(&mut self, src: &str, masked: &str, prev: Prev) -> Option<Token> {
@@ -397,6 +532,8 @@ impl Lexer {
                 delim_total += r_length;
                 continue;
             } else if (present(&m, 5) || present(&m, 6))
+                // Not where it closes emphasis inside this one, which marked gets wrong.
+                && delim_total != l_length as i64 + r_length
                 && l_length % 3 != 0
                 && (l_length as i64 + r_length) % 3 == 0
             {
@@ -526,6 +663,65 @@ impl Lexer {
         token.tokens = shared(vec![link_text(Kind::Text, &whole, &whole)]);
         Some(token)
     }
+}
+
+// Notes that `token` is saved as written, so the definitions named in it have to stay.
+fn note_written(token: &Token) {
+    token.uses.set(Uses {
+        as_written: true,
+        ..token.uses.get()
+    });
+    token.tokens.borrow().iter().for_each(note_written);
+}
+
+// A tag up to its closing one is saved as written.
+fn note_html_pairs(tokens: &[Token]) {
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(close_at) = closing_html(tokens, index) {
+            tokens[index..close_at].iter().for_each(note_written);
+            index = close_at;
+        }
+        index += 1;
+    }
+}
+
+// Index of the closing tag that pairs with the opening tag at `index`.
+pub(crate) fn closing_html(tokens: &[Token], index: usize) -> Option<usize> {
+    let raw = &tokens[index].raw;
+    if tokens[index].kind != Kind::Html || test(&HTML_CLOSE, raw) || raw.ends_with("/>") {
+        return None;
+    }
+    let caps = captures(&HTML_OPEN, raw)?;
+    let name = group(&caps, 1)?;
+    // JS `\b` with ASCII word characters.
+    let boundary = if name.ends_with('-') {
+        "(?=[A-Za-z0-9_])"
+    } else {
+        "(?![A-Za-z0-9_])"
+    };
+    let closing = re(&format!(
+        r"(?i)^</[{WS}]*{}{boundary}",
+        fancy_regex::escape(name)
+    ));
+    let is_closing = |token: &Token| token.kind == Kind::Html && test(&closing, &token.raw);
+    let after = index + 1;
+    Some(after + tokens[after..].iter().position(is_closing)?)
+}
+
+// The definition a reference link's match names.
+fn reference_key(caps: &Captures) -> String {
+    let reference = group(caps, 2)
+        .filter(|reference| !reference.is_empty())
+        .or_else(|| group(caps, 1))
+        .unwrap_or("");
+    collapse_ws(reference).to_lowercase()
+}
+
+// The definition the reference link opening `src` names.
+pub(crate) fn reference_label(src: &str) -> Option<String> {
+    let caps = captures(&REFLINK, src).or_else(|| captures(&NOLINK, src))?;
+    Some(reference_key(&caps))
 }
 
 // `raw.slice(n, -n)` for ASCII delimiters.

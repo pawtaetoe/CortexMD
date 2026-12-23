@@ -1,5 +1,6 @@
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
+import { withoutMissingImages } from '../diagramImages.js'
 
 // Pause after the last keystroke before redrawing a diagram.
 const REDRAW_DELAY_MS = 300
@@ -8,20 +9,39 @@ const lowlight = createLowlight(common)
 
 let mermaidReady = null
 let diagramCount = 0
+let darkScheme = null
 
-// Mermaid is large, so it loads on the first diagram. `strict` drops scripts and
-// click handlers from diagram text.
+// Mounted diagrams, redrawn when the OS switches between light and dark.
+const liveDiagrams = new Set()
+
+// - `strict` drops scripts and click handlers from diagram text.
+// - Mermaid's own error drawing would stay on the page, over the note.
+function configure(mermaid) {
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    theme: darkScheme?.matches ? 'dark' : 'neutral',
+  })
+}
+
+// Mermaid is large, so it loads on the first diagram.
 function loadMermaid() {
   mermaidReady ??= import('mermaid').then(({ default: mermaid }) => {
-    const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: dark ? 'dark' : 'neutral',
-    })
+    configure(mermaid)
     return mermaid
   })
   return mermaidReady
+}
+
+// One listener for every diagram, set up by the first.
+function followColourScheme() {
+  if (darkScheme || !window.matchMedia) return
+  darkScheme = window.matchMedia('(prefers-color-scheme: dark)')
+  darkScheme.addEventListener('change', async () => {
+    configure(await loadMermaid())
+    for (const view of liveDiagrams) view.redraw()
+  })
 }
 
 // Draws a ```` ```mermaid ```` block as its diagram, showing the source while the caret is
@@ -33,6 +53,8 @@ class MermaidView {
   #diagram
   #timer = null
   #drawn = null
+  #draws = 0
+  #drawnOk = false
 
   constructor(node, editor, getPos) {
     this.#node = node
@@ -51,7 +73,16 @@ class MermaidView {
     this.#diagram.addEventListener('dblclick', () => this.#editSource())
     this.dom.append(pre, this.#diagram)
     editor.on('selectionUpdate', this.#onSelection)
+    editor.on('update', this.#label)
     this.#onSelection()
+    followColourScheme()
+    liveDiagrams.add(this)
+    this.#draw()
+  }
+
+  // Draws again even when the source is unchanged, e.g. in the other colour scheme.
+  redraw() {
+    this.#drawn = null
     this.#draw()
   }
 
@@ -73,7 +104,9 @@ class MermaidView {
 
   destroy() {
     clearTimeout(this.#timer)
+    liveDiagrams.delete(this)
     this.#editor.off('selectionUpdate', this.#onSelection)
+    this.#editor.off('update', this.#label)
   }
 
   // Source shows while the caret is inside, or while there is nothing to draw.
@@ -85,6 +118,19 @@ class MermaidView {
     this.dom.classList.toggle('is-editing', inside || !this.#node.textContent.trim())
   }
 
+  // Only an editable note offers to open the source; read and comment links can't.
+  #label = () => {
+    if (!this.#drawnOk) {
+      this.#diagram.removeAttribute('aria-label')
+      return
+    }
+    const editable = this.#editor.isEditable
+    this.#diagram.setAttribute(
+      'aria-label',
+      editable ? 'Diagram. Double-click to edit its source.' : 'Diagram',
+    )
+  }
+
   #editSource() {
     const pos = this.#getPos()
     if (typeof pos === 'number') this.#editor.commands.focus(pos + 1 + this.#node.content.size)
@@ -94,9 +140,11 @@ class MermaidView {
     const source = this.#node.textContent
     if (source === this.#drawn) return
     this.#drawn = source
+    const draw = ++this.#draws
     this.#onSelection()
     if (!source.trim()) {
       this.#diagram.replaceChildren()
+      this.#showDrawn(false)
       return
     }
     // The first draw waits for Mermaid to load: hold the space so nothing below jumps.
@@ -109,26 +157,56 @@ class MermaidView {
     try {
       const mermaid = await loadMermaid()
       diagramCount += 1
-      const { svg } = await mermaid.render(`mermaid-diagram-${diagramCount}`, source)
-      // A newer edit started its own draw meanwhile.
-      if (source !== this.#drawn) return
+      const id = `mermaid-diagram-${diagramCount}`
+      const { svg } = await withoutMissingImages(() => mermaid.render(id, source))
+      // A newer edit or colour scheme started its own draw meanwhile.
+      if (draw !== this.#draws) return
       this.#diagram.innerHTML = svg
-      this.#diagram.setAttribute('aria-label', 'Diagram. Double-click to edit its source.')
-      this.dom.classList.remove('has-error')
+      this.#showDrawn(true)
     } catch (error) {
-      if (source !== this.#drawn) return
+      if (draw !== this.#draws) return
       const message = document.createElement('p')
       message.className = 'mermaid-error'
       message.textContent = `Couldn’t draw this diagram. ${error?.message ?? ''}`.trim()
       this.#diagram.replaceChildren(message)
-      this.#diagram.removeAttribute('aria-label')
+      this.#showDrawn(false)
       this.dom.classList.add('has-error')
     }
   }
+
+  #showDrawn(ok) {
+    this.#drawnOk = ok
+    if (ok) this.dom.classList.remove('has-error')
+    this.#label()
+  }
+}
+
+// One longer than any fence-like run opening a line of `code`, at least three, so no content
+// line closes the block. Tildes only for a language with a backtick, which ends a fence of
+// backticks. Mirrors md-codec's `code_block_fence`.
+function codeBlockFence(code, language) {
+  const mark = language.includes('`') ? '~' : '`'
+  const opening = new RegExp(`^ {0,3}(${mark}*)`)
+  const longest = code
+    .split('\n')
+    .reduce((most, line) => Math.max(most, opening.exec(line)[1].length), 0)
+  return mark.repeat(Math.max(longest + 1, 3))
 }
 
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  // Upstream drops a block whose fence is indented.
+  parseMarkdown(token, helpers) {
+    return this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+  },
+
+  renderMarkdown(node, h) {
+    const language = node.attrs?.language || ''
+    const code = node.content ? h.renderChildren(node.content) : ''
+    const fence = codeBlockFence(code, language)
+    return `${fence}${language}\n${code}\n${fence}`
+  },
+
   addNodeView() {
     return ({ node, editor, getPos }) => {
       if (node.attrs.language !== 'mermaid') return null

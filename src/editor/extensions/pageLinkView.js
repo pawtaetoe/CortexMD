@@ -1,7 +1,7 @@
 import { Extension } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { tabIntent } from '../../tabs/openIntent.js'
+import { isPlainClick, tabIntent } from '../../tabs/openIntent.js'
 import { isNoAccessLink, isPageLinkLine, isSpaceLink, linkedPath, linkTitle } from '../pageLinks.js'
 
 export const PAGE_LINKS_KEY = new PluginKey('pageLinks')
@@ -17,6 +17,8 @@ const NO_ISSUES = { target: () => null, mount: () => () => {} }
 // - `onIssue(issue)`: opens the issue an `[[gh:owner/repo#12]]` chip names.
 // - `issues`: `{ target(target), mount(dom, issue) }` for issue chips (issueChip.js); left
 //   out, as in the public-link web view, `gh:` links are plain links.
+// - `hrefFor(path)`: an address for a link to a page that exists. A read-only editor then
+//   leaves Enter, Ctrl/⌘, Shift and middle clicks to the browser, which follows it.
 // A projected link to what the reader can't see, `[[?<token>]]`, shows an inert No access
 // (docs/06 §10, Decided Defaults 22).
 export const PageLinks = Extension.create({
@@ -30,12 +32,13 @@ export const PageLinks = Extension.create({
       onIssue: () => {},
       from: '',
       issues: NO_ISSUES,
+      hrefFor: null,
     }
   },
 
   addProseMirrorPlugins() {
-    const { onOpen, onIssue, from, issues } = this.options
-    const decorate = (pages, doc) => withDecorations(pages, doc, from, issues.target)
+    const { onOpen, onIssue, from, issues, hrefFor } = this.options
+    const decorate = (pages, doc) => withDecorations(pages, doc, from, issues.target, hrefFor)
     // A link to a page that does not exist yet has nothing to open.
     const open = (state, node, tab) => {
       const issue = issues.target(node.attrs.target)
@@ -45,10 +48,17 @@ export const PageLinks = Extension.create({
       const path = linkedPath(node.attrs.target, titles, from)
       if (titles.has(path)) onOpen(path, titles.get(path), tab)
     }
-    // The link a middle press landed on, if any.
+    // The link DOM an event landed on, if any.
+    const linkDom = (view, event) => {
+      const dom = event.target?.closest?.('.wikilink')
+      return dom && view.dom.contains(dom) ? dom : null
+    }
+    // The browser follows an addressed link itself, except in an editable view.
+    const browserOpens = (view, dom) => !view.editable && dom.hasAttribute('href')
+    // The link a middle press landed on, if any, unless the browser opens it.
     const linkAt = (view, event) => {
-      const dom = event.button === 1 && event.target.closest?.('.wikilink')
-      if (!dom || !view.dom.contains(dom)) return null
+      const dom = event.button === 1 && linkDom(view, event)
+      if (!dom || browserOpens(view, dom)) return null
       const node = view.state.doc.nodeAt(view.posAtDOM(dom, 0))
       return node?.type.name === 'wikilink' ? node : null
     }
@@ -66,10 +76,13 @@ export const PageLinks = Extension.create({
         props: {
           decorations: (state) => PAGE_LINKS_KEY.getState(state).decorations,
           nodeViews: {
-            wikilink: (node, _view, _getPos, decorations) => linkView(node, decorations, issues),
+            wikilink: (node, view, _getPos, decorations) =>
+              linkView(node, view, decorations, issues),
           },
           handleClickOn(view, _pos, node, _nodePos, event) {
             if (node.type.name !== 'wikilink') return false
+            const dom = linkDom(view, event)
+            if (dom && browserOpens(view, dom) && !isPlainClick(event)) return false
             open(view.state, node, tabIntent(event))
             return true
           },
@@ -86,6 +99,13 @@ export const PageLinks = Extension.create({
               event.preventDefault()
               open(view.state, node, tabIntent(event))
               return true
+            },
+            // An editable page opens its links itself, its address is only for copying.
+            click(view, event) {
+              if (view.editable && linkDom(view, event)?.hasAttribute('href')) {
+                event.preventDefault()
+              }
+              return false
             },
           },
           handleKeyDown(view, event) {
@@ -109,7 +129,7 @@ export function setPageTitles(editor, titles, icons = new Map()) {
 }
 
 // Each link's title and icon, and a class on page link lines.
-function withDecorations({ titles, icons }, doc, from, issueTarget) {
+function withDecorations({ titles, icons }, doc, from, issueTarget, hrefFor) {
   const decorations = []
   doc.descendants((node, pos) => {
     if (isPageLinkLine(node)) {
@@ -121,15 +141,18 @@ function withDecorations({ titles, icons }, doc, from, issueTarget) {
     const title = linkTitle(node.attrs.target, titles, from)
     const missing = titles.size > 0 && !titles.has(path)
     const icon = icons.get(path) ?? null
-    decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { title, missing, icon }))
+    const href = hrefFor && titles.has(path) ? hrefFor(path) : null
+    decorations.push(Decoration.node(pos, pos + node.nodeSize, {}, { title, missing, icon, href }))
     return false
   })
   return { titles, icons, decorations: DecorationSet.create(doc, decorations) }
 }
 
-function linkView(node, decorations, issues) {
+function linkView(node, view, decorations, issues) {
   const dom = document.createElement('a')
   dom.className = 'wikilink'
+  // Its address is for copying; dragging it would drop the address into the text.
+  if (view.editable) dom.draggable = false
   // No title, path or alias: the same for a hidden page as for none.
   if (isNoAccessLink(node.attrs.target)) {
     dom.classList.add('is-no-access')
@@ -156,6 +179,8 @@ function linkView(node, decorations, issues) {
     // CSS shows the icon before the title, in place of the page glyph on page link lines.
     if (spec.icon) dom.setAttribute('data-icon', spec.icon)
     else dom.removeAttribute('data-icon')
+    if (spec.href) dom.setAttribute('href', spec.href)
+    else dom.removeAttribute('href')
     dom.classList.toggle('is-missing', Boolean(spec.missing))
     dom.title = !spec.missing
       ? `Open ${title}`

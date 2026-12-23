@@ -201,6 +201,20 @@ void main() {
       expect(find.text('Not after the start, so the Calendar skips it.'), findsOneWidget);
     });
 
+    testWidgets('a one-digit hour reads, and an end at 10:00 is after a 9:30 start', (
+      tester,
+    ) async {
+      await _openJournal(tester, {'date': '2026-12-09', 'time': '9:30', 'end_time': '10:00'});
+      expect(find.text('9:30 AM'), findsOneWidget);
+      expect(find.text('10:00 AM'), findsOneWidget);
+      expect(find.textContaining('the Calendar skips it'), findsNothing);
+    });
+
+    testWidgets('an end at 9:30 is not after a 10:00 start', (tester) async {
+      await _openJournal(tester, {'date': '2026-12-09', 'time': '10:00', 'end_time': '9:30'});
+      expect(find.text('Not after the start, so the Calendar skips it.'), findsOneWidget);
+    });
+
     testWidgets('End date and Time are offered only once there is a date', (tester) async {
       await _openJournal(tester, {});
       await _tap(tester, find.text('Add a property'));

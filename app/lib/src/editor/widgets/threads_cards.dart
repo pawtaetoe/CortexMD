@@ -204,7 +204,7 @@ class ThreadComments extends StatelessWidget {
   final PageReview review;
   final ReviewThread thread;
 
-  Future<void> _delete(BuildContext context, int index) async {
+  Future<void> _delete(BuildContext context, ThreadComment comment) async {
     final last = thread.comments.length == 1;
     final sure = await confirm(
       context,
@@ -214,7 +214,7 @@ class ThreadComments extends StatelessWidget {
           : 'It’s removed for everyone who sees this page.',
       action: 'Delete',
     );
-    if (sure) await review.deleteComment(thread.id, index);
+    if (sure) await review.deleteComment(thread.id, comment.id);
   }
 
   @override
@@ -226,7 +226,7 @@ class ThreadComments extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final (index, comment) in thread.comments.indexed) ...[
+        for (final comment in thread.comments) ...[
           const SizedBox(height: Space.sm),
           Row(
             children: [
@@ -241,7 +241,7 @@ class ThreadComments extends StatelessWidget {
                 builder: (context, me, _) => me != null && me == comment.writer
                     ? Pressable(
                         label: 'Delete your comment',
-                        onPressed: () => _delete(context, index),
+                        onPressed: () => _delete(context, comment),
                         padding: const EdgeInsets.all(Space.xxs),
                         radius: Space.xs,
                         child: Icon(Icons.delete_outline, size: 16, color: palette.muted),

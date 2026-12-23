@@ -74,3 +74,14 @@ String movedPath(String path, List<MovedPage> moves) {
   }
   return path;
 }
+
+// `path` (or a row key) with `page` replaced by `back`, for pages within `page`; others as
+// they are. Keeps or drops `.md` as `path` has it.
+String rebased(String path, String page, String back) {
+  if (!isWithin(path, page)) return path;
+  final from = page.replaceFirst(RegExp(r'\.md$'), '');
+  return back.replaceFirst(RegExp(r'\.md$'), '') + path.substring(from.length);
+}
+
+// Puts back what a page's Bin made the device forget, at `back`, where Undo restored it.
+typedef PutBack = void Function(String back);

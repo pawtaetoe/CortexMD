@@ -38,6 +38,23 @@ describe('LinkIdentity', () => {
     expect(identity.displayName).toBe('')
   })
 
+  it('has no saved key until one was made', () => {
+    const identity = new LinkIdentity('a', new MemoryStorage())
+    expect(identity.savedAuthorKey).toBeNull()
+    const key = identity.authorKey()
+    expect(identity.savedAuthorKey).toBe(key)
+  })
+
+  it('uses the key another tab made since, rather than replacing it', () => {
+    const storage = new MemoryStorage()
+    const tab = new LinkIdentity('a', storage)
+    tab.rememberName('Bob')
+    const key = new LinkIdentity('a', storage).authorKey()
+    expect(tab.authorKey()).toBe(key)
+    tab.rememberName('Rob')
+    expect(new LinkIdentity('a', storage).authorKey()).toBe(key)
+  })
+
   it('replaces a stored key that is not 128-bit hex', () => {
     const storage = new MemoryStorage()
     storage.setItem('cortexmd-link:a', JSON.stringify({ authorKey: 'short' }))

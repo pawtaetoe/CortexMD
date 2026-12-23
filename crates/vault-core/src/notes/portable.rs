@@ -58,6 +58,9 @@ pub enum KeptReason {
     NoFreeName,
     // Anything else, as a move refused midway and moved back.
     Failed,
+    // A file ending in `.MD` or another case of `.md`, so not a note: renaming it to end in
+    // `.md` opens it. Found by the opening scan, not renamed.
+    MiscasedExtension,
 }
 
 impl KeptReason {

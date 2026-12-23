@@ -4,8 +4,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../editor/editor_backend.dart';
+import '../../editor/image_files.dart';
 import '../../editor/widgets/embed_block.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
@@ -208,6 +210,13 @@ class _Picture extends StatelessWidget {
         final file = found.data;
         if (file == null) {
           return found.hasError ? _Excerpt(text: row.excerpt) : const SizedBox.shrink();
+        }
+        if (isSvgFile(image)) {
+          return SvgPicture.file(
+            File(file.path),
+            fit: BoxFit.cover,
+            errorBuilder: (context, _, _) => _Excerpt(text: row.excerpt),
+          );
         }
         final ratio = MediaQuery.devicePixelRatioOf(context);
         return Image.file(

@@ -4,6 +4,7 @@
 // commit, and the page then shows what app-core wrote. Progress and failures show in
 // words while it runs.
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -13,22 +14,17 @@ import 'package:flutter/widgets.dart';
 import '../core/backend.dart';
 import 'editor_backend.dart';
 import 'editor_controller.dart';
+import 'image_files.dart';
 import 'model/selection.dart';
 import 'review.dart';
 
 // The vault's limit on one attachment (vault-core MAX_ATTACHMENT_BYTES).
 const maxAttachmentBytes = 100 * 1024 * 1024;
 
-final _imageFile = RegExp(r'\.(png|jpe?g|gif|webp|svg|bmp|avif)$', caseSensitive: false);
+// The most lots of files that wait while others go in; more are turned away with a notice.
+const maxWaitingBatches = 8;
 
-// The images a phone's keyboard may insert, by their file extension.
-const _insertable = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/gif': 'gif',
-  'image/webp': 'webp',
-};
-final insertableImages = _insertable.keys.toList();
+final insertableImages = insertableImageTypes.keys.toList();
 
 sealed class ImportStatus {
   const ImportStatus();
@@ -80,6 +76,10 @@ class FileImport {
   final status = ValueNotifier<ImportStatus?>(null);
   // Asks for files in the system's dialog; tests give their own.
   Future<List<IncomingFile>> Function() pick = _pickFiles;
+  final _waiting = Queue<List<IncomingFile>>();
+  var _running = false;
+  var _turnedAway = false;
+  var _disposed = false;
 
   void dismiss() => status.value = null;
 
@@ -101,7 +101,7 @@ class FileImport {
       unawaited(put([(name: null, size: () async => png.length, read: () async => png)]));
       return true;
     }
-    if (trimmed.contains('\n') || !_imageFile.hasMatch(trimmed)) return false;
+    if (trimmed.contains('\n') || !isImageFile(trimmed)) return false;
     final file = File(trimmed.startsWith('file://') ? Uri.parse(trimmed).toFilePath() : trimmed);
     if (!file.isAbsolute || !await file.exists()) return false;
     unawaited(put([(name: file.uri.pathSegments.last, size: file.length, read: file.readAsBytes)]));
@@ -112,7 +112,7 @@ class FileImport {
   // the caret's block, named for its kind so the vault keeps its format.
   void inserted(KeyboardInsertedContent content) {
     final bytes = content.data;
-    final extension = _insertable[content.mimeType];
+    final extension = insertableImageTypes[content.mimeType];
     if (!editor.editable || bytes == null || extension == null) return;
     unawaited(
       put([
@@ -129,23 +129,47 @@ class FileImport {
     await put(files);
   }
 
-  // Puts `files` in one after another; the first that fails stops the rest.
+  // Puts `files` in one after another; the first that fails stops the rest of them. Files
+  // put while others go in wait their turn, up to [maxWaitingBatches] lots.
   Future<void> put(List<IncomingFile> files) async {
-    if (status.value is ImportRunning) return;
+    if (_running) {
+      if (_waiting.length < maxWaitingBatches) {
+        _waiting.add(files);
+      } else {
+        _turnedAway = true;
+      }
+      return;
+    }
+    _running = true;
+    ImportFailed? failed;
+    for (var batch = files; ; batch = _waiting.removeFirst()) {
+      final outcome = await _putBatch(batch);
+      failed ??= outcome;
+      if (_disposed || _waiting.isEmpty) break;
+    }
+    _running = false;
+    if (_disposed) return;
+    status.value =
+        failed ??
+        (_turnedAway
+            ? const ImportFailed(
+                'Some files weren’t added because too many were waiting. Add them again.',
+              )
+            : null);
+    _turnedAway = false;
+  }
+
+  // One lot's files in order; why the first that fails couldn't go in, or null.
+  Future<ImportFailed?> _putBatch(List<IncomingFile> files) async {
     for (final file in files) {
+      if (_disposed) return null;
       final label = file.name ?? 'the pasted image';
       status.value = ImportRunning(label);
       try {
         final tooLarge = ImportFailed('“$label” is larger than 100 MB, the most a file can be.');
-        if (await file.size() > maxAttachmentBytes) {
-          status.value = tooLarge;
-          return;
-        }
+        if (await file.size() > maxAttachmentBytes) return tooLarge;
         final bytes = await file.read();
-        if (bytes.length > maxAttachmentBytes) {
-          status.value = tooLarge;
-          return;
-        }
+        if (bytes.length > maxAttachmentBytes) return tooLarge;
         await _write((rev) async {
           final imported = await backend.importFile(
             path,
@@ -157,14 +181,12 @@ class FileImport {
           return imported.page;
         });
       } on StateError catch (error) {
-        status.value = ImportFailed('Couldn’t add $label. ${error.message}');
-        return;
+        return ImportFailed('Couldn’t add $label. ${error.message}');
       } on Object catch (error) {
-        status.value = ImportFailed('Couldn’t add $label. ${failureWords(error)}');
-        return;
+        return ImportFailed('Couldn’t add $label. ${failureWords(error)}');
       }
     }
-    status.value = null;
+    return null;
   }
 
   // The body line after the block holding the caret, as the React editor's importSpot works
@@ -177,5 +199,9 @@ class FileImport {
     return whole.startsWith(prefix) ? '\n'.allMatches(prefix).length : null;
   }
 
-  void dispose() => status.dispose();
+  void dispose() {
+    _disposed = true;
+    _waiting.clear();
+    status.dispose();
+  }
 }

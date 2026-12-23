@@ -399,6 +399,14 @@ async fn capture_appends_to_the_local_days_inbox() {
 }
 
 #[tokio::test]
+async fn an_empty_capture_is_refused() {
+    let harness = connect(&[]).await;
+    let refused = harness.call("kb_capture", json!({ "text": "  \n " })).await;
+    assert_eq!(refused.error_code(), "PATH_INVALID");
+    assert!(!harness.root.join("inbox/2026-12-07.md").exists());
+}
+
+#[tokio::test]
 async fn concurrent_captures_are_serialized_and_none_is_lost() {
     let harness = Arc::new(connect(&[]).await);
     let calls = (0..8).map(|index| {
@@ -512,6 +520,43 @@ async fn move_note_rewrites_links_or_changes_nothing() {
         )
         .await;
     assert_eq!(gone.error_code(), "NOT_FOUND");
+}
+
+#[tokio::test]
+async fn move_note_onto_itself_does_nothing_and_a_case_change_renames_the_file() {
+    let page = note("hybrid", "Page\n");
+    let referrer = note("hybrid", "See [[old]]\n");
+    let harness = connect(&[("old.md", &page), ("ref.md", &referrer)]).await;
+
+    let rev = harness.rev("old.md");
+    let unmoved = harness
+        .call(
+            "kb_move_note",
+            json!({ "path": "old", "new_path": "old", "rev_hash": rev }),
+        )
+        .await
+        .ok();
+    assert_eq!(unmoved["moved"], json!([]));
+
+    let renamed = harness
+        .call(
+            "kb_move_note",
+            json!({ "path": "old", "new_path": "Old", "rev_hash": rev }),
+        )
+        .await
+        .ok();
+    assert_eq!(
+        renamed["moved"],
+        json!([{ "from": "old.md", "to": "Old.md" }])
+    );
+    let names: Vec<String> = std::fs::read_dir(&harness.root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    assert!(names.contains(&"Old.md".to_owned()));
+    assert!(!names.contains(&"old.md".to_owned()));
+    assert!(harness.file("ref.md").contains("See [[old]]"));
 }
 
 #[tokio::test]

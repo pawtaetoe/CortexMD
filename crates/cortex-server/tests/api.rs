@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, TestServer, bytes, idle_worker, json};
 use cortex_server::domain::directory::DirectoryError;
 use cortex_server::domain::staging::{Author, stage_and_commit};
@@ -404,6 +404,8 @@ async fn revoking_a_device_ends_its_open_event_stream() {
         .into_body();
 
     server.directory.revoke_device("alice-phone").unwrap();
+    // A change before the next device check isn't delivered either.
+    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
     // Only keep-alive comments may come before the end.
     loop {
         let frame = tokio::time::timeout(Duration::from_secs(5), phones.frame())
@@ -415,7 +417,6 @@ async fn revoking_a_device_ends_its_open_event_stream() {
         }
     }
 
-    server.write("plan.md", b"Plan\n", ActorKind::Human).await;
     let frame = next_frame(&mut tablets).await;
     assert!(frame.starts_with("event: change\n"), "{frame}");
 }
@@ -434,4 +435,124 @@ async fn events_start_with_a_standing_backup_warning() {
     let frame = next_frame(&mut body).await;
     assert!(frame.starts_with("event: backup_failing\n"), "{frame}");
     assert!(frame.contains(r#""retry_in_secs":30"#), "{frame}");
+}
+
+#[tokio::test]
+async fn an_overlong_anchor_is_refused() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let device = server.paired_token(ADMIN, "Laptop").await;
+    let text = "# Plan\n\nThe plan is ready.\n";
+    server
+        .write("plan.md", text.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!(
+        "/api/v1/vaults/{}/comments?path=plan.md",
+        server.admin.vault_id
+    );
+    let start =
+        |anchor: String| serde_json::json!({ "op": "start", "anchor": anchor, "text": "Why?" });
+    let response = server
+        .call(
+            Method::POST,
+            &uri,
+            Some(&device),
+            Some(start("p".repeat(5_001))),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json(response).await;
+    assert_eq!(
+        (body["code"].as_str(), body["message"].as_str()),
+        (
+            Some("PATH_INVALID"),
+            Some("anchor is at most 5000 characters")
+        )
+    );
+    let root = server.data.vault_root(&server.admin.vault_id);
+    assert_eq!(std::fs::read_to_string(root.join("plan.md")).unwrap(), text);
+    // A quote within the limit still starts a thread.
+    let response = server
+        .call(
+            Method::POST,
+            &uri,
+            Some(&device),
+            Some(start("plan".to_owned())),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+// A page as written before comments had ids: the admin's three comments, two the same.
+const OLD_THREAD: &str = "The <mark data-c=\"c1\">plan</mark>.\n\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “plan” (`mode: comment_only` · `status: open`)\n> **alice:** ok\n> **alice:** ok\n> **alice:** Third.\n<!-- cortex-review:end -->\n";
+
+#[tokio::test]
+async fn two_devices_deleting_from_an_old_thread_never_take_another_comment() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let devices = [
+        server.paired_token(ADMIN, "Laptop").await,
+        server.paired_token(ADMIN, "Phone").await,
+    ];
+    let old = OLD_THREAD.replace("alice", ADMIN);
+    server
+        .write("plan.md", old.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!(
+        "/api/v1/vaults/{}/comments?path=plan.md",
+        server.admin.vault_id
+    );
+    let file = server
+        .data
+        .vault_root(&server.admin.vault_id)
+        .join("plan.md");
+    // Both devices read the same ids from their copy of the page.
+    let review = &old[old.find("<!-- cortex-review").unwrap()..];
+    let ids: Vec<String> = vault_core::review_threads(review)[0]
+        .comments
+        .iter()
+        .map(|comment| comment.id.clone())
+        .collect();
+    let delete = |id: &str| serde_json::json!({ "op": "delete", "thread": "c1", "commentId": id });
+    // Both delete the first comment at once, then the phone deletes the second.
+    let (one, two) = tokio::join!(
+        server.call(Method::POST, &uri, Some(&devices[0]), Some(delete(&ids[0]))),
+        server.call(Method::POST, &uri, Some(&devices[1]), Some(delete(&ids[0]))),
+    );
+    for response in [one, two] {
+        assert_eq!(response.status(), StatusCode::OK);
+        let left = json(response).await;
+        assert_eq!(left["comments"].as_array().unwrap().len(), 2, "{left}");
+        assert_eq!(left["comments"][0]["id"], ids[1].as_str());
+    }
+    let response = server
+        .call(Method::POST, &uri, Some(&devices[1]), Some(delete(&ids[1])))
+        .await;
+    let left = json(response).await;
+    assert_eq!(
+        left["comments"],
+        serde_json::json!([{ "id": ids[2], "writer": ADMIN, "text": "Third." }])
+    );
+
+    // An older client's delete, by place, is refused in words and changes nothing.
+    let stored = std::fs::read_to_string(&file).unwrap();
+    let by_place =
+        serde_json::json!({ "op": "delete", "thread": "c1", "comment": 0, "opId": "old-1" });
+    let response = server
+        .call(Method::POST, &uri, Some(&devices[0]), Some(by_place))
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = json(response).await;
+    assert_eq!(body["code"], "POLICY_DENIED");
+    let said = body["message"].as_str().unwrap();
+    assert!(said.contains("Update the app"), "{said}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), stored);
+
+    // The last one takes the thread, and deleting it again is harmless.
+    for _ in 0..2 {
+        let response = server
+            .call(Method::POST, &uri, Some(&devices[0]), Some(delete(&ids[2])))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(json(response).await.is_null());
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "The plan.\n");
 }

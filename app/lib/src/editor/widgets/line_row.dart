@@ -17,6 +17,7 @@ import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../file_import.dart';
 import '../inline_menu.dart';
+import '../line_direction.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
 import '../model/inline.dart';
@@ -27,6 +28,7 @@ import 'atom_block.dart';
 import 'block_handle.dart';
 import 'line_hint.dart';
 import 'thread_margin.dart';
+import 'web_pictures.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
@@ -110,9 +112,9 @@ class LineBody extends StatelessWidget {
         ? _marker(palette)
         : (shape.toggle != null ? _caret(context, palette) : null);
     Widget body = Padding(
-      padding: EdgeInsets.only(
+      padding: EdgeInsetsDirectional.only(
         // A list marker stands in its list's indent; a toggle's caret in front of it.
-        left: (shape.indent - (marked ? 1 : 0)) * listGutter,
+        start: (shape.indent - (marked ? 1 : 0)) * listGutter,
         top: shape.joinedAbove ? gap : inset,
         bottom: shape.joinedBelow ? 0 : inset,
       ),
@@ -126,6 +128,7 @@ class LineBody extends StatelessWidget {
             )
           : _content(context, palette),
     );
+    body = _directed(body);
     if (shape.calloutTitle case final title?) {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -148,6 +151,20 @@ class LineBody extends StatelessWidget {
     // never comes or goes under a shown row.
     if (!handle.revealed) return row;
     return FlipSlide(generation: 0, fadeIn: true, child: row);
+  }
+
+  // A line in Hebrew or Arabic reads right to left, its marker on the right; code stays
+  // left to right. Quote bars and the row's gutters keep the page's sides.
+  Widget _directed(Widget body) {
+    final line = handle.controller;
+    if (line == null || shape.kind == LineKind.code) return body;
+    return ValueSelector<TextEditingValue, TextDirection?>(
+      listenable: line,
+      select: (value) => lineDirection(value.text),
+      child: body,
+      builder: (context, direction, child) =>
+          direction == null ? child! : Directionality(textDirection: direction, child: child!),
+    );
   }
 
   Widget _gutters(double gap, double top, Widget body) {
@@ -195,7 +212,7 @@ class LineBody extends StatelessWidget {
 
   // A toggle's caret: turns down when open; Enter or Space opens and closes it too.
   Widget _caret(BuildContext context, Palette palette) => Align(
-    alignment: Alignment.topLeft,
+    alignment: AlignmentDirectional.topStart,
     child: Pressable(
       onPressed: () => editor.toggleOpen(shape.toggle!),
       label: shape.open ? 'Close toggle' : 'Open toggle',
@@ -203,11 +220,21 @@ class LineBody extends StatelessWidget {
       radius: Space.xs,
       child: Semantics(
         expanded: shape.open,
-        child: AnimatedRotation(
-          turns: shape.open ? 0.25 : 0,
-          duration: Motion.colourFor(context),
-          curve: Motion.curve,
-          child: Icon(Icons.arrow_right, size: 20, color: palette.muted),
+        // Points along the line's direction when closed, down when open.
+        child: Builder(
+          builder: (context) {
+            final rtl = Directionality.of(context) == TextDirection.rtl;
+            return AnimatedRotation(
+              turns: shape.open ? (rtl ? -0.25 : 0.25) : 0,
+              duration: Motion.colourFor(context),
+              curve: Motion.curve,
+              child: Icon(
+                rtl ? Icons.arrow_left : Icons.arrow_right,
+                size: 20,
+                color: palette.muted,
+              ),
+            );
+          },
         ),
       ),
     ),
@@ -281,7 +308,7 @@ class LineBody extends StatelessWidget {
         ),
       ),
     );
-    return switch (shape.kind) {
+    final text = switch (shape.kind) {
       LineKind.code => CodeBox(
         text: '',
         label: shape.language,
@@ -307,6 +334,15 @@ class LineBody extends StatelessWidget {
         ),
       _ => editable,
     };
+    final images = editor.webImages;
+    if (images == null || shape.kind == LineKind.code) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        text,
+        WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
+      ],
+    );
   }
 
   Widget _marker(Palette palette) {
@@ -314,7 +350,7 @@ class LineBody extends StatelessWidget {
     return switch (shape.marker) {
       Marker.number => Text('${shape.number}.', style: base),
       Marker.task => Align(
-        alignment: Alignment.topLeft,
+        alignment: AlignmentDirectional.topStart,
         child: Pressable(
           onPressed: editor.editable ? () => editor.toggleTask(shape.item!) : null,
           label: shape.checked ? 'Done' : 'Not done',

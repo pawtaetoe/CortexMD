@@ -59,7 +59,7 @@ pub struct LinkedPage {
 impl Vault {
     // Pages whose text names the page at `path` by its title without linking it, by title:
     // at most `limit`, starting from `from` (0, or a list's `next`). Templates and the page
-    // itself are left out.
+    // itself are left out. A `limit` of 0 asks for nothing and gets an empty list.
     pub fn unlinked_mentions(
         &self,
         path: &VaultPath,
@@ -67,6 +67,12 @@ impl Vault {
         limit: usize,
     ) -> Result<Mentions> {
         let name = self.page_name(path)?;
+        if limit == 0 {
+            return Ok(Mentions {
+                pages: Vec::new(),
+                next: None,
+            });
+        }
         let mut pages = Vec::new();
         let mut offset = from;
         loop {
@@ -468,6 +474,131 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(body(&vault, "b.md"), "Read the sync design first.\n");
+    }
+
+    // The page "Run", and pages p000.. in title order: those in `real` name it plainly,
+    // the rest only link it, so the index finds them all but none is a mention.
+    fn run_pages(count: usize, real: &[usize]) -> (tempfile::TempDir, Vault) {
+        let (dir, mut vault) = setup();
+        put(&mut vault, "run.md", "Run", "");
+        for index in 0..count {
+            let body = if real.contains(&index) {
+                "Go for a run today.\n"
+            } else {
+                "See [[run|run]] and `run`.\n"
+            };
+            put(
+                &mut vault,
+                &format!("p{index:03}.md"),
+                &format!("P{index:03}"),
+                body,
+            );
+        }
+        (dir, vault)
+    }
+
+    // Every page of the list, `limit` at a time, following `next` to its end.
+    fn every_page(vault: &Vault, target: &str, limit: usize) -> Vec<String> {
+        let mut paths = Vec::new();
+        let mut from = Some(0);
+        while let Some(start) = from {
+            let found = vault
+                .unlinked_mentions(&note(target), start, limit)
+                .unwrap();
+            assert!(found.pages.len() <= limit);
+            paths.extend(found.pages.into_iter().map(|page| page.path));
+            from = found.next;
+        }
+        paths
+    }
+
+    fn numbered(indexes: impl IntoIterator<Item = usize>) -> Vec<String> {
+        indexes
+            .into_iter()
+            .map(|index| format!("p{index:03}.md"))
+            .collect()
+    }
+
+    #[test]
+    fn mentions_around_each_candidate_batch_boundary_are_each_listed_once_in_order() {
+        for count in [63, 64, 65, 128, 129] {
+            let all: Vec<usize> = (0..count).collect();
+            let (_dir, vault) = run_pages(count, &all);
+            let found = vault.unlinked_mentions(&note("run.md"), 0, 1000).unwrap();
+            let paths: Vec<String> = found.pages.into_iter().map(|page| page.path).collect();
+            assert_eq!(paths, numbered(0..count), "{count} candidates");
+            assert_eq!(found.next, None, "{count} candidates");
+            assert_eq!(
+                every_page(&vault, "run.md", 10),
+                numbered(0..count),
+                "{count} candidates, 10 at a time",
+            );
+        }
+    }
+
+    #[test]
+    fn mentions_past_a_batch_of_non_mentions_are_found() {
+        // 63 and 64 end and start the second batch, 128 starts the third.
+        let real = [63, 64, 128];
+        let (_dir, vault) = run_pages(130, &real);
+        let found = vault.unlinked_mentions(&note("run.md"), 0, 10).unwrap();
+        let paths: Vec<String> = found.pages.into_iter().map(|page| page.path).collect();
+        assert_eq!(paths, numbered(real));
+        assert_eq!(found.next, None);
+        let two = vault.unlinked_mentions(&note("run.md"), 0, 2).unwrap();
+        let paths: Vec<&str> = two.pages.iter().map(|page| page.path.as_str()).collect();
+        assert_eq!(paths, vec!["p063.md", "p064.md"]);
+        assert_eq!(two.next, Some(65));
+        let rest = vault.unlinked_mentions(&note("run.md"), 65, 2).unwrap();
+        let paths: Vec<&str> = rest.pages.iter().map(|page| page.path.as_str()).collect();
+        assert_eq!(paths, vec!["p128.md"]);
+        assert_eq!(rest.next, None);
+    }
+
+    #[test]
+    fn a_mention_only_in_the_second_batch_is_found() {
+        let (_dir, vault) = run_pages(100, &[64]);
+        // The index finds every page, so the mention is past one full batch.
+        let candidates = vault
+            .indexer
+            .mention_candidates("Run", "run.md", 0, 1000)
+            .unwrap();
+        assert_eq!(candidates.len(), 100);
+        let found = vault.unlinked_mentions(&note("run.md"), 0, 1).unwrap();
+        let paths: Vec<&str> = found.pages.iter().map(|page| page.path.as_str()).collect();
+        assert_eq!(paths, vec!["p064.md"]);
+        assert_eq!(found.next, Some(65));
+    }
+
+    #[test]
+    fn pages_sharing_a_title_across_batches_are_listed_once_by_path() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "run.md", "Run", "");
+        for index in 0..130 {
+            put(
+                &mut vault,
+                &format!("p{index:03}.md"),
+                "Same",
+                "Go for a run today.\n",
+            );
+        }
+        assert_eq!(every_page(&vault, "run.md", 7), numbered(0..130));
+        assert_eq!(every_page(&vault, "run.md", 64), numbered(0..130));
+    }
+
+    #[test]
+    fn a_limit_of_zero_lists_nothing() {
+        let (_dir, vault) = mentioned();
+        let found = vault
+            .unlinked_mentions(&note("projects/sync.md"), 0, 0)
+            .unwrap();
+        assert_eq!(
+            found,
+            Mentions {
+                pages: Vec::new(),
+                next: None,
+            }
+        );
     }
 
     #[test]

@@ -2,7 +2,6 @@ import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { blockAt } from '../blockCommands.js'
-import { BlockSelection } from '../blockSelection.js'
 import { REPLACED_DOCUMENT } from '../replaceDocument.js'
 
 export const HEADING_FOLDS_KEY = new PluginKey('headingFolds')
@@ -202,15 +201,6 @@ export function toggleFold(view, pos) {
   }
   view.dispatch(tr)
   return true
-}
-
-// The folded heading at `pos` selected with its hidden section, so a drag carries both;
-// null when it is not folded or hides nothing.
-export function foldedSelection(state, pos) {
-  const section = isFolded(state, pos) && sectionRange(state.doc, pos)
-  if (!section) return null
-  const last = state.doc.resolve(section.to).nodeBefore
-  return BlockSelection.create(state.doc, pos, section.to - last.nodeSize)
 }
 
 // Position of the foldable heading holding the text caret, or null.

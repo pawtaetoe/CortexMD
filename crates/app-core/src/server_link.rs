@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use vault_core::RevHash;
 
-use crate::secret_store::SecretStore;
+use crate::secret_store::{self, SecretStore};
 use crate::server_api::ServerApi;
 use crate::vault_place::write_data;
 
@@ -456,21 +456,25 @@ impl ServerLink {
         state.0.paired() && state.1.value.is_some()
     }
 
-    // Turns the server on or off at `url`. A new address drops the sign-in, which belongs to
-    // the old server; its copy stays in its own folder.
+    // Turns the server on or off at `url`. A new address drops the sign-in and forgets its
+    // kept token, which belong to the old server; its copy stays in its own folder.
     pub async fn set(&self, enabled: bool, url: Option<String>) -> io::Result<ServerSettings> {
         let mut state = self.state.lock().await;
         let mut settings = state.0.clone();
-        if settings.url != url {
+        let new_address = settings.url != url;
+        if new_address {
             settings.user = None;
             settings.device_id = None;
             settings.vault_id = None;
-            state.1 = DeviceToken::default();
         }
         settings.enabled = enabled;
         settings.url = url;
         settings.save(&self.data_dir)?;
         state.0 = settings.clone();
+        if new_address {
+            state.1 = DeviceToken::default();
+            self.clear_kept_token().await;
+        }
         Ok(settings)
     }
 
@@ -481,7 +485,8 @@ impl ServerLink {
 
     // Signs this device in at `url` (checked) with `credentials`; that server becomes the one
     // set, on. The token is kept in the credential store, or for this session only when there
-    // is none. A failed try leaves the settings and any earlier sign-in as they were.
+    // is none or it refuses it; then the earlier kept token is forgotten too. A failed try
+    // leaves the settings and any earlier sign-in as they were.
     pub async fn connect(
         &self,
         url: &str,
@@ -492,14 +497,17 @@ impl ServerLink {
         let paired = self.client.sign_in(url, credentials, device_name).await?;
         let store = Arc::clone(&self.store);
         let token = paired.token.clone();
-        let saved = tokio::task::spawn_blocking(move || store.save(&token))
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|saved| saved)
-            .inspect_err(|error| {
-                eprintln!("Couldn't keep the device token, so it lasts this session: {error}");
-            })
-            .is_ok();
+        let saved =
+            tokio::task::spawn_blocking(move || secret_store::replace(store.as_ref(), &token))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|saved| saved)
+                .unwrap_or_else(|error| {
+                    eprintln!(
+                        "The credential store may still hold an earlier device token: {error}"
+                    );
+                    false
+                });
         let mut settings = state.0.clone();
         settings.enabled = true;
         settings.url = Some(url.to_owned());
@@ -612,13 +620,18 @@ impl ServerLink {
         settings.save(&self.data_dir)?;
         state.0 = settings.clone();
         state.1 = DeviceToken::default();
+        self.clear_kept_token().await;
+        Ok(settings)
+    }
+
+    // Forgets the kept device token off the async runtime; a failure is only logged.
+    async fn clear_kept_token(&self) {
         let store = Arc::clone(&self.store);
         match tokio::task::spawn_blocking(move || store.clear()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("Couldn't clear the device token: {error}"),
             Err(error) => eprintln!("Couldn't clear the device token: {error}"),
         }
-        Ok(settings)
     }
 }
 
@@ -635,6 +648,7 @@ pub struct Session {
 pub(crate) mod tests {
     use std::net::SocketAddr;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
     use cortex_server::config::DataDir;
@@ -986,6 +1000,57 @@ pub(crate) mod tests {
         next.load_token().await;
         assert!(!next.signed_in().await);
         assert_eq!(next.reach().await, Some(Reach::Refused));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_token_save_does_not_bring_back_the_old_servers_token() {
+        let old_server = serve().await;
+        let new_server = serve().await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryStore::new(true));
+        let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
+        let alice = old_server.login("alice").await;
+        link.connect(&old_server.url, &alice, "Laptop")
+            .await
+            .unwrap();
+        assert!(store.kept.lock().unwrap().is_some());
+
+        store.refuse_saves.store(true, Ordering::SeqCst);
+        let alice = new_server.login("alice").await;
+        link.connect(&new_server.url, &alice, "Laptop")
+            .await
+            .unwrap();
+        assert!(!link.token_saved().await);
+        assert_eq!(link.reach().await, Some(Reach::Online));
+        assert_eq!(*store.kept.lock().unwrap(), None);
+
+        // The next launch must sign in again, not reuse the old server's token.
+        let next = ServerLink::new(dir.path().to_path_buf(), store);
+        next.load_token().await;
+        assert!(!next.signed_in().await);
+        assert_eq!(next.reach().await, Some(Reach::Refused));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_address_clears_the_kept_device_token() {
+        let server = serve().await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryStore::new(true));
+        let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
+        let alice = server.login("alice").await;
+        link.connect(&server.url, &alice, "Laptop").await.unwrap();
+
+        // The same address, turned off, keeps the token.
+        link.set(false, Some(server.url.clone())).await.unwrap();
+        assert!(store.kept.lock().unwrap().is_some());
+
+        link.set(true, Some("https://other.example.com".to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(*store.kept.lock().unwrap(), None);
+        let next = ServerLink::new(dir.path().to_path_buf(), store);
+        next.load_token().await;
+        assert!(!next.signed_in().await);
     }
 
     #[tokio::test(flavor = "multi_thread")]

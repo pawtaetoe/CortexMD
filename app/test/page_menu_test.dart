@@ -133,8 +133,8 @@ void main() {
       await pumpShell(tester);
       await _open(tester, 'Journal');
       await _pageMenu(tester);
-      // The open page also lists the properties it can add (page_menu_properties_test), and
-      // the agent entries after the strips, apart from the everyday ones.
+      // The open page also lists its outline after the open entries, the properties it can add
+      // (page_menu_properties_test), and the agent entries after the strips.
       final added = ['Add property…'];
       const agent = [
         'Agent',
@@ -146,7 +146,9 @@ void main() {
       final at = _everything.indexOf('Layout');
       final more = _everything.indexOf('More…');
       expect(_entries(tester), [
-        ..._everything.take(at),
+        'Open in new tab',
+        'Outline…',
+        ..._everything.skip(1).take(at - 1),
         ...added,
         ..._everything.skip(at).take(more - at),
         ...agent,

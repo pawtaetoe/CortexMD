@@ -2872,6 +2872,7 @@ name = "md-codec"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "proptest",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -5000,6 +5001,7 @@ version = "0.1.0"
 dependencies = [
  "spellbook",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

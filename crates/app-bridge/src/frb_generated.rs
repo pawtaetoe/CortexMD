@@ -2121,7 +2121,7 @@ fn wire__crate__api__app__CortexApp_delete_thread_comment_impl(
             >>::sse_decode(&mut deserializer);
             let api_path = <String>::sse_decode(&mut deserializer);
             let api_id = <String>::sse_decode(&mut deserializer);
-            let api_index = <u32>::sse_decode(&mut deserializer);
+            let api_comment = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::app::BridgeError>(
@@ -2147,7 +2147,7 @@ fn wire__crate__api__app__CortexApp_delete_thread_comment_impl(
                             &*api_that_guard,
                             api_path,
                             api_id,
-                            api_index,
+                            api_comment,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -19024,9 +19024,11 @@ impl SseDecode for crate::api::review::ThreadAnswer {
 impl SseDecode for crate::api::review::ThreadComment {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
         let mut var_writer = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         return crate::api::review::ThreadComment {
+            id: var_id,
             writer: var_writer,
             text: var_text,
         };
@@ -23753,6 +23755,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::review::ThreadAnswer>
 impl flutter_rust_bridge::IntoDart for crate::api::review::ThreadComment {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.id.into_into_dart().into_dart(),
             self.writer.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
         ]
@@ -26887,6 +26890,7 @@ impl SseEncode for crate::api::review::ThreadAnswer {
 impl SseEncode for crate::api::review::ThreadComment {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.writer, serializer);
         <String>::sse_encode(self.text, serializer);
     }

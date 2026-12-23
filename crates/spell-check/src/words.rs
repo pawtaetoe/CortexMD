@@ -8,6 +8,8 @@
 
 use std::ops::Range;
 
+use unicode_normalization::char::is_combining_mark;
+
 // One word to check: its text and where it stands in the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Word<'a> {
@@ -50,7 +52,7 @@ pub fn words<'a>(text: &'a str, skip: &[Range<usize>]) -> Vec<Word<'a>> {
         let run = &chars[start..at];
         if run
             .iter()
-            .all(|c| c.ch.is_alphabetic() || is_apostrophe(c.ch))
+            .all(|c| c.ch.is_alphabetic() || is_combining_mark(c.ch) || is_apostrophe(c.ch))
         {
             let end_byte = chars.get(at).map_or(text.len(), |c| c.byte);
             let end_unit = chars.get(at).map_or(unit, |c| c.unit);
@@ -73,11 +75,13 @@ fn is_apostrophe(ch: char) -> bool {
     ch == '\'' || ch == '\u{2019}'
 }
 
-// Whether the char at `at` belongs to the word run: a word char, or an apostrophe between
-// two (`don't`, `it’s`).
+// Whether the char at `at` belongs to the word run:
+// - A word char.
+// - A combining mark (NFD accents, Indic vowel signs); a run only starts on a word char.
+// - An apostrophe between two word chars (`don't`, `it’s`).
 fn joins_word(chars: &[Char], at: usize) -> bool {
     let ch = chars[at].ch;
-    if is_word_char(ch) {
+    if is_word_char(ch) || is_combining_mark(ch) {
         return true;
     }
     is_apostrophe(ch)
@@ -199,6 +203,24 @@ mod tests {
         assert_eq!(found[0].range, 3..7);
         assert_eq!(found[1].text, "naïve");
         assert_eq!(found[1].range, 8..13);
+    }
+
+    #[test]
+    fn combining_marks_stay_in_their_word_like_the_composed_form() {
+        // NFD "naïve" and "café", as macOS pastes them.
+        let found = words("nai\u{308}ve cafe\u{301}!", &[]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].text, "nai\u{308}ve");
+        assert_eq!(found[0].range, 0..6);
+        assert_eq!(found[1].text, "cafe\u{301}");
+        assert_eq!(found[1].range, 7..12);
+        // Devanagari vowel signs and virama: "हिन्दी" is one word.
+        assert_eq!(texts("हिन्दी भाषा", &[]), ["हिन्दी", "भाषा"]);
+    }
+
+    #[test]
+    fn a_combining_mark_with_no_letter_before_it_is_not_a_word() {
+        assert_eq!(texts("\u{301}ok \u{301} - \u{308}", &[]), ["ok"]);
     }
 
     #[test]

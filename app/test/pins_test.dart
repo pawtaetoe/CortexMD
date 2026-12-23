@@ -3,7 +3,9 @@
 // moves and the Bin, and rebuilding nothing else.
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/page_actions.dart';
+import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/pins.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
@@ -88,6 +90,16 @@ void main() {
       expect(pins.paths.value, ['Projects.md', 'Projects/Native app.md', 'Archive/Journal.md']);
       pins.forget('Projects.md');
       expect(pins.paths.value, ['Archive/Journal.md']);
+    });
+
+    test('a bin put back under another name pins it again in its old places', () {
+      final pins = Pins(MemoryDeviceStore())..load('/vault');
+      for (final path in ['Projects.md', 'Journal.md', 'Projects/Native app.md']) {
+        pins.toggle(path);
+      }
+      final putBack = pins.forget('Projects.md');
+      putBack('Projects 2.md');
+      expect(pins.paths.value, ['Projects 2.md', 'Journal.md', 'Projects 2/Native app.md']);
     });
   });
 
@@ -196,6 +208,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(_pinnedTitles(tester), ['Reading list']);
     expect(fake.device.read(_key), ['Reading list.md']);
+  });
+
+  testWidgets('undoing a bin keeps the page pinned', (tester) async {
+    final fake = await _withPins(tester, ['Projects.md', 'Journal.md', 'Projects/Native app.md']);
+    await shellWorkspace(tester).binPage('Projects.md');
+    await tester.pumpAndSettle();
+    expect(_pinnedTitles(tester), ['Journal']);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(_pinnedTitles(tester), ['Projects', 'Journal', 'Native app']);
+    expect(fake.device.read(_key), ['Projects.md', 'Journal.md', 'Projects/Native app.md']);
+  });
+
+  testWidgets('undoing a bin keeps the page’s view and folds', (tester) async {
+    await pumpShell(tester);
+    final workspace = shellWorkspace(tester);
+    workspace.views.set('Projects.md', PageMode.table);
+    workspace.openViews.set('Projects.md', 'Open tasks');
+    workspace.pageFonts.set('Projects/Native app.md', (font: NoteFont.mono, size: null));
+    workspace.headingFolds.set('Projects/Native app.md', ['h-goals']);
+    workspace.sidebar.toggle('Projects');
+    await workspace.binPage('Projects.md');
+    await tester.pumpAndSettle();
+    expect(workspace.views.of('Projects.md').value, PageMode.document);
+    expect(workspace.headingFolds.of('Projects/Native app.md').value, isEmpty);
+    expect(workspace.sidebar.isExpanded('Projects'), isFalse);
+
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(workspace.views.of('Projects.md').value, PageMode.table);
+    expect(workspace.openViews.of('Projects.md').value, 'Open tasks');
+    expect(workspace.pageFonts.of('Projects/Native app.md').value.font, NoteFont.mono);
+    expect(workspace.headingFolds.of('Projects/Native app.md').value, ['h-goals']);
+    expect(workspace.sidebar.isExpanded('Projects'), isTrue);
+    expect(find.descendant(of: find.byType(Sidebar), matching: find.text('Native app')), findsOne);
   });
 
   testWidgets('a pinned page moved stays pinned at its new path', (tester) async {

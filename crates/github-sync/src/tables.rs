@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
-use vault_core::{IssueNumber, IssueRef};
+use vault_core::{IssueNumber, IssueRef, RepoName};
 
 use crate::clock::iso;
 use crate::error::Result;
@@ -188,6 +188,66 @@ pub(crate) fn replace_sub_issues(
     )?;
     for child in children {
         link_sub_issue(conn, parent, child, true)?;
+    }
+    Ok(())
+}
+
+// Drops `repo`'s issues missing from `listed`, GitHub's full list, with their comments,
+// sub-issue links and project items. Kept:
+// - an offline issue, or one with a queued comment or an unsent op (pending, conflict, failed);
+// - one updated after `through`, the issue cursor: written since GitHub was asked.
+pub(crate) fn prune_issues(
+    conn: &Connection,
+    repo: &RepoName,
+    listed: &[u64],
+    through: Option<&str>,
+) -> Result<()> {
+    let Some(through) = through else {
+        return Ok(());
+    };
+    let listed: Vec<String> = listed.iter().map(u64::to_string).collect();
+    // Unsent sub-issue ops name a second issue in their payload.
+    let children: Vec<String> = outbox::unsent_payloads(conn)?
+        .into_iter()
+        .filter_map(|(_, payload)| match payload {
+            OpPayload::SubIssueAdd { child } | OpPayload::SubIssueRemove { child } => {
+                Some(child.to_string().to_ascii_lowercase())
+            }
+            _ => None,
+        })
+        .collect();
+    let mut select = conn.prepare(
+        "SELECT number FROM issues
+         WHERE repo = ?1 AND number NOT LIKE 'local-%' AND updated_at <= ?2
+           AND number NOT IN (SELECT value FROM json_each(?3))
+           AND lower(repo || '#' || number) NOT IN (
+               SELECT lower(target) FROM outbox WHERE status <> 'sent'
+               UNION SELECT value FROM json_each(?4))
+           AND NOT EXISTS (SELECT 1 FROM comments
+               WHERE comments.repo = issues.repo AND comments.number = issues.number
+               AND comments.id LIKE 'local-%')",
+    )?;
+    let gone = select
+        .query_map(
+            params![
+                repo.as_str(),
+                through,
+                serde_json::to_string(&listed)?,
+                serde_json::to_string(&children)?,
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for number in gone {
+        for sql in [
+            "DELETE FROM issues WHERE repo = ?1 AND number = ?2",
+            "DELETE FROM comments WHERE repo = ?1 AND number = ?2",
+            "DELETE FROM sub_issues WHERE parent_repo = ?1 AND parent_number = ?2",
+            "DELETE FROM sub_issues WHERE child_repo = ?1 AND child_number = ?2",
+            "DELETE FROM project_items WHERE repo = ?1 AND number = ?2",
+        ] {
+            conn.execute(sql, params![repo.as_str(), number])?;
+        }
     }
     Ok(())
 }

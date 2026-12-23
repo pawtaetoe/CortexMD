@@ -114,23 +114,48 @@ impl SpaceSync {
             let expected = local.map(|(_, hash)| hash);
             let at = path.clone();
             let restored = vault
-                .run(move |vault| match server {
-                    Some(file) => vault
-                        .save(&at, &file.bytes, expected.as_ref(), &actor)
-                        .map(drop),
-                    None => {
-                        fs::remove_file(vault.file_path(&at))?;
-                        vault.rescan().map(drop)
-                    }
-                })
+                .run(move |vault| put_back_server_copy(vault, &at, server, expected, &actor))
                 .await;
             match restored {
-                Ok(Ok(())) => put_back.push(path.as_str().to_owned()),
+                Ok(Ok(true)) => put_back.push(path.as_str().to_owned()),
+                Ok(Ok(false)) => eprintln!(
+                    "Left {} as edited, as it changed while the server's copy was fetched.",
+                    path.as_str()
+                ),
                 Ok(Err(error)) => eprintln!("Couldn't put the server's copy back: {error}"),
                 Err(_) => break,
             }
         }
         put_back
+    }
+}
+
+// Writes the server's copy of `path`, or removes the file if the server has none, while
+// the file still has hash `expected`. Returns false if it changed meanwhile.
+fn put_back_server_copy(
+    vault: &mut vault_core::Vault,
+    path: &VaultPath,
+    server: Option<RemoteFile>,
+    expected: Option<RevHash>,
+    actor: &Actor,
+) -> vault_core::Result<bool> {
+    match server {
+        Some(file) => match vault.save(path, &file.bytes, expected.as_ref(), actor) {
+            Ok(_) => Ok(true),
+            Err(vault_core::VaultError::Conflict { .. }) => Ok(false),
+            Err(error) => Err(error),
+        },
+        None => {
+            let current = local_file(vault, path)?.map(|(_, hash)| hash);
+            if current != expected {
+                return Ok(false);
+            }
+            if current.is_some() {
+                fs::remove_file(vault.file_path(path))?;
+                vault.rescan()?;
+            }
+            Ok(true)
+        }
     }
 }
 
@@ -267,4 +292,53 @@ fn synced_paths(root: &Path) -> io::Result<Vec<VaultPath>> {
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vault_core::Vault;
+
+    fn opened(dir: &tempfile::TempDir, text: &str) -> (Vault, VaultPath, RevHash) {
+        let root = dir.path().join("team");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("plan.md"), text).unwrap();
+        let vault = Vault::open(&root, &dir.path().join("cache")).unwrap();
+        let path = VaultPath::parse("plan.md").unwrap();
+        (vault, path, RevHash::of(text.as_bytes()))
+    }
+
+    fn sync_actor() -> Actor {
+        Actor::new("member", ActorKind::Sync)
+    }
+
+    #[test]
+    fn a_refused_page_edited_meanwhile_is_not_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut vault, path, refused) = opened(&dir, "refused\n");
+        fs::write(vault.file_path(&path), "edited meanwhile\n").unwrap();
+
+        let put_back =
+            put_back_server_copy(&mut vault, &path, None, Some(refused), &sync_actor()).unwrap();
+
+        assert!(!put_back);
+        let (bytes, _) = vault.read(&path).unwrap();
+        assert_eq!(bytes, b"edited meanwhile\n");
+    }
+
+    #[test]
+    fn a_refused_new_page_unchanged_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut vault, path, refused) = opened(&dir, "refused\n");
+
+        let put_back =
+            put_back_server_copy(&mut vault, &path, None, Some(refused), &sync_actor()).unwrap();
+
+        assert!(put_back);
+        assert!(!vault.file_path(&path).exists());
+        assert!(matches!(
+            vault.read(&path),
+            Err(vault_core::VaultError::NotFound(_)),
+        ));
+    }
 }

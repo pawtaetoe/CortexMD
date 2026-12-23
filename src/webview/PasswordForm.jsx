@@ -9,11 +9,17 @@ export function unlockProblem(error) {
   return 'Couldn’t reach the server. Check your connection, then try again.'
 }
 
+// The password was taken, but the next read still found no session.
+const NO_SESSION =
+  'The password was right, but this browser didn’t keep the session. Allow cookies for this site and try again.'
+
 // A password link before its session (docs/06 §10, Decided Defaults 10): no page title, owner
-// or preview, only the field. A right password sets the session cookie, then `onUnlocked()`.
+// or preview, only the field. A right password sets the session cookie, then `onUnlocked()`,
+// which answers the view's next state.
 export function PasswordForm({ api, onUnlocked }) {
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
+  // `{ text, wrongField }`: only a refused password marks the field itself.
   const [problem, setProblem] = useState(null)
   const field = useId()
   const hint = useId()
@@ -25,9 +31,11 @@ export function PasswordForm({ api, onUnlocked }) {
     setProblem(null)
     try {
       await api.unlock(password)
-      await onUnlocked()
+      const next = await onUnlocked()
+      if (next?.kind === 'locked') setProblem({ text: NO_SESSION, wrongField: false })
     } catch (error) {
-      setProblem(unlockProblem(error))
+      setProblem({ text: unlockProblem(error), wrongField: true })
+    } finally {
       setPending(false)
     }
   }
@@ -48,15 +56,15 @@ export function PasswordForm({ api, onUnlocked }) {
           autoFocus
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          aria-invalid={problem ? true : undefined}
+          aria-invalid={problem?.wrongField ? true : undefined}
           aria-describedby={problem ? hint : undefined}
-          className={`${INPUT} mt-1.5 ${problem ? 'border-red-600 dark:border-red-400' : ''}`}
+          className={`${INPUT} mt-1.5 ${problem?.wrongField ? 'border-red-600 dark:border-red-400' : ''}`}
         />
         <p id={hint} role="alert" className="mt-2 min-h-5 text-sm text-red-700 dark:text-red-300">
           {problem && (
             <>
               <span aria-hidden="true">⚠ </span>
-              {problem}
+              {problem.text}
             </>
           )}
         </p>

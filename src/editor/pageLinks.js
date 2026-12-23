@@ -23,12 +23,6 @@ export function linkTarget(path, from = path) {
   return slug !== null && sideOf(from) !== sideOf(path) ? `@${slug}/${target}` : target
 }
 
-// The same as `linkTarget` from outside its space, for a space page; null for other pages.
-export function spaceLinkTarget(path) {
-  const slug = spaceOf(path)
-  return slug === null ? null : `@${slug}/${linkTarget(path)}`
-}
-
 // Where a link may be typed: not in code, where `[[` and `@` are literal.
 export function linkAllowedAt($pos) {
   if ($pos.parent.type.spec.code) return false

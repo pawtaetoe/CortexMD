@@ -39,9 +39,10 @@ pub struct ProposedChange {
     pub new: String,
 }
 
-// One comment; `writer` is `Agent`, `User` (the vault's owner) or a person's name.
+// One comment; `id` names it to `delete_thread_comment`, and `writer` is `Agent`, `User` (the vault's owner) or a person's name.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct ThreadComment {
+    pub id: String,
     pub writer: String,
     pub text: String,
 }
@@ -212,16 +213,16 @@ impl CortexApp {
         .await
     }
 
-    // Deletes the user's own comment `index` of thread `id` on a space or shared page.
+    // Deletes the user's own comment `comment` (its id) of thread `id` on a space or shared page.
     pub async fn delete_thread_comment(
         &self,
         path: String,
         id: String,
-        index: u32,
+        comment: String,
     ) -> Result<ThreadAnswer, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move {
-            let sent: Sent = typed(app.delete_comment(path.clone(), id, index as usize).await?)?;
+            let sent: Sent = typed(app.delete_comment(path.clone(), id, comment).await?)?;
             Ok(ThreadAnswer {
                 queued: sent.queued,
                 page: page_doc(path, sent.note),
@@ -264,6 +265,12 @@ mod tests {
         assert_eq!(threads[1].change, None);
         assert_eq!(said(1), [("alice".to_owned(), "Why?".to_owned())]);
         assert!(!threads[0].on_page && !threads[1].on_page);
+        let ids: std::collections::HashSet<&str> = threads
+            .iter()
+            .flat_map(|thread| &thread.comments)
+            .map(|comment| comment.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), 3);
         assert!(review_threads(String::new()).is_empty());
     }
 

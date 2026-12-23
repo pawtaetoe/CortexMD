@@ -506,14 +506,15 @@ impl Round<'_> {
                 bytes,
                 hash: stored,
                 seq,
-            }) => {
+            }) if RevHash::of(&bytes) == stored => {
                 let write = vec![write(path, bytes, Some(hash))];
                 let base = Base { hash: stored, seq };
                 if self.apply(write, vec![(path.clone(), Some(base))], path)? {
                     self.report.merged.push(path.as_str().to_owned());
                 }
             }
-            Ok(Pushed::Accepted { hash: None, .. }) => {
+            // A damaged merge, or no stored hash: the local file and base stay for a retry.
+            Ok(Pushed::Merged { .. } | Pushed::Accepted { hash: None, .. }) => {
                 self.report
                     .failed
                     .push((path.as_str().to_owned(), ErrorCode::Internal));

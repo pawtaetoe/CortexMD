@@ -6,15 +6,17 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use subtle::ConstantTimeEq;
 
-use crate::secret_store::SecretStore;
+use crate::secret_store::{SecretStore, replace};
 
 const TOKEN_BYTES: usize = 32;
 
-// The token requests must carry, and whether it outlives this session.
+// The token requests must carry, whether it outlives this session, and whether the store
+// may still hold an earlier one that a restart would bring back.
 #[derive(Clone, Debug, Default)]
 struct Token {
     value: String,
     saved: bool,
+    old_kept: bool,
 }
 
 // The current token, shared by the endpoint's guard and the Settings commands; a new one
@@ -29,24 +31,43 @@ impl AgentToken {
     // session only; the error is logged and Settings says the token will change.
     pub fn load(&self, store: &dyn SecretStore) {
         let kept = match store.load() {
-            Ok(Some(value)) if is_token(&value) => Token { value, saved: true },
-            Ok(_) => fresh(store),
+            Ok(Some(value)) if is_token(&value) => Token {
+                value,
+                saved: true,
+                old_kept: false,
+            },
+            // Nothing kept, or a damaged token, which never matches.
+            Ok(_) => fresh(store).0,
             Err(error) => {
                 eprintln!(
                     "The credential store is unavailable, so the agent token lasts this session only: {error}"
                 );
                 Token {
                     value: random_token(),
-                    saved: false,
+                    ..Token::default()
                 }
             }
         };
         self.set(kept);
     }
 
-    // Replaces the token; agents holding the old one are refused from now on.
-    pub fn renew(&self, store: &dyn SecretStore) {
-        self.set(fresh(store));
+    // Replaces the token; agents holding the old one are refused from now on. `Err` when the
+    // store could neither take the new one nor forget the old, which a restart would restore.
+    pub fn renew(&self, store: &dyn SecretStore) -> Result<(), String> {
+        let old_kept = {
+            let current = self.read();
+            current.saved || current.old_kept
+        };
+        let (mut token, replaced) = fresh(store);
+        let result = match replaced {
+            Err(error) if old_kept => {
+                token.old_kept = true;
+                Err(error)
+            }
+            _ => Ok(()),
+        };
+        self.set(token);
+        result
     }
 
     pub fn value(&self) -> String {
@@ -74,16 +95,18 @@ impl AgentToken {
     }
 }
 
-// A new token, saved if the store takes it.
-fn fresh(store: &dyn SecretStore) -> Token {
+// A new token, saved if the store takes it, else with the store cleared. `Err` when the
+// clear failed too.
+fn fresh(store: &dyn SecretStore) -> (Token, Result<(), String>) {
     let value = random_token();
-    let saved = store
-        .save(&value)
-        .inspect_err(|error| {
-            eprintln!("Couldn't keep the agent token in the credential store, so it lasts this session only: {error}");
-        })
-        .is_ok();
-    Token { value, saved }
+    let replaced = replace(store, &value);
+    let saved = matches!(replaced, Ok(true));
+    let token = Token {
+        value,
+        saved,
+        old_kept: false,
+    };
+    (token, replaced.map(drop))
 }
 
 // 256 random bits as 64 lowercase hex characters.
@@ -103,44 +126,53 @@ fn is_token(value: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
 
-    // A credential store in memory; `available: false` acts as a headless Linux session.
+    // A credential store in memory; `available: false` acts as a headless Linux session, and
+    // `refuse_saves` as a store that fails to write but can still delete.
     pub(crate) struct MemoryStore {
         pub(crate) kept: Mutex<Option<String>>,
-        pub(crate) available: bool,
+        pub(crate) available: AtomicBool,
+        pub(crate) refuse_saves: AtomicBool,
     }
 
     impl MemoryStore {
         pub(crate) fn new(available: bool) -> Self {
             Self {
                 kept: Mutex::new(None),
-                available,
+                available: AtomicBool::new(available),
+                refuse_saves: AtomicBool::new(false),
+            }
+        }
+
+        fn reachable(&self) -> Result<(), String> {
+            if self.available.load(Ordering::SeqCst) {
+                Ok(())
+            } else {
+                Err("no Secret Service".to_owned())
             }
         }
     }
 
     impl SecretStore for MemoryStore {
         fn load(&self) -> Result<Option<String>, String> {
-            if !self.available {
-                return Err("no Secret Service".to_owned());
-            }
+            self.reachable()?;
             Ok(self.kept.lock().unwrap().clone())
         }
 
         fn save(&self, token: &str) -> Result<(), String> {
-            if !self.available {
-                return Err("no Secret Service".to_owned());
+            self.reachable()?;
+            if self.refuse_saves.load(Ordering::SeqCst) {
+                return Err("write refused".to_owned());
             }
             *self.kept.lock().unwrap() = Some(token.to_owned());
             Ok(())
         }
 
         fn clear(&self) -> Result<(), String> {
-            if !self.available {
-                return Err("no Secret Service".to_owned());
-            }
+            self.reachable()?;
             *self.kept.lock().unwrap() = None;
             Ok(())
         }
@@ -186,10 +218,57 @@ pub(crate) mod tests {
         let token = AgentToken::default();
         token.load(&store);
         let old = token.value();
-        token.renew(&store);
+        token.renew(&store).unwrap();
         assert!(!token.matches(&old));
         assert!(token.matches(&token.value()));
         assert_eq!(store.kept.lock().unwrap().as_deref(), Some(&*token.value()));
+    }
+
+    #[test]
+    fn a_new_token_the_store_refuses_still_forgets_the_old_one() {
+        let store = MemoryStore::new(true);
+        let token = AgentToken::default();
+        token.load(&store);
+        let old = token.value();
+        store.refuse_saves.store(true, Ordering::SeqCst);
+        token.renew(&store).unwrap();
+        assert!(!token.saved());
+        assert!(!token.matches(&old));
+        assert_eq!(*store.kept.lock().unwrap(), None);
+
+        let next_launch = AgentToken::default();
+        store.refuse_saves.store(false, Ordering::SeqCst);
+        next_launch.load(&store);
+        assert_ne!(next_launch.value(), old);
+        assert_ne!(next_launch.value(), token.value());
+    }
+
+    #[test]
+    fn a_store_that_keeps_the_old_token_is_reported_until_it_is_replaced() {
+        let store = MemoryStore::new(true);
+        let token = AgentToken::default();
+        token.load(&store);
+        let old = token.value();
+        store.available.store(false, Ordering::SeqCst);
+        assert!(token.renew(&store).is_err());
+        assert!(!token.saved());
+        assert!(!token.matches(&old));
+        assert!(token.renew(&store).is_err());
+
+        store.available.store(true, Ordering::SeqCst);
+        token.renew(&store).unwrap();
+        assert!(token.saved());
+        assert_eq!(store.kept.lock().unwrap().as_deref(), Some(&*token.value()));
+    }
+
+    #[test]
+    fn a_session_only_token_renews_without_a_store() {
+        let store = MemoryStore::new(false);
+        let token = AgentToken::default();
+        token.load(&store);
+        let old = token.value();
+        token.renew(&store).unwrap();
+        assert!(!token.matches(&old));
     }
 
     #[test]

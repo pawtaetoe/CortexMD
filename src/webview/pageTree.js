@@ -5,13 +5,16 @@ export class PageTree {
     this.rootPath = rootPath
     this.titles = new Map(pages.map((page) => [page.path, page.title]))
     this.icons = new Map(pages.filter((page) => page.icon).map((page) => [page.path, page.icon]))
-    this.parents = new Map(pages.map((page) => [page.path, page.parent ?? null]))
+    this.parents = new Map([[rootPath, null]])
     this.children = new Map()
     for (const page of pages) {
       if (page.path === rootPath) continue
-      const siblings = this.children.get(page.parent) ?? []
+      // A page whose parent is not listed shows under the shared page.
+      const parent = this.titles.has(page.parent) ? page.parent : rootPath
+      this.parents.set(page.path, parent)
+      const siblings = this.children.get(parent) ?? []
       siblings.push(page)
-      this.children.set(page.parent, siblings)
+      this.children.set(parent, siblings)
     }
     for (const siblings of this.children.values()) {
       siblings.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))

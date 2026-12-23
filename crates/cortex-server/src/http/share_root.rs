@@ -546,6 +546,9 @@ pub async fn history_target(
     ))
 }
 
+// Pages of hidden changes one guest read passes over before answering with none.
+const HIDDEN_PAGES_SKIPPED: usize = 10;
+
 // Recent changes under guest note `under` (the whole root when None), newest first, at guest
 // paths: only commits touching the root's namespace are read, and any path the caller
 // can't see is left out. Changes made before the root last moved stay at its old path.
@@ -567,23 +570,30 @@ pub async fn changes(
         })
         .await?;
     let (git, repo) = (Arc::clone(&state.git), root.hosted.root.clone());
-    let changes = blocking(move || {
+    blocking(move || {
         let under = history::page_and_below(&owner);
-        Ok(history::recent_changes(
-            &git,
-            &repo,
-            before.as_deref(),
-            &under,
-        )?)
+        let mut before = before;
+        // A page of only hidden changes is skipped, so the guest's cursor can move on.
+        for _ in 0..HIDDEN_PAGES_SKIPPED {
+            let page = history::recent_changes(&git, &repo, before.as_deref(), &under)?;
+            let Some(last) = page.last() else {
+                break;
+            };
+            before = Some(last.commit.clone());
+            let visible: Vec<VaultChange> = page
+                .into_iter()
+                .filter_map(|change| {
+                    let path = view.guest_path(&change.path)?;
+                    Some(VaultChange { path, ..change })
+                })
+                .collect();
+            if !visible.is_empty() {
+                return Ok(visible);
+            }
+        }
+        Ok(Vec::new())
     })
-    .await?;
-    Ok(changes
-        .into_iter()
-        .filter_map(|change| {
-            let path = view.guest_path(&change.path)?;
-            Some(VaultChange { path, ..change })
-        })
-        .collect())
+    .await
 }
 
 // A heartbeat on a visible page, or on none.

@@ -680,6 +680,65 @@ fn pushes_on_a_stale_base_merge_or_conflict_on_the_server() {
     assert_eq!(files(&server)["n.md"], b"A\nb\nC\n");
 }
 
+// Answers merged pushes with a truncated body under the full merge's hash.
+struct DamagedMerge<'a>(DirectTransport<'a>);
+
+impl SyncTransport for DamagedMerge<'_> {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        self.0.manifest(since, epoch)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        self.0.get_file(path)
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        match self.0.put_file(path, bytes, base)? {
+            Pushed::Merged {
+                mut bytes,
+                hash,
+                seq,
+            } => {
+                bytes.truncate(bytes.len() / 2);
+                Ok(Pushed::Merged { bytes, hash, seq })
+            }
+            pushed => Ok(pushed),
+        }
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        self.0.delete_file(path, base)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        self.0.move_file(from, to)
+    }
+}
+
+#[test]
+fn a_damaged_merged_answer_leaves_the_local_page_alone() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "note.md", "a\nb\nc\n");
+    cluster.settle();
+    put(cluster.device(0), "note.md", "A\nb\nc\n");
+    cluster.sync(0);
+    put(cluster.device(1), "note.md", "a\nb\nC\n");
+    let transport = DamagedMerge(DirectTransport::new(&cluster.server, USER));
+    let report = sync_over(&mut cluster.devices[1], &transport);
+    assert!(report.merged.is_empty());
+    assert_eq!(report.failed, [("note.md".to_owned(), ErrorCode::Internal)]);
+    assert_eq!(text(cluster.device(1), "note.md").unwrap(), "a\nb\nC\n");
+    // The old base was kept, so the next round adopts the merge instead of pushing damage.
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(cluster.server_files()["note.md"], b"A\nb\nC\n");
+}
+
 #[test]
 fn a_device_never_synced_to_has_nothing_to_send_for_a_move() {
     let mut cluster = Cluster::new(1);

@@ -9,7 +9,7 @@ use crate::notes::actor::Actor;
 use crate::notes::envelope::{page_id, with_page_id};
 use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
-use crate::notes::review::{self, Thread};
+use crate::notes::review::{self, CommentDeletion, Thread};
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 use crate::sync::protocol::Pushed;
@@ -25,17 +25,18 @@ pub struct SharedFile {
     pub owner: VaultPath,
 }
 
-// A comment operation (docs/01 §4) by one writer.
+// A comment operation (docs/01 §4) by one writer. `Delete` names the comment by its id, never
+// its place in the thread, which moves as others delete theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommentOp {
     Start { quote: String, text: String },
     Reply { thread: String, text: String },
-    Delete { thread: String, index: usize },
+    Delete { thread: String, comment: String },
     Resolve { thread: String },
 }
 
-// What a comment operation left: the thread (`None` once it is gone), or a refusal to delete
-// another writer's comment.
+// What a comment operation left: the thread (`None` once it is gone, as after deleting a
+// comment already gone), or a refusal to delete another writer's comment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Commented {
     Thread(Option<Thread>),
@@ -151,10 +152,13 @@ impl Vault {
                 review::reply_as(at, &seen, thread, writer, text)?,
                 thread.clone(),
             ),
-            CommentOp::Delete { thread, index } => {
-                match review::delete_comment(at, &seen, thread, *index, writer)? {
-                    Some(changed) => (changed, thread.clone()),
-                    None => return Ok(Commented::NotYours),
+            CommentOp::Delete { thread, comment } => {
+                match review::delete_comment(at, &seen, thread, comment, writer)? {
+                    CommentDeletion::Deleted(changed) => (changed, thread.clone()),
+                    CommentDeletion::Gone => {
+                        return Ok(Commented::Thread(review::thread(&seen, thread)));
+                    }
+                    CommentDeletion::NotYours => return Ok(Commented::NotYours),
                 }
             }
             CommentOp::Resolve { thread } => {
@@ -368,12 +372,15 @@ mod tests {
             thread: thread.id.clone(),
             text: "The Q3 one.".to_owned(),
         };
-        vault
+        let Commented::Thread(Some(both)) = vault
             .comment(&path, &reply, "alice", None, &human())
-            .unwrap();
-        let delete = |index| CommentOp::Delete {
+            .unwrap()
+        else {
+            panic!("no thread");
+        };
+        let delete = |at: usize| CommentOp::Delete {
             thread: thread.id.clone(),
-            index,
+            comment: both.comments[at].id.clone(),
         };
         assert_eq!(
             vault
@@ -387,14 +394,20 @@ mod tests {
         else {
             panic!("thread gone");
         };
-        assert_eq!(left.comments.len(), 1);
-        assert_eq!(left.comments[0].writer, "alice");
-        assert_eq!(
-            vault
-                .comment(&path, &delete(0), "alice", None, &human())
-                .unwrap(),
-            Commented::Thread(None),
-        );
+        assert_eq!(left.comments, both.comments[1..]);
+        // Again, or once the whole thread is gone, there is nothing to do.
+        let stored = text(&vault, "a.md");
+        let again = vault.comment(&path, &delete(0), "bob", None, &human());
+        assert_eq!(again.unwrap(), Commented::Thread(Some(left)));
+        assert_eq!(text(&vault, "a.md"), stored);
+        for _ in 0..2 {
+            assert_eq!(
+                vault
+                    .comment(&path, &delete(1), "alice", None, &human())
+                    .unwrap(),
+                Commented::Thread(None),
+            );
+        }
         assert_eq!(text(&vault, "a.md"), "The plan is fine.\n");
     }
 

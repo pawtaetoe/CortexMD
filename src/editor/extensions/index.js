@@ -1,12 +1,17 @@
 import StarterKit from '@tiptap/starter-kit'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { Callout } from './callout.js'
 import { HighlightedCodeBlock } from './codeBlock.js'
 import { FileEmbed } from './fileEmbed.js'
+import { CanonicalHardBreak } from './hardBreak.js'
+import { CanonicalLink } from './link.js'
+import { CanonicalListItem } from './listItem.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
+import { CanonicalOrderedList } from './orderedList.js'
 import { CanonicalParagraph } from './paragraph.js'
+import { PlainLink } from './plainLink.js'
 import { ReviewHighlight } from './reviewHighlight.js'
 import { CanonicalTable, TableCell, TableHeader, TableRow } from './table.js'
+import { CanonicalTaskItem, CanonicalTaskList } from './taskList.js'
 import { Toggle, ToggleContent, ToggleSummary } from './toggle.js'
 import { Wikilink } from './wikilink.js'
 
@@ -17,12 +22,20 @@ export function createExtensions() {
     StarterKit.configure({
       paragraph: false,
       codeBlock: false,
+      hardBreak: false,
+      link: false,
+      listItem: false,
+      orderedList: false,
       dropcursor: { color: false, width: 2, class: 'drop-cursor' },
     }),
     CanonicalParagraph,
+    CanonicalHardBreak,
+    CanonicalLink,
+    CanonicalListItem,
+    CanonicalOrderedList,
     HighlightedCodeBlock,
-    TaskList,
-    TaskItem.configure({ nested: true }),
+    CanonicalTaskList,
+    CanonicalTaskItem.configure({ nested: true }),
     CanonicalTable,
     TableRow,
     TableHeader,
@@ -36,5 +49,6 @@ export function createExtensions() {
     Wikilink,
     FileEmbed,
     ReviewHighlight,
+    PlainLink,
   ]
 }

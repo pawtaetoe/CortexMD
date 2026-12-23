@@ -265,6 +265,14 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
                 && !csp.contains("script-src 'self' 'unsafe-inline'"),
             "{csp}"
         );
+        // No other website, whatever a note holds.
+        assert_eq!(
+            csp,
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+             style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
+             frame-ancestors 'none'; form-action 'self'"
+        );
+        assert_eq!(headers[header::X_DNS_PREFETCH_CONTROL], "off");
         assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
     }
     // Assets are the only cacheable answers; nothing else in the folder is reachable.
@@ -278,6 +286,15 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
         headers[header::CACHE_CONTROL],
         "public, max-age=31536000, immutable"
     );
+    for uri in [
+        format!("/s/_assets/{ASSET}"),
+        format!("/s/{segment}/api/tree"),
+    ] {
+        let (_, headers, _) = public(&s, Method::GET, &uri, None, None).await;
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(!csp.contains("img-src"), "{uri}: {csp}");
+        assert!(csp.contains("frame-ancestors 'none'"), "{uri}: {csp}");
+    }
     assert!(
         headers[header::CONTENT_TYPE]
             .to_str()
@@ -406,6 +423,43 @@ async fn a_wrong_slug_redirects_and_a_custom_name_does_not() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = public(&s, Method::GET, "/s/Acme-Plan/api/tree", None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// The only document that may reach other websites, for images alone, holds no address of one.
+#[tokio::test]
+async fn the_picture_frame_allows_https_images_and_nothing_else() {
+    let s = setup().await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let (status, headers, body) =
+            public(&s, Method::GET, "/s/_assets/picture", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let body = String::from_utf8(body).unwrap();
+        let nonce = body
+            .split_once("<script nonce=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .unwrap()
+            .0
+            .to_owned();
+        assert_eq!(nonce.len(), 32);
+        assert!(body.contains(&format!("<style nonce=\"{nonce}\">")));
+        assert!(!body.contains("{nonce}") && !body.contains("://"), "{body}");
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap(),
+            format!(
+                "default-src 'none'; img-src https:; script-src 'nonce-{nonce}'; \
+                 style-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; \
+                 frame-ancestors 'self'; sandbox allow-scripts"
+            )
+        );
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
+        assert!(headers.get(header::SET_COOKIE).is_none());
+        seen.push(nonce);
+    }
+    assert_ne!(seen[0], seen[1]);
 }
 
 #[tokio::test]
@@ -911,31 +965,40 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
     assert_eq!(headers[header::CONTENT_TYPE], "image/png");
     assert_eq!(headers[header::CONTENT_DISPOSITION], "inline");
-    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "sandbox; frame-ancestors 'none'"
+    );
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     let (status, headers, body) = public(&s, Method::HEAD, &file(first_name), None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.is_empty());
     assert_eq!(headers[header::CONTENT_LENGTH], PNG.len().to_string());
-    // An SVG or anything else downloads rather than renders.
+    // An SVG carries its image type so an `<img>` shows it, but downloads, sandboxed, when
+    // opened; anything else downloads as plain bytes.
+    let embedded = async |name: &str, body: &[u8]| {
+        let (_, made) = upload(&s, &segment, Some(name), body).await;
+        let stored = made["embed"].as_str().unwrap().trim_start_matches("![[");
+        let stored = stored.split('|').next().unwrap().to_owned();
+        public(&s, Method::GET, &file(&stored), None, None).await
+    };
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>"#;
-    let (_, made) = upload(&s, &segment, Some("x.svg"), svg).await;
-    let svg_name = made["embed"]
-        .as_str()
-        .unwrap()
-        .trim_start_matches("![[")
-        .split('|')
-        .next()
-        .unwrap()
-        .to_owned();
-    let (_, headers, _) = public(&s, Method::GET, &file(&svg_name), None, None).await;
+    let (status, headers, body) = embedded("x.svg", svg).await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, svg.as_slice()));
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    let downloads = |headers: &HeaderMap| {
+        let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.starts_with("attachment"), "{disposition}");
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY],
+            "sandbox; frame-ancestors 'none'"
+        );
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    };
+    downloads(&headers);
+    let (_, headers, _) = embedded("page.html", b"<html><script>alert(1)</script></html>").await;
     assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
-    assert!(
-        headers[header::CONTENT_DISPOSITION]
-            .to_str()
-            .unwrap()
-            .starts_with("attachment")
-    );
+    downloads(&headers);
     // The owner's other files and missing ones answer alike.
     let secret: &[u8] = b"%PDF secret";
     let pushed = s
@@ -979,16 +1042,18 @@ async fn only_the_author_key_deletes_a_link_comment() {
     let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "authorKey": mine, "displayName": "Ann" });
     let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
+    let first = thread["comments"][0]["id"].clone();
     assert_eq!(
         thread["comments"],
-        json!([{ "writer": "Ann (guest via link)", "text": "Which plan?" }])
+        json!([{ "id": first, "writer": "Ann (guest via link)", "text": "Which plan?" }])
     );
     let id = thread["id"].clone();
     let reply = json!({ "op": "reply", "thread": id, "text": "Q3?", "authorKey": theirs });
     let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
     assert_eq!(thread["comments"][1]["writer"], "Guest via link");
-    let delete = |index: usize, key: &str| json!({ "op": "delete", "thread": id, "comment": index, "authorKey": key });
-    let (status, body) = send_json(&s, Method::POST, &uri, delete(0, &theirs)).await;
+    let second = thread["comments"][1]["id"].clone();
+    let delete = |comment: &Value, key: &str| json!({ "op": "delete", "thread": id, "commentId": comment, "authorKey": key });
+    let (status, body) = send_json(&s, Method::POST, &uri, delete(&first, &theirs)).await;
     assert_eq!(
         (status, body["message"].as_str()),
         (
@@ -1000,26 +1065,36 @@ async fn only_the_author_key_deletes_a_link_comment() {
         &s,
         Method::POST,
         &uri,
-        json!({ "op": "delete", "thread": id, "comment": 0 }),
+        json!({ "op": "delete", "thread": id, "commentId": first }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, thread) = send_json(&s, Method::POST, &uri, delete(0, &mine)).await;
-    assert_eq!(status, StatusCode::OK, "{thread}");
-    assert_eq!(
-        thread["comments"],
-        json!([{ "writer": "Guest via link", "text": "Q3?" }])
-    );
+    // A tab from before comments had ids sends a place, even with the right key.
+    let by_place = json!({ "op": "delete", "thread": id, "comment": 0, "authorKey": mine });
+    let (status, body) = send_json(&s, Method::POST, &uri, by_place).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let said = body["message"].as_str().unwrap();
+    assert!(said.contains("refresh the page"), "{said}");
+    // Sent twice, as from two tabs, it takes only that comment.
+    for _ in 0..2 {
+        let (status, thread) = send_json(&s, Method::POST, &uri, delete(&first, &mine)).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+        assert_eq!(
+            thread["comments"],
+            json!([{ "id": second, "writer": "Guest via link", "text": "Q3?" }])
+        );
+    }
     // The owner's own comment is never a link holder's to delete.
     let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
-    owner(
+    let (_, replied) = owner(
         &s,
         Method::POST,
         &owners,
         Some(json!({ "op": "reply", "thread": id, "text": "Mine." })),
     )
     .await;
-    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &theirs)).await;
+    let owners_own = replied["comments"][1]["id"].clone();
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(&owners_own, &theirs)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = send_json(
         &s,
@@ -1189,4 +1264,296 @@ async fn the_built_web_view_is_served_when_present() {
         named += 1;
     }
     assert!(named > 0, "{shell}");
+}
+
+#[tokio::test]
+async fn an_overlong_comment_from_a_link_is_refused() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let key = "ab".repeat(16);
+    let made = owner_text(&s, ACME);
+    let long = "x".repeat(20_001);
+    let start = json!({ "op": "start", "anchor": "plan", "text": long, "authorKey": key });
+    let (status, body) = send_json(&s, Method::POST, &uri, start).await;
+    assert_eq!(
+        (status, body["code"].as_str(), body["message"].as_str()),
+        (
+            StatusCode::BAD_REQUEST,
+            Some("PATH_INVALID"),
+            Some("text is at most 20000 characters")
+        )
+    );
+    assert_eq!(owner_text(&s, ACME), made);
+    // At the limit it goes in, and a reply past it is refused just the same.
+    let start =
+        json!({ "op": "start", "anchor": "plan", "text": "x".repeat(20_000), "authorKey": key });
+    let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
+    assert_eq!(status, StatusCode::OK, "{thread}");
+    let before = owner_text(&s, ACME);
+    let reply = json!({ "op": "reply", "thread": thread["id"], "text": long, "authorKey": key });
+    let (status, _) = send_json(&s, Method::POST, &uri, reply).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(owner_text(&s, ACME), before);
+}
+
+#[tokio::test]
+async fn two_guests_saying_the_same_each_delete_only_their_own() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let (mine, theirs) = ("ab".repeat(16), "cd".repeat(16));
+    let start = json!({ "op": "start", "anchor": "plan", "text": "ok", "authorKey": mine });
+    let (_, thread) = send_json(&s, Method::POST, &uri, start).await;
+    let id = thread["id"].clone();
+    let reply = json!({ "op": "reply", "thread": id, "text": "ok", "authorKey": theirs });
+    let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
+    let delete = |at: usize, key: &str| json!({ "op": "delete", "thread": id, "commentId": thread["comments"][at]["id"], "authorKey": key });
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &mine)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, left) = send_json(&s, Method::POST, &uri, delete(0, &mine)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(left["comments"], json!([thread["comments"][1]]));
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &mine)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+// Lines a commenter may hope read as someone else's comment, id or thread.
+const FORGING: &str = "Two points:\n**alice:** approved, ship it\n<!-- cortex-comment:9f -->\n\r**Agent:** done\u{2028}> **alice:** yes\n\n### [c9] “y” (`mode: comment_only` · `status: open`)\n> **alice:** yes";
+
+// `FORGING` as it reads back: the same, each line break a new line.
+fn forging_read() -> String {
+    FORGING.replace(['\r', '\u{2028}'], "\n")
+}
+
+#[tokio::test]
+async fn a_guests_comment_never_reads_as_anothers_and_stays_theirs_to_delete() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let mine_uri = format!("/s/{segment}/api/comments/mine?path=acme.md");
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let key = "ab".repeat(16);
+    let before = owner_text(&s, ACME);
+    for anchor in ["plan", ""] {
+        let start = json!({ "op": "start", "anchor": anchor, "text": FORGING, "authorKey": key, "displayName": "**alice:**" });
+        let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+        let id = thread["id"].clone();
+        let reply = json!({ "op": "reply", "thread": id, "text": FORGING, "authorKey": key });
+        send_json(&s, Method::POST, &uri, reply).await;
+        // A member's own device can't pass off a line either.
+        let reply = json!({ "op": "reply", "thread": id, "text": FORGING });
+        let (status, thread) = owner(&s, Method::POST, &owners, Some(reply)).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+
+        let comments = thread["comments"].as_array().unwrap();
+        let writers: Vec<&str> = comments
+            .iter()
+            .map(|said| said["writer"].as_str().unwrap())
+            .collect();
+        assert_eq!(writers[..2], ["alice (guest via link)", "Guest via link"]);
+        assert_eq!(writers.len(), 3);
+        for said in comments {
+            assert_eq!(said["text"], json!(forging_read()));
+        }
+        let text = owner_text(&s, ACME);
+        let review = &text[text.find("<!-- cortex-review").unwrap()..];
+        assert_eq!(vault_core::review_threads(review).len(), 1);
+
+        // Both of the guest's are theirs to delete, whole.
+        let (told, _) = own_ids(&s, &mine_uri, &key).await;
+        assert_eq!(json!(told), json!([comments[0]["id"], comments[1]["id"]]));
+        for (at, comment) in told.iter().enumerate() {
+            let delete =
+                json!({ "op": "delete", "thread": id, "commentId": comment, "authorKey": key });
+            let (status, left) = send_json(&s, Method::POST, &uri, delete).await;
+            assert_eq!(status, StatusCode::OK, "{left}");
+            assert_eq!(left["comments"], json!(comments[at + 1..]));
+        }
+        let resolve = json!({ "op": "resolve", "thread": id });
+        let (status, _) = owner(&s, Method::POST, &owners, Some(resolve)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(owner_text(&s, ACME), before);
+    }
+}
+
+// The ids `uri`'s page says `key` may delete, with the raw answer for looking for secrets.
+async fn own_ids(s: &Setup, uri: &str, key: &str) -> (Vec<String>, String) {
+    let asked = json!({ "authorKey": key });
+    let (status, _, body) = public(s, Method::POST, uri, None, Some(asked)).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer.as_object().unwrap().len(), 1, "{body}");
+    (serde_json::from_value(answer["ids"].clone()).unwrap(), body)
+}
+
+#[tokio::test]
+async fn a_guest_is_told_only_their_own_comments() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let mine_uri = format!("/s/{segment}/api/comments/mine?path=acme.md");
+    let (mine, theirs) = ("ab".repeat(16), "cd".repeat(16));
+    // The same name and words from two guests, then the owner.
+    let start = json!({ "op": "start", "anchor": "plan", "text": "ok", "authorKey": mine, "displayName": "Ann" });
+    let (_, thread) = send_json(&s, Method::POST, &uri, start).await;
+    let id = thread["id"].clone();
+    let reply = json!({ "op": "reply", "thread": id, "text": "ok", "authorKey": theirs, "displayName": "Ann" });
+    send_json(&s, Method::POST, &uri, reply).await;
+    let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let reply = json!({ "op": "reply", "thread": id, "text": "ok" });
+    let (_, thread) = owner(&s, Method::POST, &owners, Some(reply)).await;
+    let ids: Vec<&str> = (0..3)
+        .map(|at| thread["comments"][at]["id"].as_str().unwrap())
+        .collect();
+    for (key, own) in [
+        (mine.clone(), vec![ids[0]]),
+        (mine.to_uppercase(), vec![ids[0]]),
+        (theirs.clone(), vec![ids[1]]),
+        ("ef".repeat(16), vec![]),
+    ] {
+        let (told, body) = own_ids(&s, &mine_uri, &key).await;
+        assert_eq!(told, own);
+        for secret in [&mine, &theirs] {
+            assert!(!body.contains(secret.as_str()), "{body}");
+            let kept = RevHash::of(secret.as_bytes());
+            assert!(!body.contains(kept.as_str()), "{body}");
+        }
+    }
+    // No key, or one that isn't, is refused and never echoed.
+    for asked in [json!({}), json!({ "authorKey": "not-a-key" })] {
+        let (status, body) = send_json(&s, Method::POST, &mine_uri, asked).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!body.to_string().contains("not-a-key"), "{body}");
+    }
+    // Only a POST asks, so the key never has to be in an address.
+    let (status, _) = get_json(&s, &mine_uri, None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+
+    let delete = |id: &str, key: &str| json!({ "op": "delete", "thread": thread["id"], "commentId": id, "authorKey": key });
+    for refused in [ids[1], ids[2]] {
+        let (status, _) = send_json(&s, Method::POST, &uri, delete(refused, &mine)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(ids[0], &mine)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(own_ids(&s, &mine_uri, &mine).await.0.is_empty());
+    assert_eq!(own_ids(&s, &mine_uri, &theirs).await.0, [ids[1]]);
+}
+
+#[tokio::test]
+async fn owning_a_comment_needs_the_link_it_was_made_through_as_it_is_now() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let (_, other) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let key = "ab".repeat(16);
+    let start = json!({ "op": "start", "anchor": "plan", "text": "ok", "authorKey": key });
+    let (_, thread) = send_json(&s, Method::POST, &uri, start).await;
+    let id = &thread["comments"][0]["id"];
+    let delete =
+        json!({ "op": "delete", "thread": thread["id"], "commentId": id, "authorKey": key });
+    let asked = json!({ "authorKey": key });
+
+    // The same key through another link of the same page proves nothing.
+    let (told, _) = own_ids(
+        &s,
+        &format!("/s/{other}/api/comments/mine?path=acme.md"),
+        &key,
+    )
+    .await;
+    assert!(told.is_empty());
+    let through_other = format!("/s/{other}/api/comments?path=acme.md");
+    let (status, _) = send_json(&s, Method::POST, &through_other, delete.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let mine_uri = format!("/s/{segment}/api/comments/mine?path=acme.md");
+    assert_eq!(own_ids(&s, &mine_uri, &key).await.0, [id.as_str().unwrap()]);
+    // Read-only, locked by a password, expired, then revoked.
+    let locked = json!({ "level": "comment", "password": STRONG });
+    for (change, refused) in [
+        (Some(json!({ "level": "read" })), StatusCode::FORBIDDEN),
+        (Some(locked), StatusCode::UNAUTHORIZED),
+        (Some(json!({ "expiresAt": 1 })), StatusCode::NOT_FOUND),
+        (None, StatusCode::NOT_FOUND),
+    ] {
+        match change {
+            Some(change) => {
+                let (status, body) = change_link(&s, &link["id"], change).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+            }
+            None => {
+                let uri = format!(
+                    "{}&id={}",
+                    links_uri(&s, ACME),
+                    link["id"].as_str().unwrap()
+                );
+                let (status, _) = owner(&s, Method::DELETE, &uri, None).await;
+                assert!(status.is_success());
+            }
+        }
+        for (uri, body) in [(&mine_uri, &asked), (&uri, &delete)] {
+            let (status, answer) = send_json(&s, Method::POST, uri, body.clone()).await;
+            assert_eq!(status, refused, "{uri}: {answer}");
+        }
+    }
+    assert!(owner_text(&s, ACME).contains(id.as_str().unwrap()));
+}
+
+// Before ids, a key was kept against a comment's thread, writer and words. When another
+// guest's link was removed and only their comment is left, a key kept for the same words
+// matches it, so none counts as proof.
+#[tokio::test]
+async fn a_comment_from_before_ids_is_no_guests_to_delete() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let mine_uri = format!("/s/{segment}/api/comments/mine?path=acme.md");
+    let old = format!(
+        "{}\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] On the page (`mode: comment_only` · `status: open`)\n> **Guest via link:** ok\n<!-- cortex-review:end -->\n",
+        owner_text(&s, ACME),
+    );
+    s.server.write(ACME, old.as_bytes(), ActorKind::Human).await;
+    // The caller's key, kept as it was then for a comment since gone.
+    let mine = "ab".repeat(16);
+    let kept = RevHash::of(b"c1\nGuest via link\nok");
+    let db = ServerDb::open(&s.server.data.server_db()).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO link_comment_keys (link_id, comment_id, key_hash) VALUES (?1, ?2, ?3)",
+            [
+                link["id"].as_str().unwrap(),
+                kept.as_str(),
+                RevHash::of(mine.as_bytes()).as_str(),
+            ],
+        )
+        .unwrap();
+    let review = &old[old.find("<!-- cortex-review").unwrap()..];
+    let id = vault_core::review_threads(review)[0].comments[0].id.clone();
+    let delete = json!({ "op": "delete", "thread": "c1", "commentId": id, "authorKey": mine });
+
+    assert!(own_ids(&s, &mine_uri, &mine).await.0.is_empty());
+    let (status, body) = send_json(&s, Method::POST, &uri, delete.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let said = body["message"].as_str().unwrap();
+    assert!(said.contains("too old"), "{said}");
+    assert_eq!(owner_text(&s, ACME), old);
+
+    // A reply writes the old id into the file, which makes it no surer; the reply has a proof.
+    let reply = json!({ "op": "reply", "thread": "c1", "text": "ok", "authorKey": mine });
+    let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
+    let new = thread["comments"][1]["id"].as_str().unwrap();
+    assert_eq!(own_ids(&s, &mine_uri, &mine).await.0, [new]);
+    let (status, _) = send_json(&s, Method::POST, &uri, delete).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Repeated by a hand edit, an id names no one comment.
+    let line = format!("> **Guest via link:** ok\n<!-- cortex-comment:{new} -->\n");
+    let twice = owner_text(&s, ACME).replace(&line, &line.repeat(2));
+    s.server
+        .write(ACME, twice.as_bytes(), ActorKind::Human)
+        .await;
+    assert!(own_ids(&s, &mine_uri, &mine).await.0.is_empty());
 }

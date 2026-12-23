@@ -23,11 +23,14 @@ String dayOf(DateTime date) => '${_pad(date.year, 4)}-${_pad(date.month)}-${_pad
 bool isDay(String text) =>
     RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text) && dayOf(dayToUtc(text)) == text;
 
-// A real `HH:MM` time of day (so not `25:00`).
-bool isTime(String text) =>
-    RegExp(r'^\d{2}:\d{2}$').hasMatch(text) &&
-    int.parse(text.substring(0, 2)) < 24 &&
-    int.parse(text.substring(3)) < 60;
+// A real `HH:MM` or `H:MM` time of day, as vault-core reads it (so not `25:00` or `9:3`).
+bool isTime(String text) {
+  final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(text);
+  return match != null && int.parse(match[1]!) < 24 && int.parse(match[2]!) < 60;
+}
+
+// `time` as `HH:MM`, so `9:30` reads as `09:30`, the way vault-core pads it.
+String paddedTime(String time) => time.padLeft(5, '0');
 
 // Today on this device's own calendar.
 String todayDay([DateTime? now]) {
@@ -96,7 +99,7 @@ bool isMultiDay(CalendarEvent event) => event.end != event.date;
 List<CalendarEvent> eventsOn(List<CalendarEvent> events, String day) => [
   for (final event in events)
     if (event.date.compareTo(day) <= 0 && day.compareTo(event.end) <= 0) event,
-]..sort((a, b) => (a.time ?? '').compareTo(b.time ?? ''));
+]..sort((a, b) => (minutesOf(a.time) ?? -1).compareTo(minutesOf(b.time) ?? -1));
 
 // Minutes after midnight of "HH:MM", or null.
 int? minutesOf(String? time) {

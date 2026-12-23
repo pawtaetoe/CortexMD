@@ -1,4 +1,4 @@
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]'
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex="0"]'
 
 // Keeps Tab and Shift+Tab inside `container`, a modal dialog, wrapping at either end.
 // Steps into or out of an input are left to the browser, so a time field's parts each get

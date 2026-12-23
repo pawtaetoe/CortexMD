@@ -11,6 +11,7 @@ import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
+import '../kit/buttons.dart';
 import '../kit/tokens.dart';
 import 'calendar_body.dart';
 import 'calendar_list_panel.dart';
@@ -75,12 +76,21 @@ class _CalendarViewState extends State<CalendarView> {
               ? const SizedBox(height: Space.md)
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: Space.sm),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      failure,
-                      style: TextStyle(fontSize: Font.ui, color: palette.error),
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            failure,
+                            style: TextStyle(fontSize: Font.ui, color: palette.error),
+                          ),
+                        ),
+                      ),
+                      // A read that failed can be tried again; a move or tick already went back.
+                      if (_calendar.readFailed)
+                        LabelButton('Try again', onPressed: _calendar.reload),
+                    ],
                   ),
                 ),
         ),

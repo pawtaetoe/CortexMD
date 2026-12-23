@@ -7,7 +7,8 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, DOT, WS, captures, group, re, test};
-use crate::lexer::{Align, Kind, Lexer, Token};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_html};
+use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -23,13 +24,8 @@ static TASK_ITEM_START: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^([{WS}]*)[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static TASK_ITEM_LINE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+({DOT}*)$")));
-static HTML_OPEN: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i)^<[{WS}]*([A-Za-z0-9_-]+)(?:[{WS}]|>|/|$)")));
-static HTML_CLOSE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"(?i)^</[{WS}]*[A-Za-z0-9_-]+")));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| re(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(lt|gt|quot|amp));"));
-static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9+.\-]*:"));
 
 const NBSP_MARKDOWN: &str = "&nbsp;";
 const NBSP: &str = "\u{A0}";
@@ -106,16 +102,6 @@ pub(crate) fn decode_entities(text: &str) -> String {
     out
 }
 
-// Only these schemes become links (docs/03 §3, Untrusted Markdown).
-fn is_safe_href(href: &str) -> bool {
-    // Relative hrefs name no scheme and stay links.
-    let Ok(Some(scheme)) = SCHEME.find(href) else {
-        return true;
-    };
-    let scheme = scheme.as_str().to_ascii_lowercase();
-    matches!(scheme.as_str(), "http:" | "https:" | "mailto:")
-}
-
 fn node(kind: NodeKind) -> Node {
     Node::from(kind)
 }
@@ -124,6 +110,14 @@ fn text(text: impl Into<String>) -> Node {
     node(NodeKind::Text {
         text: text.into(),
         marks: None,
+    })
+}
+
+// The source of a link kept as text.
+fn plain_link(token: &Token) -> Node {
+    node(NodeKind::Text {
+        text: token.raw.clone(),
+        marks: Some(vec![Mark::PlainLink]),
     })
 }
 
@@ -174,6 +168,49 @@ fn ensure_leading_paragraph(mut content: Vec<Node>) -> Vec<Node> {
     content
 }
 
+// The `&nbsp;` of an item without text apart from text right under it, which was a lettered
+// list to the writer.
+fn split_empty_text(mut tokens: Vec<Token>) -> Vec<Token> {
+    let Some(first) = tokens.first_mut() else {
+        return tokens;
+    };
+    if !matches!(first.kind, Kind::Paragraph | Kind::Text) {
+        return tokens;
+    }
+    let rest = first.raw.strip_prefix("&nbsp;\n");
+    let Some(rest) = rest.filter(|rest| !js::is_blank(rest)) else {
+        return tokens;
+    };
+    first.raw = rest.to_string();
+    let mut inline = first.tokens.borrow().clone();
+    let Some(text) = inline.first_mut() else {
+        return tokens;
+    };
+    for source in [&mut text.raw, &mut text.text] {
+        if let Some(rest) = source.strip_prefix("&nbsp;\n") {
+            *source = js::trim_start(rest).to_string();
+        }
+    }
+    first.tokens = crate::lexer::shared(inline);
+    let empty = Token::new(Kind::Paragraph, NBSP_MARKDOWN);
+    tokens.insert(0, empty);
+    tokens
+}
+
+// Lexed text in a list item becomes a paragraph: as a bare text node,
+// text after a block in a tight item kept its escapes literally.
+fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
+    split_empty_text(definitions_as_paragraphs(tokens).into_owned())
+        .into_iter()
+        .map(|mut token| {
+            if token.kind == Kind::Text && !token.tokens.borrow().is_empty() {
+                token.kind = Kind::Paragraph;
+            }
+            token
+        })
+        .collect()
+}
+
 // Splits trailing blank lines off tokens into their own space token.
 fn extract_absorbed_blank_lines(tokens: &[Token]) -> Vec<Cow<'_, Token>> {
     let mut out = Vec::with_capacity(tokens.len());
@@ -207,7 +244,7 @@ fn mark_for(token: &Token) -> Option<Mark> {
         Kind::Del => Mark::Strike,
         Kind::Underline => Mark::Underline,
         Kind::Codespan => Mark::Code,
-        Kind::Link if is_safe_href(&token.href) => Mark::Link {
+        Kind::Link => Mark::Link {
             attrs: LinkAttrs {
                 href: token.href.clone(),
                 title: token.title.clone(),
@@ -271,6 +308,7 @@ impl Parser {
     }
 
     fn parse_tokens(&mut self, tokens: &[Token], implicit_paragraphs: bool) -> Vec<Node> {
+        let tokens = &*definitions_as_paragraphs(tokens);
         let tokens: Vec<Cow<'_, Token>> = if implicit_paragraphs {
             extract_absorbed_blank_lines(tokens)
         } else {
@@ -372,14 +410,23 @@ impl Parser {
             &item.raw
         };
         let lines: Vec<&str> = source.split('\n').collect();
-        let main = captures(&TASK_ITEM_LINE, lines[0])
+        let mut main = captures(&TASK_ITEM_LINE, lines[0])
             .and_then(|c| group(&c, 2).map(str::to_string))
             .unwrap_or_default();
+        // A code fence on the marker line opens a block under an empty first line.
+        let fence = test(&FENCE_LINE, &main).then(|| {
+            let indent = lines[0].len() - js::trim_start(lines[0]).len();
+            format!("{}  {}", &lines[0][..indent], std::mem::take(&mut main))
+        });
+        let nested: Vec<&str> = fence
+            .as_deref()
+            .into_iter()
+            .chain(lines[1..].iter().copied())
+            .collect();
         let checked = captures(&TASK_ITEM_START, source)
             .is_some_and(|c| group(&c, 2) == Some("x") || group(&c, 2) == Some("X"));
         let mut nested_tokens = Vec::new();
-        if lines.len() > 1 && !js::is_blank(&lines[1..].join("\n")) {
-            let nested = &lines[1..];
+        if !js::is_blank(&nested.join("\n")) {
             let min_indent = nested
                 .iter()
                 .filter(|line| !js::is_blank(line))
@@ -399,7 +446,7 @@ impl Parser {
                 .join("\n");
             let content = js::trim(&content);
             if !content.is_empty() {
-                nested_tokens = Lexer::new().lex(&format!("{content}\n"));
+                nested_tokens = self.lexer.lex(&format!("{content}\n"));
             }
         }
         let mut token = Token::new(Kind::TaskItem, "");
@@ -415,9 +462,6 @@ impl Parser {
         let tokens = token.tokens.borrow();
         let kind = match token.kind {
             Kind::Paragraph => {
-                if tokens.len() == 1 && tokens[0].kind == Kind::Image {
-                    return Some(self.parse_tokens(&tokens, false));
-                }
                 let content = self.parse_inline(&tokens);
                 let is_nbsp = |s: &str| s == NBSP_MARKDOWN || s == NBSP;
                 let empty_marker = tokens.len() == 1
@@ -474,7 +518,7 @@ impl Parser {
             Kind::ListItem => return Some(vec![self.list_item(token, &tokens)]),
             Kind::List if token.ordered => NodeKind::OrderedList {
                 attrs: {
-                    let start = token.start.filter(|start| *start != 0).unwrap_or(1);
+                    let start = token.start.unwrap_or(1);
                     let attrs = OrderedListAttrs {
                         start: (start != 1).then_some(start),
                         marker: token.type_marker.clone().filter(|m| !m.is_empty()),
@@ -523,22 +567,16 @@ impl Parser {
                     content: Some(content),
                 }
             }
-            Kind::Code => {
-                if !token.raw.starts_with("```") && !token.raw.starts_with("~~~") && !token.indented
-                {
-                    return None;
-                }
-                NodeKind::CodeBlock {
-                    attrs: CodeBlockAttrs {
-                        language: token.lang.clone().filter(|lang| !lang.is_empty()),
-                    },
-                    content: Some(if token.text.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![text(token.text.clone())]
-                    }),
-                }
-            }
+            Kind::Code => NodeKind::CodeBlock {
+                attrs: CodeBlockAttrs {
+                    language: token.lang.clone().filter(|lang| !lang.is_empty()),
+                },
+                content: Some(if token.text.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![text(token.text.clone())]
+                }),
+            },
             Kind::Hr => NodeKind::HorizontalRule {},
             Kind::Text => NodeKind::Text {
                 text: token.text.clone(),
@@ -576,7 +614,8 @@ impl Parser {
             | Kind::Del
             | Kind::Underline
             | Kind::ReviewHighlight
-            | Kind::Link => {
+            | Kind::Link
+            | Kind::Image => {
                 return Some(self.mark_content(token, &tokens));
             }
             Kind::Codespan => return Some(vec![text(token.text.clone())]),
@@ -586,8 +625,8 @@ impl Parser {
     }
 
     fn mark_content(&mut self, token: &Token, tokens: &[Token]) -> Vec<Node> {
-        if token.kind == Kind::Link && !is_safe_href(&token.href) {
-            return vec![text(token.raw.clone())];
+        if is_plain_link(token) {
+            return vec![plain_link(token)];
         }
         self.parse_inline(tokens)
     }
@@ -630,14 +669,9 @@ impl Parser {
                 let inline = self.lexer.inline_tokens(&token.text);
                 return item(vec![paragraph(self.parse_inline(&inline))]);
             }
-            if first.kind == Kind::Heading {
-                let first_tokens = first.tokens.borrow();
-                let mut content = vec![paragraph(self.parse_inline(&first_tokens))];
-                if tokens.len() > 1 {
-                    content.extend(self.parse_tokens(&tokens[1..], true));
-                }
-                return item(content);
-            }
+        }
+        let tokens = &text_as_paragraphs(tokens);
+        if let Some(first) = tokens.first() {
             let first_tokens = first.tokens.borrow();
             if tokens.iter().any(|t| t.kind == Kind::Paragraph) {
                 content = self.parse_tokens(tokens, true);
@@ -656,18 +690,22 @@ impl Parser {
         item(ensure_leading_paragraph(content))
     }
 
-    // `parseListItems` of the ordered list: bare text stays unparsed text.
+    // `parseListItems` of the ordered list.
     fn ordered_list_item(&mut self, item: &Token) -> Node {
-        let tokens = item.tokens.borrow();
-        let mut content = Vec::new();
-        for token in tokens.iter() {
-            match token.kind {
-                Kind::Text => content.push(paragraph(self.parse_token(token, false))),
-                _ => content.extend(self.parse_token(token, false)),
-            }
+        let tokens = text_as_paragraphs(&item.tokens.borrow());
+        let mut content: Vec<Node> = tokens
+            .iter()
+            .flat_map(|token| self.parse_token(token, false))
+            .collect();
+        // An empty item (`1.`) or one opening with a block still gets its leading
+        // paragraph, as bullet items do: the schema needs one and the writer expects it.
+        // A definition is no item text either.
+        let defines = item.tokens.borrow().first().is_some_and(is_kept_definition);
+        if content.is_empty() || defines {
+            content.insert(0, paragraph(Vec::new()));
         }
         node(NodeKind::ListItem {
-            content: Some(content),
+            content: Some(ensure_leading_paragraph(content)),
         })
     }
 
@@ -729,15 +767,12 @@ impl Parser {
         while index < tokens.len() {
             let token = &tokens[index];
             match token.kind {
+                _ if is_plain_link(token) => result.push(plain_link(token)),
+                Kind::Text if token.text.is_empty() => {}
                 Kind::Text => result.push(text(decode_entities(&token.text))),
                 Kind::Escape => result.push(text(token.text.clone())),
                 Kind::Html => {
-                    let raw = if token.raw.is_empty() {
-                        token.text.as_str()
-                    } else {
-                        token.raw.as_str()
-                    };
-                    if let Some(close_at) = self.closing_html(tokens, index, raw) {
+                    if let Some(close_at) = closing_html(tokens, index) {
                         let merged: String = tokens[index..=close_at]
                             .iter()
                             .map(|t| {
@@ -763,9 +798,7 @@ impl Parser {
                 }
                 _ => {
                     let children = token.tokens.borrow();
-                    if token.kind == Kind::Link && !is_safe_href(&token.href) {
-                        result.push(text(token.raw.clone()));
-                    } else if let Some(mark) = mark_for(token) {
+                    if let Some(mark) = mark_for(token) {
                         let content = if token.kind == Kind::Codespan {
                             vec![text(token.text.clone())]
                         } else {
@@ -804,32 +837,5 @@ impl Parser {
         }
         merged.reverse();
         merged
-    }
-
-    // Index of the closing tag that pairs with the opening tag at `index`.
-    fn closing_html(&self, tokens: &[Token], index: usize, raw: &str) -> Option<usize> {
-        if test(&HTML_CLOSE, raw) || raw.ends_with("/>") {
-            return None;
-        }
-        let caps = captures(&HTML_OPEN, raw)?;
-        let name = group(&caps, 1)?;
-        // JS `\b` with ASCII word characters.
-        let boundary = if name.ends_with('-') {
-            "(?=[A-Za-z0-9_])"
-        } else {
-            "(?![A-Za-z0-9_])"
-        };
-        let closing = re(&format!(
-            r"(?i)^</[{WS}]*{}{boundary}",
-            fancy_regex::escape(name)
-        ));
-        tokens
-            .iter()
-            .enumerate()
-            .skip(index + 1)
-            .find_map(|(j, t)| {
-                let t_raw = if t.raw.is_empty() { &t.text } else { &t.raw };
-                (t.kind == Kind::Html && test(&closing, t_raw)).then_some(j)
-            })
     }
 }

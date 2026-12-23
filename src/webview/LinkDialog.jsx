@@ -1,10 +1,12 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { trapTab } from '../ui/trapTab.js'
+import { useScrollLock } from '../ui/useScrollLock.js'
 import { problemText } from './problems.js'
 import { DANGER_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from './styles.js'
 
 // A small question over the page, as the app's sheets: a bottom sheet on a phone, a dialog
-// otherwise. Tab stays inside, Esc cancels, and focus goes back to what opened it.
+// otherwise. Tab stays inside, Esc cancels, focus goes back to what opened it, and the
+// page behind doesn't scroll.
 // - `onConfirm()`: does it; a rejection keeps the dialog open, saying why.
 // - `tone`: 'danger' for what takes a page away, else 'primary'.
 // - `children`: a field the action needs; without one, Cancel takes the focus.
@@ -19,9 +21,16 @@ export function LinkDialog({
 }) {
   const [state, setState] = useState('idle')
   const panel = useRef(null)
+  const submit = useRef(null)
   const [returnTo] = useState(() => document.activeElement)
   const id = useId()
   const pending = state === 'pending'
+  useScrollLock()
+
+  // A disabled button drops the focus, so a failure gives it back, to try again or cancel.
+  useEffect(() => {
+    if (typeof state === 'object') submit.current.focus()
+  }, [state])
 
   const close = () => {
     onClose()
@@ -66,7 +75,10 @@ export function LinkDialog({
         <h2 id={`${id}-title`} className="text-base font-semibold break-words">
           {title}
         </h2>
-        <p id={`${id}-effect`} className="mt-1 text-sm text-stone-600 dark:text-stone-300">
+        <p
+          id={`${id}-effect`}
+          className="mt-1 text-sm break-words text-stone-600 dark:text-stone-300"
+        >
           {effect}
         </p>
         {children && <div className="mt-3">{children}</div>}
@@ -84,6 +96,7 @@ export function LinkDialog({
             Cancel
           </button>
           <button
+            ref={submit}
             type="submit"
             disabled={pending}
             className={tone === 'danger' ? DANGER_BUTTON : PRIMARY_BUTTON}

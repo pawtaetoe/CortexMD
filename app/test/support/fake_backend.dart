@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/core/backend.dart';
 import 'package:cortexmd/src/core/device_store.dart';
+import 'package:cortexmd/src/editor/web_image_source.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/files.dart';
@@ -178,6 +179,15 @@ class FakeBackend implements Backend {
   final savedFrontmatter = <String>[];
   // Embeddable files, by `src`.
   final attachments = <String, Attachment>{};
+
+  // What web images give, by address: the picture, a WebImageProblem, or a completer for one.
+  final webPictures = <String, Object>{};
+  // Every address asked of a website, in order, and how many pages opened a way to ask.
+  final webRequests = <String>[];
+  var webSources = 0;
+
+  @override
+  WebImageSource webImages() => _FakeImageSource(this);
 
   @override
   final DeviceStore device;
@@ -816,8 +826,16 @@ class FakeBackend implements Backend {
     tokenSaved: paired,
   );
 
+  // While true, reading the server state fails as an unreachable server does.
+  var serverStateFails = false;
+
   @override
-  Future<ServerState> serverState() async => _server;
+  Future<ServerState> serverState() async {
+    if (serverStateFails) {
+      throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
+    }
+    return _server;
+  }
 
   // What syncStatus answers; tests change it and send a `sync-status` event.
   SyncStatus sync = const SyncStatus(reach: SyncReach.online, state: SyncState.idle);
@@ -1511,8 +1529,14 @@ class FakeBackend implements Backend {
   @override
   Future<AccessImpact> shareImpact(String path, String to) async => impact;
 
+  // Failures the next people lookups throw, one each, in order.
+  final pickFailures = <BridgeError>[];
+
   @override
-  Future<List<PickPerson>> peopleToPick() async => pickable;
+  Future<List<PickPerson>> peopleToPick() async {
+    if (pickFailures.isNotEmpty) throw pickFailures.removeAt(0);
+    return pickable;
+  }
 
   @override
   Future<PageLinkList> pageLinks(String path) async =>
@@ -1614,8 +1638,14 @@ class FakeBackend implements Backend {
     return space;
   }
 
+  // Failures the next member lists throw, one each, in order.
+  final memberFailures = <BridgeError>[];
+
   @override
-  Future<List<SpaceMember>> spaceMembers(String slug) async => [...?members[slug]];
+  Future<List<SpaceMember>> spaceMembers(String slug) async {
+    if (memberFailures.isNotEmpty) throw memberFailures.removeAt(0);
+    return [...?members[slug]];
+  }
 
   @override
   Future<AddedMember> addSpaceMember(
@@ -1668,12 +1698,28 @@ class FakeBackend implements Backend {
   @override
   Future<String> spaceToPersonal(String slug) async => 'server:Team notes.md';
 
-  @override
-  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async =>
-      before == null ? [...?changes[slug]] : const [];
+  // A space's changes are the first page; an older page is empty, after `olderChangesGate`.
+  Completer<void>? olderChangesGate;
 
   @override
-  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async => const ChangeDiff(
+  Future<List<SpaceChange>> spaceChanges(String slug, {String? before}) async {
+    if (before == null) return [...?changes[slug]];
+    await olderChangesGate?.future;
+    return const [];
+  }
+
+  // A diff waits for `changeDiffGate`; a failure fails the next read.
+  Completer<void>? changeDiffGate;
+  final changeDiffFailures = <BridgeError>[];
+
+  @override
+  Future<ChangeDiff> spaceChangeDiff(String path, String commit) async {
+    await changeDiffGate?.future;
+    if (changeDiffFailures.isNotEmpty) throw changeDiffFailures.removeAt(0);
+    return _diff;
+  }
+
+  static const _diff = ChangeDiff(
     made: false,
     deleted: false,
     hunks: [
@@ -1869,6 +1915,8 @@ class FakeBackend implements Backend {
   Completer<void>? fileGate;
   Uint8List? clipboardPng;
   final pdfReads = <String>[];
+  // Fails this many PDF page draws before drawing again.
+  int pdfFails = 0;
 
   void _maybeFail() {
     final failing = failNext;
@@ -1910,8 +1958,8 @@ class FakeBackend implements Backend {
   Future<PageDoc> acceptChange(String path, String rev, String id) => _threadOp('accept $path $id');
 
   @override
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
-      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $index'));
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, String comment) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $comment'));
 
   @override
   Future<String?> signedInUser() async => _server.user;
@@ -1919,6 +1967,10 @@ class FakeBackend implements Backend {
   @override
   Future<PdfPage> pdfFirstPage(String file, int width) async {
     pdfReads.add(file);
+    if (pdfFails > 0) {
+      pdfFails--;
+      throw const BridgeError(code: 'INTERNAL', message: 'The PDF can’t be read.');
+    }
     return PdfPage(png: Uint8List(0), width: width, height: width * 4 ~/ 3);
   }
 
@@ -1953,4 +2005,23 @@ class _BinItem extends BinEntry {
   });
 
   final Map<String, String> pages;
+}
+
+class _FakeImageSource implements WebImageSource {
+  _FakeImageSource(this._backend) {
+    _backend.webSources++;
+  }
+
+  final FakeBackend _backend;
+
+  @override
+  Future<WebPicture> load(Uri address) async {
+    _backend.webRequests.add('$address');
+    final answer = _backend.webPictures['$address'] ?? WebImageProblem.failed;
+    if (answer is WebImageProblem) throw answer;
+    return answer is Completer<WebPicture> ? answer.future : answer as WebPicture;
+  }
+
+  @override
+  void close() {}
 }

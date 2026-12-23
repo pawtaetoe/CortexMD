@@ -3,10 +3,11 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
-use serde_json::json;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use vault_core::{IssueNumber, IssueRef, RepoName};
 
-use crate::clock::now_secs;
+use crate::clock::{iso, now_secs};
 use crate::error::{ApiError, Error, Result};
 use crate::mirror::{Mirror, keep, remote};
 use crate::model::{IssueState, RefreshReport};
@@ -17,13 +18,43 @@ use crate::remote::{
 };
 use crate::tables;
 
+// Repository metadata and the first page of each list; `rest_of` fetches the remaining pages.
 const REPO_META: &str = "query RepoMeta($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     id nameWithOwner
-    labels(first: 100) { nodes { name color } }
-    milestones(first: 100) { nodes { number title state } }
+    labels(first: 100) { pageInfo { hasNextPage endCursor } nodes { name color } }
+    milestones(first: 100) { pageInfo { hasNextPage endCursor } nodes { number title state } }
     issueTypes(first: 50) { nodes { name } }
-    projectsV2(first: 20) { nodes {
+    projectsV2(first: 20) { pageInfo { hasNextPage endCursor } nodes {
+      id number title closed viewerCanUpdate
+      owner { ... on User { login } ... on Organization { login } }
+      fields(first: 50) { nodes {
+        ... on ProjectV2FieldCommon { id name dataType }
+        ... on ProjectV2SingleSelectField { options { id name } }
+      } }
+    } }
+  }
+}";
+
+// Later pages of one list in REPO_META.
+const REPO_LABELS: &str = "query RepoLabels($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    labels(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { name color } }
+  }
+}";
+
+const REPO_MILESTONES: &str =
+    "query RepoMilestones($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    milestones(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number title state }
+    }
+  }
+}";
+
+const REPO_PROJECTS: &str = "query RepoProjects($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    projectsV2(first: 20, after: $after) { pageInfo { hasNextPage endCursor } nodes {
       id number title closed viewerCanUpdate
       owner { ... on User { login } ... on Organization { login } }
       fields(first: 50) { nodes {
@@ -41,15 +72,46 @@ const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $si
       nodes {
         id number title body state createdAt updatedAt
         author { login }
-        labels(first: 50) { nodes { name } }
+        labels(first: 100) { pageInfo { hasNextPage endCursor } nodes { name } }
+        # GitHub allows at most 10 assignees per issue.
         assignees(first: 20) { nodes { login } }
         milestone { title }
         issueType { name }
-        subIssues(first: 50) { nodes { number repository { nameWithOwner } } }
+        subIssues(first: 100) {
+          pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } }
+        }
         comments(last: 10) { nodes { id body createdAt author { login } } }
       }
     }
   }
+}";
+
+// Every issue's number, open or closed, for the sweep.
+const REPO_ISSUE_NUMBERS: &str =
+    "query RepoIssueNumbers($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $after, states: [OPEN, CLOSED]) {
+      pageInfo { hasNextPage endCursor } nodes { number }
+    }
+  }
+}";
+
+// How often a repository's issues are listed in full to find those gone from GitHub.
+const SWEEP_EVERY_SECS: i64 = 24 * 60 * 60;
+
+// Later pages of one issue's lists in REPO_ISSUES.
+const ISSUE_LABELS: &str = "query IssueLabels($id: ID!, $after: String) {
+  node(id: $id) { ... on Issue {
+    labels(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { name } }
+  } }
+}";
+
+const ISSUE_SUB_ISSUES: &str = "query IssueSubIssues($id: ID!, $after: String) {
+  node(id: $id) { ... on Issue {
+    subIssues(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } }
+    }
+  } }
 }";
 
 #[derive(Deserialize)]
@@ -57,10 +119,19 @@ const REPO_ISSUES: &str = "query RepoIssues($owner: String!, $name: String!, $si
 struct RepoMeta {
     id: String,
     name_with_owner: String,
-    labels: Nodes<Label>,
-    milestones: Nodes<Milestone>,
+    labels: Page<Label>,
+    milestones: Page<Milestone>,
     issue_types: Option<Nodes<Named>>,
-    projects_v2: Nodes<ProjectNode>,
+    projects_v2: Page<ProjectNode>,
+}
+
+// A repository's metadata with every page of each list fetched.
+struct Meta {
+    id: String,
+    labels: Vec<Label>,
+    milestones: Vec<Milestone>,
+    issue_types: Vec<Named>,
+    projects: Vec<ProjectNode>,
 }
 
 #[derive(Deserialize)]
@@ -142,12 +213,24 @@ struct IssueNode {
     created_at: String,
     updated_at: String,
     author: Option<Login>,
-    labels: Option<Nodes<Named>>,
+    labels: Option<Page<Named>>,
     assignees: Option<Nodes<Login>>,
     milestone: Option<Titled>,
     issue_type: Option<Named>,
-    sub_issues: Option<Nodes<IssueLink>>,
+    sub_issues: Option<Page<IssueLink>>,
     comments: Option<Nodes<CommentNode>>,
+}
+
+// An issue with every page of its labels and sub-issues fetched.
+struct FullIssue {
+    node: IssueNode,
+    labels: Vec<Named>,
+    sub_issues: Vec<IssueLink>,
+}
+
+#[derive(Deserialize)]
+struct NumberNode {
+    number: u64,
 }
 
 #[derive(Deserialize)]
@@ -210,12 +293,40 @@ fn refresh_repo(
 ) -> Result<()> {
     let names = json!({ "owner": repo.owner(), "name": repo.name() });
     let data = remote.graphql(REPO_META, names.clone())?;
-    let meta: RepoMeta = decode(data["repository"].clone())?;
-    let canonical = RepoName::parse(&meta.name_with_owner)
-        .ok_or_else(|| ApiError::Invalid(format!("repository {}", meta.name_with_owner)))?;
+    let first: RepoMeta = decode(data["repository"].clone())?;
+    let canonical = RepoName::parse(&first.name_with_owner)
+        .ok_or_else(|| ApiError::Invalid(format!("repository {}", first.name_with_owner)))?;
+    // Every page is fetched before the stored lists are replaced, so a failed page keeps them.
+    let meta = Meta {
+        id: first.id,
+        labels: rest_of(
+            remote,
+            &names,
+            REPO_LABELS,
+            ("repository", "labels"),
+            first.labels,
+        )?,
+        milestones: rest_of(
+            remote,
+            &names,
+            REPO_MILESTONES,
+            ("repository", "milestones"),
+            first.milestones,
+        )?,
+        issue_types: first
+            .issue_types
+            .map(|types| types.nodes)
+            .unwrap_or_default(),
+        projects: rest_of(
+            remote,
+            &names,
+            REPO_PROJECTS,
+            ("repository", "projectsV2"),
+            first.projects_v2,
+        )?,
+    };
     let projects: Vec<String> = meta
-        .projects_v2
-        .nodes
+        .projects
         .iter()
         .filter(|project| !project.closed)
         .map(|project| project.id.clone())
@@ -233,11 +344,17 @@ fn refresh_repo(
         variables["after"] = json!(after);
         let data = remote.graphql(REPO_ISSUES, variables)?;
         let page: Page<IssueNode> = decode(data["repository"]["issues"].clone())?;
+        // Fetched before the transaction, so no write waits on GitHub.
+        let issues = page
+            .nodes
+            .into_iter()
+            .map(|node| full_issue(remote, node))
+            .collect::<Result<Vec<_>>>()?;
         let tx = conn.transaction()?;
         let mut newest = None;
-        for node in page.nodes {
-            newest = Some(node.updated_at.clone());
-            store_issue(&tx, &canonical, node)?;
+        for issue in issues {
+            newest = Some(issue.node.updated_at.clone());
+            store_issue(&tx, &canonical, issue)?;
             report.issues += 1;
         }
         // Ordered by `updatedAt`, so a page's last issue is the newest yet.
@@ -250,13 +367,92 @@ fn refresh_repo(
             break;
         }
     }
+    // After the issue pass, so an issue it just wrote is in the sweep's listing too.
+    sweep(conn, remote, &canonical, &names, &scope, since.is_none())?;
     for project in projects {
         refresh_project(conn, remote, &project, report)?;
     }
     Ok(())
 }
 
-fn store_meta(conn: &Connection, repo: &RepoName, meta: RepoMeta) -> Result<()> {
+// At most once a day, drops the issues GitHub no longer lists: deleted, or moved to another
+// repository. A refresh from no cursor lists every issue, so it counts as that day's sweep.
+fn sweep(
+    conn: &mut Connection,
+    remote: &Remote,
+    repo: &RepoName,
+    names: &Value,
+    issue_scope: &str,
+    listed_every_issue: bool,
+) -> Result<()> {
+    let scope = format!("sweep:{}", repo.as_str().to_ascii_lowercase());
+    let now = now_secs();
+    if listed_every_issue {
+        return set_cursor(conn, &scope, &iso(now));
+    }
+    if cursor(conn, &scope)?.is_some_and(|last| last > iso(now - SWEEP_EVERY_SECS)) {
+        return Ok(());
+    }
+    let data = remote.graphql(REPO_ISSUE_NUMBERS, names.clone())?;
+    let first: Page<NumberNode> = decode(data["repository"]["issues"].clone())?;
+    let listed = rest_of(
+        remote,
+        names,
+        REPO_ISSUE_NUMBERS,
+        ("repository", "issues"),
+        first,
+    )?;
+    let numbers: Vec<u64> = listed.into_iter().map(|node| node.number).collect();
+    let tx = conn.transaction()?;
+    // Issues newer than the cursor came after the issue pass, perhaps after the listing too.
+    let through = cursor(&tx, issue_scope)?;
+    tables::prune_issues(&tx, repo, &numbers, through.as_deref())?;
+    set_cursor(&tx, &scope, &iso(now))?;
+    tx.commit()?;
+    Ok(())
+}
+
+// `first`'s nodes followed by those of every later page `query` lists under
+// `root`.`connection`.
+fn rest_of<T: DeserializeOwned>(
+    remote: &Remote,
+    names: &Value,
+    query: &str,
+    (root, connection): (&str, &str),
+    first: Page<T>,
+) -> Result<Vec<T>> {
+    let mut nodes = first.nodes;
+    let mut after = first.page_info.next();
+    while let Some(cursor) = after {
+        let mut variables = names.clone();
+        variables["after"] = json!(cursor);
+        let data = remote.graphql(query, variables)?;
+        let page: Page<T> = decode(data[root][connection].clone())?;
+        nodes.extend(page.nodes);
+        after = page.page_info.next();
+    }
+    Ok(nodes)
+}
+
+// `node` with the later pages of its labels and sub-issues, if it has any.
+fn full_issue(remote: &Remote, mut node: IssueNode) -> Result<FullIssue> {
+    let id = json!({ "id": node.id });
+    let labels = match node.labels.take() {
+        Some(first) => rest_of(remote, &id, ISSUE_LABELS, ("node", "labels"), first)?,
+        None => Vec::new(),
+    };
+    let sub_issues = match node.sub_issues.take() {
+        Some(first) => rest_of(remote, &id, ISSUE_SUB_ISSUES, ("node", "subIssues"), first)?,
+        None => Vec::new(),
+    };
+    Ok(FullIssue {
+        node,
+        labels,
+        sub_issues,
+    })
+}
+
+fn store_meta(conn: &Connection, repo: &RepoName, meta: Meta) -> Result<()> {
     let name = repo.as_str();
     conn.execute(
         "INSERT INTO repos (name, node_id) VALUES (?1, ?2)
@@ -266,34 +462,25 @@ fn store_meta(conn: &Connection, repo: &RepoName, meta: RepoMeta) -> Result<()> 
     for table in ["labels", "milestones", "issue_types", "project_repos"] {
         conn.execute(&format!("DELETE FROM {table} WHERE repo = ?1"), [name])?;
     }
-    for label in meta.labels.nodes {
+    for label in meta.labels {
         conn.execute(
             "INSERT OR REPLACE INTO labels (repo, name, color) VALUES (?1, ?2, ?3)",
             params![name, label.name, label.color],
         )?;
     }
-    for milestone in meta.milestones.nodes {
+    for milestone in meta.milestones {
         conn.execute(
             "INSERT OR REPLACE INTO milestones (repo, number, title, state) VALUES (?1, ?2, ?3, ?4)",
             params![name, milestone.number as i64, milestone.title, milestone.state],
         )?;
     }
-    for issue_type in meta
-        .issue_types
-        .map(|types| types.nodes)
-        .unwrap_or_default()
-    {
+    for issue_type in meta.issue_types {
         conn.execute(
             "INSERT OR REPLACE INTO issue_types (repo, name) VALUES (?1, ?2)",
             params![name, issue_type.name],
         )?;
     }
-    for project in meta
-        .projects_v2
-        .nodes
-        .into_iter()
-        .filter(|project| !project.closed)
-    {
+    for project in meta.projects.into_iter().filter(|project| !project.closed) {
         let owner = project
             .owner
             .and_then(|owner| owner.login)
@@ -350,7 +537,12 @@ fn store_fields(conn: &Connection, project: &str, fields: Vec<FieldNode>) -> Res
     Ok(())
 }
 
-fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()> {
+fn store_issue(conn: &Connection, repo: &RepoName, issue: FullIssue) -> Result<()> {
+    let FullIssue {
+        node,
+        labels,
+        sub_issues,
+    } = issue;
     let state = IssueState::parse(&node.state)
         .ok_or_else(|| ApiError::Invalid(format!("issue state {}", node.state)))?;
     let issue = RemoteIssue {
@@ -361,7 +553,7 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
         body: node.body,
         state,
         author: node.author.map(|author| author.login),
-        labels: names(node.labels),
+        labels: labels.into_iter().map(|label| label.name).collect(),
         assignees: node
             .assignees
             .map(|users| users.nodes.into_iter().map(|user| user.login).collect())
@@ -381,19 +573,13 @@ fn store_issue(conn: &Connection, repo: &RepoName, node: IssueNode) -> Result<()
         .map(CommentNode::into_comment)
         .collect();
     tables::replace_comments(conn, &target, &comments)?;
-    let children: Vec<IssueRef> = node
-        .sub_issues
-        .map(|links| links.nodes)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(linked_issue)
-        .collect();
+    let children: Vec<IssueRef> = sub_issues.into_iter().filter_map(linked_issue).collect();
     tables::replace_sub_issues(conn, &target, &children)?;
     tables::reapply_pending(conn, Some(&target))
 }
 
 // Items of one project: all are listed, as GitHub can't filter them by `updatedAt`, but only
-// those changed since its cursor are written; items gone from it are dropped.
+// those changed at or after its cursor are written; items gone from it are dropped.
 fn refresh_project(
     conn: &mut Connection,
     remote: &Remote,
@@ -422,9 +608,11 @@ fn refresh_project(
         let tx = conn.transaction()?;
         for item in page.nodes {
             seen.push(item.id.clone());
+            // Timestamps are to the second, so items at the cursor are written again: one
+            // changed later in that second would otherwise stay stale.
             if since
                 .as_deref()
-                .is_some_and(|since| item.updated_at.as_str() <= since)
+                .is_some_and(|since| item.updated_at.as_str() < since)
             {
                 continue;
             }
@@ -501,12 +689,6 @@ pub(crate) fn set_cursor(conn: &Connection, scope: &str, updated_at: &str) -> Re
         [scope, updated_at],
     )?;
     Ok(())
-}
-
-fn names(labels: Option<Nodes<Named>>) -> Vec<String> {
-    labels
-        .map(|labels| labels.nodes.into_iter().map(|label| label.name).collect())
-        .unwrap_or_default()
 }
 
 fn linked_issue(link: IssueLink) -> Option<IssueRef> {

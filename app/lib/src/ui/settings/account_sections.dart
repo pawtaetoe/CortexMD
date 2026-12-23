@@ -184,6 +184,7 @@ class _PeopleSectionState extends State<PeopleSection>
     }
     _run(() async {
       final invite = await widget.workspace.backend.people.invitePerson(name, email);
+      if (!mounted) return;
       _name.clear();
       _email.clear();
       setState(() => _invite = (name, invite));
@@ -192,6 +193,7 @@ class _PeopleSectionState extends State<PeopleSection>
 
   void _reinvite(ServerPerson person) => _run(() async {
     final invite = await widget.workspace.backend.people.reinvitePerson(person.user);
+    if (!mounted) return;
     setState(() => _invite = (person.name, invite));
   });
 

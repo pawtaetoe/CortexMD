@@ -35,6 +35,9 @@ const _fontKey = 'note-font';
 const _sizeKey = 'note-size';
 const _widthKey = 'note-width';
 
+// The text size until one is chosen, and what Ctrl (⌘) +0 goes back to.
+const defaultTextSize = TextSize.medium;
+
 T _named<T extends Enum>(List<T> values, Object? name, T fallback) =>
     values.where((value) => value.name == name).firstOrNull ?? fallback;
 
@@ -42,7 +45,7 @@ class Appearance {
   Appearance(this._store)
     : theme = ValueNotifier(_named(ThemeChoice.values, _store.read(_themeKey), ThemeChoice.system)),
       font = ValueNotifier(_named(NoteFont.values, _store.read(_fontKey), NoteFont.sans)),
-      size = ValueNotifier(_named(TextSize.values, _store.read(_sizeKey), TextSize.medium)),
+      size = ValueNotifier(_named(TextSize.values, _store.read(_sizeKey), defaultTextSize)),
       width = ValueNotifier(_named(PageWidth.values, _store.read(_widthKey), PageWidth.medium));
 
   final DeviceStore _store;
@@ -65,6 +68,14 @@ class Appearance {
   void setSize(TextSize choice) {
     size.value = choice;
     _store.write(_sizeKey, choice.name);
+  }
+
+  // One size larger (`by` 1) or smaller (-1); false, changing nothing, past either end.
+  bool stepSize(int by) {
+    final next = size.value.index + by;
+    if (next < 0 || next >= TextSize.values.length) return false;
+    setSize(TextSize.values[next]);
+    return true;
   }
 
   void setWidth(PageWidth choice) {

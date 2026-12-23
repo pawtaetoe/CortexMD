@@ -6,7 +6,7 @@
 export const SERVER_PREFIX = 'server:'
 export const SPACE_PREFIX = 'space:'
 
-export const SIDE_LABELS = { local: 'Local', server: 'Server' }
+const SIDE_LABELS = { local: 'Local', server: 'Server' }
 
 // The side of the space with `slug`.
 export const spaceSide = (slug) => `${SPACE_PREFIX}${slug}`
@@ -14,7 +14,7 @@ export const spaceSide = (slug) => `${SPACE_PREFIX}${slug}`
 export const isSpaceSide = (side) => Boolean(side?.startsWith(SPACE_PREFIX))
 
 // The slug of the space `side` names, or null for Local and Server.
-export const slugOfSide = (side) => (isSpaceSide(side) ? side.slice(SPACE_PREFIX.length) : null)
+const slugOfSide = (side) => (isSpaceSide(side) ? side.slice(SPACE_PREFIX.length) : null)
 
 // Where the slug of a space page ends: the `:` after it, or -1 when `path` isn't one.
 function spaceEnd(path) {
@@ -46,20 +46,7 @@ export function onSide(side, path) {
   return isSpaceSide(side) ? `${side}:${path}` : path
 }
 
-// The name the file commands take for `src` embedded in the page at `page`: its side's
-// prefix in front.
-export const attachmentOf = (page, src) => onSide(sideOf(page), src)
-
-// Spaces' names by slug, as the last spaces list gave them, so labels name a space as its
-// members do; a space not listed yet goes by its slug.
-let spaceNames = new Map()
-
-// Keeps the names of `spaces` (`[{ slug, name }]`) for `sideLabel`.
-export function rememberSpaceNames(spaces) {
-  spaceNames = new Map(spaces.map((space) => [space.slug, space.name]))
-}
-
-// What lists call `side`: Local, Server, or the space's name.
+// What lists call `side`: Local, Server, or the space's slug.
 export function sideLabel(side) {
-  return SIDE_LABELS[side] ?? spaceNames.get(slugOfSide(side)) ?? slugOfSide(side) ?? ''
+  return SIDE_LABELS[side] ?? slugOfSide(side) ?? ''
 }

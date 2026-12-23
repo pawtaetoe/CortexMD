@@ -204,16 +204,24 @@ extension PageActions on Workspace {
     if (shown != null && isWithin(shown, path)) history.value = null;
     tabs.closeWithin(path);
     recents.forget(path);
-    views.forget(path);
-    openViews.forget(path);
-    pageFonts.forget(path);
-    headingFolds.forget(path);
-    pins.forget(path);
+    final putBack = [
+      views.forget(path),
+      openViews.forget(path),
+      pageFonts.forget(path),
+      headingFolds.forget(path),
+      pins.forget(path),
+      sidebar.forget(path),
+    ];
     await refreshTrees();
-    notices.say('Moved $title to the Bin.', actionLabel: 'Undo', action: () => _unbin(path, title));
+    notices.say(
+      'Moved $title to the Bin.',
+      actionLabel: 'Undo',
+      action: () => _unbin(path, title, putBack),
+    );
   }
 
-  Future<void> _unbin(String path, String title) async {
+  // Restores the page and the choices the device kept for it.
+  Future<void> _unbin(String path, String title, List<PutBack> putBack) async {
     final side = sideOf(path);
     try {
       final item = (await backend.bin(side)).where((each) => each.path == path).firstOrNull;
@@ -222,6 +230,9 @@ extension PageActions on Workspace {
         return;
       }
       final back = await backend.restoreBinned(side, item.id);
+      for (final each in putBack) {
+        each(back);
+      }
       await refreshTrees();
       notices.say('Put $title back.', actionLabel: 'Open', action: () => openPage(back, title));
     } on Object catch (error) {

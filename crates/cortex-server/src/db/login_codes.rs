@@ -56,6 +56,12 @@ pub fn delete_of_user(conn: &Connection, user_id: i64, kind: LoginKind) -> DbRes
     Ok(())
 }
 
+// Drops all of `user_id`'s open codes, of every kind.
+pub fn delete_all_of_user(conn: &Connection, user_id: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM login_codes WHERE user_id = ?1", [user_id])?;
+    Ok(())
+}
+
 // Uses up a live code fit for `used_for` in one statement, so it works at most once; its user,
 // if it was live.
 pub fn consume(conn: &Connection, code_hash: &str, used_for: CodeUse) -> DbResult<Option<i64>> {

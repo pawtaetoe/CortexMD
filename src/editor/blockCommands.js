@@ -247,40 +247,6 @@ export function removeBlocks(tr, range) {
 
 export const deleteBlocks = (editor, range) => run(editor, (tr) => removeBlocks(tr, range))
 
-// The blocks in `range` alone as Markdown; list items keep their list's marker and numbers.
-export function blocksMarkdown(codec, doc, range) {
-  const nodes = doc.slice(range.from, range.to).content.toJSON()
-  const $from = doc.resolve(range.from)
-  if (!isListItem($from.nodeAfter)) return codec.serialize({ type: 'doc', content: nodes })
-  const list = $from.parent
-  const attrs =
-    list.type.name === 'orderedList'
-      ? { ...list.attrs, start: (list.attrs.start ?? 1) + $from.index() }
-      : list.attrs
-  return codec.serialize({
-    type: 'doc',
-    content: [{ type: list.type.name, attrs, content: nodes }],
-  })
-}
-
-// Starts dragging `block`, with any blocks selected along with it, using ProseMirror's own
-// drop handling, which moves them on drop and shows the drop cursor.
-export function startBlockDrag(view, block, dataTransfer) {
-  const current = view.state.selection
-  const withSelected =
-    current instanceof BlockSelection && block.pos >= current.from && block.pos < current.to
-  const selection = withSelected ? current : NodeSelection.create(view.state.doc, block.pos)
-  if (!withSelected) view.dispatch(view.state.tr.setSelection(selection))
-  const slice = selection.content()
-  const { dom, text } = view.serializeForClipboard(slice)
-  dataTransfer.clearData()
-  dataTransfer.setData('text/html', dom.innerHTML)
-  dataTransfer.setData('text/plain', text)
-  dataTransfer.effectAllowed = 'copyMove'
-  // Without `node`, the drop deletes the current selection: the selected blocks.
-  view.dragging = withSelected ? { slice, move: true } : { slice, move: true, node: selection }
-}
-
 function run(editor, change) {
   return editor
     .chain()

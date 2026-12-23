@@ -277,7 +277,7 @@ class _CommandPaletteState extends State<CommandPalette> {
   }
 }
 
-class _Results extends StatelessWidget {
+class _Results extends StatefulWidget {
   const _Results({required this.palette, required this.onChoose, this.fill = false});
 
   final PaletteState palette;
@@ -286,16 +286,94 @@ class _Results extends StatelessWidget {
   final bool fill;
 
   @override
+  State<_Results> createState() => _ResultsState();
+}
+
+class _ResultsState extends State<_Results> {
+  final _scroll = ScrollController();
+  // The pointer took the highlight, so the list stays where it is.
+  var _byPointer = false;
+
+  PaletteState get _palette => widget.palette;
+
+  @override
+  void initState() {
+    super.initState();
+    _palette.selected.addListener(_selectionMoved);
+    _palette.results.addListener(_selectionMoved);
+  }
+
+  @override
+  void dispose() {
+    _palette.selected.removeListener(_selectionMoved);
+    _palette.results.removeListener(_selectionMoved);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _selectionMoved() {
+    if (_byPointer) {
+      _byPointer = false;
+      return;
+    }
+    // After the frame, so new results are laid out first.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  void _hover(int index) {
+    if (_palette.selected.value == index) return;
+    _byPointer = true;
+    _palette.selected.value = index;
+  }
+
+  // Rows grow by what their lines grow at the reader's text size, so none is cut off.
+  (double result, double heading) _extents() {
+    final scaler = MediaQuery.textScalerOf(context);
+    double grown(double extent, double text) => extent + (scaler.scale(text) - text) * _line;
+    return (grown(_resultExtent, Font.ui + Font.small), grown(_headingExtent, Font.small));
+  }
+
+  // Scrolls just far enough to show the selected row whole, with its heading when it leads.
+  void _reveal() {
+    if (!mounted || !_scroll.hasClients) return;
+    final rows = _rowsOf(_palette.results.value.items);
+    final at = rows.indexOf(_palette.selected.value);
+    if (at < 0) return;
+    final (resultExtent, headingExtent) = _extents();
+    double offsetOf(int row) => rows
+        .take(row)
+        .fold(Space.tight, (sum, each) => sum + (each is String ? headingExtent : resultExtent));
+    final lead = at > 0 && rows[at - 1] is String ? at - 1 : at;
+    // The first and last rows bring the list's padding with them.
+    final top = lead == 0 ? 0.0 : offsetOf(lead);
+    final bottom = offsetOf(at) + resultExtent + (at == rows.length - 1 ? Space.tight : 0);
+    final position = _scroll.position;
+    final double target;
+    if (top < position.pixels) {
+      target = top;
+    } else if (bottom > position.pixels + position.viewportDimension) {
+      target = bottom - position.viewportDimension;
+    } else {
+      return;
+    }
+    // Its own sum, as the list only estimates its length until it has laid out every row.
+    final end = offsetOf(rows.length) + Space.tight - position.viewportDimension;
+    final clamped = target.clamp(0.0, end < 0 ? 0.0 : end);
+    if (Motion.reduced(context)) {
+      _scroll.jumpTo(clamped);
+    } else {
+      _scroll.animateTo(clamped, duration: Motion.overlay, curve: Motion.curve);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: colours.muted);
-    // Rows grow by what their lines grow at the reader's text size, so none is cut off.
-    final scaler = MediaQuery.textScalerOf(context);
-    double grown(double extent, double text) => extent + (scaler.scale(text) - text) * _line;
-    final resultExtent = grown(_resultExtent, Font.ui + Font.small);
-    final headingExtent = grown(_headingExtent, Font.small);
+    final (resultExtent, headingExtent) = _extents();
+    final fill = widget.fill;
     return ValueListenableBuilder<PaletteResults>(
-      valueListenable: palette.results,
+      valueListenable: _palette.results,
       builder: (context, results, _) {
         final hint = switch (results) {
           PaletteResults(:final failure?) => Text(
@@ -310,14 +388,9 @@ class _Results extends StatelessWidget {
           _ => null,
         };
         final items = results.items;
-        // Each group's heading, then its items' indexes.
-        final rows = <Object>[];
-        for (final (index, item) in items.indexed) {
-          final group = _groupOf(item);
-          if (index == 0 || _groupOf(items[index - 1]) != group) rows.add(group);
-          rows.add(index);
-        }
+        final rows = _rowsOf(items);
         final list = ListView.builder(
+          controller: _scroll,
           shrinkWrap: !fill,
           padding: const EdgeInsets.symmetric(vertical: Space.tight),
           itemExtentBuilder: (row, _) =>
@@ -330,14 +403,14 @@ class _Results extends StatelessWidget {
           itemBuilder: (context, row) => switch (rows[row]) {
             final String group => _Heading(group),
             final int index => ValueSelector<int, bool>(
-              listenable: palette.selected,
+              listenable: _palette.selected,
               select: (selected) => selected == index,
               builder: (context, selected, _) => ResultRow(
                 item: items[index],
                 selected: selected,
-                onTap: () => onChoose(items[index], clickIntent()),
-                onMiddleClick: () => onChoose(items[index], clickIntent(middle: true)),
-                onHover: () => palette.selected.value = index,
+                onTap: () => widget.onChoose(items[index], clickIntent()),
+                onMiddleClick: () => widget.onChoose(items[index], clickIntent(middle: true)),
+                onHover: () => _hover(index),
               ),
             ),
             _ => const SizedBox.shrink(),
@@ -368,6 +441,17 @@ class _Results extends StatelessWidget {
       },
     );
   }
+}
+
+// Each group's heading, then its items' indexes.
+List<Object> _rowsOf(List<PaletteItem> items) {
+  final rows = <Object>[];
+  for (final (index, item) in items.indexed) {
+    final group = _groupOf(item);
+    if (index == 0 || _groupOf(items[index - 1]) != group) rows.add(group);
+    rows.add(index);
+  }
+  return rows;
 }
 
 String _groupOf(PaletteItem item) => switch (item) {

@@ -274,6 +274,47 @@ void main() {
       expect(find.byType(Image), findsOneWidget);
     });
 
+    testWidgets('a Git LFS pointer named as an image says so, not a broken image', (tester) async {
+      final backend = FakeBackend();
+      backend.github.fileAnswers['src/logo.png'] = FileContent(
+        path: 'src/logo.png',
+        size: 130,
+        kind: 'image',
+        bytes: Uint8List.fromList(
+          utf8.encode(
+            'version https://git-lfs.github.com/spec/v1\n'
+            'oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n'
+            'size 12345\n',
+          ),
+        ),
+        url: 'https://github.com/octo/notes/blob/main/src/logo.png',
+      );
+      await _openCode(tester, backend: backend);
+      await _tap(tester, _inCode('src'));
+      await _tap(tester, _inCode('logo.png'));
+      expect(find.byType(Image), findsNothing);
+      expect(find.textContaining('logo.png is stored with Git LFS'), findsOneWidget);
+    });
+
+    testWidgets('an image that won’t decode says so, not a broken image', (tester) async {
+      final backend = FakeBackend();
+      backend.github.fileAnswers['src/logo.png'] = FileContent(
+        path: 'src/logo.png',
+        size: 8,
+        kind: 'image',
+        bytes: Uint8List.fromList(utf8.encode('not a png')),
+        url: 'https://github.com/octo/notes/blob/main/src/logo.png',
+      );
+      await _openCode(tester, backend: backend);
+      await _tap(tester, _inCode('src'));
+      await _tap(tester, _inCode('logo.png'));
+      // Decoding runs outside the fake clock.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Can’t show logo.png.'), findsOneWidget);
+      expect(find.byIcon(Icons.broken_image), findsNothing);
+    });
+
     testWidgets('a binary file and a file over 1 MB say so and link to GitHub', (tester) async {
       final backend = FakeBackend();
       backend.github.fileAnswers['src/main.rs'] = const FileContent(

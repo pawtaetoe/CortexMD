@@ -6,6 +6,7 @@ import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
+import 'package:cortexmd/src/state/day_clock.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
@@ -98,6 +99,57 @@ void main() {
       expect((overdue.dueFrom, overdue.dueTo, overdue.status), (null, '2026-12-08', 'all'));
       expect((none.noDue, none.tag), (true, 'home'));
       expect(tasks.columns(), [TaskGroup.none]);
+    });
+
+    // Week start, today, and that week's last day.
+    for (final (weekStart, today, weekEnd) in const [
+      (0, '2026-12-06', '2026-12-12'),
+      (0, '2026-12-12', '2026-12-12'),
+      (1, '2026-12-07', '2026-12-13'),
+      (1, '2026-12-13', '2026-12-13'),
+      (6, '2026-12-05', '2026-12-11'),
+      (6, '2026-12-11', '2026-12-11'),
+      (1, '2026-12-31', '2027-01-03'),
+      (0, '2027-01-02', '2027-01-02'),
+      (6, '2026-12-26', '2027-01-01'),
+    ]) {
+      test('week start $weekStart on $today ends the week on $weekEnd', () async {
+        final fake = FakeBackend();
+        final tasks = TasksState(fake, today: () => today)..weekStart = weekStart;
+        TaskGroup due(String day) => tasks.groupOf(taskItem('A.md', 'A', 'a', due: day));
+
+        expect(due(addDays(today, -1)), TaskGroup.overdue);
+        expect(due(today), TaskGroup.today);
+        if (weekEnd != today) expect(due(addDays(today, 1)), TaskGroup.week);
+        expect(due(weekEnd), weekEnd == today ? TaskGroup.today : TaskGroup.week);
+        expect(due(addDays(weekEnd, 1)), TaskGroup.later);
+
+        tasks.narrow(const TasksFilter(due: DueChoice.week));
+        await tasks.reload();
+        expect((fake.taskReads.first.dueFrom, fake.taskReads.first.dueTo), (today, weekEnd));
+      });
+    }
+
+    test('a task due today moves to Overdue when the day changes', () async {
+      var now = DateTime(2026, 3, 4, 23, 59);
+      final clock = DayClock(now: () => now);
+      addTearDown(clock.dispose);
+      final fake = FakeBackend()..taskItems.add(taskItem('A.md', 'A', 'a', due: '2026-03-04'));
+      final tasks = TasksState(fake, today: () => clock.day)..weekStart = 1;
+      clock.addListener(tasks.changed);
+      tasks.attach();
+      await tasks.reload();
+      expect((tasks.shown.value as TasksLoaded).groups[TaskGroup.today], ['A.md:1']);
+
+      var heard = 0;
+      clock.addListener(() => heard++);
+      clock.check();
+      expect(heard, 0);
+      now = DateTime(2026, 3, 5, 0, 0, 1);
+      clock.check();
+      expect((heard, clock.day), (1, '2026-03-05'));
+      await tasks.reload();
+      expect((tasks.shown.value as TasksLoaded).groups[TaskGroup.overdue], ['A.md:1']);
     });
 
     test('ticks on one page follow each other with its newest rev', () async {

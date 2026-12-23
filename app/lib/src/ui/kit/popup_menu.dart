@@ -21,6 +21,7 @@ class MenuEntry extends MenuItem {
     this.value,
     this.hint,
     this.keys,
+    this.indent = 0,
   });
 
   final String label;
@@ -34,7 +35,12 @@ class MenuEntry extends MenuItem {
   final String? value;
   final String? hint;
   final String? keys;
+  // Steps in from the menu's edge, as an outline's subheadings.
+  final int indent;
 }
+
+// The width of one indent step.
+const _menuIndent = Space.md;
 
 // A group's name over its entries, as the page menu's Properties.
 class MenuHeading extends MenuItem {
@@ -163,7 +169,8 @@ double _menuWidth(BuildContext context, List<MenuItem?> entries) {
       // The cap's padding and border, and the gap before it.
       keys = painter.width + 12 + Space.md;
     }
-    widest = math.max(widest, labelWidth + icon + tick + keys);
+    final indent = entry.indent * _menuIndent;
+    widest = math.max(widest, indent + labelWidth + icon + tick + keys);
     painter.dispose();
   }
   // The row's padding either side, then the card's and its border.
@@ -386,7 +393,12 @@ class _MenuRow extends StatelessWidget {
           focusNode: focusNode,
           onPressed: entry.enabled ? () => Navigator.of(context).pop(entry) : null,
           // A finger's height on a phone.
-          padding: EdgeInsets.symmetric(horizontal: Space.sm, vertical: isPhone(context) ? 13 : 7),
+          padding: EdgeInsets.fromLTRB(
+            Space.sm + entry.indent * _menuIndent,
+            isPhone(context) ? 13 : 7,
+            Space.sm,
+            isPhone(context) ? 13 : 7,
+          ),
           child: Row(
             children: [
               if (entry.icon case final icon?) ...[

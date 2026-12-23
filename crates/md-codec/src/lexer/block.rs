@@ -4,12 +4,12 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use super::extensions::BlockStarts;
+use super::extensions::{BlockStarts, escape_table_cell_pipes};
 use super::rules::{
     ANY_LINE, BLOCK_CODE, BLOCKQUOTE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE,
-    PARAGRAPH, TABLE, TEXT,
+    PARAGRAPH, TABLE, TABLE_DELIMITER, TEXT,
 };
-use super::{Align, Cell, Kind, Lexer, LinkDef, Token, shared};
+use super::{Align, Cell, Kind, Lexer, LinkDef, SharedUses, Token, shared};
 use crate::js::{self, captures, group, re, test};
 
 // `src.substring(n)` for a token raw that is a prefix of `src`.
@@ -264,6 +264,36 @@ pub(super) fn split_cells(row: &str, count: Option<usize>) -> Vec<String> {
         .collect()
 }
 
+// Whether `header` over `delimiter` starts a table, which takes as many cells in both.
+pub(crate) fn opens_table(header: &str, delimiter: &str) -> bool {
+    table_columns(delimiter).is_some_and(|columns| {
+        !js::is_blank(header) && {
+            let cells = |row: &str| split_cells(row, None).len();
+            cells(header) == columns || cells(&escape_table_cell_pipes(header)) == columns
+        }
+    })
+}
+
+pub(super) fn starts_with_table(src: &str) -> bool {
+    let mut lines = src.split('\n');
+    lines
+        .next()
+        .zip(lines.next())
+        .is_some_and(|(header, delimiter)| opens_table(header, delimiter))
+}
+
+// How many columns a table's delimiter row has; `None` for any other line.
+pub(super) fn table_columns(line: &str) -> Option<usize> {
+    if !line.contains(['|', ':']) || !test(&TABLE_DELIMITER, line) {
+        return None;
+    }
+    Some(
+        line.split(['|', ':', ' '])
+            .filter(|run| !run.is_empty())
+            .count(),
+    )
+}
+
 // `^ *-+: *$` right, `^ *:-+: *$` center, `^ *:-+ *$` left.
 fn align_of(cell: &str) -> Option<Align> {
     let inner = cell.trim_matches(' ');
@@ -285,170 +315,203 @@ impl Lexer {
     ) {
         let mut starts = BlockStarts::new(source);
         let mut src = source;
+        self.depth += 1;
+        let containers = !self.too_deep();
+        // Containers recurse here, so the big leaf frames stay off the stack.
         while !src.is_empty() {
-            if self.use_extensions
-                && let Some(token) = self.block_extension(src)
-            {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
+            if containers && self.use_extensions && self.extension_block(&mut src, tokens) {
                 continue;
             }
-
-            if let Some(token) = Self::space(src) {
-                src = advance(src, token.raw.len());
-                match tokens.last_mut() {
-                    Some(last) if token.raw.len() == 1 => last.raw.push('\n'),
-                    _ => tokens.push(token),
-                }
+            if self.leading_leaf_block(&mut src, tokens) {
                 continue;
             }
-
-            if let Some(token) = Self::code(src) {
-                src = advance(src, token.raw.len());
-                match tokens.last_mut() {
-                    Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                        if !last.raw.ends_with('\n') {
-                            last.raw.push('\n');
-                        }
-                        last.raw.push_str(&token.raw);
-                        last.text.push('\n');
-                        last.text.push_str(&token.text);
-                        if let Some(entry) = self.queue.last_mut() {
-                            entry.0 = last.text.clone();
-                        }
-                    }
-                    _ => tokens.push(token),
-                }
+            if containers && self.container_block(&mut src, tokens) {
                 continue;
             }
-
-            if let Some(token) = Self::fences(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
+            if self.trailing_leaf_block(
+                source,
+                &mut src,
+                tokens,
+                &mut starts,
+                &mut last_paragraph_clipped,
+            ) {
                 continue;
             }
-            if let Some(token) = self.heading(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some(token) = Self::hr(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some(token) = self.blockquote(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some(token) = self.list(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some(token) = Self::html(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some((token, tag)) = Self::def(src) {
-                src = advance(src, token.raw.len());
-                match tokens.last_mut() {
-                    Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                        if !last.raw.ends_with('\n') {
-                            last.raw.push('\n');
-                        }
-                        last.raw.push_str(&token.raw);
-                        last.text.push('\n');
-                        last.text.push_str(&token.raw);
-                        if let Some(entry) = self.queue.last_mut() {
-                            entry.0 = last.text.clone();
-                        }
-                    }
-                    _ => {
-                        if let std::collections::hash_map::Entry::Vacant(entry) =
-                            self.links.entry(tag)
-                        {
-                            entry.insert(LinkDef {
-                                href: token.href.clone(),
-                                title: token.title.clone(),
-                            });
-                            tokens.push(token);
-                        }
-                    }
-                }
-                continue;
-            }
-            if let Some(token) = self.builtin_table(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-            if let Some(token) = self.lheading(src) {
-                src = advance(src, token.raw.len());
-                tokens.push(token);
-                continue;
-            }
-
-            // Top-level paragraph, cut where an extension could start.
-            let mut cut = src;
-            if self.use_extensions
-                && let Some(first) = src.chars().next()
-                && let Some(index) = starts.first(
-                    source.len() - src.len() + first.len_utf8(),
-                    first.len_utf16() == 2,
-                )
-            {
-                cut = &src[..first.len_utf8() + index];
-            }
-            if self.top
-                && let Some(token) = self.paragraph(cut)
-            {
-                match tokens.last_mut() {
-                    Some(last) if last_paragraph_clipped && last.kind == Kind::Paragraph => {
-                        if !last.raw.ends_with('\n') {
-                            last.raw.push('\n');
-                        }
-                        last.raw.push_str(&token.raw);
-                        last.text.push('\n');
-                        last.text.push_str(&token.text);
-                        self.queue.pop();
-                        if let Some(entry) = self.queue.last_mut() {
-                            entry.0 = last.text.clone();
-                        }
-                    }
-                    _ => tokens.push(token.clone()),
-                }
-                last_paragraph_clipped = cut.len() != src.len();
-                src = advance(src, token.raw.len());
-                continue;
-            }
-
-            if let Some(token) = self.text(src) {
-                src = advance(src, token.raw.len());
-                match tokens.last_mut() {
-                    Some(last) if last.kind == Kind::Text => {
-                        if !last.raw.ends_with('\n') {
-                            last.raw.push('\n');
-                        }
-                        last.raw.push_str(&token.raw);
-                        last.text.push('\n');
-                        last.text.push_str(&token.text);
-                        self.queue.pop();
-                        if let Some(entry) = self.queue.last_mut() {
-                            entry.0 = last.text.clone();
-                        }
-                    }
-                    _ => tokens.push(token),
-                }
-                continue;
-            }
-
             // marked throws here; every non-empty source matches `text` or `space`.
             break;
         }
+        self.depth -= 1;
         self.top = true;
+    }
+
+    #[inline(never)]
+    fn extension_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
+        let Some(token) = self.block_extension(src) else {
+            return false;
+        };
+        *src = advance(src, token.raw.len());
+        tokens.push(token);
+        true
+    }
+
+    #[inline(never)]
+    fn container_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
+        let Some(token) = self.blockquote(src).or_else(|| self.list(src)) else {
+            return false;
+        };
+        *src = advance(src, token.raw.len());
+        tokens.push(token);
+        true
+    }
+
+    // Space, indented code, fences, heading and hr, in marked's order.
+    #[inline(never)]
+    fn leading_leaf_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
+        if let Some(token) = Self::space(src) {
+            *src = advance(src, token.raw.len());
+            match tokens.last_mut() {
+                Some(last) if token.raw.len() == 1 => last.raw.push('\n'),
+                _ => tokens.push(token),
+            }
+            return true;
+        }
+
+        if let Some(token) = Self::code(src) {
+            *src = advance(src, token.raw.len());
+            match tokens.last_mut() {
+                Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
+                    if !last.raw.ends_with('\n') {
+                        last.raw.push('\n');
+                    }
+                    last.raw.push_str(&token.raw);
+                    last.text.push('\n');
+                    last.text.push_str(&token.text);
+                    if let Some(entry) = self.queue.last_mut() {
+                        entry.0 = last.text.clone();
+                    }
+                }
+                _ => tokens.push(token),
+            }
+            return true;
+        }
+
+        let Some(token) = Self::fences(src)
+            .or_else(|| self.heading(src))
+            .or_else(|| Self::hr(src))
+        else {
+            return false;
+        };
+        *src = advance(src, token.raw.len());
+        tokens.push(token);
+        true
+    }
+
+    // Html, def, table, setext heading, paragraph and text, in marked's order.
+    #[inline(never)]
+    fn trailing_leaf_block(
+        &mut self,
+        source: &str,
+        src: &mut &str,
+        tokens: &mut Vec<Token>,
+        starts: &mut BlockStarts,
+        last_paragraph_clipped: &mut bool,
+    ) -> bool {
+        if let Some(token) = Self::html(src) {
+            *src = advance(src, token.raw.len());
+            tokens.push(token);
+            return true;
+        }
+        if let Some((mut token, tag)) = Self::def(src) {
+            *src = advance(src, token.raw.len());
+            match tokens.last_mut() {
+                Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
+                    if !last.raw.ends_with('\n') {
+                        last.raw.push('\n');
+                    }
+                    last.raw.push_str(&token.raw);
+                    last.text.push('\n');
+                    last.text.push_str(&token.raw);
+                    if let Some(entry) = self.queue.last_mut() {
+                        entry.0 = last.text.clone();
+                    }
+                }
+                // A one-word footnote, which `[^1]` does not link to.
+                _ if tag.starts_with('^') => tokens.push(token),
+                _ => {
+                    let link = self.links.entry(tag).or_insert_with(|| LinkDef {
+                        href: token.href.clone(),
+                        title: token.title.clone(),
+                        uses: SharedUses::default(),
+                    });
+                    // Another address under the same label is never referred to.
+                    if link.href == token.href && link.title == token.title {
+                        token.uses = link.uses.clone();
+                    }
+                    tokens.push(token);
+                }
+            }
+            return true;
+        }
+        if let Some(token) = self.builtin_table(src).or_else(|| self.lheading(src)) {
+            *src = advance(src, token.raw.len());
+            tokens.push(token);
+            return true;
+        }
+
+        // Top-level paragraph, cut where an extension could start.
+        let mut cut = *src;
+        if self.use_extensions
+            && let Some(first) = src.chars().next()
+            && let Some(index) = starts.first(
+                source.len() - src.len() + first.len_utf8(),
+                first.len_utf16() == 2,
+            )
+        {
+            cut = &src[..first.len_utf8() + index];
+        }
+        if self.top
+            && let Some(token) = self.paragraph(cut)
+        {
+            match tokens.last_mut() {
+                Some(last) if *last_paragraph_clipped && last.kind == Kind::Paragraph => {
+                    if !last.raw.ends_with('\n') {
+                        last.raw.push('\n');
+                    }
+                    last.raw.push_str(&token.raw);
+                    last.text.push('\n');
+                    last.text.push_str(&token.text);
+                    self.queue.pop();
+                    if let Some(entry) = self.queue.last_mut() {
+                        entry.0 = last.text.clone();
+                    }
+                }
+                _ => tokens.push(token.clone()),
+            }
+            *last_paragraph_clipped = cut.len() != src.len();
+            *src = advance(src, token.raw.len());
+            return true;
+        }
+
+        let Some(token) = self.text(src) else {
+            return false;
+        };
+        *src = advance(src, token.raw.len());
+        match tokens.last_mut() {
+            Some(last) if last.kind == Kind::Text => {
+                if !last.raw.ends_with('\n') {
+                    last.raw.push('\n');
+                }
+                last.raw.push_str(&token.raw);
+                last.text.push('\n');
+                last.text.push_str(&token.text);
+                self.queue.pop();
+                if let Some(entry) = self.queue.last_mut() {
+                    entry.0 = last.text.clone();
+                }
+            }
+            _ => tokens.push(token),
+        }
+        true
     }
 
     fn space(src: &str) -> Option<Token> {
@@ -462,7 +525,6 @@ impl Lexer {
         let raw = group(&caps, 0)?;
         let text = remove_code_indent(raw);
         let mut token = Token::new(Kind::Code, raw);
-        token.indented = true;
         token.text = js::rtrim_char(&text, '\n').to_string();
         Some(token)
     }
@@ -543,39 +605,10 @@ impl Lexer {
             self.block_tokens(&current_text, &mut tokens, true);
             self.top = top;
 
-            if lines.is_empty() {
+            if lines.is_empty()
+                || !self.continue_quote(&mut lines, &mut raw, &mut text, &mut tokens)
+            {
                 break;
-            }
-            let Some(last) = tokens.last().cloned() else {
-                break;
-            };
-            match last.kind {
-                Kind::Code => break,
-                Kind::Blockquote => {
-                    let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
-                    let Some(new_token) = self.blockquote(&new_text) else {
-                        break;
-                    };
-                    raw = format!("{}{}", cut_end(&raw, last.raw.len()), new_token.raw);
-                    text = format!("{}{}", cut_end(&text, last.text.len()), new_token.text);
-                    *tokens.last_mut()? = new_token;
-                    break;
-                }
-                Kind::List => {
-                    let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
-                    // marked throws when the continuation is no list for its own tokenizer.
-                    let Some(new_token) = self.list(&new_text) else {
-                        break;
-                    };
-                    raw = format!("{}{}", cut_end(&raw, last.raw.len()), new_token.raw);
-                    text = format!("{}{}", cut_end(&text, last.raw.len()), new_token.raw);
-                    lines = advance(&new_text, new_token.raw.len())
-                        .split('\n')
-                        .map(str::to_string)
-                        .collect();
-                    *tokens.last_mut()? = new_token;
-                }
-                _ => {}
             }
         }
 
@@ -583,6 +616,54 @@ impl Lexer {
         token.text = text;
         token.tokens = shared(tokens);
         Some(token)
+    }
+
+    // Lazy continuation of a quote's last nested quote or list; false stops.
+    // Kept apart from `blockquote` so its frame stays small while recursing.
+    #[inline(never)]
+    fn continue_quote(
+        &mut self,
+        lines: &mut Vec<String>,
+        raw: &mut String,
+        text: &mut String,
+        tokens: &mut [Token],
+    ) -> bool {
+        let Some(last) = tokens.last().cloned() else {
+            return false;
+        };
+        match last.kind {
+            Kind::Code => false,
+            Kind::Blockquote => {
+                let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
+                if let Some(new_token) = self.blockquote(&new_text)
+                    && let Some(slot) = tokens.last_mut()
+                {
+                    *raw = format!("{}{}", cut_end(raw, last.raw.len()), new_token.raw);
+                    *text = format!("{}{}", cut_end(text, last.text.len()), new_token.text);
+                    *slot = new_token;
+                }
+                false
+            }
+            Kind::List => {
+                let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
+                // marked throws when the continuation is no list for its own tokenizer.
+                let Some(new_token) = self.list(&new_text) else {
+                    return false;
+                };
+                let Some(slot) = tokens.last_mut() else {
+                    return false;
+                };
+                *raw = format!("{}{}", cut_end(raw, last.raw.len()), new_token.raw);
+                *text = format!("{}{}", cut_end(text, last.raw.len()), new_token.raw);
+                *lines = advance(&new_text, new_token.raw.len())
+                    .split('\n')
+                    .map(str::to_string)
+                    .collect();
+                *slot = new_token;
+                true
+            }
+            _ => true,
+        }
     }
 
     pub(super) fn list(&mut self, src: &str) -> Option<Token> {
@@ -805,12 +886,16 @@ impl Lexer {
     }
 
     pub(super) fn builtin_table(&mut self, src: &str) -> Option<Token> {
+        // First, as the rule reads every row.
+        if !starts_with_table(src) {
+            return None;
+        }
         let caps = captures(&TABLE, src)?;
         let delimiter = group(&caps, 2)?;
         if !delimiter.contains([':', '|']) {
             return None;
         }
-        let headers = split_cells(group(&caps, 1)?, None);
+        let mut headers = split_cells(group(&caps, 1)?, None);
         let stripped = delimiter.strip_prefix('|').unwrap_or(delimiter);
         let stripped = match stripped.trim_end_matches(' ').strip_suffix('|') {
             Some(rest) => rest,
@@ -834,6 +919,14 @@ impl Lexer {
 
         let mut token = Token::new(Kind::Table, group(&caps, 0)?);
         token.align = aligns.iter().map(|a| align_of(a)).collect();
+        // GFM drops cells past the header's; they get columns of their own, so none is lost.
+        let columns = rows
+            .iter()
+            .map(|row| split_cells(row, None))
+            .filter_map(|cells| cells.iter().rposition(|cell| !cell.is_empty()))
+            .fold(headers.len(), |columns, last| columns.max(last + 1));
+        headers.resize(columns, String::new());
+        token.align.resize(columns, None);
         for header in &headers {
             token.header.push(Cell {
                 tokens: self.queue_inline(header),

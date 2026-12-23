@@ -1,14 +1,15 @@
-import { memo, useState } from 'react'
+import { memo } from 'react'
+import { PageLink } from './PageLink.jsx'
 
 // The shared page and the pages inside it, as the app's sidebar shows a page tree:
 // expanding and collapsing is instant, only the caret turns (docs/03 §4).
 // - `current`: the open page's path; `onOpen(path)` opens another.
-export const TreeNav = memo(function TreeNav({ tree, current, onOpen }) {
-  // Folds the reader chose; the rest follow the open page: its parents show open.
-  const [chosen, setChosen] = useState(() => new Map())
+// - `folds`: the reader's chosen folds, path to open; `onFold(path, open)` adds one.
+//   The rest follow the open page: its parents show open.
+export const TreeNav = memo(function TreeNav({ tree, current, folds, onFold, onOpen }) {
   const parents = new Set([tree.rootPath, ...tree.ancestors(current)])
-  const isOpen = (path) => chosen.get(path) ?? parents.has(path)
-  const toggle = (path) => setChosen((now) => new Map(now).set(path, !isOpen(path)))
+  const isOpen = (path) => folds.get(path) ?? parents.has(path)
+  const toggle = (path) => onFold(path, !isOpen(path))
 
   return (
     <nav aria-label="Pages">
@@ -57,11 +58,13 @@ function TreeRow({ page, tree, depth, current, isOpen, onToggle, onOpen }) {
         ) : (
           <span className="size-8 shrink-0" aria-hidden="true" />
         )}
-        <button
-          type="button"
-          onClick={() => onOpen(page.path)}
+        <PageLink
+          path={page.path}
+          onOpen={onOpen}
           aria-current={here ? 'page' : undefined}
-          className={`min-h-9 min-w-0 flex-1 truncate rounded-md px-1 text-left text-[0.9375rem] focus-visible:outline-2 focus-visible:outline-indigo-500 ${here ? 'font-medium' : ''}`}
+          // Full title on hover; it equals the name, so it's read once.
+          title={page.title}
+          className={`min-w-0 flex-1 truncate rounded-md px-1 text-[0.9375rem] leading-9 focus-visible:outline-2 focus-visible:outline-indigo-500 ${here ? 'font-medium' : ''}`}
         >
           {icon && (
             <span aria-hidden="true" className="mr-1.5">
@@ -69,7 +72,7 @@ function TreeRow({ page, tree, depth, current, isOpen, onToggle, onOpen }) {
             </span>
           )}
           {page.title}
-        </button>
+        </PageLink>
       </div>
       {open && (
         <ul className="space-y-0.5">

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../editor/editor_controller.dart';
 import '../editor/note_saver.dart';
 import '../editor/page_changes.dart';
 import '../rust/api/page.dart';
@@ -89,6 +90,9 @@ class PageStore {
   // The properties of the page at `path` while it is open; null otherwise, or when they
   // can't be read.
   Map<String, Object?>? propertiesOf(String path) => _savers[path]?.properties.value;
+
+  // The editor of the page at `path` while it is open; null otherwise.
+  EditorController? editorOf(String path) => _savers[path]?.editor;
 
   // Sets property `key` of the open page at `path` (removes it on null), saved with its body;
   // false when the page isn't open. Throws the BridgeError app-core refuses a value with.

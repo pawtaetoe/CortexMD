@@ -79,6 +79,32 @@ void main() {
     expect(find.text('Search failed. The server is unreachable.'), findsOneWidget);
   });
 
+  testWidgets('a finished search says how many pages match', (tester) async {
+    await pumpShell(tester);
+    tester.takeAnnouncements();
+
+    await tester.enterText(_box, 'journal');
+    await tester.pump();
+    // Nothing while the search waits for typing to stop.
+    expect(tester.takeAnnouncements(), isEmpty);
+    await tester.pump(searchDelay);
+    await tester.pumpAndSettle();
+    expect(tester.takeAnnouncements().map((said) => said.message), ['1 page matches']);
+
+    // Every one of the five local pages has "Body of" in its text.
+    await _search(tester, 'body');
+    expect(tester.takeAnnouncements().map((said) => said.message), ['5 pages match']);
+
+    // A redraw without a new search says nothing again.
+    await tester.tap(find.text('Journal'));
+    await tester.pumpAndSettle();
+    expect(tester.takeAnnouncements(), isEmpty);
+
+    // No match reads out its own message; no count.
+    await _search(tester, 'zebra');
+    expect(tester.takeAnnouncements(), isEmpty);
+  });
+
   testWidgets('opening a result redraws the two rows whose mark moved, not the list', (
     tester,
   ) async {

@@ -20,6 +20,7 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';
 import '../model/table_ops.dart';
+import 'web_pictures.dart';
 
 part 'table_bars.dart';
 
@@ -191,7 +192,7 @@ class _TableBlockState extends State<TableBlock> {
                     TableRow(
                       children: [
                         for (var column = 0; column < columns; column++)
-                          _cell(context, row, column, style, palette),
+                          _cell(context, row, column, columns, style, palette),
                       ],
                     ),
                 ],
@@ -333,7 +334,14 @@ class _TableBlockState extends State<TableBlock> {
     setState(() => _resizing = null);
   }
 
-  Widget _cell(BuildContext context, int row, int column, TextStyle style, Palette palette) {
+  Widget _cell(
+    BuildContext context,
+    int row,
+    int column,
+    int columns,
+    TextStyle style,
+    Palette palette,
+  ) {
     final header = isHeader(widget.node, row, column);
     final shown = header ? style.copyWith(fontWeight: FontWeight.w600) : style;
     final editing = _editing == (row, column);
@@ -365,13 +373,27 @@ class _TableBlockState extends State<TableBlock> {
         ),
       );
     }
+    final images = _editor.webImages;
     final body = Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
       constraints: const BoxConstraints(minHeight: _cellMinHeight),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: content),
+          Expanded(
+            child: images == null
+                ? content
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      content,
+                      WebPictures(
+                        images: images,
+                        spot: (line: widget.lineId, cell: row * columns + column),
+                      ),
+                    ],
+                  ),
+          ),
           if (editing)
             Builder(
               builder: (context) => Tooltip(

@@ -135,9 +135,9 @@ class PageReview {
 
   Future<bool> accept(String id) => _run((rev) => backend.acceptChange(path, rev, id));
 
-  // Deletes the user's own comment `index` of thread `id`; the last one takes the thread.
-  Future<bool> deleteComment(String id, int index) => _run((rev) async {
-    final answer = await backend.deleteThreadComment(path, id, index);
+  // Deletes the user's own comment `comment` (its id) of thread `id`; the last one takes the thread.
+  Future<bool> deleteComment(String id, String comment) => _run((rev) async {
+    final answer = await backend.deleteThreadComment(path, id, comment);
     note.value = (words: answer.queued ? _deleteQueued : 'Comment deleted.', problem: false);
     return answer.page;
   });

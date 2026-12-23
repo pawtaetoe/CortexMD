@@ -9,7 +9,8 @@ const EPOCH_SHIFT: i64 = 719_468;
 const MAX_YEAR: i64 = 9999;
 
 // A page's event dates, from its frontmatter (docs/01 §7): local calendar dates
-// (`YYYY-MM-DD`) and times (`HH:MM`), never shifted by a time zone.
+// (`YYYY-MM-DD`) and times (`HH:MM`), never shifted by a time zone. A page's `9:30` reads
+// as `09:30`, so times sort and compare as text; the page itself keeps what was typed.
 // - `end`: the last day, the same as `date` for a one-day event.
 // - `time`: none for an all-day event; `end_time` only with a `time`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,17 +29,18 @@ impl EventDates {
         let end = key("end")
             .filter(|end| is_date(end) && *end >= date)
             .unwrap_or(date);
-        let time = key("time").filter(|time| is_time(time));
+        let time = key("time").and_then(padded_time);
         // A one-day event's end time must come after its start.
-        let end_time = time.and_then(|start| {
+        let end_time = time.as_ref().and_then(|start| {
             key("end_time")
-                .filter(|end_time| is_time(end_time) && (end > date || *end_time > start))
+                .and_then(padded_time)
+                .filter(|end_time| end > date || end_time > start)
         });
         Some(Self {
             date: date.to_owned(),
             end: end.to_owned(),
-            time: time.map(str::to_owned),
-            end_time: end_time.map(str::to_owned),
+            time,
+            end_time,
         })
     }
 
@@ -57,7 +59,9 @@ impl EventDates {
             }
             (None, Some(_)) => Some("sets end_time without a time"),
             (Some(time), Some(end_time))
-                if !is_time(end_time) || (self.end == self.date && end_time <= time) =>
+                if !is_time(end_time)
+                    || (self.end == self.date
+                        && minute_of_day(end_time) <= minute_of_day(time)) =>
             {
                 Some("sets end_time to something other than an HH:MM time after time")
             }
@@ -174,16 +178,28 @@ pub fn is_date(text: &str) -> bool {
     (1..=12).contains(&month) && (1..=days_in_month(year, month)).contains(&day)
 }
 
-// `HH:MM` on a 24-hour clock.
+// `HH:MM` on a 24-hour clock, or `H:MM` for hours before 10.
 pub fn is_time(text: &str) -> bool {
-    let Some((hours, minutes)) = text.split_once(':') else {
-        return false;
+    minute_of_day(text).is_some()
+}
+
+// Minutes after midnight of an `is_time` time.
+fn minute_of_day(text: &str) -> Option<u32> {
+    let (hours, minutes) = text.split_once(':')?;
+    let digits = |part: &str, lengths: std::ops::RangeInclusive<usize>| {
+        lengths.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
     };
-    let two_digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
-    two_digits(hours)
-        && two_digits(minutes)
-        && hours.parse::<u32>().is_ok_and(|h| h < 24)
-        && minutes.parse::<u32>().is_ok_and(|m| m < 60)
+    if !digits(hours, 1..=2) || !digits(minutes, 2..=2) {
+        return None;
+    }
+    let (hours, minutes) = (hours.parse::<u32>().ok()?, minutes.parse::<u32>().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
+// An `is_time` time as `HH:MM`.
+fn padded_time(text: &str) -> Option<String> {
+    let minute = minute_of_day(text)?;
+    Some(format!("{:02}:{:02}", minute / 60, minute % 60))
 }
 
 fn days_in_month(year: u32, month: u32) -> u32 {
@@ -254,6 +270,7 @@ mod tests {
             event("2026-12-14", "2026-12-14", None, None),
             event("2026-12-14", "2026-12-16", Some("09:30"), Some("08:00")),
             event("2026-12-14", "2026-12-14", Some("09:30"), Some("10:00")),
+            event("2026-12-14", "2026-12-14", Some("9:30"), Some("10:00")),
         ];
         for dates in ok {
             assert_eq!(dates.problem(), None, "{dates:?}");
@@ -261,8 +278,9 @@ mod tests {
         let refused = [
             event("2026-02-30", "2026-02-30", None, None),
             event("2026-12-14", "2026-12-13", None, None),
-            event("2026-12-14", "2026-12-14", Some("9:30"), None),
+            event("2026-12-14", "2026-12-14", Some("9:3"), None),
             event("2026-12-14", "2026-12-14", None, Some("10:00")),
+            event("2026-12-14", "2026-12-14", Some("10:00"), Some("9:30")),
             event("2026-12-14", "2026-12-14", Some("09:30"), Some("09:30")),
             event("2026-12-14", "2026-12-14", Some("09:30"), Some("25:00")),
         ];
@@ -289,7 +307,13 @@ mod tests {
         assert!(is_time("23:59"));
         assert!(!is_time("24:00"));
         assert!(!is_time("12:60"));
-        assert!(!is_time("9:30"));
+        assert!(is_time("9:30"));
+        assert!(is_time("0:05"));
+        assert!(!is_time("9:3"));
+        assert!(!is_time("009:30"));
+        assert!(!is_time("25:00"));
+        assert!(!is_time("+9:30"));
+        assert!(!is_time(":30"));
         assert!(!is_time("09:30:00"));
         assert!(!is_time("noon"));
     }
@@ -315,6 +339,20 @@ mod tests {
                 Some("09:30"),
                 Some("10:15")
             ))
+        );
+        // A one-digit hour reads padded, so 9:30 is before 10:15 rather than after it.
+        assert_eq!(
+            dates("date: 2026-12-10\ntime: 9:30\nend_time: '10:15'"),
+            Some(event(
+                "2026-12-10",
+                "2026-12-10",
+                Some("09:30"),
+                Some("10:15")
+            ))
+        );
+        assert_eq!(
+            dates("date: 2026-12-10\ntime: '9:3'"),
+            Some(event("2026-12-10", "2026-12-10", None, None))
         );
         assert_eq!(
             dates("date: 2026-12-10\nend: 2026-12-12"),

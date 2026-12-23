@@ -10,6 +10,7 @@ import '../rust/api/page.dart';
 import '../rust/api/page_links.dart';
 import '../rust/api/review.dart';
 import 'markdown_codec.dart';
+import 'web_image_source.dart';
 
 abstract interface class EditorBackend implements MarkdownCodec {
   // `tex` laid out in ems; throws a BridgeError when it doesn't parse.
@@ -67,6 +68,9 @@ abstract interface class EditorBackend implements MarkdownCodec {
     required Uint8List bytes,
   });
 
+  // Fetches web images for one open page; it asks for nothing until told to.
+  WebImageSource webImages();
+
   // The desktop clipboard's image as a PNG, null when it holds none.
   Future<Uint8List?> clipboardImage();
 
@@ -84,8 +88,8 @@ abstract interface class EditorBackend implements MarkdownCodec {
 
   Future<PageDoc> acceptChange(String path, String rev, String id);
 
-  // Deletes the user's own comment `index` of thread `id` on a space or shared page.
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index);
+  // Deletes the user's own comment `comment` (its id) of thread `id` on a space or shared page.
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, String comment);
 
   // The user name the server knows this device by, which signs its comments; null unpaired.
   Future<String?> signedInUser();

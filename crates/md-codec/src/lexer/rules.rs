@@ -1,12 +1,14 @@
 // marked v17's GFM rules (lib/rules.ts), written out with JS class semantics.
 // - `\s` is the ECMAScript whitespace set and `.` stops at line terminators.
 // - `\d` and `\w` stay ASCII, as in JS.
+// - Atomic `(?>...)` wraps line runs that never need backtracking.
+//   fancy_regex stacks one entry per character otherwise, and gives up past 1M.
 
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use crate::js::{DOT, WS, re};
+use crate::js::{DOT, WS, re, re_unlimited};
 
 const TAG: &str = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 
@@ -27,9 +29,15 @@ fn html_interrupt() -> String {
 }
 
 // GFM table, without its leading caret.
+// A table's header over its delimiter row.
+fn gfm_table_head() -> String {
+    format!(r" *([^\n ](?>{DOT}*))\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)",)
+}
+
 fn gfm_table_body() -> String {
     format!(
-        r" *([^\n ]{DOT}*)\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html}){DOT}*(?:\n|$))*)\n*|$)",
+        r"{head}(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html})(?>{DOT}*)(?:\n|$))*)\n*|$)",
+        head = gfm_table_head(),
         hr = hr_body(),
         heading = heading_interrupt(),
         bq = BLOCKQUOTE_INTERRUPT,
@@ -42,12 +50,13 @@ fn gfm_table_body() -> String {
 
 fn paragraph_body(with_table: bool) -> String {
     let table = if with_table {
-        format!("|{}", gfm_table_body())
+        // Without the rows, which can be long and change nothing here.
+        format!(r"|{}(?:\n|$)", gfm_table_head())
     } else {
         String::new()
     };
     format!(
-        r"([^\n]+(?:\n(?!{hr}|{heading}|{bq}|{fences}|{list}|{html}{table}| +\n)[^\n]+)*)",
+        r"((?>[^\n]+)(?:\n(?!{hr}|{heading}|{bq}|{fences}|{list}|{html}{table}| +\n)(?>[^\n]+))*)",
         hr = hr_body(),
         heading = heading_interrupt(),
         bq = BLOCKQUOTE_INTERRUPT,
@@ -71,17 +80,19 @@ pub(crate) static HEADING: LazyLock<Regex> = LazyLock::new(|| {
         r"^ {{0,3}}(#{{1,6}})(?=[{WS}]|$)({DOT}*)(?:\n+|$)"
     ))
 });
+// Unlimited, as are PARAGRAPH and TABLE: each line's lookahead counts as backtracks.
+// The default limit gave up near 70,000 lines, splitting the block slowly.
 pub(crate) static LHEADING: LazyLock<Regex> = LazyLock::new(|| {
     let interrupts = format!(
         r"{bull} |(?: {{4}}| {{0,3}}\t)| {{0,3}}(?:`{{3,}}|~{{3,}})| {{0,3}}>| {{0,3}}#{{1,6}}| {{0,3}}<[^\n>]+>\n| {{0,3}}\|?(?:[:\- ]*\|)+[:\- ]*\n",
         bull = r" {0,3}(?:[*+-]|[0-9]{1,9}[.)])",
     );
-    re(&format!(
-        r"^(?!{interrupts})((?:{DOT}|\n(?![{WS}]*?\n|{interrupts}))+?)\n {{0,3}}(=+|-+) *(?:\n+|$)"
+    re_unlimited(&format!(
+        r"^(?!{interrupts})((?:(?>{DOT}+)|\n(?![{WS}]*?\n|{interrupts}))+?)\n {{0,3}}(=+|-+) *(?:\n+|$)"
     ))
 });
 pub(crate) static PARAGRAPH: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!("^{}", paragraph_body(true))));
+    LazyLock::new(|| re_unlimited(&format!("^{}", paragraph_body(true))));
 pub(crate) static BLOCKQUOTE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
         r"^( {{0,3}}> ?({}|[^\n]*)(?:\n|$))+",
@@ -109,10 +120,15 @@ pub(crate) static DEF: LazyLock<Regex> = LazyLock::new(|| {
         label = block_label(),
     ))
 });
-pub(crate) static TABLE: LazyLock<Regex> = LazyLock::new(|| re(&format!("^{}", gfm_table_body())));
+pub(crate) static TABLE: LazyLock<Regex> =
+    LazyLock::new(|| re_unlimited(&format!("^{}", gfm_table_body())));
+// The delimiter row of `TABLE`.
+pub(crate) static TABLE_DELIMITER: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^ {0,3}(?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?$"));
 pub(crate) static TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\n]+"));
 
 // Inline grammar.
+// Alternatives share one leading `^`: fancy_regex searches `^a|^b` from every position.
 
 const PUNCT: &str = r"[\p{P}\p{S}]";
 const GFM_PUNCT: &str = r"(?!~)[\p{P}\p{S}]";
@@ -128,7 +144,7 @@ pub(crate) static TAG_RULE: LazyLock<Regex> = LazyLock::new(|| {
         r#"[{WS}]+[a-zA-Z:_][A-Za-z0-9_.:-]*(?:[{WS}]*=[{WS}]*"[^"]*"|[{WS}]*=[{WS}]*'[^']*'|[{WS}]*=[{WS}]*[^{WS}"'=<>`]+)?"#
     );
     re(&format!(
-        r"^<!--(?:-?>|[\s\S]*?-->)|^</[a-zA-Z][A-Za-z0-9_:-]*[{WS}]*>|^<[a-zA-Z][A-Za-z0-9_-]*(?:{attribute})*?[{WS}]*/?>|^<\?[\s\S]*?\?>|^<![a-zA-Z]+[{WS}][\s\S]*?>|^<!\[CDATA\[[\s\S]*?\]\]>"
+        r"^(?:<!--(?:-?>|[\s\S]*?-->)|</[a-zA-Z][A-Za-z0-9_:-]*[{WS}]*>|<[a-zA-Z][A-Za-z0-9_-]*(?:{attribute})*?[{WS}]*/?>|<\?[\s\S]*?\?>|<![a-zA-Z]+[{WS}][\s\S]*?>|<!\[CDATA\[[\s\S]*?\]\]>)"
     ))
 });
 pub(crate) static LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -155,7 +171,7 @@ pub(crate) static REFLINK_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static EM_STRONG_LDELIM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:\*+(?:((?!\*){GFM_PUNCT})|([^{WS}*]))?)|^_+(?:((?!_){GFM_PUNCT})|([^{WS}_]))?"
+        r"^(?:\*+(?:((?!\*){GFM_PUNCT})|([^{WS}*]))?|_+(?:((?!_){GFM_PUNCT})|([^{WS}_]))?)"
     ))
 });
 pub(crate) static EM_STRONG_RDELIM_AST: LazyLock<Regex> = LazyLock::new(|| {
@@ -193,10 +209,9 @@ pub(crate) static DEL_RDELIM: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 pub(crate) static ANY_PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\\({PUNCT})")));
+// marked's `blockSkip` without its code spans, which `mask` hides first.
 pub(crate) static BLOCK_SKIP: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"\[(?:[^\[\]`]|(`+)[^`]+\1(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|(?<!`)()(`+)[^`]+\3(?!`)|<(?! )[^<>]*?>",
-    )
+    re(r"\[[^\[\]`]*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)|<(?! )[^<>]*?>")
 });
 pub(crate) static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -205,7 +220,7 @@ pub(crate) static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|^[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_])"
+        r"^(?:((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_]))"
     ))
 });
 pub(crate) static BACKPEDAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -215,10 +230,11 @@ pub(crate) static BR: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^( {{2,}}|\\)\n(?![{WS}]*$)")));
 pub(crate) static CODESPAN: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"));
-// `\b_` is left out: `_` is already in the stop class beside it.
+// - `\b_` is left out: `_` is already in the stop class beside it.
+// - Unlimited: the default limit dropped text runs over about 300 KB.
 pub(crate) static INLINE_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     let email = r"[a-zA-Z0-9.!#$%&'*+/=?_`{|}~\-]";
-    re(&format!(
+    re_unlimited(&format!(
         r"^([`~]+|[^`~])(?:(?= {{2,}}\n)|(?={email}+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|[hH][tT][tT][pP][sS]?|[fF][tT][pP]://|www\.|$)|[^ ](?= {{2,}}\n)|[^a-zA-Z0-9.!#$%&'*+/=?_`{{|}}~\-](?={email}+@)))"
     ))
 });

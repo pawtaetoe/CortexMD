@@ -88,8 +88,8 @@ FakeBackend _backend() {
       id: 'c1',
       title: '“move the review to Thursdays”',
       comments: [
-        ThreadComment(writer: 'grace', text: 'Does Thursday clash with the release train?'),
-        ThreadComment(writer: 'ada', text: 'Not after the 14th; I checked.'),
+        ThreadComment(id: 'm1', writer: 'grace', text: 'Does Thursday clash with the release train?'),
+        ThreadComment(id: 'm2', writer: 'ada', text: 'Not after the 14th; I checked.'),
       ],
       onPage: false,
     ),
@@ -97,7 +97,7 @@ FakeBackend _backend() {
       id: 'c2',
       title: '“looks much clearer”',
       change: ProposedChange(old: 'looks much clearer', new_: 'reads more clearly'),
-      comments: [ThreadComment(writer: 'Agent', text: 'Plainer wording.')],
+      comments: [ThreadComment(id: 'm3', writer: 'Agent', text: 'Plainer wording.')],
       onPage: false,
     ),
   ];

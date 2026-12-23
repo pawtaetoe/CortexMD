@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- One picture from another website, inside the web view (picture.rs, webPicture.js). -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Image</title>
+    <style nonce="{nonce}">
+      :root {
+        color-scheme: light dark;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <script nonce="{nonce}">
+      // Shows the one address the page around it sends, and tells that page how it went.
+      // Opened on its own, or by any other page, it asks for nothing.
+      addEventListener('message', function show({ source, origin, data, ports }) {
+        if (parent === self || source !== parent || origin !== location.origin) return
+        removeEventListener('message', show)
+        const [port] = ports
+        const image = document.createElement('img')
+        image.referrerPolicy = 'no-referrer'
+        image.alt = ''
+        image.addEventListener('load', () => {
+          // Drawings may have no size of their own; browsers then use this one.
+          const { naturalWidth: width, naturalHeight: height } = image
+          port.postMessage(
+            width && height
+              ? { state: 'loaded', width, height }
+              : { state: 'loaded', width: 300, height: 150 },
+          )
+        })
+        image.addEventListener('error', () => port.postMessage({ state: 'failed' }))
+        port.postMessage({ state: 'loading' })
+        image.src = data.address
+        document.body.append(image)
+      })
+    </script>
+  </body>
+</html>

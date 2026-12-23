@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
 import '../../editor/editor_controller.dart';
@@ -18,7 +19,9 @@ import '../../editor/page_blocks.dart';
 import '../../editor/review.dart';
 import '../../editor/spell/speller.dart';
 import '../../editor/widgets/editor_view.dart';
+import '../../editor/web_images.dart';
 import '../../editor/widgets/inline_look.dart';
+import '../../editor/widgets/web_pictures.dart';
 import '../../rust/api/page.dart';
 import '../../rust/api/review.dart';
 import '../../state/conflicts.dart';
@@ -150,6 +153,7 @@ class _PageBodyState extends State<PageBody> {
   late final EditorController _editor;
   late final NoteSaver _saver;
   late final PageReview _review;
+  late final WebImages _webImages;
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
@@ -215,6 +219,8 @@ class _PageBodyState extends State<PageBody> {
               notices: widget.notices,
             )
           : null;
+    _webImages = WebImages(_editor, backend.webImages);
+    _editor.webImages = _webImages;
     _title = ValueNotifier(doc.title ?? widget.listedTitle);
     widget.pages.editing(doc.path, _edits);
     widget.pages.showsSaver(doc.path, _saver);
@@ -270,7 +276,13 @@ class _PageBodyState extends State<PageBody> {
             folder: parent == null ? '' : fileNameOf(parent),
           ),
         ),
-        notices: _conflictNotices(editable),
+        notices: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _conflictNotices(editable),
+            WebImagesBar(images: _webImages),
+          ],
+        ),
       ),
     );
     widget.pages.reveal.addListener(_revealAsked);
@@ -388,6 +400,7 @@ class _PageBodyState extends State<PageBody> {
     widget.pages.reveal.removeListener(_revealAsked);
     widget.conflicts?.asked.removeListener(_compareAsked);
     _saver.leave();
+    _webImages.dispose();
     _editor.dispose();
     _review.dispose();
     _files?.dispose();

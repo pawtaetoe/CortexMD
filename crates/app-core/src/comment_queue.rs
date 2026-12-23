@@ -3,13 +3,15 @@
 // kept in the app's data folder until the server has answered it, so one made offline goes
 // once the server is back. They never conflict, as they only add to a thread: one the server
 // refuses (the page or thread gone, access lost) is dropped, and one it didn't answer stays
-// queued, holding back those after it.
+// queued, holding back those after it. One made for another server or account waits, in its
+// place, until the user is signed in there again.
 
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 use vault_core::{ErrorCode, VaultPath};
 
@@ -21,14 +23,26 @@ use crate::vault_place::write_data;
 const QUEUE_FILE: &str = "comment-queue.json";
 
 // One comment operation, serialized as the server's request body `{ op, ... }`; `anchor` is
-// the quoted passage a new thread is anchored on, `comment` a comment's index in its thread.
+// the quoted passage a new thread is anchored on, `comment_id` the comment to delete.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum CommentOp {
-    Start { anchor: String, text: String },
-    Reply { thread: String, text: String },
-    Delete { thread: String, comment: usize },
-    Resolve { thread: String },
+    Start {
+        anchor: String,
+        text: String,
+    },
+    Reply {
+        thread: String,
+        text: String,
+    },
+    Delete {
+        thread: String,
+        #[serde(rename = "commentId")]
+        comment_id: String,
+    },
+    Resolve {
+        thread: String,
+    },
 }
 
 // An operation waiting for the server, with the server and user it was made for. `op_id`
@@ -128,24 +142,26 @@ impl CommentQueue {
         }
     }
 
-    // Sends the waiting operations in order until one gets no answer, keeping the file in
-    // step after each, so none is sent twice by a later run; what each answered, by id.
+    // Sends the operations made for `session` in order until one gets no answer, keeping the
+    // file in step after each, so none is sent twice by a later run; what each answered, by
+    // id. Those for another server or account stay where they are.
     async fn flush(&self, kept: &mut Kept, session: &Session) -> Vec<(u64, ApiResult<()>)> {
         let mut answered = Vec::new();
-        while let Some(next) = kept.ops.first().cloned() {
+        let mut at = 0;
+        while let Some(next) = kept.ops.get(at).cloned() {
             if next.url != session.url || next.user != session.user {
-                eprintln!("Dropped a comment made for another server or account.");
-            } else {
-                let result = self.post(session, &next).await;
-                if result.as_ref().is_err_and(unanswered) {
-                    break;
-                }
-                if let Err(error) = &result {
-                    eprintln!("The server refused a queued comment, so it was dropped: {error:?}");
-                }
-                answered.push((next.id, result));
+                at += 1;
+                continue;
             }
-            kept.ops.remove(0);
+            let result = self.post(session, &next).await;
+            if result.as_ref().is_err_and(unanswered) {
+                break;
+            }
+            if let Err(error) = &result {
+                eprintln!("The server refused a queued comment, so it was dropped: {error:?}");
+            }
+            answered.push((next.id, result));
+            kept.ops.remove(at);
             self.keep(kept);
         }
         answered
@@ -186,16 +202,50 @@ fn unanswered(error: &ApiError) -> bool {
     )
 }
 
+// A file that can't be parsed or read is set aside, so the next save can't overwrite it:
+// - `<QUEUE_FILE>.damaged` when it isn't a queue (bad JSON or bytes).
+// - `<QUEUE_FILE>.unreadable` when reading it fails.
 fn load(data_dir: &std::path::Path) -> Kept {
-    match fs::read_to_string(data_dir.join(QUEUE_FILE)) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-            eprintln!("The queued comments are damaged, so they were dropped: {error}");
+    let path = data_dir.join(QUEUE_FILE);
+    match fs::read(&path) {
+        Ok(bytes) => parse(&bytes).unwrap_or_else(|error| {
+            set_aside(data_dir, "damaged", &error);
             Kept::default()
         }),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Kept::default(),
         Err(error) => {
-            eprintln!("Couldn't read the queued comments: {error}");
+            set_aside(data_dir, "unreadable", &error);
             Kept::default()
+        }
+    }
+}
+
+// A delete queued by a version from before comments had ids names a place in the thread, which
+// may be another comment's by now, so it is dropped and the comment stays.
+fn parse(bytes: &[u8]) -> serde_json::Result<Kept> {
+    let mut file: Value = serde_json::from_slice(bytes)?;
+    if let Some(ops) = file.get_mut("ops").and_then(Value::as_array_mut) {
+        let queued = ops.len();
+        ops.retain(|op| op["op"] != "delete" || op.get("commentId").is_some());
+        if ops.len() < queued {
+            eprintln!(
+                "Dropped {} comment deletes queued by an older version, which don't say which comment.",
+                queued - ops.len(),
+            );
+        }
+    }
+    serde_json::from_value(file)
+}
+
+fn set_aside(data_dir: &std::path::Path, why: &str, error: &dyn std::fmt::Display) {
+    let aside = data_dir.join(format!("{QUEUE_FILE}.{why}"));
+    match fs::rename(data_dir.join(QUEUE_FILE), &aside) {
+        Ok(()) => eprintln!(
+            "The queued comments are {why}, so they were set aside in {}: {error}",
+            aside.display(),
+        ),
+        Err(moved) => {
+            eprintln!("The queued comments are {why} and couldn't be set aside: {error}; {moved}")
         }
     }
 }
@@ -210,7 +260,7 @@ mod tests {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     use axum::routing::post;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
     use crate::lock;
@@ -267,9 +317,9 @@ mod tests {
             (
                 CommentOp::Delete {
                     thread: "c1".to_owned(),
-                    comment: 2,
+                    comment_id: "9f".to_owned(),
                 },
-                json!({ "op": "delete", "thread": "c1", "comment": 2 }),
+                json!({ "op": "delete", "thread": "c1", "commentId": "9f" }),
             ),
             (
                 CommentOp::Resolve {
@@ -441,6 +491,168 @@ mod tests {
         bob.user = "bob".to_owned();
         queue.replay(&bob).await;
         assert!(lock(&heard).is_empty());
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    fn texts(heard: &Heard) -> Vec<Value> {
+        lock(heard)
+            .iter()
+            .map(|(_, _, body)| body["text"].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_comment_for_another_account_waits_for_that_account() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, heard) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        let alice = session(&url);
+        let mut bob = session(&url);
+        bob.user = "bob".to_owned();
+        queue
+            .send(&alice, "s-team", &page("plan.md"), start("from alice"))
+            .await
+            .unwrap();
+        down.store(false, Ordering::SeqCst);
+
+        queue.replay(&bob).await;
+        assert!(texts(&heard).is_empty());
+        assert_eq!(load(dir.path()).ops.len(), 1);
+
+        // Back as alice, it goes once and leaves the queue.
+        queue.replay(&alice).await;
+        queue.replay(&alice).await;
+        assert_eq!(texts(&heard), [json!("from alice")]);
         assert!(load(dir.path()).ops.is_empty());
+    }
+
+    #[tokio::test]
+    async fn other_accounts_comments_keep_their_place_in_the_queue() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, heard) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        let alice = session(&url);
+        let mut bob = session(&url);
+        bob.user = "bob".to_owned();
+        for (at, text) in [
+            (&alice, "alice 1"),
+            (&bob, "bob 1"),
+            (&alice, "alice 2"),
+            (&bob, "bob 2"),
+        ] {
+            queue
+                .send(at, "s-team", &page("plan.md"), start(text))
+                .await
+                .unwrap();
+        }
+        down.store(false, Ordering::SeqCst);
+
+        queue.replay(&alice).await;
+        assert_eq!(texts(&heard), [json!("alice 1"), json!("alice 2")]);
+        let waiting: Vec<String> = load(dir.path()).ops.into_iter().map(|op| op.user).collect();
+        assert_eq!(waiting, ["bob", "bob"]);
+
+        // Bob's new comment goes behind his queued ones.
+        let sent = queue
+            .send(&bob, "s-team", &page("plan.md"), start("bob 3"))
+            .await;
+        assert_eq!(sent, Ok(Sent::Delivered));
+        assert_eq!(
+            texts(&heard),
+            [
+                json!("alice 1"),
+                json!("alice 2"),
+                json!("bob 1"),
+                json!("bob 2"),
+                json!("bob 3"),
+            ],
+        );
+        assert!(load(dir.path()).ops.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_queue_file_is_set_aside_not_overwritten() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, _) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(QUEUE_FILE), "{ not json").unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        queue
+            .send(&session(&url), "s-team", &page("plan.md"), start("new"))
+            .await
+            .unwrap();
+        let aside = fs::read_to_string(dir.path().join(format!("{QUEUE_FILE}.damaged"))).unwrap();
+        assert_eq!(aside, "{ not json");
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_queue_file_is_set_aside_not_overwritten() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, _) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"{\"next\":1,\"ops\":[\"\xff\"]}";
+        fs::write(dir.path().join(QUEUE_FILE), bytes).unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        queue
+            .send(&session(&url), "s-team", &page("plan.md"), start("new"))
+            .await
+            .unwrap();
+        let aside = fs::read(dir.path().join(format!("{QUEUE_FILE}.damaged"))).unwrap();
+        assert_eq!(aside, bytes);
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_queue_file_that_cant_be_read_is_set_aside_not_overwritten() {
+        let down = Arc::new(AtomicBool::new(true));
+        let (url, _) = fake(Arc::clone(&down)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join(QUEUE_FILE);
+        fs::create_dir(&blocked).unwrap();
+        fs::write(blocked.join("kept"), "old").unwrap();
+        let queue = CommentQueue::new(dir.path().to_path_buf());
+        queue
+            .send(&session(&url), "s-team", &page("plan.md"), start("new"))
+            .await
+            .unwrap();
+        let aside = dir.path().join(format!("{QUEUE_FILE}.unreadable"));
+        assert_eq!(fs::read_to_string(aside.join("kept")).unwrap(), "old");
+        assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_old_queued_delete_by_place_is_dropped_and_the_rest_still_go() {
+        let (url, heard) = fake(Arc::default()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let at = session(&url);
+        let queued = |id: u64, op: Value| {
+            let mut queued = json!({
+                "id": id, "url": at.url, "user": at.user, "vaultId": "s-team",
+                "path": "plan.md", "opId": format!("op-{id}"),
+            });
+            let fields = queued.as_object_mut().unwrap();
+            fields.extend(op.as_object().unwrap().clone());
+            queued
+        };
+        let file = json!({ "next": 3, "ops": [
+            queued(0, json!({ "op": "reply", "thread": "c1", "text": "before" })),
+            queued(1, json!({ "op": "delete", "thread": "c1", "comment": 0 })),
+            queued(2, json!({ "op": "delete", "thread": "c1", "commentId": "9f" })),
+        ] });
+        fs::write(dir.path().join(QUEUE_FILE), file.to_string()).unwrap();
+        CommentQueue::new(dir.path().to_path_buf())
+            .replay(&at)
+            .await;
+        let sent: Vec<Value> = lock(&heard)
+            .iter()
+            .map(|(_, _, body)| body["opId"].clone())
+            .collect();
+        assert_eq!(sent, [json!("op-0"), json!("op-2")]);
+        assert!(load(dir.path()).ops.is_empty());
+        let aside = dir.path().join(format!("{QUEUE_FILE}.damaged"));
+        assert!(!aside.exists());
     }
 }

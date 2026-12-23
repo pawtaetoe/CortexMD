@@ -75,6 +75,8 @@ class CalendarState {
   final data = ValueNotifier<CalendarData>(const CalendarData());
   // Why the last change failed, above the grid; null when nothing did.
   final failure = ValueNotifier<String?>(null);
+  // The read failure last shown, so a good read clears it but not a move's or a tick's.
+  String? _readFailure;
   // Changes run one after another.
   Future<void> _queue = Future.value();
   var _reading = 0;
@@ -83,6 +85,9 @@ class CalendarState {
   var weekStart = 1;
 
   String get today => _today();
+
+  // Whether the failure shown is a read's, which reading again can mend.
+  bool get readFailed => failure.value != null && failure.value == _readFailure;
 
   // Whether events can be made and moved here; a read-only page's calendar can't.
   bool get canEdit => true;
@@ -160,8 +165,10 @@ class CalendarState {
         overdue: range.overdue,
         loaded: true,
       );
+      if (readFailed) failure.value = null;
     } on Object catch (error) {
-      if (reading == _reading) failure.value = 'Couldn’t read the calendar. ${failureWords(error)}';
+      if (reading != _reading) return;
+      failure.value = _readFailure = 'Couldn’t read the calendar. ${failureWords(error)}';
     }
   }
 

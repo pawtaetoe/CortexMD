@@ -75,7 +75,8 @@ class _StepIntent extends Intent {
 }
 
 class _AppDatePickerState extends State<AppDatePicker> with SingleTickerProviderStateMixin {
-  late final String _today = todayDay();
+  // Read each time, so a picker left open past midnight moves Today on.
+  String get _today => todayDay();
   late final String? _selected = _real(widget.selected);
   late String _cursor = _selected ?? _real(widget.start) ?? _today;
   // A month's days slide in from the side it was reached from, on a spring.

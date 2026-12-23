@@ -104,17 +104,21 @@ impl VaultHost for AppVaultHost {
     }
 
     // A root is found again by prefix, so one closed or closed to agents since never runs.
+    // One made read-only since the call's `sides()` never runs either: the call may write.
     fn run(&self, side: Side, task: VaultTask) -> HostFuture<'_> {
         Box::pin(async move {
             let (queue, app_side) = match side.key {
                 SERVER => (self.server.clone(), AppSide::Server),
                 LOCAL => (self.local.clone(), AppSide::Local),
                 _ => {
-                    let (app_side, ..) = self
+                    let (app_side, _, writable) = self
                         .served()
                         .into_iter()
                         .find(|(_, prefix, _)| *prefix == side.prefix)
                         .ok_or(VaultUnavailable)?;
+                    if side.writable && !writable {
+                        return Err(VaultUnavailable);
+                    }
                     let root = self.roots.get(&app_side).ok_or(VaultUnavailable)?;
                     (root.service.queue(), app_side)
                 }
@@ -130,5 +134,68 @@ impl VaultHost for AppVaultHost {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::sides::tests::{opened, space};
+
+    // A host over one open space `team`, listed as writable while `writable` holds true.
+    fn host(dir: &tempfile::TempDir, writable: Arc<Mutex<bool>>) -> AppVaultHost {
+        let roots = Arc::new(SyncedRoots::default());
+        let team = AppSide::Space("team".to_owned());
+        roots.insert(team.clone(), space(opened(dir, "team"), true));
+        let listed: Listed = Arc::new(move || {
+            let writable = *writable.lock().unwrap();
+            vec![AgentRoot {
+                side: team.clone(),
+                writable,
+            }]
+        });
+        let (local, server) = (opened(dir, "local"), opened(dir, "server"));
+        AppVaultHost::new(
+            (local.queue(), server.queue()),
+            (roots, listed),
+            Arc::new(|_| ()),
+        )
+    }
+
+    async fn team_side(host: &AppVaultHost) -> Side {
+        let sides = host.sides().await;
+        sides
+            .into_iter()
+            .find(|side| side.prefix == "@team/")
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_made_read_only_after_sides_were_listed_refuses_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let writable = Arc::new(Mutex::new(true));
+        let host = host(&dir, Arc::clone(&writable));
+        let side = team_side(&host).await;
+        assert!(side.writable);
+
+        *writable.lock().unwrap() = false;
+        let ran = host.run(side, Box::new(|_| ())).await;
+        assert!(ran.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_still_writable_or_listed_read_only_runs_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let writable = Arc::new(Mutex::new(true));
+        let host = host(&dir, Arc::clone(&writable));
+        let side = team_side(&host).await;
+        assert!(host.run(side, Box::new(|_| ())).await.is_ok());
+
+        *writable.lock().unwrap() = false;
+        let side = team_side(&host).await;
+        assert!(!side.writable);
+        assert!(host.run(side, Box::new(|_| ())).await.is_ok());
     }
 }

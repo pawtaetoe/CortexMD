@@ -432,16 +432,19 @@ class TabsState {
   };
 
   // Restores kept tabs, leaving out pages `exists` no longer finds; one New tab with none.
+  // If the active tab's page is gone, its neighbour is active, as when closing it: the last
+  // kept tab before it, else the first after.
   void restore(Object? kept, bool Function(String path) exists) {
     if (kept is! Map) return;
     final saved = kept['tabs'];
     if (saved is! List) return;
+    final wanted = kept['active'];
     final targets = <TabTarget>[];
     var active = 0;
     for (final (at, entry) in saved.indexed) {
       final target = _target(entry);
       if (target == null || (target is PageTarget && !exists(target.path))) continue;
-      if (at == kept['active']) active = targets.length;
+      if (wanted is int && at <= wanted) active = targets.length;
       targets.add(target);
     }
     if (targets.isEmpty) return;

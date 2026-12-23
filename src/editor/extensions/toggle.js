@@ -6,18 +6,30 @@ import { blockTokens } from './blockTokens.js'
 const OPEN_PATTERN = /^<details>[ \t]*\n<summary>(.*?)<\/summary>[ \t]*(?:\n|$)/
 const NESTED_OPEN = /^<details>[ \t]*$/
 const CLOSE = /^<\/details>[ \t]*$/
-const FENCE = /^(?:```|~~~)/
+const FENCE = /^(`{3,}|~{3,})/
 
 // Lines of `src` up to the `</details>` closing the toggle opened before it, skipping
 // nested toggles and fenced code. `null` if it is never closed.
 function bodyUntilClose(src) {
   const lines = src.split('\n')
   let depth = 1
-  let inFence = false
+  // The open fence's run; only the same mark, at least as long, on a line of its own closes it.
+  let openFence = null
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
-    if (FENCE.test(line)) inFence = !inFence
-    if (inFence) continue
+    const run = FENCE.exec(line)?.[1]
+    if (openFence === null && run) {
+      openFence = run
+      continue
+    }
+    if (openFence !== null) {
+      const closes =
+        run?.[0] === openFence[0] &&
+        run.length >= openFence.length &&
+        /^[ \t]*$/.test(line.slice(run.length))
+      if (closes) openFence = null
+      continue
+    }
     if (NESTED_OPEN.test(line)) depth += 1
     if (CLOSE.test(line)) depth -= 1
     if (depth === 0) {
@@ -69,7 +81,7 @@ export const Toggle = Details.extend({
       return {
         type: 'details',
         raw: src.slice(0, open[0].length + rest.length),
-        summary: lexer.inlineTokens(open[1]),
+        summary: lexer.inline(open[1]),
         tokens: blockTokens(lexer, rest.body),
       }
     },

@@ -188,6 +188,26 @@ void main() {
       expect(event.time, isNull);
     });
 
+    test('a one-digit hour reads, padded, and the page keeps it as typed', () async {
+      final backend = FakeBackend()
+        ..properties['Projects/Native app.md'] = {
+          'date': '2026-12-10',
+          'time': '9:30',
+          'end_time': '10:15',
+        };
+      final folder = FolderState(backend, 'Projects.md', layout: PageMode.calendar);
+      await folder.load();
+      final calendar = FolderCalendar(backend, folder, editable: true);
+      addTearDown(() {
+        calendar.dispose();
+        folder.dispose();
+      });
+
+      final event = calendar.data.value.events.single;
+      expect((event.time, event.endTime), ('09:30', '10:15'));
+      expect(backend.properties['Projects/Native app.md']!['time'], '9:30');
+    });
+
     test('moving a spanning page keeps its length, in one write', () async {
       final (backend, calendar) = await _calendar();
 

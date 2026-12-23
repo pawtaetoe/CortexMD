@@ -264,18 +264,21 @@ describe('turn a list item into', () => {
     },
   )
 
-  it('no type Markdown would read back as part of the item before, or as text', () => {
-    open('- a\n  1. x\n  2. y\n  3. z\n')
-    const between = ids(turnIntoItems(editor, [blockOf('y')]))
-    expect(between).not.toContain('text')
-    expect(between).not.toContain('quote')
-    expect(between).not.toContain('toggle')
-    expect(turnBlockInto(editor, blockOf('y'), item('quote'))).toBe(false)
-    expect(markdown()).toBe('- a\n  1. x\n  2. y\n  3. z\n')
-    open('1. a\n   - x\n   - y\n')
-    const first = ids(turnIntoItems(editor, [blockOf('x')]))
-    expect(first).not.toContain('codeBlock')
-    expect(first).not.toContain('toggle')
+  it('a block that reads back apart from the items around it', () => {
+    const note = '- a\n  1. x\n  2. y\n  3. z\n'
+    open(note)
+    expect(turn(blockOf('y'), 'quote')).toBe('- a\n  1. x\n\n  > y\n\n  3. z\n')
+    open(note)
+    expect(turn(blockOf('y'), 'toggle')).toBe(
+      '- a\n  1. x\n  <details>\n  <summary>y</summary>\n  \n  </details>\n  3. z\n',
+    )
+    const ordered = '1. a\n   - x\n   - y\n'
+    open(ordered)
+    expect(turn(blockOf('x'), 'toggle')).toBe(
+      '1. a\n   <details>\n   <summary>x</summary>\n   \n   </details>\n   - y\n',
+    )
+    open(ordered)
+    expect(turn(blockOf('x'), 'codeBlock')).toBe('1. a\n   ```\n   x\n   ```\n   - y\n')
   })
 
   it('undoes a nested item’s turn in one step', () => {
@@ -368,12 +371,10 @@ describe('turn selected blocks into', () => {
     expect(markdown()).toBe('- outer\n  - x\n  - y\n  - z\n')
   })
 
-  it('no container Markdown would read back with the numbered item after it inside', () => {
+  it('one quote from numbered items, the numbered item after it staying outside', () => {
     open('- outer\n  1. x\n  2. y\n  3. z\n')
     const range = select(blockOf('x'), blockOf('y'))
-    expect(offered(range)).not.toContain('quote')
-    expect(turnBlocksInto(editor, range, item('quote'))).toBe(false)
-    expect(markdown()).toBe('- outer\n  1. x\n  2. y\n  3. z\n')
+    expect(turnAll(range, 'quote')).toBe('- outer\n  > x\n  >\n  > y\n\n  3. z\n')
   })
 
   it('headings from items of a list nested in another item', () => {

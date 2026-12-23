@@ -1,0 +1,201 @@
+// Deeply nested files must not crash, and nesting past the cap keeps its text.
+
+use std::thread;
+
+use md_codec::{parse, parse_to_json, serialize, serialize_json};
+use serde::Deserialize;
+use serde_json::Value;
+
+// Nesting levels the lexer opens before keeping the rest as plain text.
+const CAP: usize = 100;
+
+// Runs `f` on a thread with a 2 MiB stack, like a default spawned thread.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+// Parsed document as JSON, read without serde_json's 128-level limit.
+fn doc_json(markdown: &str) -> Value {
+    let json = parse_to_json(markdown);
+    let mut deserializer = serde_json::Deserializer::from_str(&json);
+    deserializer.disable_recursion_limit();
+    Value::deserialize(&mut deserializer).unwrap()
+}
+
+// Deepest chain of `kind` nodes nested inside each other.
+fn depth_of(node: &Value, kind: &str) -> usize {
+    let own = usize::from(node["type"] == kind);
+    let inner = node["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|child| depth_of(child, kind))
+        .max()
+        .unwrap_or(0);
+    own + inner
+}
+
+// Text nodes in document order, one per entry.
+fn texts(node: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_texts(node, &mut out);
+    out
+}
+
+fn collect_texts(node: &Value, out: &mut Vec<String>) {
+    if let Some(text) = node["text"].as_str() {
+        out.push(text.to_string());
+    }
+    for child in node["content"].as_array().into_iter().flatten() {
+        collect_texts(child, out);
+    }
+}
+
+// One item per level, each indented under the one before.
+fn nested_list(levels: usize, indent: usize, marker: &str) -> String {
+    (0..levels)
+        .map(|i| format!("{}{marker} x{i}\n", " ".repeat(indent * i)))
+        .collect()
+}
+
+// Item texts `x0`, `x1`, ... in order, ignoring other text.
+fn item_texts(doc: &Value) -> Vec<String> {
+    texts(doc)
+        .join("\n")
+        .split_whitespace()
+        .filter(|word| word.starts_with('x'))
+        .map(str::to_string)
+        .collect()
+}
+
+fn expected_items(levels: usize) -> Vec<String> {
+    (0..levels).map(|i| format!("x{i}")).collect()
+}
+
+#[test]
+fn quotes_at_the_cap_all_nest() {
+    let doc = doc_json(&format!("{} x", ">".repeat(CAP)));
+    assert_eq!(depth_of(&doc, "blockquote"), CAP);
+    assert_eq!(texts(&doc), ["x"]);
+}
+
+#[test]
+fn quote_past_the_cap_stays_as_text() {
+    let doc = doc_json(&format!("{} x", ">".repeat(CAP + 1)));
+    assert_eq!(depth_of(&doc, "blockquote"), CAP);
+    assert_eq!(texts(&doc), ["> x"]);
+}
+
+#[test]
+fn thousands_of_quotes_do_not_overflow() {
+    on_small_stack(|| {
+        let markdown = format!("{} x", ">".repeat(5000));
+        let doc = doc_json(&markdown);
+        assert_eq!(depth_of(&doc, "blockquote"), CAP);
+        let text = texts(&doc).concat();
+        assert!(text.ends_with("> x"), "{text:?}");
+        assert_eq!(text.matches('>').count(), 5000 - CAP);
+        let saved = serialize(&parse(&markdown));
+        assert_eq!(serialize(&parse(&saved)), saved);
+    });
+}
+
+#[test]
+fn deep_bullet_list_keeps_every_item() {
+    on_small_stack(|| {
+        let doc = doc_json(&nested_list(300, 2, "-"));
+        assert_eq!(depth_of(&doc, "bulletList"), CAP);
+        assert_eq!(item_texts(&doc), expected_items(300));
+    });
+}
+
+#[test]
+fn deep_ordered_list_keeps_every_item() {
+    on_small_stack(|| {
+        let doc = doc_json(&nested_list(2000, 3, "1."));
+        assert_eq!(depth_of(&doc, "orderedList"), CAP);
+        assert_eq!(item_texts(&doc), expected_items(2000));
+    });
+}
+
+#[test]
+fn deep_task_list_keeps_every_item() {
+    on_small_stack(|| {
+        let doc = doc_json(&nested_list(150, 2, "- [ ]"));
+        assert_eq!(depth_of(&doc, "taskList"), CAP);
+        assert_eq!(item_texts(&doc), expected_items(150));
+    });
+}
+
+#[test]
+fn deep_callouts_do_not_overflow() {
+    on_small_stack(|| {
+        let markdown: String = (0..300)
+            .map(|i| format!("{}[!NOTE] x{i}\n", "> ".repeat(i + 1)))
+            .collect();
+        let doc = doc_json(&markdown);
+        assert!(depth_of(&doc, "callout") <= CAP);
+        assert!(texts(&doc).concat().contains("x299"));
+    });
+}
+
+#[test]
+fn list_nested_40_deep_saves() {
+    let markdown = nested_list(40, 2, "-");
+    let json = parse_to_json(&markdown);
+    assert_eq!(serialize_json(&json).unwrap(), markdown);
+}
+
+#[test]
+fn deepest_parsed_documents_save_on_a_small_stack() {
+    on_small_stack(|| {
+        for markdown in [format!("{} x", ">".repeat(5000)), nested_list(300, 2, "-")] {
+            let expected = serialize(&parse(&markdown));
+            let saved = serialize_json(&parse_to_json(&markdown)).unwrap();
+            assert_eq!(saved, expected);
+        }
+    });
+}
+
+// Blockquotes nested `levels` deep, two JSON levels each.
+fn nested_quote_json(levels: usize) -> String {
+    let open = r#"{"type":"blockquote","content":["#.repeat(levels);
+    let close = "]}".repeat(levels);
+    format!(
+        r#"{{"type":"doc","content":[{open}{{"type":"paragraph","content":[{{"type":"text","text":"x"}}]}}{close}]}}"#,
+    )
+}
+
+#[test]
+fn json_at_the_depth_limit_saves() {
+    on_small_stack(|| {
+        // Doc, paragraph and text add five levels, so 253 quotes nest 511 deep.
+        let saved = serialize_json(&nested_quote_json(253)).unwrap();
+        assert_eq!(saved, format!("{} x\n", vec![">"; 253].join(" ")));
+    });
+}
+
+#[test]
+fn json_past_the_depth_limit_is_refused() {
+    on_small_stack(|| {
+        // 254 quotes nest 513 deep.
+        let error = serialize_json(&nested_quote_json(254)).unwrap_err();
+        assert!(error.to_string().contains("deeper than 512"), "{error}");
+        assert!(serialize_json(&nested_quote_json(100_000)).is_err());
+    });
+}
+
+#[test]
+fn brackets_inside_strings_do_not_count_as_depth() {
+    let text = r#"[{\"["#.repeat(1000);
+    let json = format!(
+        r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#,
+    );
+    let saved = serialize_json(&json).unwrap();
+    assert_eq!(texts(&doc_json(&saved)).concat(), r#"[{"["#.repeat(1000));
+}

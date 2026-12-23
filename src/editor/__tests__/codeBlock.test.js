@@ -5,21 +5,34 @@ import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
 
 const render = vi.fn()
-vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render } }))
+const initialize = vi.fn()
+vi.mock('mermaid', () => ({ default: { initialize, render } }))
+
+// The OS colour scheme, switched by tests.
+const darkScheme = new (class extends EventTarget {
+  matches = false
+  switchTo(dark) {
+    this.matches = dark
+    this.dispatchEvent(new Event('change'))
+  }
+})()
+window.matchMedia = () => darkScheme
 
 const codec = new MarkdownCodec()
 let editor
 
 beforeEach(() => {
   render.mockReset()
+  initialize.mockReset()
   render.mockImplementation(async (_id, source) => ({ svg: `<svg data-source="${source}"></svg>` }))
 })
 
 afterEach(() => editor?.destroy())
 
-function open(markdown) {
+function open(markdown, editable = true) {
   editor = new Editor({
     element: document.createElement('div'),
+    editable,
     extensions: createExtensions(),
     content: codec.parse(markdown),
   })
@@ -27,6 +40,7 @@ function open(markdown) {
 
 const block = () => editor.view.dom.querySelector('.mermaid-block')
 const drawnSource = () => block().querySelector('svg')?.dataset.source
+const diagramLabel = () => block().querySelector('.mermaid-diagram').getAttribute('aria-label')
 
 describe('code blocks', () => {
   it('colour code by language', () => {
@@ -65,5 +79,49 @@ describe('Mermaid blocks', () => {
   it('save as a fenced block', () => {
     open('```mermaid\ngraph TD\n```\n')
     expect(codec.serialize(editor.getJSON())).toBe('```mermaid\ngraph TD\n```\n')
+  })
+
+  it('offer to edit the source only in an editable note', async () => {
+    open('```mermaid\ngraph TD\n```\n', false)
+    await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))
+    expect(diagramLabel()).toBe('Diagram')
+    editor.setEditable(true)
+    expect(diagramLabel()).toBe('Diagram. Double-click to edit its source.')
+    editor.setEditable(false)
+    expect(diagramLabel()).toBe('Diagram')
+  })
+
+  it('keep Mermaid from leaving its own error drawing on the page', async () => {
+    open('```mermaid\ngraph TD\n```\n')
+    await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))
+    // Every later set-up keeps it too.
+    darkScheme.switchTo(true)
+    await vi.waitFor(() => expect(initialize).toHaveBeenCalled())
+    expect(initialize).toHaveBeenLastCalledWith(
+      expect.objectContaining({ suppressErrorRendering: true }),
+    )
+    darkScheme.switchTo(false)
+  })
+
+  it('redraw in the new theme when the OS switches between light and dark', async () => {
+    open('```mermaid\ngraph TD\n```\n')
+    await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))
+    render.mockImplementation(async () => ({ svg: '<svg data-source="dark"></svg>' }))
+    darkScheme.switchTo(true)
+    await vi.waitFor(() => expect(drawnSource()).toBe('dark'))
+    expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'dark' }))
+    darkScheme.switchTo(false)
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(3))
+    expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'neutral' }))
+  })
+
+  it('stop redrawing once closed', async () => {
+    open('```mermaid\ngraph TD\n```\n')
+    await vi.waitFor(() => expect(drawnSource()).toBe('graph TD'))
+    editor.destroy()
+    darkScheme.switchTo(true)
+    await vi.waitFor(() => expect(initialize).toHaveBeenCalled())
+    expect(render).toHaveBeenCalledTimes(1)
+    darkScheme.switchTo(false)
   })
 })

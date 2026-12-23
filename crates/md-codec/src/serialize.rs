@@ -2,16 +2,26 @@
 // extensions' `renderMarkdown` handlers write it.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use crate::escape::{encode_html_entities, escape_block_starts, escape_inline_text};
+use crate::edge_whitespace;
+use crate::escape::{
+    OpenBrackets, encode_html_entities, escape_block_starts, escape_inline_text,
+    escape_table_starts, link_destination, link_title,
+};
 use crate::js::{self, WS, re, test};
+use crate::lexer::{HEADING_LINE, ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
+use crate::links::{
+    definition_labels, joins_reference, reads_as_definitions, reads_as_plain_links,
+};
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
 static INDENTED_CODE_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?: {4}| {0,3}\t)"));
+static LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\n[ \t]*"));
 static CELL_LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\r?\n[ \t]*"));
 
 const INDENT: &str = "  ";
@@ -27,6 +37,7 @@ fn mark_rank(mark: &Mark) -> usize {
         Mark::Strike => 4,
         Mark::Underline => 5,
         Mark::ReviewHighlight { .. } => 6,
+        Mark::PlainLink => 7,
         Mark::Unknown => usize::MAX,
     }
 }
@@ -65,6 +76,27 @@ fn shortest_unused_backtick_run(text: &str) -> usize {
     length
 }
 
+// One longer than any fence-like run opening a line of `code`, at least three, so no content
+// line closes the block. Tildes only for a language with a backtick, which ends a fence of
+// backticks.
+fn code_block_fence(code: &str, language: &str) -> String {
+    let mark = if language.contains('`') { '~' } else { '`' };
+    let longest = code
+        .split('\n')
+        .map(|line| {
+            let unindented = line.trim_start_matches(' ');
+            let indent = line.len() - unindented.len();
+            if indent > 3 {
+                0
+            } else {
+                unindented.len() - unindented.trim_start_matches(mark).len()
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    mark.to_string().repeat((longest + 1).max(3))
+}
+
 fn mark_opening(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
     if mode == Mode::Html {
         return html_reopen(mark.type_name())
@@ -81,7 +113,7 @@ fn mark_opening(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
             let (fence, padding) = code_fence(mark_text.unwrap_or(""));
             format!("{fence}{padding}")
         }
-        Mark::Unknown => String::new(),
+        Mark::PlainLink | Mark::Unknown => String::new(),
     }
 }
 
@@ -96,15 +128,15 @@ fn mark_closing(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
         Mark::Strike => "~~".to_string(),
         Mark::Underline => "</u>".to_string(),
         Mark::Link { attrs } => match attrs.title.as_deref().filter(|t| !t.is_empty()) {
-            Some(title) => format!("]({} \"{title}\")", attrs.href),
-            None => format!("]({})", attrs.href),
+            Some(title) => format!("]({} {})", link_destination(&attrs.href), link_title(title)),
+            None => format!("]({})", link_destination(&attrs.href)),
         },
         Mark::ReviewHighlight { .. } => "</mark>".to_string(),
         Mark::Code => {
             let (fence, padding) = code_fence(mark_text.unwrap_or(""));
             format!("{padding}{fence}")
         }
-        Mark::Unknown => String::new(),
+        Mark::PlainLink | Mark::Unknown => String::new(),
     }
 }
 
@@ -188,6 +220,23 @@ impl<'a> Parent<'a> {
         match self {
             Parent::Doc(_) => None,
             Parent::Node(kind) => Some(kind),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    // Lists open around the node.
+    level: usize,
+    // Labels the note defines, which text in brackets must not name.
+    labels: &'a HashSet<String>,
+}
+
+impl Context<'_> {
+    fn nested(self) -> Self {
+        Self {
+            level: self.level + 1,
+            ..self
         }
     }
 }
@@ -332,36 +381,112 @@ fn column_width(text: &str) -> usize {
     })
 }
 
-fn to_alpha(position: i64) -> String {
-    const ALPHA: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
-    let letter = |index: i64| {
-        usize::try_from(index)
-            .ok()
-            .and_then(|i| ALPHA.get(i))
-            .map_or("undefined".to_string(), |b| (*b as char).to_string())
+// The blocks `parent` holds. A toggle's blocks render under the toggle itself.
+fn siblings(parent: Parent<'_>) -> &[Node] {
+    let body = match parent.kind() {
+        Some(NodeKind::Details { .. }) => parent.content().get(1).and_then(|c| c.kind.content()),
+        _ => None,
     };
-    if position <= 26 {
-        return letter(position - 1);
+    body.map_or(parent.content(), Vec::as_slice)
+}
+
+// Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
+// one list. Empty paragraphs between them read back as nothing.
+fn list_delimiter(parent: Parent<'_>, index: usize) -> char {
+    let before = siblings(parent)
+        .iter()
+        .take(index)
+        .rev()
+        .filter(|node| !is_empty_paragraph(node))
+        .take_while(|node| matches!(node.kind, NodeKind::OrderedList { .. }))
+        .count();
+    if before % 2 == 0 { '.' } else { ')' }
+}
+
+// Escapes the lines of the paragraph at `index` in `parent` that would start a lettered list
+// or go on with the one before it, where `may_start` lets them. Text such as initials, which
+// reads back as text, stays as it is.
+fn escape_letters(
+    markdown: &str,
+    parent: Parent<'_>,
+    index: usize,
+    may_start: impl Fn(usize) -> bool,
+) -> String {
+    let mut lines: Vec<&str> = markdown.split('\n').collect();
+    if lines.iter().all(|line| marker_line(line).is_none()) {
+        return markdown.to_string();
     }
-    let first = (position - 1) / 26 - 1;
-    let second = (position - 1) % 26;
-    if first < 0 {
-        letter(second)
-    } else {
-        format!("{}{}", letter(first), letter(second))
+    let blocks = siblings(parent);
+    let is_filled = |node: &Node| !is_empty_paragraph(node);
+    let after = blocks[index + 1..].iter().position(is_filled);
+    let after = after.and_then(|skipped| first_marker(parent, index + 1 + skipped));
+    if let Some(after) = &after {
+        lines.extend(["", after]);
+    }
+    let before = blocks[..index].iter().rposition(is_filled);
+    with_marker_lines(markdown, |at, item, line| {
+        let goes_on = || before.is_some_and(|before| goes_on_with(parent, before, item));
+        // One without text always, as the text below a blank line may read apart from it.
+        let stands_empty =
+            || item.content.is_empty() && lines.get(at + 1).is_none_or(|next| js::is_blank(next));
+        let starts = may_start(at)
+            && ((at == 0 && goes_on())
+                || stands_empty()
+                || starts_item(&lines[at..]) == Some(true));
+        starts.then(|| {
+            let marker_end = line.len() - js::trim_start(line).len() + item.marker.len();
+            let (marker, rest) = line.split_at(marker_end);
+            format!("{marker}\\{rest}")
+        })
+    })
+}
+
+// `markdown` with each marker line, by number, as `rewrite` gives it.
+fn with_marker_lines(
+    markdown: &str,
+    rewrite: impl Fn(usize, &MarkerLine<'_>, &str) -> Option<String>,
+) -> String {
+    let lines = markdown.split('\n').enumerate().map(|(at, line)| {
+        marker_line(line)
+            .and_then(|item| rewrite(at, &item, line))
+            .map_or(Cow::Borrowed(line), Cow::Owned)
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+// The marker the block at `index` in `parent` starts with, as a line of its own.
+fn first_marker(parent: Parent<'_>, index: usize) -> Option<String> {
+    match &siblings(parent)[index].kind {
+        NodeKind::OrderedList { attrs, .. } => {
+            let attrs = attrs.as_ref()?;
+            let marker = marker_at(attrs.marker.as_deref(), attrs.start.unwrap_or(1));
+            Some(format!("{marker}{} x", list_delimiter(parent, index)))
+        }
+        NodeKind::Paragraph { content } => match &content.as_ref()?.first()?.kind {
+            NodeKind::Text { text, marks } if marks.as_ref().is_none_or(Vec::is_empty) => {
+                let line = marker_line(text.split('\n').next()?)?;
+                Some(format!("{}{} x", line.marker, line.delimiter))
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 
-// `getListMarker`.
-fn list_marker(marker: Option<&str>, index: i64) -> String {
-    let position = index + 1;
-    match marker {
-        Some("a") => format!("{}. ", to_alpha(position)),
-        Some("A") => format!("{}. ", to_alpha(position).to_uppercase()),
-        Some("i") => format!("{}. ", crate::lexer::to_roman(position)),
-        Some("I") => format!("{}. ", crate::lexer::to_roman(position).to_uppercase()),
-        _ => format!("{position}. "),
-    }
+// Whether `line` after the block at `index` in `parent` goes on with it, as a lettered list.
+fn goes_on_with(parent: Parent<'_>, index: usize, line: &MarkerLine<'_>) -> bool {
+    let NodeKind::OrderedList {
+        attrs: Some(attrs),
+        content: Some(items),
+    } = &siblings(parent)[index].kind
+    else {
+        return false;
+    };
+    let (Some(kind), Some(last)) = (attrs.marker.as_deref(), items.len().checked_sub(1)) else {
+        return false;
+    };
+    line.delimiter.starts_with(list_delimiter(parent, index))
+        && ListMarkers::up_to(kind, attrs.start.unwrap_or(1), last).goes_on_with(line.marker)
 }
 
 // JS `Math.round` printed as JS prints whole numbers.
@@ -375,7 +500,13 @@ fn round_width(width: f64) -> String {
 }
 
 pub(crate) fn serialize(doc: &Document) -> String {
-    let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", 0);
+    let doc = edge_whitespace::trim(doc);
+    let labels = definition_labels(&doc.content);
+    let context = Context {
+        level: 0,
+        labels: &labels,
+    };
+    let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", context);
     let without_nbsp = markdown.replace(EMPTY_PARAGRAPH, "").replace('\u{A0}', "");
     if js::is_blank(&markdown) || js::is_blank(&without_nbsp) {
         return String::new();
@@ -392,21 +523,65 @@ fn is_code_parent(parent: Parent<'_>) -> bool {
     matches!(parent.kind(), Some(NodeKind::CodeBlock { .. }))
 }
 
-fn encode_text(text: &str, marks: &[Mark], parent: Parent<'_>) -> String {
+fn encode_text(
+    text: &str,
+    marks: &[Mark],
+    parent: Parent<'_>,
+    next: Option<&Node>,
+    brackets: &mut OpenBrackets<'_>,
+) -> String {
     if is_code_parent(parent) || marks.iter().any(|mark| matches!(mark, Mark::Code)) {
         return text.to_string();
     }
-    escape_inline_text(&encode_html_entities(text))
+    let in_link = marks.iter().any(|mark| matches!(mark, Mark::Link { .. }));
+    // A heading underlined with `---` may span lines; `#` headings hold one.
+    let one_line = match parent.kind() {
+        Some(NodeKind::Heading { .. }) => LINE_BREAK.replace_all(text, " "),
+        _ => Cow::Borrowed(text),
+    };
+    // A mark's closing delimiter would stand between.
+    let before_wikilink =
+        marks.is_empty() && next.is_some_and(|node| matches!(node.kind, NodeKind::Wikilink { .. }));
+    escape_inline_text(
+        &encode_html_entities(&one_line),
+        in_link,
+        before_wikilink,
+        brackets,
+    )
+}
+
+// Whether a link kept as text is written as it stands: it still reads as one, or, on the first
+// lines of a paragraph, as a definition.
+fn is_plain_source(node: &Node, leads_paragraph: bool, next: Option<&Node>) -> bool {
+    let NodeKind::Text { text, .. } = &node.kind else {
+        return false;
+    };
+    if !node.kind.marks().contains(&Mark::PlainLink) {
+        return false;
+    }
+    let ends_line = |next: &Node| {
+        node_text(next)
+            .map(|text| text.trim_start_matches(' '))
+            .is_some_and(|text| text.is_empty() || text.starts_with('\n'))
+    };
+    let leads_lines = leads_paragraph && next.is_none_or(ends_line);
+    reads_as_plain_links(text) || (leads_lines && reads_as_definitions(text))
 }
 
 // `renderNodesWithMarkBoundaries`.
-fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usize) -> String {
+fn render_nodes(
+    nodes: &[Node],
+    parent: Parent<'_>,
+    separator: &str,
+    context: Context<'_>,
+) -> String {
     let pieces = expel_mark_whitespace(nodes);
     let piece_nodes: Vec<&Node> = pieces.iter().map(|p| p.node.as_ref()).collect();
     let spans = collect_mark_span_texts(&piece_nodes);
     let mut active: MarkMap<Mark> = MarkMap::default();
     let mut reopen_html: Vec<&'static str> = Vec::new();
     let mut modes: MarkMap<Mode> = MarkMap::default();
+    let mut brackets = OpenBrackets::new(context.labels);
     let mut result: Vec<(usize, String)> = Vec::new();
     let mut put = |index: usize, text: String, append: bool| match result.last_mut() {
         Some((last, existing)) if *last == index => {
@@ -424,11 +599,23 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
             .map(String::as_str)
     };
 
+    // Whether a paragraph starts with piece `at`, but for its indent.
+    let leads_paragraph = |at: usize| {
+        matches!(parent.kind(), Some(NodeKind::Paragraph { .. }))
+            && at <= 1
+            && pieces[..at].iter().all(|piece| {
+                node_text(&piece.node).is_some_and(|text| text.chars().all(|c| c == ' '))
+            })
+    };
+
     for (i, piece) in pieces.iter().enumerate() {
         let node = piece.node.as_ref();
         let next = pieces.get(i + 1).map(|p| p.node.as_ref());
         let next_marks: Option<&[Mark]> = next.map(|n| n.kind.marks());
-        let next_has = |mark: &Mark| next_marks.is_some_and(|marks| marks.contains(mark));
+        // Each kept link ends with its own node, so none crosses the marks that open next.
+        let next_has = |mark: &Mark| {
+            *mark != Mark::PlainLink && next_marks.is_some_and(|marks| marks.contains(mark))
+        };
 
         let NodeKind::Text { text, .. } = &node.kind else {
             let node_types: Vec<&str> = node.kind.marks().iter().map(Mark::type_name).collect();
@@ -447,7 +634,7 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
             }
             active.clear();
             modes.clear();
-            let content = render_node(node, parent, piece.index, level);
+            let content = render_node(node, parent, piece.index, context);
             let mut after = String::new();
             if !matches!(node.kind, NodeKind::HardBreak { .. }) {
                 for (key, mark, mode) in reopen {
@@ -461,7 +648,22 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         };
 
         let marks = node.kind.marks();
-        let mut content = encode_text(text, marks, parent);
+        let previous = i.checked_sub(1).map(|at| pieces[at].node.as_ref());
+        let mut content = if is_plain_source(node, leads_paragraph(i), next) {
+            text.clone()
+        } else {
+            encode_text(text, marks, parent, next, &mut brackets)
+        };
+        if let Some(NodeKind::Text {
+            text: link,
+            marks: Some(link_marks),
+        }) = previous.map(|node| &node.kind)
+            && marks.is_empty()
+            && link_marks.contains(&Mark::PlainLink)
+            && joins_reference(link, &content, leads_paragraph(i - 1))
+        {
+            content.insert(0, '\\');
+        }
         let current = MarkMap::<Mark>::from_marks(marks);
 
         // Marks to open: ending here first, then continuing, inner first within each.
@@ -628,16 +830,37 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
 }
 
 // `renderNodeToMarkdown`: one node under `parent` at `index`.
-fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> String {
+fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'_>) -> String {
     let kind = &node.kind;
     let me = Parent::Node(kind);
-    let children = |content: &[Node], separator: &str, child_level: usize| {
-        render_nodes(content, me, separator, child_level)
+    let children = |content: &[Node], separator: &str, child_context: Context<'_>| {
+        render_nodes(content, me, separator, child_context)
     };
     let previous = index.checked_sub(1).and_then(|i| parent.content().get(i));
     match kind {
-        NodeKind::Text { text, marks } => {
-            encode_text(text, marks.as_deref().unwrap_or(&[]), parent)
+        NodeKind::Text { text, marks } => encode_text(
+            text,
+            marks.as_deref().unwrap_or(&[]),
+            parent,
+            None,
+            &mut OpenBrackets::new(context.labels),
+        ),
+        NodeKind::Paragraph {
+            content: Some(content),
+        } if content
+            .first()
+            .is_some_and(|node| matches!(node.kind, NodeKind::HardBreak { .. })) =>
+        {
+            // A break leading a paragraph reads back as nothing.
+            let rest = content
+                .iter()
+                .skip_while(|node| matches!(node.kind, NodeKind::HardBreak { .. }))
+                .cloned()
+                .collect();
+            let trimmed = Node::from(NodeKind::Paragraph {
+                content: Some(rest),
+            });
+            render_node(&trimmed, parent, index, context)
         }
         NodeKind::Paragraph { content } => match content.as_deref() {
             None | Some([]) => {
@@ -647,7 +870,22 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                     String::new()
                 }
             }
-            Some(content) => escape_block_starts(&children(content, "", level)),
+            Some(content) => {
+                let markdown = escape_block_starts(&children(content, "", context));
+                // An item escapes its own text, by how its list reads it.
+                let in_item = matches!(
+                    parent.kind(),
+                    Some(NodeKind::ListItem { .. } | NodeKind::TaskItem { .. })
+                );
+                if in_item && index == 0 {
+                    markdown
+                } else {
+                    // Only in an item does a list end a paragraph.
+                    let markdown =
+                        escape_letters(&markdown, parent, index, |at| at == 0 || in_item);
+                    escape_table_starts(&markdown, false)
+                }
+            }
         },
         NodeKind::Heading { attrs, content } => match content {
             None => String::new(),
@@ -657,12 +895,18 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                 } else {
                     usize::from(attrs.level)
                 });
-                format!("{level_marks} {}", children(content, "", level))
+                let mut markdown = format!("{level_marks} {}", children(content, "", context));
+                // The parser would drop a last `#` run as the heading's closing sequence.
+                let body = markdown.trim_end_matches('#');
+                if body.len() < markdown.len() && body.ends_with(js::is_ws) {
+                    markdown.insert(body.len(), '\\');
+                }
+                markdown
             }
         },
         NodeKind::Blockquote { content } => match content {
             None => String::new(),
-            Some(content) => render_quote(content, me, level),
+            Some(content) => render_quote(content, me, context),
         },
         NodeKind::Callout { attrs, content } => {
             let title = js::trim(&attrs.title);
@@ -675,7 +919,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             if blocks.iter().all(is_empty_paragraph) {
                 header
             } else {
-                format!("{header}\n{}", render_quote(blocks, me, level))
+                format!("{header}\n{}", render_quote(blocks, me, context))
             }
         }
         NodeKind::Details { content, .. } => {
@@ -691,56 +935,47 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let body = if blocks.iter().all(is_empty_paragraph) {
                 String::new()
             } else {
-                format!("{}\n\n", children(blocks, "\n\n", level))
+                format!("{}\n\n", children(blocks, "\n\n", context))
             };
             format!(
                 "<details>\n<summary>{}</summary>\n\n{body}</details>",
-                children(title, "", level)
+                children(title, "", context)
             )
         }
-        NodeKind::BulletList { content }
-        | NodeKind::OrderedList { content, .. }
-        | NodeKind::TaskList { content } => content
-            .as_ref()
-            .map_or_else(String::new, |content| children(content, "\n", level + 1)),
-        NodeKind::ListItem { content } => {
-            let Some(content) = content else {
-                return String::new();
-            };
-            let prefix = match parent.kind() {
-                Some(NodeKind::OrderedList { attrs, .. }) => {
-                    let start = attrs
-                        .as_ref()
-                        .and_then(|a| a.start)
-                        .filter(|s| *s != 0)
-                        .unwrap_or(1);
-                    let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
-                    list_marker(marker, start - 1 + index as i64)
-                }
-                _ => "- ".to_string(),
-            };
-            let align = matches!(parent.kind(), Some(NodeKind::OrderedList { .. }));
-            let output = render_nested(content, me, &prefix, level, align, false);
-            let leading_empty = content.first().is_some_and(is_empty_paragraph);
-            if leading_empty && level > 1 {
-                format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
-            } else {
-                output
-            }
+        NodeKind::BulletList { content } | NodeKind::TaskList { content } => {
+            content.as_ref().map_or_else(String::new, |content| {
+                children(content, "\n", context.nested())
+            })
         }
+        NodeKind::OrderedList { attrs, content } => {
+            let start = attrs.as_ref().and_then(|a| a.start).unwrap_or(1);
+            let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
+            let delimiter = list_delimiter(parent, index);
+            let items = content.as_deref().unwrap_or(&[]).iter().enumerate();
+            items
+                .map(|(at, item)| {
+                    let number = marker_at(marker, start + at as i64);
+                    let prefix = format!("{number}{delimiter} ");
+                    render_list_item(item, &prefix, true, context.nested())
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        NodeKind::ListItem { .. } => render_list_item(node, "- ", false, context),
         NodeKind::TaskItem { attrs, content } => {
             let Some(content) = content else {
                 return String::new();
             };
             let prefix = if attrs.checked { "- [x] " } else { "- [ ] " };
-            render_nested(content, me, prefix, level, false, true)
+            render_nested(content, me, prefix, context, false, true)
         }
         NodeKind::CodeBlock { attrs, content } => {
             let language = attrs.language.as_deref().unwrap_or("");
-            match content {
-                None => format!("```{language}\n\n```"),
-                Some(content) => format!("```{language}\n{}\n```", children(content, "", level)),
-            }
+            let code = content
+                .as_ref()
+                .map_or_else(String::new, |content| children(content, "", context));
+            let fence = code_block_fence(&code, language);
+            format!("{fence}{language}\n{code}\n{fence}")
         }
         NodeKind::BlockMath { attrs } => format!("$$\n{}\n$$", attrs.latex),
         NodeKind::HorizontalRule {} => "---".to_string(),
@@ -749,9 +984,9 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             None => format!("![[{}]]", attrs.src),
         },
         NodeKind::Table { content } => {
-            render_table(content.as_deref().unwrap_or(&[]), me, index, level)
+            render_table(content.as_deref().unwrap_or(&[]), me, index, context)
         }
-        NodeKind::HardBreak { .. } => "  \n".to_string(),
+        NodeKind::HardBreak { .. } => hard_break(parent, previous).to_string(),
         NodeKind::InlineMath { attrs, .. } => format!("${}$", attrs.latex),
         NodeKind::Wikilink { attrs, .. } => {
             match attrs.alias.as_deref().filter(|a| !a.is_empty()) {
@@ -768,13 +1003,66 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
     }
 }
 
+// One item of a bullet or ordered list behind `prefix`.
+fn render_list_item(item: &Node, prefix: &str, ordered: bool, context: Context<'_>) -> String {
+    let NodeKind::ListItem {
+        content: Some(content),
+    } = &item.kind
+    else {
+        return String::new();
+    };
+    // A bullet item's lazy lines can end it (after a line holding `#`), so its
+    // first block is indented. Ordered items keep lazy lines in the item.
+    let me = Parent::Node(&item.kind);
+    let output = render_nested(content, me, prefix, context, ordered, !ordered);
+    // An empty first paragraph is written as `&nbsp;` when nested or followed by
+    // another block: a lone `- ` line reads back as text and drops the item.
+    // A heading goes on the marker line instead, where it reads back the same.
+    let leading_empty = content.first().is_some_and(is_empty_paragraph);
+    let heading = output
+        .split_once('\n')
+        .map(|(_, blocks)| js::trim_start(blocks))
+        .filter(|blocks| {
+            leading_empty
+                && content
+                    .get(1)
+                    .is_some_and(|block| matches!(block.kind, NodeKind::Heading { .. }))
+                && test(&HEADING_LINE, blocks)
+        });
+    if let Some(blocks) = heading {
+        format!("{prefix}{blocks}")
+    } else if leading_empty && (context.level > 1 || output != prefix) {
+        format!("{prefix}{EMPTY_PARAGRAPH}{}", &output[prefix.len()..])
+    } else if output == "- " {
+        // A lone `- ` line reads back as text; a bare `-` stays an empty item.
+        "-".to_string()
+    } else {
+        output
+    }
+}
+
+// Trailing spaces at a line start make a blank line, and after a space they
+// merge with it; a backslash break keeps both. Table cells turn `  \n` into `<br>`.
+fn hard_break(parent: Parent<'_>, previous: Option<&Node>) -> &'static str {
+    let after_space_or_line_start = previous.is_some_and(|node| match &node.kind {
+        NodeKind::HardBreak { .. } => true,
+        NodeKind::Text { text, .. } => text.ends_with([' ', '\t', '\n']),
+        _ => false,
+    });
+    if after_space_or_line_start && !matches!(parent.kind(), Some(NodeKind::Table { .. })) {
+        "\\\n"
+    } else {
+        "  \n"
+    }
+}
+
 // Blockquote body: `> ` on each line, a bare `>` on blank ones.
-fn render_quote(content: &[Node], me: Parent<'_>, level: usize) -> String {
+fn render_quote(content: &[Node], me: Parent<'_>, context: Context<'_>) -> String {
     content
         .iter()
         .enumerate()
         .map(|(index, child)| {
-            render_node(child, me, index, level)
+            render_node(child, me, index, context)
                 .split('\n')
                 .map(|line| {
                     if js::is_blank(line) {
@@ -790,17 +1078,94 @@ fn render_quote(content: &[Node], me: Parent<'_>, level: usize) -> String {
         .join("\n>\n")
 }
 
+// Whether `block` needs a blank line before it in a list item: right under `previous`, a
+// divider makes it a heading, and other blocks join it.
+fn needs_blank_line(previous: &NodeKind, block: &NodeKind) -> bool {
+    use NodeKind::{
+        BlockMath, Blockquote, BulletList, Callout, FileEmbed, HorizontalRule, OrderedList,
+        Paragraph, Table,
+    };
+    match block {
+        Paragraph { .. } => true,
+        HorizontalRule {} => {
+            matches!(
+                previous,
+                Paragraph { .. } | FileEmbed { .. } | BlockMath { .. }
+            )
+        }
+        Blockquote { .. } | Callout { .. } => matches!(
+            previous,
+            Blockquote { .. } | Callout { .. } | OrderedList { .. }
+        ),
+        FileEmbed { .. } | Table { .. } => matches!(
+            previous,
+            Blockquote { .. } | Table { .. } | BulletList { .. } | OrderedList { .. }
+        ),
+        BlockMath { .. } => {
+            matches!(
+                previous,
+                Blockquote { .. } | Table { .. } | BulletList { .. }
+            )
+        }
+        // - Only a list from `1.` ends a quote's or a table's text.
+        // - A lettered list right under a bullet item's text is part of it.
+        // - A blank line and another delimiter keep two ordered lists apart.
+        OrderedList { attrs, .. } => {
+            let start = attrs.as_ref().and_then(|attrs| attrs.start).unwrap_or(1);
+            let lettered = attrs.as_ref().is_some_and(|attrs| attrs.marker.is_some());
+            match previous {
+                Blockquote { .. } | Table { .. } => start != 1 || lettered,
+                BulletList { content } => lettered && !ends_with_whole_block(content.as_deref()),
+                OrderedList { .. } => true,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+// Whether the last of `items` ends with a block no line can continue.
+fn ends_with_whole_block(items: Option<&[Node]>) -> bool {
+    let blocks = items
+        .and_then(<[Node]>::last)
+        .and_then(|item| item.kind.content());
+    blocks.and_then(|blocks| blocks.last()).is_some_and(|last| {
+        matches!(
+            last.kind,
+            NodeKind::Heading { .. } | NodeKind::CodeBlock { .. } | NodeKind::HorizontalRule {}
+        )
+    })
+}
+
 // `renderNestedMarkdownContent`: prefix on the first block, the rest indented.
 fn render_nested(
     content: &[Node],
     me: Parent<'_>,
     prefix: &str,
-    level: usize,
+    context: Context<'_>,
     align_to_prefix: bool,
     indent_main: bool,
 ) -> String {
+    let indent = if align_to_prefix && column_width(INDENT) < column_width(prefix) {
+        " ".repeat(column_width(prefix))
+    } else {
+        INDENT.to_string()
+    };
     let main = content.first().map_or_else(String::new, |first| {
-        render_nodes(std::slice::from_ref(first), me, "", level)
+        let main = render_nodes(std::slice::from_ref(first), me, "", context);
+        if !matches!(first.kind, NodeKind::Paragraph { .. }) {
+            return main;
+        }
+        let in_task = matches!(me.kind(), Some(NodeKind::TaskItem { .. }));
+        let main = escape_table_starts(&main, align_to_prefix || in_task);
+        // - The marker line's text starts a list in a bullet item only.
+        // - A lettered list that is all of a bullet item reads as text.
+        let on_marker_line = !align_to_prefix && !in_task;
+        let lines: Vec<&str> = main.split('\n').collect();
+        if on_marker_line && content.len() == 1 && starts_item(&lines) == Some(true) {
+            return main;
+        }
+        escape_letters(&main, me, 0, |at| at > 0 || on_marker_line)
     });
     let main = if indent_main {
         main.split('\n')
@@ -815,26 +1180,38 @@ fn render_nested(
             .collect::<Vec<_>>()
             .join("\n")
     } else {
-        main
-    };
-    let indent = if align_to_prefix && column_width(INDENT) < column_width(prefix) {
-        " ".repeat(column_width(prefix))
-    } else {
-        INDENT.to_string()
+        // Such a line, not set in, would end the item.
+        with_marker_lines(&main, |at, _, line| {
+            (at > 0).then(|| format!("{indent}{line}"))
+        })
     };
     let mut output = format!("{prefix}{main}");
+    let mut previous = 0;
     for (index, child) in content.iter().enumerate().skip(1) {
-        let rendered = render_node(child, me, index, level);
+        let rendered = render_node(child, me, index, context);
+        // Reads back as nothing, and its indent would drift: an empty quote, or an empty
+        // paragraph in an ordered item. Between bullet items the paragraph is kept.
+        let empty_quote = rendered.chars().all(|c| c == '>' || js::is_ws(c));
+        if (align_to_prefix && is_empty_paragraph(child))
+            || (empty_quote && !is_empty_paragraph(child))
+        {
+            continue;
+        }
         let indented = rendered
             .split('\n')
             .map(|line| format!("{indent}{line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let gap = if matches!(child.kind, NodeKind::Paragraph { .. }) {
+        // A task's own text is one line to the reader, so a divider under it stays one.
+        let under_task_text = previous == 0
+            && matches!(me.kind(), Some(NodeKind::TaskItem { .. }))
+            && matches!(child.kind, NodeKind::HorizontalRule {});
+        let gap = if !under_task_text && needs_blank_line(&content[previous].kind, &child.kind) {
             "\n\n"
         } else {
             "\n"
         };
+        previous = index;
         output.push_str(gap);
         output.push_str(&indented);
     }
@@ -854,7 +1231,7 @@ struct TableCellText<'a> {
 }
 
 // `renderTableToMarkdown`, then the width comment of `CanonicalTable`.
-fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, level: usize) -> String {
+fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, context: Context<'_>) -> String {
     let mut rows: Vec<Vec<TableCellText<'_>>> = Vec::new();
     for row in rows_in {
         let mut cells = Vec::new();
@@ -863,12 +1240,12 @@ fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, level: usize) ->
                 Some(blocks) if blocks.len() > 1 => blocks
                     .iter()
                     .map(|child| match child.kind.content() {
-                        Some(inner) => render_nodes(inner, me, "", level),
-                        None => render_node(child, me, index, level),
+                        Some(inner) => render_nodes(inner, me, "", context),
+                        None => render_node(child, me, index, context),
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
-                Some(blocks) => render_nodes(blocks, me, "", level),
+                Some(blocks) => render_nodes(blocks, me, "", context),
                 None => String::new(),
             };
             let joined = CELL_LINE_BREAK.replace_all(&raw, "<br>");

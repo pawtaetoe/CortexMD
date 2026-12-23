@@ -223,6 +223,7 @@ mixin _WorkspacePages on _WorkspaceCore {
     headingFolds.followMoves(moves);
     pins.followMoves(moves);
     calendar.list.followMoves(moves);
+    sidebar.followMoves(moves);
   }
 
   // A move within a side moves back; one across sides brings the source back from its

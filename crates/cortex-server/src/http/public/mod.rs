@@ -8,6 +8,7 @@
 // only, so link codes never reach it.
 
 mod api;
+mod picture;
 mod shell;
 
 use std::net::SocketAddr;
@@ -34,9 +35,11 @@ use crate::http::{ApiError, AppState, blocking, log_request};
 
 // `wasm-unsafe-eval` lets the page compile md-codec's WASM module from its own origin, which
 // browsers refuse under `script-src 'self'` alone; it allows no `eval` of JavaScript.
+// Nothing a note holds may reach another website: pictures from one show in `picture.rs`'s
+// own document, the only answer here that may be framed.
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-                   style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
-                   frame-ancestors 'none'; form-action 'self'";
+     style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
+     frame-ancestors 'none'; form-action 'self'";
 // The one answer for a revoked, expired or unknown link's API routes.
 const GONE: &str = r#"{"code":"NOT_FOUND"}"#;
 const ROBOTS: &str = "User-agent: *\nDisallow: /\n";
@@ -55,8 +58,10 @@ pub fn router(state: AppState) -> Router {
         .route("/search", get(api::search))
         .route("/linked-from", get(api::linked_from))
         .route("/comments", post(api::comment))
+        .route("/comments/mine", post(api::own_comments))
         .route("/events", get(api::events));
     Router::new()
+        .route("/s/_assets/picture", get(picture::picture))
         .route("/s/_assets/{file}", get(shell::asset))
         .route("/s/{link}", get(shell::shell))
         .route("/s/{link}/", get(shell::shell))
@@ -83,6 +88,11 @@ async fn public_headers(request: Request, next: Next) -> Response {
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
+    );
+    // No lookups of the websites a note links to.
+    headers.insert(
+        header::X_DNS_PREFETCH_CONTROL,
+        HeaderValue::from_static("off"),
     );
     headers
         .entry(header::CACHE_CONTROL)

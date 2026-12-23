@@ -8,6 +8,7 @@ const REVIEW_END = '<!-- cortex-review:end -->'
 const ENTRY_OPEN = '### ['
 const MODE_OPEN = ' (`mode: '
 const DIFF_FENCE = '```diff'
+const COMMENT_ID_LINE = /^<!-- cortex-comment:([A-Za-z0-9]{1,32}) -->$/
 
 const lineText = (line) => line.replace(/[\r\n]+$/, '')
 
@@ -60,12 +61,47 @@ function parseHeading(line) {
 
 // `> **writer:** text` as `[writer, text]`, or null.
 function speakerLine(line) {
-  const match = /^> \*\*([^*]+?):\*\* (.*)$/.exec(line)
+  const match = /^> \*\*([^*]+?):\*\* ([^]*)$/.exec(line)
   return match ? [match[1], match[2]] : null
 }
 
-// The review block's open threads in file order: `[{ id, title, comments: [{ writer, text }] }]`,
-// read as vault-core's `thread` reads them.
+const posesAsWriter = (line) => line.startsWith('**') && line.includes(':**')
+
+// A line written as `\<line> `, as typed: change with vault-core's `unescaped`.
+function unescaped(line) {
+  const typed = line.slice(1, -1)
+  const escaped = line === `\\${typed} ` && posesAsWriter(typed) && !typed.endsWith(' ')
+  return escaped ? typed : line
+}
+
+// Gives each comment with no id line the id vault-core's `derive_ids` gives it
+// (crates/vault-core/src/notes/review.rs): change both together.
+function deriveIds({ id: thread, comments }) {
+  const taken = new Set(comments.map((comment) => comment.id))
+  const says = comments.map(({ writer, written }) => {
+    // A guest sees other link targets than the owner, so they are left out.
+    const words = written.replace(/\[\[[^]*?\]\]/g, '[[]]')
+    return `${thread}\n${writer}\n${words}`
+  })
+  comments.forEach((comment, at) => {
+    if (comment.id) return
+    let same = says.slice(0, at).filter((said) => said === says[at]).length
+    while (taken.has((comment.id = derivedId(`${says[at]}\n${same}`)))) same += 1
+    taken.add(comment.id)
+  })
+}
+
+// 64-bit FNV-1a of `seed`.
+function derivedId(seed) {
+  let hash = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(seed)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
+  }
+  return `o${hash.toString(16).padStart(16, '0')}`
+}
+
+// The review block's open threads in file order, read as vault-core's `thread` reads them:
+// `[{ id, title, comments: [{ id, writer, text }] }]`.
 export function threadsOf(review) {
   const end = review.lastIndexOf(REVIEW_END)
   const lines = (end < 0 ? review : review.slice(0, end)).split('\n').map(lineText)
@@ -91,13 +127,21 @@ export function threadsOf(review) {
     const said = speakerLine(line)
     const more = line.startsWith('> ') ? line.slice(2) : line === '>' ? '' : null
     if (said) {
-      thread.comments.push({ writer: said[0], text: said[1] })
+      thread.comments.push({ id: null, writer: said[0], text: said[1], written: said[1] })
       speaking = true
     } else if (more !== null && speaking) {
-      thread.comments.at(-1).text += `\n${more}`
+      const comment = thread.comments.at(-1)
+      comment.text += `\n${unescaped(more)}`
+      comment.written += `\n${more}`
     } else {
+      const id = speaking && COMMENT_ID_LINE.exec(line.trimEnd())
+      if (id) thread.comments.at(-1).id = id[1]
       speaking = false
     }
   }
-  return threads
+  threads.forEach(deriveIds)
+  return threads.map((thread) => ({
+    ...thread,
+    comments: thread.comments.map(({ id, writer, text }) => ({ id, writer, text })),
+  }))
 }

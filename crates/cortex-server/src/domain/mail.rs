@@ -154,8 +154,9 @@ impl Mail {
             To reset your CortexMD password, open this link on a device with CortexMD and \
             choose a new password:\n\n\
             {link}\n\n\
-            It works once, within 15 minutes, and signs that device in. If you didn't ask to \
-            reset your password, ignore this email; your password stays as it is.\n",
+            It works once, within 15 minutes, and signs that device in. Links in earlier \
+            reset emails no longer work. If you didn't ask to reset your password, ignore \
+            this email; your password stays as it is.\n",
             name = user.display_name,
         );
         self.mailer

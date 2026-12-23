@@ -2,11 +2,13 @@
 // the hit areas, what a hidden control lets through, the formatting keys, and the save
 // line's Retry.
 import 'package:cortexmd/src/editor/inline_menu.dart';
+import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/note_saver.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/floating_menu.dart';
+import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/editor/widgets/keyboard_bar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/table_block.dart';
@@ -121,6 +123,27 @@ void main() {
       final target = shellWorkspace(tester).tabs.current.value;
       expect(target, isA<PageTarget>());
       expect((target as PageTarget).path, 'Reading list.md');
+    });
+
+    testWidgets('pass over a link no app opens, which looks like plain text', (tester) async {
+      await openPage(
+        tester,
+        doc([
+          node('paragraph', [
+            text('[a](obsidian://b)', ['plainLink']),
+          ]),
+        ]),
+      );
+      final line = find.text('[a](obsidian://b)', findRichText: true);
+      final context = tester.element(find.byType(LineRow).first);
+      const look = NoteInlineLook();
+      final target = shellWorkspace(tester).tabs.current.value;
+
+      expect(line, findsOneWidget);
+      expect(look.markStyle(context, const [Mark('plainLink')]), look.markStyle(context, const []));
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(shellWorkspace(tester).tabs.current.value, same(target));
     });
 
     testWidgets('leave a block menu’s rows to its own arrows', (tester) async {

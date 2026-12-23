@@ -56,6 +56,9 @@ mixin _RustEditor implements Backend {
   }) => _app.moveBlocks(path: path, rev: rev, body: body, blocks: blocks, to: to, title: title);
 
   @override
+  WebImageSource webImages() => HttpImageSource();
+
+  @override
   Future<PdfPage> pdfFirstPage(String file, int width) =>
       rust_files.pdfFirstPage(file: file, width: width);
 
@@ -94,8 +97,8 @@ mixin _RustEditor implements Backend {
       _app.acceptChange(path: path, rev: rev, id: id);
 
   @override
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) =>
-      _app.deleteThreadComment(path: path, id: id, index: index);
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, String comment) =>
+      _app.deleteThreadComment(path: path, id: id, comment: comment);
 
   @override
   Future<String?> signedInUser() async => (await serverState()).user;

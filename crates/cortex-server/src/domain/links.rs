@@ -145,11 +145,6 @@ pub fn is_link_writer(writer: &str) -> bool {
     writer == LINK_WRITER || writer.ends_with(LINK_WRITER_SUFFIX)
 }
 
-// The id a link comment's author key is kept against: its thread, writer and text.
-pub fn comment_id(thread: &str, writer: &str, text: &str) -> String {
-    hash(&format!("{thread}\n{writer}\n{text}"))
-}
-
 impl PublicLinks {
     // The full address of a link reached by `code`.
     pub fn address(&self, slug: &str, code: &str) -> String {
@@ -604,6 +599,18 @@ impl Directory {
         Ok(stored.iter().fold(false, |found, stored| {
             found | bool::from(stored.as_bytes().ct_eq(presented.as_bytes()))
         }))
+    }
+
+    // Those of `comment_ids` that `author_key` made through `link_id`.
+    pub fn own_comments(
+        &self,
+        link_id: &str,
+        mut comment_ids: Vec<String>,
+        author_key: &str,
+    ) -> DirectoryResult<Vec<String>> {
+        let made = links::comments_of_key(self.db().conn(), link_id, &hash(author_key))?;
+        comment_ids.retain(|id| made.contains(id));
+        Ok(comment_ids)
     }
 
     pub fn forget_comment_key(

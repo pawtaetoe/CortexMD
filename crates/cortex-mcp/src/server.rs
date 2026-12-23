@@ -503,7 +503,18 @@ impl CortexMcp {
             .await;
         reply::json(result.map(|per_side| {
             let (events, tasks): (Vec<Vec<Value>>, Vec<Vec<Value>>) = per_side.into_iter().unzip();
-            json!({ "events": events.concat(), "tasks": tasks.concat() })
+            let (mut events, mut tasks) = (events.concat(), tasks.concat());
+            // Each side lists in this order; merged sides are sorted the same way.
+            events.sort_by_cached_key(|event| {
+                let time = text_field(event, "time");
+                let title = text_field(event, "title");
+                (text_field(event, "date"), time, title)
+            });
+            tasks.sort_by_cached_key(|task| {
+                let order = (text_field(task, "date"), text_field(task, "title"));
+                (order, text_field(task, "path"), task["line"].as_u64())
+            });
+            json!({ "events": events, "tasks": tasks })
         }))
     }
 
@@ -567,7 +578,22 @@ impl CortexMcp {
             None => self
                 .on_every_side(move |vault, side, lens| list(vault, side, lens, None))
                 .await
-                .map(|per_side: Vec<Vec<Value>>| per_side.concat()),
+                .map(|per_side: Vec<Vec<Value>>| {
+                    let mut tasks = per_side.concat();
+                    // Each side lists in this order; merged sides are sorted the same way.
+                    tasks.sort_by_cached_key(|task| {
+                        let due = text_field(task, "due");
+                        let order = (task["done"].as_bool(), due.is_none(), due);
+                        let title = text_field(task, "title").map(|title| title.to_lowercase());
+                        (
+                            order,
+                            title,
+                            text_field(task, "path"),
+                            task["line"].as_u64(),
+                        )
+                    });
+                    tasks
+                }),
         };
         reply::json(result.map(|mut tasks| {
             tasks.truncate(limit);
@@ -1009,6 +1035,11 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
 }
 
 // A listed task; dates, priority and tags only when it has them.
+// A reply entry's text field, None when absent or not text.
+fn text_field(entry: &Value, key: &str) -> Option<String> {
+    entry[key].as_str().map(str::to_owned)
+}
+
 fn task_json(side: &Side, listed: &ListedTask) -> Value {
     let task = &listed.task;
     let mut entry = json!({

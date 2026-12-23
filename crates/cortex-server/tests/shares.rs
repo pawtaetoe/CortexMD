@@ -2,6 +2,7 @@
 // owner's routes, and what a guest reaches through a share root, at each level.
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -391,9 +392,10 @@ async fn levels_gate_edits_and_comments() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
+    let first = thread["comments"][0]["id"].clone();
     assert_eq!(
         thread["comments"],
-        json!([{ "writer": "bob", "text": "Which plan?" }])
+        json!([{ "id": first, "writer": "bob", "text": "Which plan?" }])
     );
     let id = thread["id"].as_str().unwrap();
     let resolve = json!({ "op": "resolve", "thread": id });
@@ -405,8 +407,16 @@ async fn levels_gate_edits_and_comments() {
     let (status, thread) = call(&s.server, Method::POST, &owners, &s.alice, Some(reply)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(thread["comments"][1]["writer"], ADMIN);
-    let delete = |index: usize| json!({ "op": "delete", "thread": id, "comment": index });
-    let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(1))).await;
+    let second = thread["comments"][1]["id"].clone();
+    let delete = |comment: &Value| json!({ "op": "delete", "thread": id, "commentId": comment });
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(delete(&second)),
+    )
+    .await;
     assert_eq!(
         (status, body["message"].as_str()),
         (
@@ -414,12 +424,22 @@ async fn levels_gate_edits_and_comments() {
             Some("You can only delete your own comments.")
         )
     );
-    let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(0))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        thread["comments"],
-        json!([{ "writer": ADMIN, "text": "Q3." }])
-    );
+    // Deleted twice, as from two devices, only bob's own comment goes.
+    for _ in 0..2 {
+        let (status, thread) = call(
+            &s.server,
+            Method::POST,
+            &comments,
+            &s.bob,
+            Some(delete(&first)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            thread["comments"],
+            json!([{ "id": second, "writer": ADMIN, "text": "Q3." }])
+        );
+    }
     // A quote can't find text only a hidden link holds, and errors name guest paths.
     let probe = json!({ "op": "start", "anchor": "salary", "text": "?" });
     let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(probe)).await;
@@ -1206,6 +1226,28 @@ async fn a_comment_operation_sent_again_is_applied_once() {
 }
 
 #[tokio::test]
+async fn a_comment_operation_sent_after_the_share_ends_is_refused() {
+    let s = setup().await;
+    let root = share_acme(&s, "comment").await;
+    let comments = format!("{VAULTS}/{root}/comments?path=acme.md");
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "opId": "op-1" });
+    let (status, first) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(start.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let remove = format!("{VAULTS}/{}/shares?path={ACME}&user=bob", s.vault);
+    let (status, _) = call(&s.server, Method::DELETE, &remove, &s.alice, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, again) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{again}");
+}
+
+#[tokio::test]
 async fn a_guest_comments_on_the_whole_page_with_no_anchor() {
     let s = setup().await;
     let root = share_acme(&s, "comment").await;
@@ -1290,4 +1332,83 @@ async fn recent_changes_keep_to_a_page_and_a_guest_sees_only_the_root() {
         changed_paths(&s, &s.bob, &cursor).await,
         Err(StatusCode::NOT_FOUND)
     );
+}
+
+// Commits `commits` new commits of `files` scans each below the acme root, as in history
+// a vault brought along: none of them is a note a guest can see.
+async fn commit_scans(s: &Setup, commits: usize, files: usize) {
+    s.server.vaults.shutdown().await;
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let git = Arc::clone(&s.server.git);
+    vault
+        .service
+        .run(move |vault| {
+            vault.with_write_lock(|root| {
+                for commit in 0..commits {
+                    let folder = format!("work/clients/acme/scans/{commit}");
+                    std::fs::create_dir_all(root.join(&folder)).unwrap();
+                    let scans: Vec<String> =
+                        (0..files).map(|n| format!("{folder}/{n}.png")).collect();
+                    for scan in &scans {
+                        std::fs::write(root.join(scan), b"scan").unwrap();
+                    }
+                    git.add(root, &scans).unwrap();
+                    let committed = git.commit(root, "Alice <alice@example.com>", "Scans");
+                    assert!(committed.unwrap());
+                }
+            })
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_guest_sees_older_changes_past_a_page_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // The setup's notes are one commit. A newer one, as in history a vault brought along,
+    // holds more files below the root than a page, none of them a note the guest can see.
+    commit_scans(&s, 1, 60).await;
+
+    let owner = format!("{VAULTS}/{}/changes?under={ACME}", s.vault);
+    let newest = changed_paths(&s, &s.alice, &owner).await.unwrap();
+    assert_eq!(newest.len(), 50, "{newest:?}");
+    assert!(
+        newest.iter().all(|path| path.ends_with(".png")),
+        "{newest:?}"
+    );
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+}
+
+#[tokio::test]
+async fn a_guest_sees_older_changes_past_nine_pages_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // A page is 50 changes, so each commit of 50 scans is one hidden page.
+    commit_scans(&s, 9, 50).await;
+
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+}
+
+#[tokio::test]
+async fn a_guest_gets_an_empty_page_past_ten_pages_of_hidden_ones() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    commit_scans(&s, 10, 50).await;
+
+    // One read takes 10 pages, all hidden here. The answer is a bare empty list with no
+    // cursor, so a client takes it as the end and never reaches the notes below.
+    let guest = format!("{VAULTS}/{root}/changes");
+    let (status, body) = call(&s.server, Method::GET, &guest, &s.bob, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!([]));
 }

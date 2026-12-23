@@ -23,6 +23,10 @@ pub struct CommentQuery {
     path: String,
 }
 
+// Answers a delete that names a comment by its place in the thread, as clients from before
+// comments had ids do: another delete may have moved it, so nothing is guessed. A
+// `POLICY_DENIED`, whose words those clients show as they are.
+const OLD_CLIENT_DELETE: &str = "Nothing was deleted, because this version is out of date. Update the app, or refresh the page, then try again.";
 // Longest client-made operation id kept.
 const MAX_OP_ID_CHARS: usize = 64;
 // Longest comment text and quoted anchor taken. Link holders reach this too, so each
@@ -36,8 +40,10 @@ pub struct CommentRequest {
     // The quoted passage a new thread is anchored on.
     pub(crate) anchor: Option<String>,
     pub(crate) thread: Option<String>,
-    // A comment's index in its thread, from 0.
-    pub(crate) comment: Option<usize>,
+    #[serde(rename = "commentId")]
+    pub(crate) comment_id: Option<String>,
+    // A comment's place in its thread, which older clients send in place of its id.
+    pub(crate) comment: Option<Value>,
     pub(crate) text: Option<String>,
     // The client's id for this operation, so a resend is answered as already done.
     #[serde(rename = "opId")]
@@ -53,6 +59,7 @@ pub struct ThreadBody {
 
 #[derive(Serialize)]
 pub struct CommentBody {
+    id: String,
     writer: String,
     text: String,
 }
@@ -66,6 +73,7 @@ impl From<Thread> for ThreadBody {
                 .comments
                 .into_iter()
                 .map(|comment| CommentBody {
+                    id: comment.id,
                     writer: comment.writer,
                     text: comment.text,
                 })
@@ -104,7 +112,11 @@ pub(crate) fn operation(request: &CommentRequest) -> Result<CommentOp, ApiError>
         },
         "delete" => CommentOp::Delete {
             thread: thread()?,
-            index: request.comment.ok_or_else(|| missing("comment"))?,
+            comment: match (&request.comment_id, &request.comment) {
+                (Some(id), _) => id.clone(),
+                (None, Some(_)) => return Err(ApiError::denied(OLD_CLIENT_DELETE)),
+                (None, None) => return Err(missing("commentId")),
+            },
         },
         "resolve" => CommentOp::Resolve { thread: thread()? },
         _ => {
@@ -125,7 +137,7 @@ pub async fn post(
     Query(query): Query<CommentQuery>,
     Json(request): Json<CommentRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let op = operation(&request)?;
+    let op = operation(&request);
     let path = VaultPath::parse(&query.path)?;
     let op_id = match request.op_id {
         Some(id) if id.is_empty() || id.chars().count() > MAX_OP_ID_CHARS => {
@@ -148,7 +160,8 @@ pub async fn post(
             return Ok(Json(reply));
         }
     }
-    let reply = apply(&state, &session, &vault_id, path, op).await?;
+    // Refused only now, so an old client's delete that did land before still reads as done.
+    let reply = apply(&state, &session, &vault_id, path, op?).await?;
     if let Some(op_id) = op_id {
         let directory = Arc::clone(&state.directory);
         let (user_id, kept) = (session.user.id, reply.to_string());

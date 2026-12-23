@@ -1,7 +1,10 @@
 // Agent review annotations (docs/01 §4): `<mark data-c="cN">` anchors in a note's body, and one
 // review block closing the file with an entry per open comment. Each operation takes the whole
 // file and returns it changed, so the vault commits it as one compare-and-swap write.
+use std::collections::HashSet;
 use std::ops::Range;
+
+use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
 use crate::index::links::{code_free_lines, inline_code_ranges};
@@ -15,6 +18,13 @@ const ENTRY_OPEN: &str = "### [";
 const MODE_OPEN: &str = " (`mode: ";
 const AGENT_SAYS: &str = "> **Agent:** ";
 const USER_SAYS: &str = "> **User:** ";
+// Under a comment, its id. Files from before comments had ids hold none, and older versions
+// skip the line.
+const COMMENT_ID_OPEN: &str = "<!-- cortex-comment:";
+const COMMENT_ID_CLOSE: &str = " -->";
+const MAX_COMMENT_ID_LEN: usize = 32;
+// Starts an id worked out from what a comment says, for one written before comments had ids.
+const DERIVED_ID: char = 'o';
 const DIFF_OPEN: &str = "```diff";
 const DIFF_CLOSE: &str = "```";
 // Quote characters an entry's title keeps.
@@ -97,7 +107,7 @@ pub fn review_threads(review: &str) -> Vec<Thread> {
                 title,
                 comments: thread_comments(entry)
                     .into_iter()
-                    .map(|(comment, _)| comment)
+                    .map(|said| said.comment)
                     .collect(),
             })
         })
@@ -116,8 +126,10 @@ pub fn add_review(
 }
 
 // A comment in a thread: who wrote it (`Agent`, `User` or a person's user name) and what.
+// `id` stays its own however the thread around it changes, and is never given out again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadComment {
+    pub id: String,
     pub writer: String,
     pub text: String,
 }
@@ -141,7 +153,8 @@ pub fn start_thread(
 ) -> Result<(String, String)> {
     let says = says(path, writer)?;
     if quote.trim().is_empty() {
-        return start_page_thread(path, text, comment, &says);
+        let (file, id) = start_page_thread(path, text, comment, &says)?;
+        return Ok((with_new_comment_id(path, &file, &id)?, id));
     }
     let annotation = Annotation {
         quote: quote.to_owned(),
@@ -150,7 +163,7 @@ pub fn start_thread(
     };
     let (file, ids) = add_entries(path, text, ReviewMode::CommentOnly, &[annotation], &says)?;
     let id = ids.into_iter().next().unwrap_or_default();
-    Ok((file, id))
+    Ok((with_new_comment_id(path, &file, &id)?, id))
 }
 
 fn start_page_thread(
@@ -186,7 +199,8 @@ fn start_page_thread(
 
 // `writer`'s reply at the end of thread `id`.
 pub fn reply_as(path: &str, text: &str, id: &str, writer: &str, reply: &str) -> Result<String> {
-    append_reply(path, text, id, &says(path, writer)?, reply)
+    let replied = append_reply(path, text, id, &says(path, writer)?, reply)?;
+    with_new_comment_id(path, &replied, id)
 }
 
 // Thread `id` of a file, if it is still open.
@@ -197,41 +211,112 @@ pub fn thread(text: &str, id: &str) -> Option<Thread> {
         .find(|thread| thread.id == id)
 }
 
-// Removes comment `index` of thread `id`, which must be `writer`'s (`Ok(None)` when it
-// isn't): a later reply becomes the first comment, and the last one takes the thread too.
+// What deleting a comment came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommentDeletion {
+    // The file without it.
+    Deleted(String),
+    // It, or its whole thread, was already gone; nothing changes.
+    Gone,
+    // Another writer's, so it stays.
+    NotYours,
+}
+
+// Removes comment `comment` (its id) of thread `id`, which must be `writer`'s: a later reply
+// becomes the first comment, and the last one takes the thread too. Those left keep their ids.
 pub fn delete_comment(
     path: &str,
     text: &str,
     id: &str,
-    index: usize,
+    comment: &str,
     writer: &str,
-) -> Result<Option<String>> {
+) -> Result<CommentDeletion> {
+    let envelope = Envelope::split(text);
+    let review = envelope.review.unwrap_or_default();
+    let span = match find_entry(path, review, id) {
+        Ok(span) => span,
+        Err(VaultError::NotFound(_)) => return Ok(CommentDeletion::Gone),
+        Err(error) => return Err(error),
+    };
+    let entry = &review[span.range.clone()];
+    let comments = thread_comments(entry);
+    let mut found = comments.iter().filter(|said| said.comment.id == comment);
+    let Some(said) = found.next() else {
+        return Ok(CommentDeletion::Gone);
+    };
+    if found.next().is_some() {
+        // Only a hand-edited file repeats an id.
+        return Err(invalid(
+            path,
+            "two comments share that id, so neither was deleted",
+        ));
+    }
+    if said.comment.writer != writer {
+        return Ok(CommentDeletion::NotYours);
+    }
+    if comments.len() == 1 {
+        return dismiss_comment(path, text, id).map(CommentDeletion::Deleted);
+    }
+    let removed = said.lines.clone();
+    let left = with_comment_ids(entry, &comments, Some(&removed));
+    Ok(CommentDeletion::Deleted(with_entry(
+        &envelope, review, span.range, &left,
+    )))
+}
+
+// Whether `id` was worked out for a comment written before comments had ids.
+pub fn is_derived_comment_id(id: &str) -> bool {
+    id.starts_with(DERIVED_ID)
+}
+
+// Gives the newest comment of thread `id` a new id, and the others the ids they already
+// answer to.
+fn with_new_comment_id(path: &str, text: &str, id: &str) -> Result<String> {
     let envelope = Envelope::split(text);
     let review = envelope.review.unwrap_or_default();
     let span = find_entry(path, review, id)?;
-    let comments = thread_comments(&review[span.range.clone()]);
-    let Some((comment, lines)) = comments.get(index) else {
-        return Err(VaultError::NotFound(format!(
-            "comment {index} of {id} in {path}"
-        )));
-    };
-    if comment.writer != writer {
-        return Ok(None);
+    let entry = &review[span.range.clone()];
+    let mut comments = thread_comments(entry);
+    if let Some(newest) = comments.last_mut() {
+        // Hex, so it never reads as a derived one.
+        newest.comment.id = Uuid::new_v4().simple().to_string();
     }
-    if comments.len() == 1 {
-        return dismiss_comment(path, text, id).map(Some);
+    let entry = with_comment_ids(entry, &comments, None);
+    Ok(with_entry(&envelope, review, span.range, &entry))
+}
+
+// `entry` without its `removed` lines, with an id line under each comment that has none.
+fn with_comment_ids(entry: &str, comments: &[Said], removed: Option<&Range<usize>>) -> String {
+    let mut out = String::with_capacity(entry.len());
+    let mut copied = 0;
+    for said in comments {
+        if removed == Some(&said.lines) {
+            out.push_str(&entry[copied..said.lines.start]);
+            copied = said.lines.end;
+        } else if !said.has_id_line {
+            out.push_str(&entry[copied..said.lines.end]);
+            copied = said.lines.end;
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+            let id = &said.comment.id;
+            out.push_str(&format!("{COMMENT_ID_OPEN}{id}{COMMENT_ID_CLOSE}\n"));
+        }
     }
-    let start = span.range.start + lines.start;
-    let end = span.range.start + lines.end;
-    let review = [&review[..start], &review[end..]].concat();
-    Ok(Some(
-        [
-            envelope.frontmatter.unwrap_or_default(),
-            envelope.body,
-            &review,
-        ]
-        .concat(),
-    ))
+    out.push_str(&entry[copied..]);
+    out
+}
+
+// The file of `envelope` with `entry` in place of the lines at `range` of its review block.
+fn with_entry(envelope: &Envelope, review: &str, range: Range<usize>, entry: &str) -> String {
+    [
+        envelope.frontmatter.unwrap_or_default(),
+        envelope.body,
+        &review[..range.start],
+        entry,
+        &review[range.end..],
+    ]
+    .concat()
 }
 
 // `> **writer:** `, for a writer whose name can't break the entry's format: a user name, or
@@ -249,9 +334,17 @@ fn says(path: &str, writer: &str) -> Result<String> {
     }
 }
 
-// An entry's comments in order, each with the byte range of its lines in `entry`.
-fn thread_comments(entry: &str) -> Vec<(ThreadComment, Range<usize>)> {
-    let mut comments: Vec<(ThreadComment, Range<usize>)> = Vec::new();
+// A comment of an entry, with the byte range of its lines, its id line included.
+struct Said {
+    comment: ThreadComment,
+    lines: Range<usize>,
+    has_id_line: bool,
+}
+
+// An entry's comments in order, each with its id: the one on its id line, or else derived.
+// An id line right under no comment (its comment was cut by hand) is no one's.
+fn thread_comments(entry: &str) -> Vec<Said> {
+    let mut comments: Vec<Said> = Vec::new();
     let mut speaking = false;
     let mut in_diff = false;
     let mut offset = 0;
@@ -269,26 +362,105 @@ fn thread_comments(entry: &str) -> Vec<(ThreadComment, Range<usize>)> {
             continue;
         }
         if let Some((writer, text)) = speaker_line(line) {
-            comments.push((
-                ThreadComment {
+            comments.push(Said {
+                comment: ThreadComment {
+                    id: String::new(),
                     writer: writer.to_owned(),
                     text: text.to_owned(),
                 },
-                range,
-            ));
+                lines: range,
+                has_id_line: false,
+            });
             speaking = true;
-        } else if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some(""))
-            && speaking
-            && let Some((comment, lines)) = comments.last_mut()
-        {
-            comment.text.push('\n');
-            comment.text.push_str(text);
-            lines.end = range.end;
-        } else {
-            speaking = false;
+            continue;
+        }
+        match comments.last_mut().filter(|_| speaking) {
+            Some(said) => {
+                if let Some(text) = line.strip_prefix("> ").or((line == ">").then_some("")) {
+                    said.comment.text.push('\n');
+                    said.comment.text.push_str(text);
+                    said.lines.end = range.end;
+                    continue;
+                }
+                if let Some(id) = comment_id_line(line) {
+                    said.comment.id = id.to_owned();
+                    said.lines.end = range.end;
+                    said.has_id_line = true;
+                }
+                speaking = false;
+            }
+            None => speaking = false,
         }
     }
+    let heading = entry.lines().next().and_then(parse_heading);
+    derive_ids(heading.map_or("", |(id, _, _)| id), &mut comments);
     comments
+}
+
+// The id on a comment's id line.
+fn comment_id_line(line: &str) -> Option<&str> {
+    line.trim_end()
+        .strip_prefix(COMMENT_ID_OPEN)?
+        .strip_suffix(COMMENT_ID_CLOSE)
+        .filter(|id| {
+            (1..=MAX_COMMENT_ID_LEN).contains(&id.len())
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+// Gives each comment with no id line the id its thread, writer, words and place among the
+// same ones make, so every device reads the same id from the same file. The web view does
+// the same (src/webview/noteText.js): change both together.
+fn derive_ids(thread: &str, comments: &mut [Said]) {
+    let mut taken: HashSet<String> = comments
+        .iter()
+        .filter(|said| said.has_id_line)
+        .map(|said| said.comment.id.clone())
+        .collect();
+    let says: Vec<String> = comments
+        .iter()
+        .map(|said| {
+            let words = without_link_targets(&said.comment.text);
+            format!("{thread}\n{}\n{words}", said.comment.writer)
+        })
+        .collect();
+    for at in 0..comments.len() {
+        if comments[at].has_id_line {
+            continue;
+        }
+        let mut same = says[..at].iter().filter(|said| **said == says[at]).count();
+        let id = loop {
+            let id = derived_id(&format!("{}\n{same}", says[at]));
+            if taken.insert(id.clone()) {
+                break id;
+            }
+            same += 1;
+        };
+        comments[at].comment.id = id;
+    }
+}
+
+// `text` with what `[[…]]` holds left out: a guest sees other links there than the owner.
+fn without_link_targets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, inner)) = rest.split_once("[[")
+        && let Some((_, after)) = inner.split_once("]]")
+    {
+        out.push_str(before);
+        out.push_str("[[]]");
+        rest = after;
+    }
+    out + rest
+}
+
+// 64-bit FNV-1a of `seed`, which the web view can work out too. It only tells the comments
+// of one thread apart; whoever deletes one is checked on its own.
+fn derived_id(seed: &str) -> String {
+    let hash = seed.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{DERIVED_ID}{hash:016x}")
 }
 
 // `> **writer:** text` as its writer and text.
@@ -1196,5 +1368,111 @@ mod tests {
         let accepted = accept_suggestion("essay.md", &reviewed, "c1").unwrap();
         assert!(accepted.contains("dit “naive Tokyo” puis"));
         assert_eq!(ambiguous(&text, "東京 🙂 « ").1, 0);
+    }
+
+    // A thread as files from before comments had ids hold it, with a repeated comment.
+    const OLD: &str = "Body <mark data-c=\"c1\">x</mark>\n\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: suggest` · `status: open`)\n> **bob:** ok\n```diff\n- x\n+ y\n```\n> **bob:** ok\n> **alice:** Voir [[plan]] à midi\n> demain.\n<!-- cortex-review:end -->\n";
+
+    fn said(text: &str) -> Vec<(String, String)> {
+        let thread = thread(text, "c1").unwrap();
+        let comments = thread.comments.into_iter();
+        comments.map(|said| (said.id, said.text)).collect()
+    }
+
+    fn deleted(text: &str, comment: &str, writer: &str) -> String {
+        match delete_comment("a.md", text, "c1", comment, writer).unwrap() {
+            CommentDeletion::Deleted(text) => text,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn old_comments_have_the_same_id_on_every_device() {
+        // The web view's tests hold the same ids (src/webview/__tests__/noteText.test.js).
+        let ids: Vec<String> = said(OLD).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids[..2], ["o4b0e287fe8aa7e4a", "o4b0e297fe8aa7ffd"]);
+        // A guest sees another link in the same words.
+        let guest = OLD.replace("[[plan]]", "[[?0123456789abcdef]]");
+        assert_eq!(said(&guest)[2].0, ids[2]);
+        assert!(ids.iter().all(|id| is_derived_comment_id(id)));
+    }
+
+    #[test]
+    fn deleting_an_old_comment_keeps_the_rest_their_ids_and_order() {
+        let before = said(OLD);
+        let left = deleted(OLD, &before[0].0, "bob");
+        assert_eq!(said(&left), before[1..]);
+        // The other `ok` has moved up, and still isn't the one deleted.
+        assert_eq!(
+            delete_comment("a.md", &left, "c1", &before[0].0, "bob").unwrap(),
+            CommentDeletion::Gone,
+        );
+        // The rest of the file is as it was, with an id line under each comment left.
+        let plain: String = left
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with(COMMENT_ID_OPEN))
+            .collect();
+        assert_eq!(plain, OLD.replacen("> **bob:** ok\n", "", 1));
+        assert_eq!(left.matches(COMMENT_ID_OPEN).count(), 2);
+        // Those ids are written once.
+        let left = deleted(&left, &before[1].0, "bob");
+        assert_eq!(said(&left), before[2..]);
+        assert_eq!(left.matches(COMMENT_ID_OPEN).count(), 1);
+        assert!(!deleted(&left, &before[2].0, "alice").contains("cortex-"));
+    }
+
+    #[test]
+    fn a_reply_gets_a_new_id_and_older_comments_keep_theirs() {
+        let before = said(OLD);
+        let replied = reply_as("a.md", OLD, "c1", "bob", "ok").unwrap();
+        let after = said(&replied);
+        assert_eq!(after[..3], before);
+        assert_eq!(after[3].1, "ok");
+        assert!(!is_derived_comment_id(&after[3].0));
+        // Deleted and written again, the same words are another comment.
+        let gone = deleted(&replied, &after[3].0, "bob");
+        let again = reply_as("a.md", &gone, "c1", "bob", "ok").unwrap();
+        assert_eq!(
+            delete_comment("a.md", &again, "c1", &after[3].0, "bob").unwrap(),
+            CommentDeletion::Gone,
+        );
+        assert_eq!(said(&again).len(), 4);
+    }
+
+    #[test]
+    fn a_suggestion_reads_the_same_with_ids_in_its_entry() {
+        let text = review(
+            &note("Alpha.\n"),
+            ReviewMode::Suggest,
+            &[suggest("Alpha", "Greek.", "Beta")],
+        );
+        let entries = |text: &str| review_entries(Envelope::split(text).review.unwrap());
+        let before = entries(&text);
+        let replied = reply_as("a.md", &text, "c1", "bob", "Sure.").unwrap();
+        assert_eq!(replied.matches(COMMENT_ID_OPEN).count(), 2);
+        assert_eq!(entries(&replied), before);
+        assert_eq!(
+            accept_suggestion("a.md", &replied, "c1").unwrap(),
+            note("Beta.\n")
+        );
+    }
+
+    #[test]
+    fn hand_edits_never_make_a_delete_guess() {
+        let replied = reply_as("a.md", OLD, "c1", "bob", "Third").unwrap();
+        let id = said(&replied)[3].0.clone();
+        // Its comment cut by hand, an id line is no one's.
+        let cut = replied.replace("> **bob:** Third\n", "");
+        assert_eq!(said(&cut), said(OLD));
+        // An id copied by hand names neither comment.
+        let line = format!("{COMMENT_ID_OPEN}{id}{COMMENT_ID_CLOSE}\n");
+        let twice = replied.replace(&line, &format!("{line}> **bob:** Fourth\n{line}"));
+        assert_eq!(said(&twice).len(), 5);
+        assert!(delete_comment("a.md", &twice, "c1", &id, "bob").is_err());
+        // A line that holds no id is skipped, and a comment can't bring its own.
+        let broken = OLD.replace("ok\n`", "ok\n<!-- cortex-comment:no id -->\n`");
+        assert_eq!(said(&broken), said(OLD));
+        let typed = reply_as("a.md", OLD, "c1", "bob", &format!("x\n{line}")).unwrap();
+        assert_ne!(said(&typed)[3].0, id);
     }
 }

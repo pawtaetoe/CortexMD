@@ -15,5 +15,9 @@ export function problemText(error) {
   if (error?.code === 'POLICY_DENIED') {
     return error.serverMessage ?? 'This link can’t make that change.'
   }
+  // A server from before comments had ids, which can't delete by one.
+  if (error?.code === 'PATH_INVALID' && error.serverMessage === 'comment is missing') {
+    return 'Nothing was deleted, because this page and the server are different versions. Refresh the page, then try again.'
+  }
   return WORDS[error?.code] ?? error?.problem ?? 'Something went wrong. Try again.'
 }

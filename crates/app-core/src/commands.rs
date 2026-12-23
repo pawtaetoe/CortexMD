@@ -176,6 +176,7 @@ pub struct SuggestionView {
 
 #[derive(Debug, Serialize)]
 pub struct CommentView {
+    id: String,
     writer: String,
     text: String,
 }
@@ -190,6 +191,7 @@ pub fn review_cards(review: &str) -> Vec<ReviewCard> {
             let comments = thread.map_or_else(Vec::new, |thread| {
                 let said = thread.comments.iter();
                 said.map(|comment| CommentView {
+                    id: comment.id.clone(),
                     writer: comment.writer.clone(),
                     text: comment.text.clone(),
                 })
@@ -1186,16 +1188,19 @@ impl App {
         comment_on_server(self, &side, page, op).await
     }
 
-    // Deletes the user's own comment `comment` (its index, from 0) of thread `thread` on the
+    // Deletes the user's own comment `comment` (its id) of thread `thread` on the
     // space or shared page at `path`; the server refuses anyone else's. Offline it is queued.
     pub async fn delete_comment(
         &self,
         path: String,
         thread: String,
-        comment: usize,
+        comment: String,
     ) -> CommandResult<CommentSent> {
         let (side, page) = side_note(&path)?;
-        let op = CommentOp::Delete { thread, comment };
+        let op = CommentOp::Delete {
+            thread,
+            comment_id: comment,
+        };
         comment_on_server(self, &side, page, op).await
     }
 
@@ -1666,8 +1671,8 @@ mod tests {
                 "suggestion": { "old": "x", "new": "y" },
                 "replies": ["Sure."],
                 "comments": [
-                    { "writer": "Agent", "text": "Shorter." },
-                    { "writer": "User", "text": "Sure." },
+                    { "id": "o58192c242549295b", "writer": "Agent", "text": "Shorter." },
+                    { "id": "o2d4291e39db9fae7", "writer": "User", "text": "Sure." },
                 ],
             }]),
         );

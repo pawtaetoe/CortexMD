@@ -130,7 +130,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
     required String id,
-    required int index,
+    required String comment,
   });
 
   Future<List<DeviceEntry>> devices();

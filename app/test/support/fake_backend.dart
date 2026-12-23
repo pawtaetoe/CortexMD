@@ -1948,8 +1948,8 @@ class FakeBackend implements Backend {
   Future<PageDoc> acceptChange(String path, String rev, String id) => _threadOp('accept $path $id');
 
   @override
-  Future<ThreadAnswer> deleteThreadComment(String path, String id, int index) async =>
-      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $index'));
+  Future<ThreadAnswer> deleteThreadComment(String path, String id, String comment) async =>
+      ThreadAnswer(queued: false, page: await _threadOp('delete $path $id $comment'));
 
   @override
   Future<String?> signedInUser() async => _server.user;

@@ -57,13 +57,13 @@ void _commented(FakeBackend backend) {
       ReviewThread(
         id: 'c1',
         title: 'Page',
-        comments: [ThreadComment(writer: 'Jo', text: 'Bring chairs')],
+        comments: [ThreadComment(id: 'm1', writer: 'Jo', text: 'Bring chairs')],
         onPage: true,
       ),
       ReviewThread(
         id: 'c2',
         title: '“dessert”',
-        comments: [ThreadComment(writer: 'Mum', text: 'Which one?')],
+        comments: [ThreadComment(id: 'm2', writer: 'Mum', text: 'Which one?')],
         onPage: false,
       ),
     ];

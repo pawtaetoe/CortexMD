@@ -11,6 +11,7 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 use vault_core::{ErrorCode, VaultPath};
 
@@ -22,14 +23,26 @@ use crate::vault_place::write_data;
 const QUEUE_FILE: &str = "comment-queue.json";
 
 // One comment operation, serialized as the server's request body `{ op, ... }`; `anchor` is
-// the quoted passage a new thread is anchored on, `comment` a comment's index in its thread.
+// the quoted passage a new thread is anchored on, `comment_id` the comment to delete.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum CommentOp {
-    Start { anchor: String, text: String },
-    Reply { thread: String, text: String },
-    Delete { thread: String, comment: usize },
-    Resolve { thread: String },
+    Start {
+        anchor: String,
+        text: String,
+    },
+    Reply {
+        thread: String,
+        text: String,
+    },
+    Delete {
+        thread: String,
+        #[serde(rename = "commentId")]
+        comment_id: String,
+    },
+    Resolve {
+        thread: String,
+    },
 }
 
 // An operation waiting for the server, with the server and user it was made for. `op_id`
@@ -195,7 +208,7 @@ fn unanswered(error: &ApiError) -> bool {
 fn load(data_dir: &std::path::Path) -> Kept {
     let path = data_dir.join(QUEUE_FILE);
     match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        Ok(bytes) => parse(&bytes).unwrap_or_else(|error| {
             set_aside(data_dir, "damaged", &error);
             Kept::default()
         }),
@@ -205,6 +218,23 @@ fn load(data_dir: &std::path::Path) -> Kept {
             Kept::default()
         }
     }
+}
+
+// A delete queued by a version from before comments had ids names a place in the thread, which
+// may be another comment's by now, so it is dropped and the comment stays.
+fn parse(bytes: &[u8]) -> serde_json::Result<Kept> {
+    let mut file: Value = serde_json::from_slice(bytes)?;
+    if let Some(ops) = file.get_mut("ops").and_then(Value::as_array_mut) {
+        let queued = ops.len();
+        ops.retain(|op| op["op"] != "delete" || op.get("commentId").is_some());
+        if ops.len() < queued {
+            eprintln!(
+                "Dropped {} comment deletes queued by an older version, which don't say which comment.",
+                queued - ops.len(),
+            );
+        }
+    }
+    serde_json::from_value(file)
 }
 
 fn set_aside(data_dir: &std::path::Path, why: &str, error: &dyn std::fmt::Display) {
@@ -230,7 +260,7 @@ mod tests {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     use axum::routing::post;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::*;
     use crate::lock;
@@ -287,9 +317,9 @@ mod tests {
             (
                 CommentOp::Delete {
                     thread: "c1".to_owned(),
-                    comment: 2,
+                    comment_id: "9f".to_owned(),
                 },
-                json!({ "op": "delete", "thread": "c1", "comment": 2 }),
+                json!({ "op": "delete", "thread": "c1", "commentId": "9f" }),
             ),
             (
                 CommentOp::Resolve {
@@ -591,5 +621,38 @@ mod tests {
         let aside = dir.path().join(format!("{QUEUE_FILE}.unreadable"));
         assert_eq!(fs::read_to_string(aside.join("kept")).unwrap(), "old");
         assert_eq!(load(dir.path()).ops.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_old_queued_delete_by_place_is_dropped_and_the_rest_still_go() {
+        let (url, heard) = fake(Arc::default()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let at = session(&url);
+        let queued = |id: u64, op: Value| {
+            let mut queued = json!({
+                "id": id, "url": at.url, "user": at.user, "vaultId": "s-team",
+                "path": "plan.md", "opId": format!("op-{id}"),
+            });
+            let fields = queued.as_object_mut().unwrap();
+            fields.extend(op.as_object().unwrap().clone());
+            queued
+        };
+        let file = json!({ "next": 3, "ops": [
+            queued(0, json!({ "op": "reply", "thread": "c1", "text": "before" })),
+            queued(1, json!({ "op": "delete", "thread": "c1", "comment": 0 })),
+            queued(2, json!({ "op": "delete", "thread": "c1", "commentId": "9f" })),
+        ] });
+        fs::write(dir.path().join(QUEUE_FILE), file.to_string()).unwrap();
+        CommentQueue::new(dir.path().to_path_buf())
+            .replay(&at)
+            .await;
+        let sent: Vec<Value> = lock(&heard)
+            .iter()
+            .map(|(_, _, body)| body["opId"].clone())
+            .collect();
+        assert_eq!(sent, [json!("op-0"), json!("op-2")]);
+        assert!(load(dir.path()).ops.is_empty());
+        let aside = dir.path().join(format!("{QUEUE_FILE}.damaged"));
+        assert!(!aside.exists());
     }
 }

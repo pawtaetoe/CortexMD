@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommentsPanel } from '../CommentsPanel.jsx'
+import { LinkError } from '../linkApi.js'
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
@@ -11,8 +12,8 @@ const THREADS = [
     id: 't1',
     title: 'Goals',
     comments: [
-      { writer: 'Guest via link', text: 'First' },
-      { writer: 'Guest via link', text: 'Second' },
+      { id: 'a1', writer: 'Guest via link', text: 'First' },
+      { id: 'b2', writer: 'Guest via link', text: 'Second' },
     ],
   },
 ]
@@ -70,7 +71,7 @@ describe('CommentsPanel', () => {
     click(first)
     click(first)
     expect(onSend).toHaveBeenCalledTimes(1)
-    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', comment: 0 })
+    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', commentId: 'a1' })
     expect(first.disabled).toBe(true)
     expect(first.getAttribute('aria-busy')).toBe('true')
     expect(first.textContent).toBe('Deleting…')
@@ -79,6 +80,25 @@ describe('CommentsPanel', () => {
     await act(async () => settle().resolve())
     expect(first.disabled).toBe(false)
     expect(first.textContent).toBe('Delete')
+  })
+
+  it('deletes the comment clicked by its id, wherever it is in the thread', async () => {
+    const onSend = vi.fn(async () => {})
+    render(onSend)
+    const second = container.querySelectorAll('[aria-label^="Delete comment"]')[1]
+    await act(async () => second.click())
+    expect(onSend).toHaveBeenCalledWith({ op: 'delete', thread: 't1', commentId: 'b2' })
+  })
+
+  it('says to refresh when the server is too old to delete by id', async () => {
+    const answer = { code: 'PATH_INVALID', message: 'comment is missing' }
+    const onSend = vi.fn(async () => {
+      throw new LinkError(400, answer)
+    })
+    render(onSend)
+    const first = container.querySelector('[aria-label^="Delete comment"]')
+    await act(async () => first.click())
+    expect(container.querySelector('[role="alert"]').textContent).toContain('Refresh the page')
   })
 
   it('a double click on Resolve sends one resolve', async () => {

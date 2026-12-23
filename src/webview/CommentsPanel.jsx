@@ -102,8 +102,7 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
       throw error
     }
   }
-  // Delete and Resolve go one at a time: the server deletes by index, so a second Delete sent
-  // before the first lands would remove the next comment. `busy` names the button that runs.
+  // Delete and Resolve go one at a time. `busy` names the button that runs.
   const [busy, setBusy] = useState(null)
   const running = useRef(false)
   const sendOnce = async (key, operation) => {
@@ -130,8 +129,8 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
     >
       <p className={`border-l-2 border-amber-300 pl-2 text-sm italic ${MUTED}`}>{thread.title}</p>
       <ul className="mt-2 space-y-2">
-        {thread.comments.map((comment, index) => (
-          <li key={index} className="text-[0.9375rem]">
+        {thread.comments.map((comment) => (
+          <li key={comment.id} className="text-[0.9375rem]">
             <div className="flex items-baseline justify-between gap-2">
               <span className="font-semibold text-stone-900 dark:text-stone-50">
                 {comment.writer}
@@ -140,14 +139,18 @@ function Thread({ thread, active, canComment, canResolve, drafts, askName, onSen
                 <button
                   type="button"
                   onClick={() =>
-                    sendOnce(`delete ${index}`, { op: 'delete', thread: thread.id, comment: index })
+                    sendOnce(`delete ${comment.id}`, {
+                      op: 'delete',
+                      thread: thread.id,
+                      commentId: comment.id,
+                    })
                   }
                   disabled={busy !== null}
-                  aria-busy={busy === `delete ${index}` || undefined}
+                  aria-busy={busy === `delete ${comment.id}` || undefined}
                   aria-label={`Delete comment by ${comment.writer}`}
                   className={`${QUIET_BUTTON} min-h-8 px-2 text-xs`}
                 >
-                  {busy === `delete ${index}` ? 'Deleting…' : 'Delete'}
+                  {busy === `delete ${comment.id}` ? 'Deleting…' : 'Delete'}
                 </button>
               )}
             </div>

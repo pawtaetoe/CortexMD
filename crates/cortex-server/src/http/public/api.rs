@@ -22,12 +22,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, FileKind, NoteDraft, NoteFacts, RevHash,
-    SearchFilter, VaultError, VaultPath, embed_line,
+    SearchFilter, VaultError, VaultPath, embed_line, is_derived_comment_id,
 };
 
 use super::{Asking, Linked, Use, linked};
 use crate::domain::events::ServerEvent;
-use crate::domain::links::{LinkLevel, comment_id, is_link_writer, link_writer};
+use crate::domain::links::{LinkLevel, content_key, is_link_writer, link_writer};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
@@ -743,6 +743,8 @@ fn author_key(key: Option<&str>) -> Result<String, Response> {
     }
 }
 
+const UNPROVED_COMMENT: &str = "Nothing was deleted, because this thread has another comment just like it and it can't be told which one is yours.";
+
 fn not_yours() -> Response {
     ApiError::denied("You can only delete your own comments.").into_response()
 }
@@ -784,7 +786,7 @@ pub async fn comment(
                         true => thread.comments.last(),
                         false => thread.comments.first(),
                     }?;
-                    Some(comment_id(&thread.id, &comment.writer, &comment.text))
+                    Some(comment.id.clone())
                 });
                 if let Some(made) = made {
                     let directory = Arc::clone(&state.directory);
@@ -794,9 +796,9 @@ pub async fn comment(
                 }
                 Ok(thread)
             }
-            CommentOp::Delete { thread, index } => {
+            CommentOp::Delete { thread, comment } => {
                 let key = author_key(posted.author_key.as_deref())?;
-                delete(&state, &linked, path, (thread, index), key).await
+                delete(&state, &linked, path, (thread, comment), key).await
             }
         }
     }
@@ -840,71 +842,68 @@ async fn apply(
     }
 }
 
-// Deletes comment `index` of thread `thread` when it was made through this link with `key`;
-// the comment is checked again on the vault thread before it goes.
+// Deletes comment `comment` (its id) of thread `thread` when it was made through this link
+// with `key`; the thread as it is when the comment is already gone.
 async fn delete(
     state: &AppState,
     linked: &Linked,
     path: VaultPath,
-    (thread, index): (String, usize),
+    (thread, comment): (String, String),
     key: String,
 ) -> Result<Option<vault_core::Thread>, Response> {
     let (asked, id) = (path.clone(), thread.clone());
-    let comment = linked
+    let found = linked
         .run(state, move |vault, view| {
             let owner = owner_note(view, &asked)?;
             need(view, owner.as_str(), Level::Comment)?;
-            let found = vault
+            vault
                 .comment_thread(&owner, &id, Some(&view.projection()))
-                .map_err(|error| guest_error(error, asked.as_str()))?
-                .and_then(|thread| thread.comments.into_iter().nth(index));
-            found.ok_or_else(|| ApiError::not_found("comment"))
+                .map_err(|error| guest_error(error, asked.as_str()))
         })
         .await?;
-    if !is_link_writer(&comment.writer) {
+    let mut said = found.iter().flat_map(|thread| &thread.comments);
+    let Some(target) = said.find(|said| said.id == comment).cloned() else {
+        return Ok(found);
+    };
+    if !is_link_writer(&target.writer) {
         return Err(not_yours());
     }
-    let made = comment_id(&thread, &comment.writer, &comment.text);
+    // The key of a comment from before ids is kept against what it says. When the thread
+    // says that more than once, the key can't tell whose is whose.
+    let derived = is_derived_comment_id(&comment);
+    let alike = found
+        .iter()
+        .flat_map(|thread| &thread.comments)
+        .filter(|said| (&said.writer, &said.text) == (&target.writer, &target.text))
+        .count();
+    if derived && alike > 1 {
+        return Err(ApiError::denied(UNPROVED_COMMENT).into_response());
+    }
+    let kept = match derived {
+        true => content_key(&thread, &target.writer, &target.text),
+        false => comment.clone(),
+    };
     let directory = Arc::clone(&state.directory);
-    let (link_id, checked, presented) = (linked.link().link_id.clone(), made.clone(), key.clone());
-    let matches =
-        blocking(move || Ok(directory.comment_key_matches(&link_id, &checked, &presented)?))
-            .await
-            .map_err(IntoResponse::into_response)?;
+    let (link_id, checked, presented) = (linked.link().link_id.clone(), kept.clone(), key.clone());
+    let matches = blocking(move || {
+        Ok(match derived {
+            true => directory.only_comment_key_matches(&link_id, &checked, &presented)?,
+            false => directory.comment_key_matches(&link_id, &checked, &presented)?,
+        })
+    })
+    .await
+    .map_err(IntoResponse::into_response)?;
     if !matches {
         return Err(not_yours());
     }
-    let op = CommentOp::Delete {
-        thread: thread.clone(),
-        index,
-    };
-    let writer = comment.writer.clone();
-    let commented = linked
-        .run(state, move |vault, view| {
-            let owner = owner_note(view, &path)?;
-            let projection = view.projection();
-            let still = vault
-                .comment_thread(&owner, &thread, Some(&projection))
-                .map_err(|error| guest_error(error, path.as_str()))?
-                .and_then(|thread| thread.comments.into_iter().nth(index));
-            if still.as_ref() != Some(&comment) {
-                return Err(ApiError::not_found("comment"));
-            }
-            vault
-                .comment(&owner, &op, &writer, Some(&projection), &actor(&writer))
-                .map_err(|error| guest_error(error, path.as_str()))
-        })
-        .await?;
-    let thread = match commented {
-        Commented::Thread(thread) => thread,
-        Commented::NotYours => return Err(not_yours()),
-    };
+    let op = CommentOp::Delete { thread, comment };
+    let left = apply(state, linked, path, op, target.writer, Level::Comment).await?;
     let directory = Arc::clone(&state.directory);
     let link_id = linked.link().link_id.clone();
-    blocking(move || Ok(directory.forget_comment_key(&link_id, &made, &key)?))
+    blocking(move || Ok(directory.forget_comment_key(&link_id, &kept, &key)?))
         .await
         .map_err(IntoResponse::into_response)?;
-    Ok(thread)
+    Ok(left)
 }
 
 // `GET api/events`: `change { paths }` for the subtree, `{}` meaning reload everything.

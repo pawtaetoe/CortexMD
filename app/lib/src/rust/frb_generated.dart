@@ -263,7 +263,7 @@ abstract class RustLibApi extends BaseApi {
     required CortexApp that,
     required String path,
     required String id,
-    required int index,
+    required String comment,
   });
 
   Future<List<DeviceEntry>> crateApiAppCortexAppDevices({required CortexApp that});
@@ -2437,7 +2437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required CortexApp that,
     required String path,
     required String id,
-    required int index,
+    required String comment,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2449,7 +2449,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(path, serializer);
           sse_encode_String(id, serializer);
-          sse_encode_u_32(index, serializer);
+          sse_encode_String(comment, serializer);
           pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35, port: port_);
         },
         codec: SseCodec(
@@ -2457,7 +2457,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAppCortexAppDeleteThreadCommentConstMeta,
-        argValues: [that, path, id, index],
+        argValues: [that, path, id, comment],
         apiImpl: this,
       ),
     );
@@ -2465,7 +2465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAppCortexAppDeleteThreadCommentConstMeta => const TaskConstMeta(
     debugName: "CortexApp_delete_thread_comment",
-    argNames: ["that", "path", "id", "index"],
+    argNames: ["that", "path", "id", "comment"],
   );
 
   @override
@@ -12218,8 +12218,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ThreadComment dco_decode_thread_comment(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return ThreadComment(writer: dco_decode_String(arr[0]), text: dco_decode_String(arr[1]));
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ThreadComment(
+      id: dco_decode_String(arr[0]),
+      writer: dco_decode_String(arr[1]),
+      text: dco_decode_String(arr[2]),
+    );
   }
 
   @protected
@@ -16100,9 +16104,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ThreadComment sse_decode_thread_comment(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
     var var_writer = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
-    return ThreadComment(writer: var_writer, text: var_text);
+    return ThreadComment(id: var_id, writer: var_writer, text: var_text);
   }
 
   @protected
@@ -19057,6 +19062,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_thread_comment(ThreadComment self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
     sse_encode_String(self.writer, serializer);
     sse_encode_String(self.text, serializer);
   }
@@ -19372,12 +19378,12 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
   Future<ThreadAnswer> deleteThreadComment({
     required String path,
     required String id,
-    required int index,
+    required String comment,
   }) => RustLib.instance.api.crateApiAppCortexAppDeleteThreadComment(
     that: this,
     path: path,
     id: id,
-    index: index,
+    comment: comment,
   );
 
   Future<List<DeviceEntry>> devices() =>

@@ -73,16 +73,20 @@ describe('threadsOf', () => {
         id: 'c1',
         title: '“asynchronous network partitions”',
         comments: [
-          { writer: 'Agent', text: 'FLP rules this out.\nAssume partial synchrony.' },
-          { writer: 'User', text: 'Agreed.' },
+          {
+            id: 'o8d0d9bb739561315',
+            writer: 'Agent',
+            text: 'FLP rules this out.\nAssume partial synchrony.',
+          },
+          { id: 'o5a848a883d582db8', writer: 'User', text: 'Agreed.' },
         ],
       },
       {
         id: 'c2',
         title: '“Body text”',
         comments: [
-          { writer: 'alice', text: 'Shorter?\n\nMuch shorter.' },
-          { writer: 'Guest via link', text: 'Fine by me.' },
+          { id: 'oa7544c57912cc44a', writer: 'alice', text: 'Shorter?\n\nMuch shorter.' },
+          { id: 'o042662190e3598b7', writer: 'Guest via link', text: 'Fine by me.' },
         ],
       },
     ])
@@ -93,6 +97,28 @@ describe('threadsOf', () => {
     expect(
       threadsOf('<!-- cortex-review:start -->\n## Agent Review\n<!-- cortex-review:end -->\n'),
     ).toEqual([])
+  })
+
+  // vault-core's tests hold the same ids (crates/vault-core/src/notes/review.rs).
+  it('gives comments with no id line the ids vault-core does, and reads those with one', () => {
+    const idsOf = (...lines) =>
+      threadsOf(['### [c1] “x”', ...lines, ''].join('\n'))[0].comments.map(({ id }) => id)
+    expect(idsOf('> **bob:** ok', '> **bob:** ok')).toEqual([
+      'o4b0e287fe8aa7e4a',
+      'o4b0e297fe8aa7ffd',
+    ])
+    expect(
+      idsOf(
+        '> **bob:** ok',
+        '<!-- cortex-comment:o4b0e297fe8aa7ffd -->',
+        '<!-- cortex-comment:stray -->',
+        '> **bob:** ok',
+        '> **bob:** ok',
+        '<!-- cortex-comment:9f -->',
+      ),
+    ).toEqual(['o4b0e297fe8aa7ffd', expect.stringMatching(/^o[0-9a-f]{16}$/), '9f'])
+    const [owner] = idsOf('> **bob:** See [[plan]] à midi')
+    expect(idsOf('> **bob:** See [[?0123456789abcdef]] à midi')).toEqual([owner])
   })
 
   it('ignores a heading that is not a comment id', () => {

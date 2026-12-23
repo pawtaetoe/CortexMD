@@ -239,6 +239,18 @@ pub fn comment_key_hashes(
     rows.collect()
 }
 
+// How many keys hold `comment_id` through any link to the vault `link_id` shares.
+pub fn comment_keys_in_vault(conn: &Connection, link_id: &str, comment_id: &str) -> DbResult<i64> {
+    conn.query_row(
+        "SELECT count(*) FROM link_comment_keys
+         JOIN share_links ON share_links.link_id = link_comment_keys.link_id
+         WHERE link_comment_keys.comment_id = ?2
+           AND share_links.vault_id = (SELECT vault_id FROM share_links WHERE link_id = ?1)",
+        params![link_id, comment_id],
+        |row| row.get(0),
+    )
+}
+
 pub fn delete_comment_key(
     conn: &Connection,
     link_id: &str,

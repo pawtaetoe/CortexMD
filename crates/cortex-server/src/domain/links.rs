@@ -145,8 +145,9 @@ pub fn is_link_writer(writer: &str) -> bool {
     writer == LINK_WRITER || writer.ends_with(LINK_WRITER_SUFFIX)
 }
 
-// The id a link comment's author key is kept against: its thread, writer and text.
-pub fn comment_id(thread: &str, writer: &str, text: &str) -> String {
+// What the author key of a link comment from before comments had ids is kept against: its
+// thread, writer and text. A newer comment's key is kept against its id.
+pub fn content_key(thread: &str, writer: &str, text: &str) -> String {
     hash(&format!("{thread}\n{writer}\n{text}"))
 }
 
@@ -604,6 +605,20 @@ impl Directory {
         Ok(stored.iter().fold(false, |found, stored| {
             found | bool::from(stored.as_bytes().ct_eq(presented.as_bytes()))
         }))
+    }
+
+    // As `comment_key_matches`, and no one else's comment in the vault was kept as `comment_id`
+    // through any link, as another guest saying the same would be.
+    pub fn only_comment_key_matches(
+        &self,
+        link_id: &str,
+        comment_id: &str,
+        author_key: &str,
+    ) -> DirectoryResult<bool> {
+        Ok(
+            links::comment_keys_in_vault(self.db().conn(), link_id, comment_id)? == 1
+                && self.comment_key_matches(link_id, comment_id, author_key)?,
+        )
     }
 
     pub fn forget_comment_key(

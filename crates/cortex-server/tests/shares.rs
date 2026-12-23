@@ -392,9 +392,10 @@ async fn levels_gate_edits_and_comments() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(start)).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
+    let first = thread["comments"][0]["id"].clone();
     assert_eq!(
         thread["comments"],
-        json!([{ "writer": "bob", "text": "Which plan?" }])
+        json!([{ "id": first, "writer": "bob", "text": "Which plan?" }])
     );
     let id = thread["id"].as_str().unwrap();
     let resolve = json!({ "op": "resolve", "thread": id });
@@ -406,8 +407,16 @@ async fn levels_gate_edits_and_comments() {
     let (status, thread) = call(&s.server, Method::POST, &owners, &s.alice, Some(reply)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(thread["comments"][1]["writer"], ADMIN);
-    let delete = |index: usize| json!({ "op": "delete", "thread": id, "comment": index });
-    let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(1))).await;
+    let second = thread["comments"][1]["id"].clone();
+    let delete = |comment: &Value| json!({ "op": "delete", "thread": id, "commentId": comment });
+    let (status, body) = call(
+        &s.server,
+        Method::POST,
+        &comments,
+        &s.bob,
+        Some(delete(&second)),
+    )
+    .await;
     assert_eq!(
         (status, body["message"].as_str()),
         (
@@ -415,12 +424,22 @@ async fn levels_gate_edits_and_comments() {
             Some("You can only delete your own comments.")
         )
     );
-    let (status, thread) = call(&s.server, Method::POST, &comments, &s.bob, Some(delete(0))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        thread["comments"],
-        json!([{ "writer": ADMIN, "text": "Q3." }])
-    );
+    // Deleted twice, as from two devices, only bob's own comment goes.
+    for _ in 0..2 {
+        let (status, thread) = call(
+            &s.server,
+            Method::POST,
+            &comments,
+            &s.bob,
+            Some(delete(&first)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            thread["comments"],
+            json!([{ "id": second, "writer": ADMIN, "text": "Q3." }])
+        );
+    }
     // A quote can't find text only a hidden link holds, and errors name guest paths.
     let probe = json!({ "op": "start", "anchor": "salary", "text": "?" });
     let (status, body) = call(&s.server, Method::POST, &comments, &s.bob, Some(probe)).await;

@@ -481,3 +481,78 @@ async fn an_overlong_anchor_is_refused() {
         .await;
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+// A page as written before comments had ids: the admin's three comments, two the same.
+const OLD_THREAD: &str = "The <mark data-c=\"c1\">plan</mark>.\n\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “plan” (`mode: comment_only` · `status: open`)\n> **alice:** ok\n> **alice:** ok\n> **alice:** Third.\n<!-- cortex-review:end -->\n";
+
+#[tokio::test]
+async fn two_devices_deleting_from_an_old_thread_never_take_another_comment() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let devices = [
+        server.paired_token(ADMIN, "Laptop").await,
+        server.paired_token(ADMIN, "Phone").await,
+    ];
+    let old = OLD_THREAD.replace("alice", ADMIN);
+    server
+        .write("plan.md", old.as_bytes(), ActorKind::Human)
+        .await;
+    let uri = format!(
+        "/api/v1/vaults/{}/comments?path=plan.md",
+        server.admin.vault_id
+    );
+    let file = server
+        .data
+        .vault_root(&server.admin.vault_id)
+        .join("plan.md");
+    // Both devices read the same ids from their copy of the page.
+    let review = &old[old.find("<!-- cortex-review").unwrap()..];
+    let ids: Vec<String> = vault_core::review_threads(review)[0]
+        .comments
+        .iter()
+        .map(|comment| comment.id.clone())
+        .collect();
+    let delete = |id: &str| serde_json::json!({ "op": "delete", "thread": "c1", "commentId": id });
+    // Both delete the first comment at once, then the phone deletes the second.
+    let (one, two) = tokio::join!(
+        server.call(Method::POST, &uri, Some(&devices[0]), Some(delete(&ids[0]))),
+        server.call(Method::POST, &uri, Some(&devices[1]), Some(delete(&ids[0]))),
+    );
+    for response in [one, two] {
+        assert_eq!(response.status(), StatusCode::OK);
+        let left = json(response).await;
+        assert_eq!(left["comments"].as_array().unwrap().len(), 2, "{left}");
+        assert_eq!(left["comments"][0]["id"], ids[1].as_str());
+    }
+    let response = server
+        .call(Method::POST, &uri, Some(&devices[1]), Some(delete(&ids[1])))
+        .await;
+    let left = json(response).await;
+    assert_eq!(
+        left["comments"],
+        serde_json::json!([{ "id": ids[2], "writer": ADMIN, "text": "Third." }])
+    );
+
+    // An older client's delete, by place, is refused in words and changes nothing.
+    let stored = std::fs::read_to_string(&file).unwrap();
+    let by_place =
+        serde_json::json!({ "op": "delete", "thread": "c1", "comment": 0, "opId": "old-1" });
+    let response = server
+        .call(Method::POST, &uri, Some(&devices[0]), Some(by_place))
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = json(response).await;
+    assert_eq!(body["code"], "POLICY_DENIED");
+    let said = body["message"].as_str().unwrap();
+    assert!(said.contains("Update the app"), "{said}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), stored);
+
+    // The last one takes the thread, and deleting it again is harmless.
+    for _ in 0..2 {
+        let response = server
+            .call(Method::POST, &uri, Some(&devices[0]), Some(delete(&ids[2])))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(json(response).await.is_null());
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "The plan.\n");
+}

@@ -982,16 +982,18 @@ async fn only_the_author_key_deletes_a_link_comment() {
     let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?", "authorKey": mine, "displayName": "Ann" });
     let (status, thread) = send_json(&s, Method::POST, &uri, start).await;
     assert_eq!(status, StatusCode::OK, "{thread}");
+    let first = thread["comments"][0]["id"].clone();
     assert_eq!(
         thread["comments"],
-        json!([{ "writer": "Ann (guest via link)", "text": "Which plan?" }])
+        json!([{ "id": first, "writer": "Ann (guest via link)", "text": "Which plan?" }])
     );
     let id = thread["id"].clone();
     let reply = json!({ "op": "reply", "thread": id, "text": "Q3?", "authorKey": theirs });
     let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
     assert_eq!(thread["comments"][1]["writer"], "Guest via link");
-    let delete = |index: usize, key: &str| json!({ "op": "delete", "thread": id, "comment": index, "authorKey": key });
-    let (status, body) = send_json(&s, Method::POST, &uri, delete(0, &theirs)).await;
+    let second = thread["comments"][1]["id"].clone();
+    let delete = |comment: &Value, key: &str| json!({ "op": "delete", "thread": id, "commentId": comment, "authorKey": key });
+    let (status, body) = send_json(&s, Method::POST, &uri, delete(&first, &theirs)).await;
     assert_eq!(
         (status, body["message"].as_str()),
         (
@@ -1003,26 +1005,36 @@ async fn only_the_author_key_deletes_a_link_comment() {
         &s,
         Method::POST,
         &uri,
-        json!({ "op": "delete", "thread": id, "comment": 0 }),
+        json!({ "op": "delete", "thread": id, "commentId": first }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, thread) = send_json(&s, Method::POST, &uri, delete(0, &mine)).await;
-    assert_eq!(status, StatusCode::OK, "{thread}");
-    assert_eq!(
-        thread["comments"],
-        json!([{ "writer": "Guest via link", "text": "Q3?" }])
-    );
+    // A tab from before comments had ids sends a place, even with the right key.
+    let by_place = json!({ "op": "delete", "thread": id, "comment": 0, "authorKey": mine });
+    let (status, body) = send_json(&s, Method::POST, &uri, by_place).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let said = body["message"].as_str().unwrap();
+    assert!(said.contains("refresh the page"), "{said}");
+    // Sent twice, as from two tabs, it takes only that comment.
+    for _ in 0..2 {
+        let (status, thread) = send_json(&s, Method::POST, &uri, delete(&first, &mine)).await;
+        assert_eq!(status, StatusCode::OK, "{thread}");
+        assert_eq!(
+            thread["comments"],
+            json!([{ "id": second, "writer": "Guest via link", "text": "Q3?" }])
+        );
+    }
     // The owner's own comment is never a link holder's to delete.
     let owners = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
-    owner(
+    let (_, replied) = owner(
         &s,
         Method::POST,
         &owners,
         Some(json!({ "op": "reply", "thread": id, "text": "Mine." })),
     )
     .await;
-    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &theirs)).await;
+    let owners_own = replied["comments"][1]["id"].clone();
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(&owners_own, &theirs)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = send_json(
         &s,
@@ -1223,4 +1235,80 @@ async fn an_overlong_comment_from_a_link_is_refused() {
     let (status, _) = send_json(&s, Method::POST, &uri, reply).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(owner_text(&s, ACME), before);
+}
+
+#[tokio::test]
+async fn two_guests_saying_the_same_each_delete_only_their_own() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let (mine, theirs) = ("ab".repeat(16), "cd".repeat(16));
+    let start = json!({ "op": "start", "anchor": "plan", "text": "ok", "authorKey": mine });
+    let (_, thread) = send_json(&s, Method::POST, &uri, start).await;
+    let id = thread["id"].clone();
+    let reply = json!({ "op": "reply", "thread": id, "text": "ok", "authorKey": theirs });
+    let (_, thread) = send_json(&s, Method::POST, &uri, reply).await;
+    let delete = |at: usize, key: &str| json!({ "op": "delete", "thread": id, "commentId": thread["comments"][at]["id"], "authorKey": key });
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &mine)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, left) = send_json(&s, Method::POST, &uri, delete(0, &mine)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(left["comments"], json!([thread["comments"][1]]));
+    let (status, _) = send_json(&s, Method::POST, &uri, delete(1, &mine)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_guest_deletes_a_comment_from_before_ids_only_when_its_key_proves_it() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let old = format!(
+        "{}\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] On the page (`mode: comment_only` · `status: open`)\n> **Guest via link:** ok\n> **Guest via link:** ok\n> **Guest via link:** Shared words\n> **Guest via link:** Only mine\n<!-- cortex-review:end -->\n",
+        owner_text(&s, ACME),
+    );
+    s.server.write(ACME, old.as_bytes(), ActorKind::Human).await;
+    // Keys as they were kept then: against the thread, writer and text.
+    let (mine, theirs) = ("ab".repeat(16), "cd".repeat(16));
+    let db = ServerDb::open(&s.server.data.server_db()).unwrap();
+    for (text, key) in [
+        ("ok", &mine),
+        ("Shared words", &mine),
+        ("Shared words", &theirs),
+        ("Only mine", &mine),
+    ] {
+        let kept = RevHash::of(format!("c1\nGuest via link\n{text}").as_bytes());
+        db.conn()
+            .execute(
+                "INSERT INTO link_comment_keys (link_id, comment_id, key_hash) VALUES (?1, ?2, ?3)",
+                [
+                    link["id"].as_str().unwrap(),
+                    kept.as_str(),
+                    RevHash::of(key.as_bytes()).as_str(),
+                ],
+            )
+            .unwrap();
+    }
+    let review = &old[old.find("<!-- cortex-review").unwrap()..];
+    let ids: Vec<String> = vault_core::review_threads(review)[0]
+        .comments
+        .iter()
+        .map(|comment| comment.id.clone())
+        .collect();
+    let delete = |at: usize, key: &str| json!({ "op": "delete", "thread": "c1", "commentId": ids[at], "authorKey": key });
+    // Said twice in the thread, or by two guests: the key can't tell whose it is.
+    for refused in [delete(0, &mine), delete(2, &mine), delete(3, &theirs)] {
+        let (status, _) = send_json(&s, Method::POST, &uri, refused).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(owner_text(&s, ACME), old);
+    let (status, left) = send_json(&s, Method::POST, &uri, delete(3, &mine)).await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    let kept: Vec<&str> = left["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|comment| comment["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(kept, ids[..3]);
 }

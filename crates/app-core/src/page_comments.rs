@@ -19,6 +19,9 @@ use crate::sides::Side;
 const NOT_OPEN: &str = "That page isn’t on this device anymore.";
 const CANT_COMMENT: &str = "You can’t comment on this page.";
 const GONE: &str = "That comment or page isn’t there anymore. Close it and open it again.";
+const OLD_SERVER: &str = "Nothing was deleted, because your server is an older version. Update CortexMD on the server, then try again.";
+// What a server from before comments had ids says to a delete, which it can't carry out.
+const OLD_SERVER_SAYS: &str = "comment is missing";
 const NOT_SHARED: &str = "Comments work once the page is on Server.";
 const EMPTY: &str = "Write something first.";
 
@@ -29,6 +32,9 @@ fn comment_failed(error: ApiError) -> CommandError {
             said.unwrap_or_else(|| CANT_COMMENT.to_owned()),
         ),
         ApiError::Code(ErrorCode::NotFound, _) => CommandError::new(ErrorCode::NotFound, GONE),
+        ApiError::Code(ErrorCode::PathInvalid, Some(said)) if said == OLD_SERVER_SAYS => {
+            CommandError::new(ErrorCode::PathInvalid, OLD_SERVER)
+        }
         other => failed(other),
     }
 }
@@ -120,6 +126,19 @@ mod tests {
         let gone = ApiError::Code(ErrorCode::NotFound, Some("file".to_owned()));
         let said = serde_json::to_value(comment_failed(gone)).unwrap();
         assert_eq!(said, json!({ "code": "NOT_FOUND", "message": GONE }));
+    }
+
+    #[test]
+    fn a_server_too_old_to_delete_by_id_is_named_as_the_problem() {
+        let error = ApiError::Code(
+            ErrorCode::PathInvalid,
+            Some("comment is missing".to_owned()),
+        );
+        let said = serde_json::to_value(comment_failed(error)).unwrap();
+        assert_eq!(
+            said,
+            json!({ "code": "PATH_INVALID", "message": OLD_SERVER })
+        );
     }
 
     struct NoWindow;

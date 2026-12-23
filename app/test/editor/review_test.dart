@@ -60,8 +60,8 @@ const _thread = ReviewThread(
   id: 'c1',
   title: '“this passage”',
   comments: [
-    ThreadComment(writer: 'Agent', text: 'Shorter, perhaps?'),
-    ThreadComment(writer: 'Ada', text: 'Agreed.'),
+    ThreadComment(id: 'm1', writer: 'Agent', text: 'Shorter, perhaps?'),
+    ThreadComment(id: 'm2', writer: 'Ada', text: 'Agreed.'),
   ],
   onPage: false,
 );
@@ -217,8 +217,8 @@ void main() {
         id: 'c1',
         title: '“this passage”',
         comments: [
-          ThreadComment(writer: 'grace', text: 'Shorter, perhaps?'),
-          ThreadComment(writer: 'ada', text: 'Agreed.'),
+          ThreadComment(id: 'm3', writer: 'grace', text: 'Shorter, perhaps?'),
+          ThreadComment(id: 'm4', writer: 'ada', text: 'Agreed.'),
         ],
         onPage: false,
       ),
@@ -241,7 +241,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(backend.threadOps, ['delete $editorPage c1 1']);
+    expect(backend.threadOps, ['delete $editorPage c1 m4']);
     expect(find.text('Comment deleted.'), findsOneWidget);
   });
 

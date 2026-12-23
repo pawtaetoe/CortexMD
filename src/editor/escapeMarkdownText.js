@@ -11,6 +11,8 @@ const PUNCTUATION = /^[\p{P}\p{S}]$/u
 const LINK_LIKE_BRACKET = /^\[(?:\[|[^\]\n]*\][([:]|[ xX]\])/
 // Line starts that would reparse as a heading, list, rule, or block math.
 const BLOCK_START = /^(?:(#{1,6}|[-+*]|[-=]{3,})(?=\s|$)|(\d{1,9})([.)])(?=\s|$)|(\$\$))/
+// A line that makes the text above it a heading.
+const UNDERLINE = /^( {0,3})(-+|=+)(?=[ \t]*$)/
 
 // Unescaped `[` still open in a text block, across its text nodes.
 export class OpenBrackets {
@@ -110,7 +112,11 @@ function escapeLinkPart(text, delimiters) {
 export function escapeBlockStarts(markdown) {
   return markdown
     .split('\n')
-    .map((line) => line.replace(BLOCK_START, escapeBlockMarker))
+    .map((line, at) =>
+      at > 0 && UNDERLINE.test(line)
+        ? line.replace(UNDERLINE, '$1\\$2')
+        : line.replace(BLOCK_START, escapeBlockMarker),
+    )
     .join('\n')
 }
 

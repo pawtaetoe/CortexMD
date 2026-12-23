@@ -426,8 +426,13 @@ fn escape_letters(
     let before = blocks[..index].iter().rposition(is_filled);
     with_marker_lines(markdown, |at, item, line| {
         let goes_on = || before.is_some_and(|before| goes_on_with(parent, before, item));
-        let starts =
-            may_start(at) && ((at == 0 && goes_on()) || starts_item(&lines[at..]) == Some(true));
+        // One without text always, as the text below a blank line may read apart from it.
+        let stands_empty =
+            || item.content.is_empty() && lines.get(at + 1).is_none_or(|next| js::is_blank(next));
+        let starts = may_start(at)
+            && ((at == 0 && goes_on())
+                || stands_empty()
+                || starts_item(&lines[at..]) == Some(true));
         starts.then(|| {
             let marker_end = line.len() - js::trim_start(line).len() + item.marker.len();
             let (marker, rest) = line.split_at(marker_end);

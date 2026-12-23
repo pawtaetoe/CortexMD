@@ -6,9 +6,9 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use super::extensions::{
-    indent_units, interrupts_lazy_continuation, starts_other_block, starts_toggle,
+    HEADING_LINE, indent_units, interrupts_lazy_continuation, starts_other_block, starts_toggle,
 };
-use crate::js::{self, DOT, WS, captures, group, re};
+use crate::js::{self, DOT, WS, captures, group, re, test};
 
 static ORDERED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -256,6 +256,18 @@ pub(crate) fn starts_item<S: AsRef<str>>(lines: &[S]) -> Option<bool> {
     if is_number(first.marker) || is_empty_item(&first, &lines[1..]) {
         return Some(true);
     }
+    // The text of a marker without any is on the lines below.
+    let mut has_text = !first.content.is_empty();
+    if !has_text {
+        let next = 1 + lines[1..]
+            .iter()
+            .take_while(|line| js::is_blank(line.as_ref()))
+            .count();
+        let starts = starts_item(&lines[next..]);
+        if starts != Some(false) {
+            return starts;
+        }
+    }
     let markers = ListMarkers::new(first.marker);
     let mut after_blank = false;
     let mut nested: Option<(usize, ListMarkers)> = None;
@@ -277,13 +289,17 @@ pub(crate) fn starts_item<S: AsRef<str>>(lines: &[S]) -> Option<bool> {
             if after_blank || toggle || interrupts_lazy_continuation(line) {
                 return Some(false);
             }
+            has_text = true;
             continue;
         }
-        if after_blank {
+        if after_blank && has_text {
             return Some(true);
         }
+        let is_text = !has_text && is_heading(line);
+        after_blank = false;
+        has_text = true;
         let Some(item) = item else {
-            if starts_other_block(&lines[at..]) {
+            if !is_text && starts_other_block(&lines[at..]) {
                 return Some(true);
             }
             continue;
@@ -299,15 +315,34 @@ pub(crate) fn starts_item<S: AsRef<str>>(lines: &[S]) -> Option<bool> {
     None
 }
 
-// Whether `item`, above `after`, has no text.
+// Whether `item`, above `after`, has no text. A marker line that does not go on with its list
+// may be that text.
 fn is_empty_item<S: AsRef<str>>(item: &MarkerLine<'_>, after: &[S]) -> bool {
-    let goes_on = || {
-        after.first().is_some_and(|line| {
-            let line = line.as_ref();
-            !js::is_blank(line) && marker_line(line).is_none() && !starts_other_block(after)
-        })
+    if !item.content.is_empty() {
+        return item.content == "&nbsp;";
+    }
+    let Some(at) = after.iter().position(|line| !js::is_blank(line.as_ref())) else {
+        return true;
     };
-    item.content == "&nbsp;" || (item.content.is_empty() && !goes_on())
+    let line = after[at].as_ref();
+    // Below a blank line, any indent sets text in.
+    if at > 0 && indent_units(line) == 0 {
+        return true;
+    }
+    let set_in = indent_units(line) > item.indent;
+    match marker_line(line) {
+        Some(next) => {
+            is_number(next.marker)
+                || next.content.is_empty()
+                || (!set_in && ListMarkers::new(item.marker).goes_on_with(next.marker))
+        }
+        None => starts_other_block(&after[at..]) && !(set_in && is_heading(line)),
+    }
+}
+
+// Whether `line` is a heading an empty item's marker line takes, where it reads as text.
+fn is_heading(line: &str) -> bool {
+    test(&HEADING_LINE, js::trim_start(line))
 }
 
 #[cfg(test)]

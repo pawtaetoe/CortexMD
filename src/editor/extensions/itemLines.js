@@ -47,11 +47,36 @@ function startsOtherBlock(lines, at) {
   )
 }
 
-// Whether `item`, the marker line at `at`, has no text.
+const isBlank = (line) => !line.trim()
+
+// Whether `line` is a heading an empty item's marker line takes, where it reads as text.
+const isHeading = (line) => HEADING_LINE.test(line.trimStart())
+
+// Whether `item`, the marker line at `at`, has no text. A marker line that does not go on with
+// its list may be that text.
 function isEmptyItem(item, lines, at) {
   if (item.content) return item.content === '&nbsp;'
-  const next = lines[at + 1]
-  return !next?.trim() || markerLine(next) !== null || startsOtherBlock(lines, at + 1)
+  const below = firstFilled(lines, at + 1)
+  if (below === lines.length) return true
+  const line = lines[below]
+  const indent = indentOf(line)
+  // Below a blank line, any indent sets text in.
+  if (below > at + 1 && indent === 0) return true
+  const setIn = indent > item.indent
+  const next = markerLine(line)
+  if (!next) return startsOtherBlock(lines, below) && !(setIn && isHeading(line))
+  return (
+    isNumber(next.marker) ||
+    !next.content ||
+    (!setIn && new ListMarkers(item.marker).goesOnWith(next.marker))
+  )
+}
+
+// The first line at or after `at` with text, or `lines.length`.
+function firstFilled(lines, at) {
+  let next = at
+  while (next < lines.length && isBlank(lines[next])) next += 1
+  return next
 }
 
 // Whether an ordered item starts at `lines[at]`, or undefined if they end before that is clear.
@@ -61,12 +86,18 @@ export function startsItem(lines, at) {
   const first = markerLine(lines[at] ?? '')
   if (!first) return false
   if (isNumber(first.marker) || isEmptyItem(first, lines, at)) return true
+  // The text of a marker without any is on the lines below.
+  let hasText = Boolean(first.content)
+  if (!hasText) {
+    const starts = startsItem(lines, firstFilled(lines, at + 1))
+    if (starts !== false) return starts
+  }
   const markers = new ListMarkers(first.marker)
   let afterBlank = false
   let nested
   for (let next = at + 1; next < lines.length; next += 1) {
     const line = lines[next]
-    if (!line.trim()) {
+    if (isBlank(line)) {
       afterBlank = true
       continue
     }
@@ -77,13 +108,18 @@ export function startsItem(lines, at) {
         return sameList && markers.goesOnWith(item.marker)
       }
       if (afterBlank || endsLazyText(line, lines[next + 1])) return false
-    } else if (afterBlank) {
-      return true
-    } else if (item) {
+      hasText = true
+      continue
+    }
+    if (afterBlank && hasText) return true
+    const isText = !hasText && isHeading(line)
+    afterBlank = false
+    hasText = true
+    if (item) {
       const goesOn = nested?.indent === item.indent && nested.markers.goesOnWith(item.marker)
       if (goesOn || isNumber(item.marker) || isEmptyItem(item, lines, next)) return true
       nested = { indent: item.indent, markers: new ListMarkers(item.marker) }
-    } else if (startsOtherBlock(lines, next)) {
+    } else if (!isText && startsOtherBlock(lines, next)) {
       return true
     }
   }

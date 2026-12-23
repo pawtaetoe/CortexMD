@@ -23,6 +23,8 @@ static BLOCK_START: LazyLock<Regex> = LazyLock::new(|| {
         r"^(?:(#{{1,6}}|[-+*]|[-=]{{3,}})(?=[{WS}]|$)|([0-9]{{1,9}})([.)])(?=[{WS}]|$)|(\$\$))"
     ))
 });
+// A line that makes the text above it a heading.
+static UNDERLINE: LazyLock<Regex> = LazyLock::new(|| re(r"^ {0,3}(?:-+|=+)[ \t]*$"));
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
 // What a backslash escapes in a link destination or title.
 static PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{P}\p{S}]$"));
@@ -219,7 +221,12 @@ pub(crate) fn escape_block_starts(markdown: &str) -> String {
     }
     markdown
         .split('\n')
-        .map(|line| {
+        .enumerate()
+        .map(|(at, line)| {
+            if at > 0 && test(&UNDERLINE, line) {
+                let (indent, underline) = line.split_at(line.len() - line.trim_start().len());
+                return format!("{indent}\\{underline}");
+            }
             let Some(caps) = js::captures(&BLOCK_START, line) else {
                 return line.to_string();
             };

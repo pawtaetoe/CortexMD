@@ -168,11 +168,39 @@ fn ensure_leading_paragraph(mut content: Vec<Node>) -> Vec<Node> {
     content
 }
 
+// The `&nbsp;` of an item without text apart from text right under it, which was a lettered
+// list to the writer.
+fn split_empty_text(mut tokens: Vec<Token>) -> Vec<Token> {
+    let Some(first) = tokens.first_mut() else {
+        return tokens;
+    };
+    if !matches!(first.kind, Kind::Paragraph | Kind::Text) {
+        return tokens;
+    }
+    let rest = first.raw.strip_prefix("&nbsp;\n");
+    let Some(rest) = rest.filter(|rest| !js::is_blank(rest)) else {
+        return tokens;
+    };
+    first.raw = rest.to_string();
+    let mut inline = first.tokens.borrow().clone();
+    let Some(text) = inline.first_mut() else {
+        return tokens;
+    };
+    for source in [&mut text.raw, &mut text.text] {
+        if let Some(rest) = source.strip_prefix("&nbsp;\n") {
+            *source = js::trim_start(rest).to_string();
+        }
+    }
+    first.tokens = crate::lexer::shared(inline);
+    let empty = Token::new(Kind::Paragraph, NBSP_MARKDOWN);
+    tokens.insert(0, empty);
+    tokens
+}
+
 // Lexed text in a list item becomes a paragraph: as a bare text node,
 // text after a block in a tight item kept its escapes literally.
 fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
-    definitions_as_paragraphs(tokens)
-        .into_owned()
+    split_empty_text(definitions_as_paragraphs(tokens).into_owned())
         .into_iter()
         .map(|mut token| {
             if token.kind == Kind::Text && !token.tokens.borrow().is_empty() {

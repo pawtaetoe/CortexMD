@@ -62,8 +62,10 @@ export function escapeLetters(markdown, parent, index, mayStart) {
   const before = blocks.slice(0, index).findLastIndex(isFilled)
   const read = after ? [...lines, '', after] : lines
   return withMarkerLines(markdown, (at, item, line) => {
-    const starts =
-      mayStart(at) && ((at === 0 && goesOnWith(parent, before, item)) || startsItem(read, at))
+    // One without text always, as the text below a blank line may read apart from it.
+    const standsEmpty = !item.content && !read[at + 1]?.trim()
+    const goesOn = at === 0 && goesOnWith(parent, before, item)
+    const starts = mayStart(at) && (goesOn || standsEmpty || startsItem(read, at))
     return starts ? line.replace(/^\s*\w+/, '$&\\') : line
   })
 }

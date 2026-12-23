@@ -1,3 +1,5 @@
+const EMPTY_TEXT = '&nbsp;\n'
+
 const textTokens = (text) => (text ? [{ type: 'text', raw: text, text }] : [])
 
 // Whether `token` is a definition the note still needs, or that nothing refers to.
@@ -50,8 +52,29 @@ export function definitionsAsParagraphs(tokens) {
 const textAsParagraph = (token) =>
   token.type === 'text' && token.tokens ? { ...token, type: 'paragraph' } : token
 
+// The `&nbsp;` of an item without text apart from text right under it, which was a lettered
+// list to the writer. Mirrors md-codec's `split_empty_text`.
+function splitEmptyText(tokens) {
+  const [first, ...others] = tokens
+  if (!['paragraph', 'text'].includes(first?.type) || !first.raw.startsWith(EMPTY_TEXT)) {
+    return tokens
+  }
+  const raw = first.raw.slice(EMPTY_TEXT.length)
+  const [text, ...inline] = first.tokens ?? []
+  if (!raw.trim() || !text) return tokens
+  const rest = (source) =>
+    source?.startsWith(EMPTY_TEXT) ? source.slice(EMPTY_TEXT.length).trimStart() : source
+  const firstText = { ...text, raw: rest(text.raw), text: rest(text.text) }
+  return [
+    { type: 'paragraph', raw: '&nbsp;', tokens: [] },
+    { ...first, raw, tokens: [firstText, ...inline] },
+    ...others,
+  ]
+}
+
 // A list item's tokens as its blocks.
-export const itemBlocks = (tokens) => definitionsAsParagraphs(tokens).map(textAsParagraph)
+export const itemBlocks = (tokens) =>
+  splitEmptyText(definitionsAsParagraphs(tokens)).map(textAsParagraph)
 
 // A container's body lexed as blocks. In a list item marked gives its paragraphs as bare
 // text, which become paragraphs again.

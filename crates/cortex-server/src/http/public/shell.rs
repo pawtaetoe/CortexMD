@@ -15,16 +15,13 @@ use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use vault_core::Envelope;
 
-use super::{SHELL_CSP, Use, open, public_links};
+use super::{Use, open, public_links};
 use crate::domain::shares;
 use crate::http::AppState;
 
 const SHELL: &str = "webview.html";
 // Characters of the page's opening words a preview shows.
 const PREVIEW_CHARS: usize = 150;
-// Sends requests to other websites without cookies, in browsers that know it. The page's
-// workers must carry it too, or the page may not start them.
-const EMBEDDER: (&str, &str) = ("cross-origin-embedder-policy", "credentialless");
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 // `GET /s/<link>` and `/s/<link>/`.
@@ -99,11 +96,7 @@ async fn read_shell(webview: &FsPath) -> Option<String> {
 fn html(status: StatusCode, page: String) -> Response {
     (
         status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CONTENT_SECURITY_POLICY, SHELL_CSP),
-        ],
-        [EMBEDDER],
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         page,
     )
         .into_response()
@@ -213,7 +206,6 @@ pub async fn asset(State(state): State<AppState>, Path(file): Path<String>) -> R
                 (header::CONTENT_TYPE, content_type(&file)),
                 (header::CACHE_CONTROL, IMMUTABLE),
             ],
-            [EMBEDDER],
             bytes,
         )
             .into_response(),

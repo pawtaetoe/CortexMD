@@ -18,7 +18,7 @@ const DOG = 'https://pics.example/dog.png'
 const TRIP = `Before\n\n![A cat](${CAT}) and ![][dog]\n\n- ![Bad](javascript:alert(1)) ![Inline](data:image/png;base64,AA)\n\n[dog]: ${DOG}\n`
 const OTHER = `![A cat](${CAT})\n`
 
-let root, container, pages, saves, requests, streams, level
+let root, container, pages, saves, requests, ports, streams, level
 
 class FakeEventSource {
   static CLOSED = 2
@@ -82,23 +82,45 @@ const button = (name) =>
   [...container.querySelectorAll('button')].find((each) => each.textContent.trim() === name)
 const press = (target) => act(async () => target.click())
 const pictures = () => [...container.querySelectorAll('.web-picture')]
-const image = (address) =>
-  [...container.querySelectorAll('.web-picture img')].find((each) => each.src === address)
-const settleImage = (address, type) =>
-  act(async () => image(address).dispatchEvent(new Event(type)))
+const frames = () => [...container.querySelectorAll('.web-picture iframe')]
+const pressLoad = async () => {
+  await press(button('Load images'))
+  await loadFrames()
+}
+
+// The frames fetch their document, as a browser would, and are sent their address.
+const loadFrames = () =>
+  act(async () => {
+    for (const frame of frames()) if (!frame.isLoaded) reload(frame)
+  })
+
+function reload(frame) {
+  frame.isLoaded = true
+  const postMessage = ({ address }, _target, [port]) => {
+    requests.push(address)
+    ports.set(address, port)
+  }
+  Object.defineProperty(frame, 'contentWindow', { value: { postMessage }, configurable: true })
+  frame.dispatchEvent(new Event('load'))
+}
+
+// The frame showing `address` says `message`.
+const say = (address, message) =>
+  act(async () => {
+    ports.get(address).postMessage(message)
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+  })
+const LOADED = { state: 'loaded', width: 300, height: 200 }
+const FAILED = { state: 'failed' }
 
 beforeEach(() => {
   pages = { 'trip.md': TRIP, 'trip/other.md': OTHER }
   saves = []
   streams = []
   requests = []
+  ports = new Map()
   vi.stubGlobal('EventSource', FakeEventSource)
-  // Every way a page gives an image an address, as a browser would ask for it at once.
-  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
-  vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (address) {
-    requests.push({ address, referrerPolicy: this.referrerPolicy })
-    src.set.call(this, address)
-  })
   window.scrollTo = vi.fn()
   window.localStorage.clear()
   window.location.hash = ''
@@ -114,7 +136,7 @@ afterEach(() => {
 })
 
 describe.each(['read', 'comment', 'write'])('web images on a %s link', (as) => {
-  it('asks nothing of their websites before Load images, then loads them without a referrer', async () => {
+  it('asks nothing of their websites before Load images, then frames each on its own', async () => {
     await open(as)
     expect(requests).toEqual([])
     expect(
@@ -122,11 +144,15 @@ describe.each(['read', 'comment', 'write'])('web images on a %s link', (as) => {
     ).toHaveLength(0)
     expect(container.textContent).toContain('2 images from other websites.')
 
-    await press(button('Load images'))
-    expect(requests).toEqual([
-      { address: CAT, referrerPolicy: 'no-referrer' },
-      { address: DOG, referrerPolicy: 'no-referrer' },
-    ])
+    await pressLoad()
+    expect(requests).toEqual([CAT, DOG])
+    // The page itself names no other website: the frame's address is the server's own.
+    expect(container.querySelector('img')).toBeNull()
+    for (const frame of frames()) {
+      expect(frame.getAttribute('src')).toBe('/s/_assets/picture')
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+      expect(frame.referrerPolicy).toBe('no-referrer')
+    }
     expect(pictures()).toHaveLength(2)
     expect(button('Load images')).toBeUndefined()
     // The words that replace the button take the focus.
@@ -137,9 +163,9 @@ describe.each(['read', 'comment', 'write'])('web images on a %s link', (as) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await open(as)
     const before = container.querySelector('.note-content').editor.getJSON()
-    await press(button('Load images'))
-    await settleImage(CAT, 'load')
-    await settleImage(DOG, 'error')
+    await pressLoad()
+    await say(CAT, LOADED)
+    await say(DOG, FAILED)
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     const after = container.querySelector('.note-content').editor.getJSON()
     expect(after).toEqual(before)
@@ -151,7 +177,7 @@ describe.each(['read', 'comment', 'write'])('web images on a %s link', (as) => {
 
 it('the choice is forgotten when another page opens, and on coming back', async () => {
   await open()
-  await press(button('Load images'))
+  await pressLoad()
   expect(requests).toHaveLength(2)
 
   await goTo('trip/other.md')
@@ -169,9 +195,9 @@ it('the choice is forgotten when another page opens, and on coming back', async 
 
 it('an image added later waits for another press, and the ones shown stay', async () => {
   await open()
-  await press(button('Load images'))
-  await settleImage(CAT, 'load')
-  const cat = image(CAT)
+  await pressLoad()
+  await say(CAT, LOADED)
+  const [cat] = frames()
 
   pages['trip.md'] = TRIP.replace('Before', 'Before ![New](https://spy.example/x.png)')
   await act(async () =>
@@ -180,31 +206,37 @@ it('an image added later waits for another press, and the ones shown stay', asyn
   await settle()
   expect(container.textContent).toContain('1 more image from other websites.')
   expect(requests).toHaveLength(2)
-  expect(image(CAT)).toBe(cat)
+  expect(frames()[0]).toBe(cat)
 
-  await press(button('Load images'))
-  expect(requests.map(({ address }) => address)).toEqual([CAT, DOG, 'https://spy.example/x.png'])
+  await pressLoad()
+  expect(requests).toEqual([CAT, DOG, 'https://spy.example/x.png'])
 })
 
 it('says it is loading, then shows the image named by its alt text', async () => {
   await open()
-  await press(button('Load images'))
+  await pressLoad()
   const [cat, dog] = pictures()
   expect(cat.getAttribute('aria-busy')).toBe('true')
   expect(cat.textContent).toBe('Loading A cat…')
   expect(dog.textContent).toBe('Loading Image from pics.example…')
 
-  await settleImage(CAT, 'load')
-  await settleImage(DOG, 'load')
+  await say(CAT, LOADED)
+  await say(DOG, LOADED)
   expect(cat.getAttribute('aria-busy')).toBe('false')
-  expect(cat.querySelector('img').alt).toBe('A cat')
-  expect(dog.querySelector('img').alt).toBe('Image from pics.example')
+  expect(cat.getAttribute('role')).toBe('img')
+  expect(cat.getAttribute('aria-label')).toBe('A cat')
+  expect(dog.getAttribute('aria-label')).toBe('Image from pics.example')
+  const frame = cat.querySelector('iframe')
+  expect([frame.width, frame.height]).toEqual(['300', '200'])
+  // The picture is read out once, and its frame takes no focus.
+  expect(frame.getAttribute('aria-hidden')).toBe('true')
+  expect(frame.tabIndex).toBe(-1)
 })
 
 it('a failed image says so and can be tried again', async () => {
   await open()
-  await press(button('Load images'))
-  await settleImage(CAT, 'error')
+  await pressLoad()
+  await say(CAT, FAILED)
   const [cat] = pictures()
   expect(cat.textContent).toContain('It couldn’t be loaded.')
   expect(container.querySelector('article [role="status"]').textContent).toBe(
@@ -214,16 +246,19 @@ it('a failed image says so and can be tried again', async () => {
   const retry = cat.querySelector('button')
   expect(retry.getAttribute('aria-label')).toBe('Try again to load A cat')
   await press(retry)
+  await loadFrames()
   expect(document.activeElement).toBe(cat)
   expect(requests).toHaveLength(3)
 
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
-  await settleImage(CAT, 'error')
+  await say(CAT, FAILED)
   expect(cat.textContent).toContain('You’re offline.')
   expect(document.activeElement).toBe(cat.querySelector('button'))
 
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
   await press(cat.querySelector('button'))
-  await settleImage(CAT, 'load')
+  await loadFrames()
+  await say(CAT, LOADED)
   expect(container.querySelector('article [role="status"]').textContent).toBe('')
 })
 
@@ -231,9 +266,9 @@ it('asks for http images over https, and never for one on a local network', asyn
   pages['trip.md'] =
     '![Plain](http://pics.example/a.png)\n\n![Router](https://192.168.1.1/logo.png)\n'
   await open()
-  await press(button('Load images'))
-  expect(requests.map(({ address }) => address)).toEqual(['https://pics.example/a.png'])
-  await settleImage('https://pics.example/a.png', 'error')
+  await pressLoad()
+  expect(requests).toEqual(['https://pics.example/a.png'])
+  await say('https://pics.example/a.png', FAILED)
   const [plain, router] = pictures()
   expect(plain.textContent).toContain('may not offer a secure connection')
   expect(router.textContent).toContain('It’s on a local network, so it isn’t loaded.')
@@ -244,4 +279,58 @@ it('a page without web images has no button', async () => {
   pages['trip.md'] = 'Just text, a [link](https://a.example) and ![Mine](pictures/a.png)\n'
   await open()
   expect(button('Load images')).toBeUndefined()
+})
+
+it('typing in the alt text of a shown image renames it and asks nothing again', async () => {
+  await open('write')
+  await pressLoad()
+  await say(CAT, LOADED)
+  await say(DOG, FAILED)
+  const [frame] = frames()
+  const { editor } = container.querySelector('.note-content')
+  let at
+  editor.state.doc.descendants((node, pos) => {
+    if (node.isText && node.text.startsWith('![A cat]')) at = pos + '![A cat'.length
+  })
+  await act(async () => editor.commands.insertContentAt(at, 's'))
+  await loadFrames()
+  expect(frames()).toEqual([frame])
+  expect(pictures()[0].getAttribute('aria-label')).toBe('A cats')
+  expect(pictures()[1].textContent).toContain('Image from pics.example')
+  expect(requests).toEqual([CAT, DOG])
+})
+
+it.each([
+  ['nothing it knows', 'hello'],
+  ['no size', { state: 'loaded' }],
+  ['a size that isn’t one', { state: 'loaded', width: '1px;color:red', height: 2 }],
+  ['no width', { state: 'loaded', width: 0, height: 2 }],
+  ['a size past any image', { state: 'loaded', width: 100_001, height: 2 }],
+])('a frame that says %s counts as failed', async (_, message) => {
+  await open()
+  await pressLoad()
+  await say(CAT, message)
+  expect(pictures()[0].textContent).toContain('It couldn’t be loaded.')
+  expect(pictures()[0].querySelector('iframe')).toBeNull()
+})
+
+it('a frame that never answers counts as failed, and one that is loading does not', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await open()
+  await pressLoad()
+  await say(CAT, { state: 'loading' })
+  await act(async () => vi.advanceTimersByTimeAsync(5000))
+  expect(pictures()[0].getAttribute('aria-busy')).toBe('true')
+  expect(pictures()[1].textContent).toContain('It couldn’t be loaded.')
+  vi.useRealTimers()
+})
+
+it('a frame that loads again, as one moved in the page does, is asked again', async () => {
+  await open()
+  await pressLoad()
+  await say(CAT, LOADED)
+  await act(async () => reload(frames()[0]))
+  expect(requests).toEqual([CAT, DOG, CAT])
+  await say(CAT, LOADED)
+  expect(pictures()[0].className).toContain('is-loaded')
 })

@@ -1075,7 +1075,13 @@ body {
   outline-offset: 2px;
 }
 
-/* Holds some space while it loads; the image is laid out unseen, as a lazy one must be. */
+/* The picture, in a frame of its own; presses go to the note around it. */
+.note-content .web-picture iframe {
+  border: 0;
+  pointer-events: none;
+}
+
+/* Holds some space while it loads; the frame is laid out unseen, as a lazy one must be. */
 .note-content .web-picture.is-loading {
   display: flex;
   width: 14rem;
@@ -1087,7 +1093,7 @@ body {
   background: var(--color-stone-100);
 }
 
-.note-content .web-picture.is-loading img {
+.note-content .web-picture.is-loading iframe {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1095,7 +1101,7 @@ body {
   opacity: 0;
 }
 
-.note-content .web-picture.is-loaded img {
+.note-content .web-picture.is-loaded iframe {
   display: block;
   max-width: 100%;
   height: auto;

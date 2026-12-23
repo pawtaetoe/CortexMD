@@ -113,8 +113,40 @@ pub(crate) fn autolink_address(src: &str) -> Option<&str> {
     group(&caps, 1).filter(|address| address.len() + 2 == src.len())
 }
 
+// Where the link or image leading `src` ends, when it is one with a plain address, or None
+// when only the whole rule can tell. The rule reads an address to the last `)` before a
+// space, so in a long run of links it would read the rest of the run for each of them.
+fn plain_link_end(src: &str) -> Option<usize> {
+    if !src.starts_with(['[', '!']) {
+        return None;
+    }
+    let start = src.find("](")? + 2;
+    let address = &src[start..];
+    let is_plain = !address.starts_with(|c: char| c == '<' || c == '\u{feff}' || c.is_whitespace());
+    // A code span in the label may hold the `](`.
+    if !is_plain || src[..start].contains('`') {
+        return None;
+    }
+    let mut open = 0;
+    let mut chars = address.char_indices().take_while(|(_, c)| *c > ' ');
+    while let Some((index, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => open += 1,
+            ')' if open == 0 => return Some(start + index + 1),
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn link_parts(src: &str) -> Option<LinkParts> {
-    let caps = captures(&LINK, src)?;
+    let caps = plain_link_end(src)
+        .and_then(|end| captures(&LINK, &src[..end]))
+        .or_else(|| captures(&LINK, src))?;
     let mut whole = group(&caps, 0)?.to_string();
     let label = group(&caps, 1)?.to_string();
     let mut href = group(&caps, 2).unwrap_or("").to_string();

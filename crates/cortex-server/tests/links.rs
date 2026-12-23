@@ -265,14 +265,14 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
                 && !csp.contains("script-src 'self' 'unsafe-inline'"),
             "{csp}"
         );
-        // Images from other websites, over https alone, and only on the page itself.
+        // No other website, whatever a note holds.
         assert_eq!(
             csp,
-            "default-src 'self'; img-src 'self' https:; script-src 'self' 'wasm-unsafe-eval'; \
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
              style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
              frame-ancestors 'none'; form-action 'self'"
         );
-        assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
+        assert_eq!(headers[header::X_DNS_PREFETCH_CONTROL], "off");
         assert!(headers.get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
     }
     // Assets are the only cacheable answers; nothing else in the folder is reachable.
@@ -286,7 +286,6 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
         headers[header::CACHE_CONTROL],
         "public, max-age=31536000, immutable"
     );
-    assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
     for uri in [
         format!("/s/_assets/{ASSET}"),
         format!("/s/{segment}/api/tree"),
@@ -294,6 +293,7 @@ async fn the_shell_is_content_free_and_carries_the_public_headers() {
         let (_, headers, _) = public(&s, Method::GET, &uri, None, None).await;
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(!csp.contains("img-src"), "{uri}: {csp}");
+        assert!(csp.contains("frame-ancestors 'none'"), "{uri}: {csp}");
     }
     assert!(
         headers[header::CONTENT_TYPE]
@@ -423,6 +423,43 @@ async fn a_wrong_slug_redirects_and_a_custom_name_does_not() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (status, _, _) = public(&s, Method::GET, "/s/Acme-Plan/api/tree", None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// The only document that may reach other websites, for images alone, holds no address of one.
+#[tokio::test]
+async fn the_picture_frame_allows_https_images_and_nothing_else() {
+    let s = setup().await;
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let (status, headers, body) =
+            public(&s, Method::GET, "/s/_assets/picture", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let body = String::from_utf8(body).unwrap();
+        let nonce = body
+            .split_once("<script nonce=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .unwrap()
+            .0
+            .to_owned();
+        assert_eq!(nonce.len(), 32);
+        assert!(body.contains(&format!("<style nonce=\"{nonce}\">")));
+        assert!(!body.contains("{nonce}") && !body.contains("://"), "{body}");
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap(),
+            format!(
+                "default-src 'none'; img-src https:; script-src 'nonce-{nonce}'; \
+                 style-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; \
+                 frame-ancestors 'self'; sandbox allow-scripts"
+            )
+        );
+        assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(headers["cross-origin-embedder-policy"], "credentialless");
+        assert!(headers.get(header::SET_COOKIE).is_none());
+        seen.push(nonce);
+    }
+    assert_ne!(seen[0], seen[1]);
 }
 
 #[tokio::test]
@@ -928,7 +965,10 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
     assert_eq!(headers[header::CONTENT_TYPE], "image/png");
     assert_eq!(headers[header::CONTENT_DISPOSITION], "inline");
-    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+    assert_eq!(
+        headers[header::CONTENT_SECURITY_POLICY],
+        "sandbox; frame-ancestors 'none'"
+    );
     assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     let (status, headers, body) = public(&s, Method::HEAD, &file(first_name), None, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -949,7 +989,10 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     let downloads = |headers: &HeaderMap| {
         let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
         assert!(disposition.starts_with("attachment"), "{disposition}");
-        assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+        assert_eq!(
+            headers[header::CONTENT_SECURITY_POLICY],
+            "sandbox; frame-ancestors 'none'"
+        );
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     };
     downloads(&headers);

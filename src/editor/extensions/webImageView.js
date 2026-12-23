@@ -46,8 +46,12 @@ export const WebImageView = Extension.create({
         },
         view: () => ({
           update: ({ state }) => {
-            const { keys } = WEB_IMAGES_KEY.getState(state)
-            dropRows(rows, (key) => !keys.has(key))
+            const { shownByKey } = WEB_IMAGES_KEY.getState(state)
+            dropRows(rows, (key) => !shownByKey.has(key))
+            for (const [key, { pictures }] of rows) {
+              const images = shownByKey.get(key)
+              pictures.forEach((picture, index) => picture.rename(images[index]))
+            }
           },
         }),
         props: { decorations: (state) => WEB_IMAGES_KEY.getState(state).decorations },
@@ -113,15 +117,16 @@ function findBlocks(doc) {
 
 // The plugin's state, `{ blocks, allowed, failed }`, with a widget for each block's pictures.
 function decorated({ blocks, allowed, failed }, doc, rowFor) {
-  const keys = new Set()
+  const shownByKey = new Map()
   const widgets = []
   for (const { end, images } of blocks) {
     const shown = images.filter(({ address }) => allowed.has(address))
     if (shown.length === 0) continue
-    // The same key keeps the pictures as they are while the text around them changes.
-    let key = JSON.stringify(shown)
-    while (keys.has(key)) key += '+'
-    keys.add(key)
+    // The same key keeps the pictures as they are while the text around them changes, their
+    // alt text included.
+    let key = JSON.stringify(shown.map(({ address }) => address))
+    while (shownByKey.has(key)) key += '+'
+    shownByKey.set(key, shown)
     widgets.push(
       Decoration.widget(end, (view) => rowFor(view, key, shown), {
         key,
@@ -131,7 +136,8 @@ function decorated({ blocks, allowed, failed }, doc, rowFor) {
       }),
     )
   }
-  return { blocks, allowed, failed, keys, decorations: DecorationSet.create(doc, widgets) }
+  const decorations = DecorationSet.create(doc, widgets)
+  return { blocks, allowed, failed, shownByKey, decorations }
 }
 
 // Stops and forgets the rows whose key `isGone`.

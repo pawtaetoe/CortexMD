@@ -6,8 +6,7 @@ export async function openPdf(url) {
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
   ])
-  // The query passes by copies browsers cached before assets had the header a worker needs.
-  pdfjs.GlobalWorkerOptions.workerSrc = `${worker.default}?embedder`
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default
   return pdfjs.getDocument({ url, isEvalSupported: false, enableXfa: false })
 }
 

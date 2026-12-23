@@ -634,7 +634,10 @@ pub async fn file(
         [
             (header::CONTENT_TYPE, content_type.to_owned()),
             (header::CONTENT_DISPOSITION, disposition),
-            (header::CONTENT_SECURITY_POLICY, "sandbox".to_owned()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox; frame-ancestors 'none'".to_owned(),
+            ),
             (header::CONTENT_LENGTH, bytes.len().to_string()),
         ],
         bytes,

@@ -90,6 +90,19 @@ fn long_line_url() {
     assert_eq!(text_of(&markdown), markdown);
 }
 
+// Each is read to its own end, not to the end of the run.
+#[test]
+fn long_line_of_links_with_nothing_between() {
+    for unit in [
+        "![a](https://b.example/c_(d).png)![](https://b.example)",
+        "[a](https://b.example)[c](https://d.example)",
+    ] {
+        let markdown = unit.repeat(500);
+        assert_fast_and_stable(&markdown);
+        assert_eq!(serialize(&parse(&markdown)), format!("{markdown}\n"));
+    }
+}
+
 // Inline lexing of these is quadratic, as in marked, so they stay short.
 #[test]
 fn long_line_of_delimiters_keeps_letters() {

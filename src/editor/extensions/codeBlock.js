@@ -1,5 +1,6 @@
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
+import { withoutMissingImages } from '../diagramImages.js'
 
 // Pause after the last keystroke before redrawing a diagram.
 const REDRAW_DELAY_MS = 300
@@ -154,7 +155,8 @@ class MermaidView {
     try {
       const mermaid = await loadMermaid()
       diagramCount += 1
-      const { svg } = await mermaid.render(`mermaid-diagram-${diagramCount}`, source)
+      const id = `mermaid-diagram-${diagramCount}`
+      const { svg } = await withoutMissingImages(() => mermaid.render(id, source))
       // A newer edit or colour scheme started its own draw meanwhile.
       if (draw !== this.#draws) return
       this.#diagram.innerHTML = svg

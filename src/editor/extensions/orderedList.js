@@ -4,7 +4,7 @@ import {
   detectMarkerType,
   markerToStart,
 } from '@tiptap/extension-list'
-import { itemTokens, textAsParagraph } from './blockTokens.js'
+import { isPlainDefinition, itemBlocks, itemTokens } from './blockTokens.js'
 import { FENCE_LINE, HEADING_LINE, indentOf, startsTable, stripIndent } from './itemLines.js'
 
 const ITEM_LINE = new RegExp(`^(\\s*)(${ORDERED_LIST_MARKER_PATTERN})([.)])\\s+(.*)$`)
@@ -101,7 +101,7 @@ function itemsOf(src) {
 }
 
 // `lines` as Markdown, trimmed. A first block set in further moves back with all its lines.
-function itemBlocks(lines) {
+function blockLines(lines) {
   const first = lines.findIndex((line) => line.trim())
   if (first < 0) return ''
   const shift = startsBlock(lines, first) ? indentOf(lines[first]) : 0
@@ -126,12 +126,12 @@ function itemToken({ contentLines, raw }, lexer) {
     .map((line) => line.trimStart())
     .join('\n')
     .trim()
-  const blocks = itemBlocks(contentLines.slice(textLines.length))
+  const blocks = blockLines(contentLines.slice(textLines.length))
   return {
     type: 'list_item',
     raw,
     tokens: [
-      ...(text ? [{ type: 'paragraph', raw: text, tokens: lexer.inlineTokens(text) }] : []),
+      ...(text ? [{ type: 'paragraph', raw: text, tokens: lexer.inline(text) }] : []),
       ...(blocks ? itemTokens(lexer, blocks) : []),
     ],
   }
@@ -139,8 +139,9 @@ function itemToken({ contentLines, raw }, lexer) {
 
 // An empty item (`1.`) or one opening with a block still gets its leading paragraph, as
 // bullet items do: the schema needs one and the writer expects it.
-const withLeadingParagraph = (item) => {
-  if (item.type !== 'listItem' || item.content?.[0]?.type === 'paragraph') {
+// A definition is no item text either.
+const withLeadingParagraph = (item, defines) => {
+  if (item.type !== 'listItem' || (item.content?.[0]?.type === 'paragraph' && !defines)) {
     return item
   }
   return { ...item, content: [{ type: 'paragraph', content: [] }, ...(item.content ?? [])] }
@@ -152,10 +153,14 @@ export const CanonicalOrderedList = OrderedList.extend({
   parseMarkdown(token, helpers) {
     const items = token.items?.map((item) => ({
       ...item,
-      tokens: item.tokens?.map(textAsParagraph),
+      tokens: item.tokens && itemBlocks(item.tokens),
     }))
     const list = this.parent({ ...token, items }, helpers)
-    return list?.content ? { ...list, content: list.content.map(withLeadingParagraph) } : list
+    if (!list?.content) return list
+    const content = list.content.map((item, index) =>
+      withLeadingParagraph(item, isPlainDefinition(token.items[index].tokens?.[0])),
+    )
+    return { ...list, content }
   },
 
   markdownTokenizer: {

@@ -4,13 +4,14 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use super::extensions::BlockStarts;
+use super::extensions::{BlockStarts, escape_table_cell_pipes};
 use super::rules::{
     ANY_LINE, BLOCK_CODE, BLOCKQUOTE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE,
-    PARAGRAPH, TABLE, TEXT,
+    PARAGRAPH, TABLE, TABLE_DELIMITER, TEXT,
 };
 use super::{Align, Cell, Kind, Lexer, LinkDef, Token, shared};
 use crate::js::{self, captures, group, re, test};
+use crate::links::is_safe_href;
 
 // `src.substring(n)` for a token raw that is a prefix of `src`.
 pub(super) fn advance(src: &str, n: usize) -> &str {
@@ -264,6 +265,36 @@ pub(super) fn split_cells(row: &str, count: Option<usize>) -> Vec<String> {
         .collect()
 }
 
+// Whether `header` over `delimiter` starts a table, which takes as many cells in both.
+pub(crate) fn opens_table(header: &str, delimiter: &str) -> bool {
+    table_columns(delimiter).is_some_and(|columns| {
+        !js::is_blank(header) && {
+            let cells = |row: &str| split_cells(row, None).len();
+            cells(header) == columns || cells(&escape_table_cell_pipes(header)) == columns
+        }
+    })
+}
+
+pub(super) fn starts_with_table(src: &str) -> bool {
+    let mut lines = src.split('\n');
+    lines
+        .next()
+        .zip(lines.next())
+        .is_some_and(|(header, delimiter)| opens_table(header, delimiter))
+}
+
+// How many columns a table's delimiter row has; `None` for any other line.
+pub(super) fn table_columns(line: &str) -> Option<usize> {
+    if !line.contains(['|', ':']) || !test(&TABLE_DELIMITER, line) {
+        return None;
+    }
+    Some(
+        line.split(['|', ':', ' '])
+            .filter(|run| !run.is_empty())
+            .count(),
+    )
+}
+
 // `^ *-+: *$` right, `^ *:-+: *$` center, `^ *:-+ *$` left.
 fn align_of(cell: &str) -> Option<Align> {
     let inner = cell.trim_matches(' ');
@@ -406,12 +437,15 @@ impl Lexer {
                     }
                 }
                 _ => {
-                    if let std::collections::hash_map::Entry::Vacant(entry) = self.links.entry(tag)
-                    {
-                        entry.insert(LinkDef {
+                    let repeated = self.links.contains_key(&tag);
+                    if !repeated {
+                        let link = LinkDef {
                             href: token.href.clone(),
                             title: token.title.clone(),
-                        });
+                        };
+                        self.links.insert(tag, link);
+                    }
+                    if !repeated || !is_safe_href(&token.href) {
                         tokens.push(token);
                     }
                 }
@@ -852,12 +886,16 @@ impl Lexer {
     }
 
     pub(super) fn builtin_table(&mut self, src: &str) -> Option<Token> {
+        // First, as the rule reads every row.
+        if !starts_with_table(src) {
+            return None;
+        }
         let caps = captures(&TABLE, src)?;
         let delimiter = group(&caps, 2)?;
         if !delimiter.contains([':', '|']) {
             return None;
         }
-        let headers = split_cells(group(&caps, 1)?, None);
+        let mut headers = split_cells(group(&caps, 1)?, None);
         let stripped = delimiter.strip_prefix('|').unwrap_or(delimiter);
         let stripped = match stripped.trim_end_matches(' ').strip_suffix('|') {
             Some(rest) => rest,
@@ -881,6 +919,14 @@ impl Lexer {
 
         let mut token = Token::new(Kind::Table, group(&caps, 0)?);
         token.align = aligns.iter().map(|a| align_of(a)).collect();
+        // GFM drops cells past the header's; they get columns of their own, so none is lost.
+        let columns = rows
+            .iter()
+            .map(|row| split_cells(row, None))
+            .filter_map(|cells| cells.iter().rposition(|cell| !cell.is_empty()))
+            .fold(headers.len(), |columns, last| columns.max(last + 1));
+        headers.resize(columns, String::new());
+        token.align.resize(columns, None);
         for header in &headers {
             token.header.push(Cell {
                 tokens: self.queue_inline(header),

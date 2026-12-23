@@ -177,13 +177,16 @@ class MermaidView {
   }
 }
 
-// Backticks one longer than any fence-like run opening a line of `code`, at least three,
-// so no content line closes the block. Mirrors md-codec's `code_block_fence`.
-function codeBlockFence(code) {
+// One longer than any fence-like run opening a line of `code`, at least three, so no content
+// line closes the block. Tildes only for a language with a backtick, which ends a fence of
+// backticks. Mirrors md-codec's `code_block_fence`.
+function codeBlockFence(code, language) {
+  const mark = language.includes('`') ? '~' : '`'
+  const opening = new RegExp(`^ {0,3}(${mark}*)`)
   const longest = code
     .split('\n')
-    .reduce((most, line) => Math.max(most, /^ {0,3}(`*)/.exec(line)[1].length), 0)
-  return '`'.repeat(Math.max(longest + 1, 3))
+    .reduce((most, line) => Math.max(most, opening.exec(line)[1].length), 0)
+  return mark.repeat(Math.max(longest + 1, 3))
 }
 
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
@@ -196,7 +199,7 @@ export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).ex
   renderMarkdown(node, h) {
     const language = node.attrs?.language || ''
     const code = node.content ? h.renderChildren(node.content) : ''
-    const fence = codeBlockFence(code)
+    const fence = codeBlockFence(code, language)
     return `${fence}${language}\n${code}\n${fence}`
   },
 

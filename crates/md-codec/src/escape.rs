@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, WS, re, test};
+use crate::lexer::opens_table;
 
 // Inline math `$x$`, not followed by a digit or `$`.
 pub(crate) static INLINE_MATH: LazyLock<Regex> =
@@ -213,6 +214,32 @@ pub(crate) fn escape_block_starts(markdown: &str) -> String {
                 format!("\\{}", caps.get(1).map_or("", |m| m.as_str()))
             };
             format!("{escaped}{rest}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// Escapes each delimiter row that would make the line above it a table's header.
+// `in_item_text`: the text of an ordered or task item, where only a line with a pipe below
+// the first starts one.
+pub(crate) fn escape_table_starts(markdown: &str, in_item_text: bool) -> String {
+    let lines: Vec<&str> = markdown.split('\n').collect();
+    let starts_table = |at: usize| {
+        let Some(header) = at.checked_sub(1).map(|above| lines[above]) else {
+            return false;
+        };
+        (!in_item_text || (at > 1 && header.contains('|'))) && opens_table(header, lines[at])
+    };
+    lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            if starts_table(at) {
+                let indent = line.len() - line.trim_start_matches(' ').len();
+                format!("{}\\{}", &line[..indent], &line[indent..])
+            } else {
+                (*line).to_string()
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")

@@ -1,5 +1,6 @@
 import { ListItem, getListMarker } from '@tiptap/extension-list'
-import { textAsParagraph } from './blockTokens.js'
+import { escapeTableStarts } from '../escapeMarkdownText.js'
+import { itemBlocks } from './blockTokens.js'
 import { HEADING_LINE } from './itemLines.js'
 
 const EMPTY_ITEM_TEXT = '&nbsp;'
@@ -51,7 +52,11 @@ const readsBackEmpty = (block, markdown, ordered) =>
 export function renderItem(node, h, prefix, { indent = h.indent(''), indentFirst = true } = {}) {
   const [first, ...blocks] = node.content
   const indented = (markdown) => markdown.replaceAll('\n', `\n${indent}`)
-  const main = h.renderChildren([first])
+  const text = h.renderChildren([first])
+  const main =
+    first.type === 'paragraph'
+      ? escapeTableStarts(text, !indentFirst || node.type === 'taskItem')
+      : text
   let output = `${prefix}${indentFirst ? indented(main) : main}`
   let previous = first
   blocks.forEach((block, index) => {
@@ -70,7 +75,7 @@ export function renderItem(node, h, prefix, { indent = h.indent(''), indentFirst
 // List item that keeps every block it holds, and whose lines stay in the item.
 export const CanonicalListItem = ListItem.extend({
   parseMarkdown(token, helpers) {
-    const tokens = token.tokens?.map(textAsParagraph)
+    const tokens = token.tokens && itemBlocks(token.tokens)
     // Upstream turns a leading heading into a paragraph; under an empty one it stays.
     const leading = tokens?.[0]?.type === 'heading' ? [{ type: 'paragraph', tokens: [] }] : []
     return this.parent({ ...token, tokens: tokens && [...leading, ...tokens] }, helpers)

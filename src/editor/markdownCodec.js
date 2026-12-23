@@ -4,7 +4,10 @@ import { trimEdgeWhitespace } from './edgeWhitespace.js'
 import { emphasisMask } from './emphasisMask.js'
 import { OpenBrackets, escapeInlineText } from './escapeMarkdownText.js'
 import { createExtensions } from './extensions/index.js'
+import { definitionsAsParagraphs } from './extensions/blockTokens.js'
 import { blockquote } from './extensions/quoteTokenizer.js'
+import { isPlainLink } from './linkAddress.js'
+import { tableTokenizer } from './tableRows.js'
 
 // Containers opened inside each other before the rest stays text, as md-codec's `MAX_NESTING`.
 const MAX_NESTING = 100
@@ -31,6 +34,17 @@ function listDelimiter(parent, index = 0) {
   return (before.length - 1 - other) % 2 ? ')' : '.'
 }
 
+// marked's definition tokenizer `upstream`, except that a repeated definition of a link no app
+// opens is kept, under a tag no reference names: marked drops it.
+const definitionTokenizer = (upstream) =>
+  function (src) {
+    const token = upstream.call(this, src)
+    const repeated = token && isPlainLink(token) && token.tag in this.lexer.tokens.links
+    return repeated ? { ...token, tag: Symbol(token.tag) } : token
+  }
+
+const hasMark = (node, type) => Boolean(node?.marks?.some((mark) => mark.type === type))
+
 // Replaces upstream's escape-everything pass with context-aware escaping.
 // Overrides non-public methods: @tiptap/markdown is pinned and the fixture tests guard upgrades.
 class CanonicalMarkdownManager extends MarkdownManager {
@@ -38,11 +52,17 @@ class CanonicalMarkdownManager extends MarkdownManager {
   // Of the text block being written.
   #brackets = new OpenBrackets()
   #beforeWikilink = new Set()
+  // Links no app opens that stand as written, and each text right after one, by that link.
+  #plainSources = new Set()
+  #afterPlainLink = new Map()
 
   // On the marked instance, as upstream lexes the task items of a mixed list with its own lexer.
   constructor(options) {
     super(options)
-    this.markedInstance.use({ tokenizer: { blockquote } })
+    const { def, table } = this.markedInstance.Tokenizer.prototype
+    this.markedInstance.use({
+      tokenizer: { blockquote, def: definitionTokenizer(def), table: tableTokenizer(table) },
+    })
   }
 
   // - Past `MAX_NESTING`, quotes, lists and block extensions are not opened, as in md-codec.
@@ -96,7 +116,23 @@ class CanonicalMarkdownManager extends MarkdownManager {
         lexer.state.top = top
       }
     }
-    return { ...helpers, itemBlockTokens }
+    // `read`, dropping the text it queued when it finds nothing: a paragraph that goes on takes
+    // the last one queued for its own.
+    const attempt = (read) => {
+      const { length } = lexer.inlineQueue
+      const token = read()
+      if (!token) lexer.inlineQueue.length = length
+      return token
+    }
+    // Inline tokens that fill in later, once every link definition is known.
+    const inline = (src) => lexer.inline(src)
+    // The check makes a lexer of its own, which the shared tokenizer would go on filling.
+    const isParagraphContinuation = (line) => {
+      const continues = helpers.isParagraphContinuation(line)
+      this.markedInstance.defaults.tokenizer.lexer = lexer
+      return continues
+    }
+    return { ...helpers, itemBlockTokens, attempt, inline, isParagraphContinuation }
   }
 
   // A mixed list's task items are read from `raw`: a code fence on the marker line moves to
@@ -109,8 +145,79 @@ class CanonicalMarkdownManager extends MarkdownManager {
     return super.parseListToken({ ...token, items })
   }
 
+  parseTokens(tokens, ...args) {
+    return super.parseTokens(definitionsAsParagraphs(tokens), ...args)
+  }
+
+  // An address without slashes in `<...>`, like `<tel:1>`, comes as a tag.
+  parseInlineTokens(tokens) {
+    return super.parseInlineTokens(
+      tokens.map((token) =>
+        token.type === 'html' && isPlainLink(token)
+          ? { ...token, type: 'link', href: token.raw.slice(1, -1) }
+          : token,
+      ),
+    )
+  }
+
+  // Whether `source` still reads as nothing but links no app opens; edited text may not.
+  #readsAsPlainLinks(source) {
+    const lexer = this.createLexer()
+    const { reflink, nolink } = lexer.tokenizer.rules.inline
+    for (const { index } of source.matchAll(/\[/g)) {
+      const rest = source.slice(index)
+      const match = reflink.exec(rest) ?? nolink.exec(rest)
+      const tag = (match?.[2] || match?.[1])?.replace(/\s+/g, ' ').toLowerCase()
+      if (tag) lexer.tokens.links[tag] = { href: 'plain:' }
+    }
+    const tokens = lexer.inlineTokens(source)
+    return tokens.length > 0 && tokens.every(isPlainLink)
+  }
+
+  // Whether `source` still reads as nothing but definitions of such links.
+  #readsAsPlainDefinitions(source) {
+    const tokens = this.createLexer().lex(source)
+    return tokens.length > 0 && tokens.every((token) => token.type === 'def' && isPlainLink(token))
+  }
+
+  // Whether `text` right after the reference link `link` would turn it into another link or,
+  // at a paragraph's start, into a definition.
+  #joinsReference({ source, leadsParagraph }, text) {
+    if (!source.endsWith(']') || !/^[(:]/.test(text)) return false
+    const { tokenizer } = this.createLexer()
+    const joined = source + text
+    return Boolean(
+      tokenizer.link(joined) || (leadsParagraph && tokenizer.rules.block.def.test(joined)),
+    )
+  }
+
+  #notePlainLinks(nodes, parent) {
+    this.#plainSources = new Set()
+    this.#afterPlainLink = new Map()
+    if (!Array.isArray(nodes)) return
+    nodes.forEach((node, index) => {
+      if (node.type !== 'text' || !hasMark(node, 'plainLink')) return
+      const next = nodes[index + 1]
+      const leadsParagraph =
+        parent?.type === 'paragraph' &&
+        index <= 1 &&
+        nodes.slice(0, index).every((before) => /^ *$/.test(before.text ?? '-'))
+      const leadsLines = leadsParagraph && (!next || /^ *(?:\n|$)/.test(next.text ?? '-'))
+      if (
+        this.#readsAsPlainLinks(node.text) ||
+        (leadsLines && this.#readsAsPlainDefinitions(node.text))
+      ) {
+        this.#plainSources.add(node)
+      }
+      if (next?.type === 'text' && !next.marks?.length) {
+        this.#afterPlainLink.set(next, { source: node.text, leadsParagraph })
+      }
+    })
+  }
+
   renderNodes(nodes, ...args) {
-    const outer = [this.#brackets, this.#beforeWikilink]
+    const outer = [this.#brackets, this.#beforeWikilink, this.#plainSources, this.#afterPlainLink]
+    this.#notePlainLinks(nodes, args[0])
     this.#brackets = new OpenBrackets()
     // A mark's closing delimiter would stand between.
     const opensWikilink = (node, index) =>
@@ -119,7 +226,7 @@ class CanonicalMarkdownManager extends MarkdownManager {
     try {
       return super.renderNodes(nodes, ...args)
     } finally {
-      ;[this.#brackets, this.#beforeWikilink] = outer
+      ;[this.#brackets, this.#beforeWikilink, this.#plainSources, this.#afterPlainLink] = outer
     }
   }
 
@@ -133,6 +240,7 @@ class CanonicalMarkdownManager extends MarkdownManager {
   }
 
   encodeTextForMarkdown(text, node, parentNode) {
+    if (this.#plainSources.has(node)) return text
     const markTypes = (node.marks ?? []).map((mark) =>
       typeof mark === 'string' ? mark : mark.type,
     )
@@ -145,7 +253,14 @@ class CanonicalMarkdownManager extends MarkdownManager {
     // A heading underlined with `---` may span lines; `#` headings hold one.
     const line = parentNode?.type === 'heading' ? text.replace(LINE_BREAK, ' ') : text
     const beforeWikilink = this.#beforeWikilink.has(node)
-    return escapeInlineText(encodeHtmlEntities(line), inLink, this.#brackets, beforeWikilink)
+    const escaped = escapeInlineText(
+      encodeHtmlEntities(line),
+      inLink,
+      this.#brackets,
+      beforeWikilink,
+    )
+    const link = this.#afterPlainLink.get(node)
+    return link && this.#joinsReference(link, escaped) ? `\\${escaped}` : escaped
   }
 }
 

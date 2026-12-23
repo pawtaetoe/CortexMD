@@ -282,6 +282,8 @@ pub enum Mark {
         #[serde(default)]
         attrs: ReviewAttrs,
     },
+    // Text holding the source of a link no app opens, such as `[a](obsidian://b)`.
+    PlainLink,
     #[serde(other)]
     Unknown,
 }
@@ -310,6 +312,7 @@ impl Mark {
             Mark::Underline => "underline",
             Mark::Link { .. } => "link",
             Mark::ReviewHighlight { .. } => "reviewHighlight",
+            Mark::PlainLink => "plainLink",
             Mark::Unknown => "unknown",
         }
     }

@@ -29,9 +29,15 @@ fn html_interrupt() -> String {
 }
 
 // GFM table, without its leading caret.
+// A table's header over its delimiter row.
+fn gfm_table_head() -> String {
+    format!(r" *([^\n ](?>{DOT}*))\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)",)
+}
+
 fn gfm_table_body() -> String {
     format!(
-        r" *([^\n ](?>{DOT}*))\n {{0,3}}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html})(?>{DOT}*)(?:\n|$))*)\n*|$)",
+        r"{head}(?:\n((?:(?! *\n|{hr}|{heading}|{bq}|{code}|{fences}|{list}|{html})(?>{DOT}*)(?:\n|$))*)\n*|$)",
+        head = gfm_table_head(),
         hr = hr_body(),
         heading = heading_interrupt(),
         bq = BLOCKQUOTE_INTERRUPT,
@@ -44,7 +50,8 @@ fn gfm_table_body() -> String {
 
 fn paragraph_body(with_table: bool) -> String {
     let table = if with_table {
-        format!("|{}", gfm_table_body())
+        // Without the rows, which can be long and change nothing here.
+        format!(r"|{}(?:\n|$)", gfm_table_head())
     } else {
         String::new()
     };
@@ -115,6 +122,9 @@ pub(crate) static DEF: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static TABLE: LazyLock<Regex> =
     LazyLock::new(|| re_unlimited(&format!("^{}", gfm_table_body())));
+// The delimiter row of `TABLE`.
+pub(crate) static TABLE_DELIMITER: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^ {0,3}(?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?$"));
 pub(crate) static TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"^[^\n]+"));
 
 // Inline grammar.

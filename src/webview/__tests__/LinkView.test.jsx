@@ -231,6 +231,17 @@ describe('LinkView', () => {
     expect(container.querySelector('nav[aria-label="Pages"]').textContent).toContain('Budget')
   })
 
+  it('shows links to other apps as text, with nothing to open', async () => {
+    serve()
+    const written = '[a](obsidian://x) <slack://y> ![b](file:///z) [c](java&#115;cript:x)'
+    routes['GET api/page'] = () =>
+      json(200, { path: 'plan.md', text: `${written} [d](https://x.y)\n`, rev: 'rev-1' })
+    await render()
+    const links = [...container.querySelectorAll('.note-content :is(a, img)')]
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['https://x.y'])
+    expect(container.querySelector('.note-content').textContent).toContain(written)
+  })
+
   it('reads only on a read link: nothing to edit, make or bin', async () => {
     serve()
     await render()

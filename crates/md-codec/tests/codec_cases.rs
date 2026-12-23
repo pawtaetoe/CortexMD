@@ -298,24 +298,163 @@ fn page_and_section_embeds_round_trip_unchanged() {
     assert_eq!(round_trip(mixed), mixed);
 }
 
-// docs/agent/03 §3: only http, https, mailto and relative hrefs become links.
+// docs/03 §3: only http, https, mailto and relative hrefs become links.
 #[test]
-fn links_with_other_schemes_stay_text() {
+fn only_web_mail_and_relative_addresses_become_links() {
     for (markdown, link) in [
         ("[a](https://x.y)\n", true),
         ("[a](MAILTO:me@x.y)\n", true),
         ("[a](notes/b.md)\n", true),
+        ("[a](<My note: b.md>)\n", true),
+        ("[a](obsidian://x)\n", false),
         ("[a](javascript:alert(1))\n", false),
-        ("[a](data:text/html,x)\n", false),
+        ("[a](java&#115;cript:x)\n", false),
+        ("[a](java&Tab;script&colon;x)\n", false),
+        ("[a](< javascript:x>)\n", false),
+        ("[a](DATA:text/html,x)\n", false),
         ("[a](file:///etc/passwd)\n", false),
+        ("<file:///etc/passwd>\n", false),
+        ("![a](data:image/png,x)\n", false),
     ] {
         let doc = to_json(&parse(markdown));
-        let marks = &doc["content"][0]["content"][0]["marks"];
-        assert_eq!(marks.is_array(), link, "{markdown:?}");
+        let mark = &doc["content"][0]["content"][0]["marks"][0]["type"];
+        assert_eq!(
+            mark,
+            if link { "link" } else { "plainLink" },
+            "{markdown:?}"
+        );
         if !link {
             assert_eq!(text_of(&doc), markdown.trim_end(), "{markdown:?}");
-            assert_eq!(round_trip(markdown), format!("\\{markdown}"));
         }
+    }
+}
+
+#[test]
+fn links_with_other_schemes_are_saved_as_written() {
+    for markdown in [
+        "see [a *b* \\_c](obsidian://x?a=1&b=2 \"t\") end\n",
+        "x [**a**][r] y\n\n[r]: obsidian://x \"t\"\n",
+        "[r][]\n\n[r]: obsidian://x \"t\"\n",
+        "[r]\n\n[r]: obsidian://x \"t\"\n",
+        "1. [a][r]\n\n[r]: obsidian://x \"t\"\n",
+        "- [ ] [a][r]\n\n[r]: obsidian://x \"t\"\n",
+        "<details>\n<summary>[a][r]</summary>\n\nb\n\n</details>\n\n[r]: obsidian://x \"t\"\n",
+        "[a]\\(b)\n\n[a]: slack://x\n",
+        "[a]: obsidian://x\n[b]: <slack://y z>\ntext\n",
+        "> [a]: obsidian://x\n",
+        "[a]: obsidian://x\n[a]: slack://y\n",
+        "<obsidian://x>\n",
+        "call <tel:123> *now*\n",
+        "![a](obsidian://x \"t\")\n",
+        "t ![a][r] u\n\n[r]: obsidian://x \"t\"\n",
+        "[![a](slack://x)](https://s.t)\n",
+        "**x [a](slack://y) z**\n",
+        "| a                 | b   |\n| ----------------- | --- |\n| [`c\\|d`](obs://x) | e   |\n",
+        "[a](JaVaScript:alert(1))\n",
+        "[a](java&#115;cript&colon;x)\n",
+        "[a](< javascript:x>)\n",
+        "[a](data:text/html,<b>x</b>)\n",
+        "<file:///etc/passwd>\n",
+        "\\[a](obsidian://x)\n",
+    ] {
+        assert_eq!(round_trip(markdown), markdown);
+    }
+}
+
+#[test]
+fn an_edited_link_with_another_scheme_is_saved_as_its_text() {
+    let doc = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+        { "type": "text", "text": "[a](obsidian://x", "marks": [{ "type": "plainLink" }] },
+        { "type": "text", "text": " *b*" },
+    ] }] });
+    assert_eq!(stable_markdown(&doc), "\\[a](obsidian://x \\*b\\*\n");
+}
+
+#[test]
+fn uneven_tables_stay_text() {
+    for (markdown, expected) in [
+        (
+            "| Name | Age |\n| --- |\n| Bob | 3 |\n",
+            "| Name | Age |\n| --- |\n| Bob | 3 |\n",
+        ),
+        (
+            "| Name |\n| --- | --- |\n| Bob | 3 |\n",
+            "| Name |\n| --- | --- |\n| Bob | 3 |\n",
+        ),
+        (
+            "a\n| N | A |\n| --- |\n| B | 3 |\nb\n",
+            "a\n| N | A |\n| --- |\n| B | 3 |\nb\n",
+        ),
+        (
+            "- x\n  | N | A |\n  | --- |\n  | B | 3 |\n",
+            "- x\n  | N | A |\n  | --- |\n  | B | 3 |\n",
+        ),
+        (
+            "- | N | A |\n  | --- |\n  | B | 3 |\n",
+            "- | N | A |\n  | --- |\n  | B | 3 |\n",
+        ),
+        (
+            "- [ ] x\n  | N | A |\n  | --- |\n",
+            "- [ ] x\n  | N | A |\n  | --- |\n",
+        ),
+        (
+            "1. x\n   | N | A |\n   | --- |\n",
+            "1. x\n| N | A |\n| --- |\n",
+        ),
+        (
+            "> | N | A |\n> | --- |\n> | B | 3 |\n",
+            "> | N | A |\n> | --- |\n> | B | 3 |\n",
+        ),
+        (
+            "| N | A |\n| :-- |\n| B | 3 |\n",
+            "| N | A |\n| :-- |\n| B | 3 |\n",
+        ),
+        (
+            "| a \\| b | c |\n| --- | --- | --- |\n",
+            "| a | b | c |\n\\| --- | --- | --- |\n",
+        ),
+        (
+            "x | y | z\n--- | ---\n1 | 2 | 3\n",
+            "x | y | z\n\\--- | ---\n1 | 2 | 3\n",
+        ),
+        (
+            "a\n| N | A |\n| --- |\n| x | y |\n| --- | --- |\n| 1 | 2 |\n",
+            "a\n| N | A |\n| --- |\n\n| x   | y   |\n| --- | --- |\n| 1   | 2   |\n",
+        ),
+        ("a | b\n\\| --- | --- |\n", "a | b\n\\| --- | --- |\n"),
+    ] {
+        assert!(
+            !types(&to_json(&parse(markdown)))[1].contains("table"),
+            "{markdown:?}"
+        );
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn table_rows_of_another_length_keep_their_cells() {
+    for (markdown, expected) in [
+        (
+            "| N | A |\n| :-: | --: |\n| 1 | 2 | 3 |\n",
+            "| N   | A   |     |\n| :---: | ---: | --- |\n| 1   | 2   | 3   |\n",
+        ),
+        (
+            "| N | A |\n| --- | --- |\n| 1 | 2 | |\n",
+            "| N   | A   |\n| --- | --- |\n| 1   | 2   |\n",
+        ),
+        (
+            "| N | A |\n| --- | --- |\n| 1 |\n",
+            "| N   | A   |\n| --- | --- |\n| 1   |     |\n",
+        ),
+    ] {
+        assert_saves_as(markdown, expected);
+    }
+}
+
+#[test]
+fn a_code_language_with_a_backtick_keeps_its_tildes() {
+    for markdown in ["~~~a`b\nx\n~~~\n", "~~~~a`b\n~~~\n~~~~\n"] {
+        assert_eq!(round_trip(markdown), markdown);
     }
 }
 

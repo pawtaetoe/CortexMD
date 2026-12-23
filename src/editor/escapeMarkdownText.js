@@ -1,4 +1,5 @@
 import { INLINE_MATH_PATTERN } from './extensions/math.js'
+import { opensTable } from './tableRows.js'
 
 // Backslash before `$` misparses upstream, so dollars use an entity.
 const DOLLAR_ENTITY = '&#36;'
@@ -106,6 +107,18 @@ export function escapeBlockStarts(markdown) {
     .split('\n')
     .map((line) => line.replace(BLOCK_START, escapeBlockMarker))
     .join('\n')
+}
+
+// Escapes each delimiter row that would make the line above it a table's header.
+// `inItemText`: the text of an ordered or task item, where only a line with a pipe below the
+// first starts one.
+export function escapeTableStarts(markdown, inItemText = false) {
+  const lines = markdown.split('\n')
+  const startsTable = (at) =>
+    at > 0 &&
+    (!inItemText || (at > 1 && lines[at - 1].includes('|'))) &&
+    opensTable(lines[at - 1], lines[at])
+  return lines.map((line, at) => (startsTable(at) ? line.replace(/^ */, '$&\\') : line)).join('\n')
 }
 
 function escapeBlockMarker(_match, marker, digits, delimiter, dollars) {

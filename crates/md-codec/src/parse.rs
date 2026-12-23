@@ -8,6 +8,7 @@ use fancy_regex::Regex;
 
 use crate::js::{self, DOT, WS, captures, group, re, test};
 use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token};
+use crate::links::{definitions_as_paragraphs, is_plain_definition, is_plain_link};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -29,7 +30,6 @@ static HTML_CLOSE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?i)^</[{WS}]*[A-Za-z0-9_-]+")));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| re(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(lt|gt|quot|amp));"));
-static SCHEME: LazyLock<Regex> = LazyLock::new(|| re(r"^[A-Za-z][A-Za-z0-9+.\-]*:"));
 
 const NBSP_MARKDOWN: &str = "&nbsp;";
 const NBSP: &str = "\u{A0}";
@@ -106,16 +106,6 @@ pub(crate) fn decode_entities(text: &str) -> String {
     out
 }
 
-// Only these schemes become links (docs/03 §3, Untrusted Markdown).
-fn is_safe_href(href: &str) -> bool {
-    // Relative hrefs name no scheme and stay links.
-    let Ok(Some(scheme)) = SCHEME.find(href) else {
-        return true;
-    };
-    let scheme = scheme.as_str().to_ascii_lowercase();
-    matches!(scheme.as_str(), "http:" | "https:" | "mailto:")
-}
-
 fn node(kind: NodeKind) -> Node {
     Node::from(kind)
 }
@@ -124,6 +114,14 @@ fn text(text: impl Into<String>) -> Node {
     node(NodeKind::Text {
         text: text.into(),
         marks: None,
+    })
+}
+
+// The source of a link no app opens.
+fn plain_link(token: &Token) -> Node {
+    node(NodeKind::Text {
+        text: token.raw.clone(),
+        marks: Some(vec![Mark::PlainLink]),
     })
 }
 
@@ -177,10 +175,10 @@ fn ensure_leading_paragraph(mut content: Vec<Node>) -> Vec<Node> {
 // Lexed text in a list item becomes a paragraph: as a bare text node,
 // text after a block in a tight item kept its escapes literally.
 fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
-    tokens
-        .iter()
-        .map(|token| {
-            let mut token = token.clone();
+    definitions_as_paragraphs(tokens)
+        .into_owned()
+        .into_iter()
+        .map(|mut token| {
             if token.kind == Kind::Text && !token.tokens.borrow().is_empty() {
                 token.kind = Kind::Paragraph;
             }
@@ -222,7 +220,7 @@ fn mark_for(token: &Token) -> Option<Mark> {
         Kind::Del => Mark::Strike,
         Kind::Underline => Mark::Underline,
         Kind::Codespan => Mark::Code,
-        Kind::Link if is_safe_href(&token.href) => Mark::Link {
+        Kind::Link => Mark::Link {
             attrs: LinkAttrs {
                 href: token.href.clone(),
                 title: token.title.clone(),
@@ -248,6 +246,21 @@ fn apply_mark(mark: &Mark, content: Vec<Node>) -> Vec<Node> {
             child
         })
         .collect()
+}
+
+fn without_plain_links(mut content: Vec<Node>) -> Vec<Node> {
+    for child in &mut content {
+        if let Some(marks) = child.kind.marks_mut() {
+            *marks = marks
+                .take()
+                .map(|marks| {
+                    let kept = marks.into_iter().filter(|mark| *mark != Mark::PlainLink);
+                    kept.collect::<Vec<_>>()
+                })
+                .filter(|marks| !marks.is_empty());
+        }
+    }
+    content
 }
 
 // `marksEqual`: same marks in any order.
@@ -286,6 +299,7 @@ impl Parser {
     }
 
     fn parse_tokens(&mut self, tokens: &[Token], implicit_paragraphs: bool) -> Vec<Node> {
+        let tokens = &*definitions_as_paragraphs(tokens);
         let tokens: Vec<Cow<'_, Token>> = if implicit_paragraphs {
             extract_absorbed_blank_lines(tokens)
         } else {
@@ -439,7 +453,8 @@ impl Parser {
         let tokens = token.tokens.borrow();
         let kind = match token.kind {
             Kind::Paragraph => {
-                if tokens.len() == 1 && tokens[0].kind == Kind::Image {
+                if tokens.len() == 1 && tokens[0].kind == Kind::Image && !is_plain_link(&tokens[0])
+                {
                     return Some(self.parse_tokens(&tokens, false));
                 }
                 let content = self.parse_inline(&tokens);
@@ -604,8 +619,8 @@ impl Parser {
     }
 
     fn mark_content(&mut self, token: &Token, tokens: &[Token]) -> Vec<Node> {
-        if token.kind == Kind::Link && !is_safe_href(&token.href) {
-            return vec![text(token.raw.clone())];
+        if is_plain_link(token) {
+            return vec![plain_link(token)];
         }
         self.parse_inline(tokens)
     }
@@ -678,8 +693,14 @@ impl Parser {
             .collect();
         // An empty item (`1.`) or one opening with a block still gets its leading
         // paragraph, as bullet items do: the schema needs one and the writer expects it.
-        if content.is_empty() {
-            content.push(paragraph(Vec::new()));
+        // A definition is no item text either.
+        let defines = item
+            .tokens
+            .borrow()
+            .first()
+            .is_some_and(is_plain_definition);
+        if content.is_empty() || defines {
+            content.insert(0, paragraph(Vec::new()));
         }
         node(NodeKind::ListItem {
             content: Some(ensure_leading_paragraph(content)),
@@ -744,6 +765,8 @@ impl Parser {
         while index < tokens.len() {
             let token = &tokens[index];
             match token.kind {
+                _ if is_plain_link(token) => result.push(plain_link(token)),
+                Kind::Text if token.text.is_empty() => {}
                 Kind::Text => result.push(text(decode_entities(&token.text))),
                 Kind::Escape => result.push(text(token.text.clone())),
                 Kind::Html => {
@@ -778,13 +801,18 @@ impl Parser {
                 }
                 _ => {
                     let children = token.tokens.borrow();
-                    if token.kind == Kind::Link && !is_safe_href(&token.href) {
-                        result.push(text(token.raw.clone()));
-                    } else if let Some(mark) = mark_for(token) {
+                    if let Some(mark) = mark_for(token) {
                         let content = if token.kind == Kind::Codespan {
                             vec![text(token.text.clone())]
                         } else {
                             self.parse_inline(&children)
+                        };
+                        // The label's own escapes are gone by now, so a link inside one that
+                        // has any may have been written as text.
+                        let content = if token.kind == Kind::Link && token.raw.contains("\\[") {
+                            without_plain_links(content)
+                        } else {
+                            content
                         };
                         result.extend(apply_mark(&mark, content));
                     } else if matches!(token.kind, Kind::Br | Kind::InlineMath | Kind::Wikilink) {

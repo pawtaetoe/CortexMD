@@ -7,7 +7,7 @@ const atomChar = '￼';
 const _hardBreak = 'hardBreak';
 
 // A Tiptap mark: `bold`, `italic`, `strike`, `code`, `underline`, `link` (href, title),
-// `reviewHighlight` (commentId), or another kind kept as read.
+// `reviewHighlight` (commentId), `plainLink` (source of a link no app opens), or another kind kept as read.
 @immutable
 class Mark {
   const Mark(this.type, [this.attrs]);
@@ -37,7 +37,7 @@ class Mark {
   };
 
   // Text typed right after this mark takes it too, except links and review anchors.
-  bool get inclusive => type != 'link' && type != 'reviewHighlight';
+  bool get inclusive => !const {'link', 'plainLink', 'reviewHighlight'}.contains(type);
 
   Map<String, Object?> toJson() => {'type': type, 'attrs': ?attrs};
 

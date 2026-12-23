@@ -47,6 +47,11 @@ fn long_line_of_plain_text() {
     assert_eq!(text_of(&markdown), markdown);
 }
 
+#[test]
+fn many_uneven_tables_in_one_paragraph() {
+    assert_fast_and_stable(&"| a | b |\n| --- |\n".repeat(1_000));
+}
+
 // Past the regex backtrack limit, which once dropped the whole run.
 #[test]
 fn very_long_line_of_plain_text() {

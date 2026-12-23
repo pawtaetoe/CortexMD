@@ -202,6 +202,23 @@ describe.each([
       ['bracket before a wikilink', '\\[[[w]]\n', '\\[[[w]]\n'],
       ['bracket before a wikilink and a link end', '\\[[[w|a]](u)\n', '\\[[[w|a]](u)\n'],
       ['emphasized bracket before a wikilink', '*[*[[w]]\n', '*[*[[w]]\n'],
+      [
+        'row longer than the header',
+        '| N | A |\n| :-: | --: |\n| 1 | 2 | 3 |\n',
+        '| N   | A   |     |\n| :---: | ---: | --- |\n| 1   | 2   | 3   |\n',
+      ],
+      [
+        'row with blank extra cells',
+        '| N | A |\n| --- | --- |\n| 1 | 2 | |\n',
+        '| N   | A   |\n| --- | --- |\n| 1   | 2   |\n',
+      ],
+      [
+        'row shorter than the header',
+        '| N | A |\n| --- | --- |\n| 1 |\n',
+        '| N   | A   |\n| --- | --- |\n| 1   |     |\n',
+      ],
+      ['tilde fence with a backtick in its language', '~~~a`b\nx\n~~~\n', '~~~a`b\nx\n~~~\n'],
+      ['the same around tildes', '~~~~a`b\n~~~\n~~~~\n', '~~~~a`b\n~~~\n~~~~\n'],
       ['backslash ending a line of raw HTML', '<b>\nq\\\nr\n', '&lt;b&gt;\nq\\\\\nr\n'],
       ['neighbouring numbered lists', '1. a\n\n1) b\n\n1. c\n', '1. a\n\n1) b\n\n1. c\n'],
       [
@@ -314,6 +331,113 @@ describe.each([
       const quote = { type: 'blockquote', content: [{ type: 'paragraph', content: text('a ') }] }
       expect(codec.serialize({ type: 'doc', content: [quote] })).toBe('> a \n')
     })
+  })
+
+  describe('tables whose `---` row has another number of columns stay text', () => {
+    it.each([
+      [
+        'fewer delimiter columns',
+        '| Name | Age |\n| --- |\n| Bob | 3 |\n',
+        '| Name | Age |\n| --- |\n| Bob | 3 |\n',
+      ],
+      [
+        'more delimiter columns',
+        '| Name |\n| --- | --- |\n| Bob | 3 |\n',
+        '| Name |\n| --- | --- |\n| Bob | 3 |\n',
+      ],
+      [
+        'under a line of text',
+        'a\n| N | A |\n| --- |\n| B | 3 |\nb\n',
+        'a\n| N | A |\n| --- |\n| B | 3 |\nb\n',
+      ],
+      [
+        'in a bullet',
+        '- x\n  | N | A |\n  | --- |\n  | B | 3 |\n',
+        '- x\n  | N | A |\n  | --- |\n  | B | 3 |\n',
+      ],
+      [
+        'on a bullet line',
+        '- | N | A |\n  | --- |\n  | B | 3 |\n',
+        '- | N | A |\n  | --- |\n  | B | 3 |\n',
+      ],
+      ['in a task', '- [ ] x\n  | N | A |\n  | --- |\n', '- [ ] x\n  | N | A |\n  | --- |\n'],
+      ['in a numbered item', '1. x\n   | N | A |\n   | --- |\n', '1. x\n| N | A |\n| --- |\n'],
+      [
+        'in a quote',
+        '> | N | A |\n> | --- |\n> | B | 3 |\n',
+        '> | N | A |\n> | --- |\n> | B | 3 |\n',
+      ],
+      [
+        'with an alignment colon',
+        '| N | A |\n| :-- |\n| B | 3 |\n',
+        '| N | A |\n| :-- |\n| B | 3 |\n',
+      ],
+      [
+        'with an escaped pipe in its header',
+        '| a \\| b | c |\n| --- | --- | --- |\n',
+        '| a | b | c |\n\\| --- | --- | --- |\n',
+      ],
+      [
+        'without outer pipes',
+        'x | y | z\n--- | ---\n1 | 2 | 3\n',
+        'x | y | z\n\\--- | ---\n1 | 2 | 3\n',
+      ],
+      [
+        'above an even table',
+        'a\n| N | A |\n| --- |\n| x | y |\n| --- | --- |\n| 1 | 2 |\n',
+        'a\n| N | A |\n| --- |\n\n| x   | y   |\n| --- | --- |\n| 1   | 2   |\n',
+      ],
+      ['escaped to stay text', 'a | b\n\\| --- | --- |\n', 'a | b\n\\| --- | --- |\n'],
+    ])('%s', (_name, markdown, expected) => {
+      expect(codec.parse(markdown).content[0].type).not.toBe('table')
+      expect(roundTrip(markdown)).toBe(expected)
+      expect(roundTrip(expected)).toBe(expected)
+    })
+  })
+
+  describe('links no app opens are saved as written', () => {
+    it.each([
+      ['inline', 'see [a *b* \\_c](obsidian://x?a=1&b=2 "t") end\n'],
+      ['reference', 'x [**a**][r] y\n\n[r]: obsidian://x "t"\n'],
+      ['collapsed reference', '[r][]\n\n[r]: obsidian://x "t"\n'],
+      ['shortcut reference', '[r]\n\n[r]: obsidian://x "t"\n'],
+      ['reference in a numbered item', '1. [a][r]\n\n[r]: obsidian://x "t"\n'],
+      ['reference in a task', '- [ ] [a][r]\n\n[r]: obsidian://x "t"\n'],
+      [
+        'reference in a toggle title',
+        '<details>\n<summary>[a][r]</summary>\n\nb\n\n</details>\n\n[r]: obsidian://x "t"\n',
+      ],
+      ['reference before text like a link’s', '[a]\\(b)\n\n[a]: slack://x\n'],
+      ['definitions above text', '[a]: obsidian://x\n[b]: <slack://y z>\ntext\n'],
+      ['definition in a quote', '> [a]: obsidian://x\n'],
+      ['repeated definition', '[a]: obsidian://x\n[a]: slack://y\n'],
+      ['autolink', '<obsidian://x>\n'],
+      ['autolink without slashes', 'call <tel:123> *now*\n'],
+      ['image', '![a](obsidian://x "t")\n'],
+      ['reference image', 't ![a][r] u\n\n[r]: obsidian://x "t"\n'],
+      ['image in a web link', '[![a](slack://x)](https://s.t)\n'],
+      ['bold', '**x [a](slack://y) z**\n'],
+      [
+        'in a table',
+        '| a                 | b   |\n| ----------------- | --- |\n| [`c\\|d`](obs://x) | e   |\n',
+      ],
+      ['javascript', '[a](JaVaScript:alert(1))\n'],
+      ['javascript with entities', '[a](java&#115;cript&colon;x)\n'],
+      ['javascript after a space', '[a](< javascript:x>)\n'],
+      ['data', '[a](data:text/html,<b>x</b>)\n'],
+      ['file', '<file:///etc/passwd>\n'],
+      ['escaped by hand', '\\[a](obsidian://x)\n'],
+    ])('%s', (_name, markdown) => {
+      expect(roundTrip(markdown)).toBe(markdown)
+      expect(JSON.stringify(codec.parse(markdown))).not.toMatch(/"href":"(?!https)/)
+    })
+  })
+
+  it('an edited link no app opens is saved as its text', () => {
+    const plain = { type: 'text', text: '[a](obsidian://x', marks: [{ type: 'plainLink' }] }
+    const content = [plain, { type: 'text', text: ' *b*' }]
+    const doc = { type: 'doc', content: [{ type: 'paragraph', content }] }
+    expect(codec.serialize(doc)).toBe('\\[a](obsidian://x \\*b\\*\n')
   })
 
   it('neighbouring numbered lists from the editor stay apart', () => {

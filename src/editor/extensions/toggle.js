@@ -81,7 +81,7 @@ export const Toggle = Details.extend({
       return {
         type: 'details',
         raw: src.slice(0, open[0].length + rest.length),
-        summary: lexer.inlineTokens(open[1]),
+        summary: lexer.inline(open[1]),
         tokens: blockTokens(lexer, rest.body),
       }
     },

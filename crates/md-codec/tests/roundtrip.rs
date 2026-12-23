@@ -151,12 +151,44 @@ fn table() -> impl Strategy<Value = String> {
     })
 }
 
+// Rows of any length, a header and its delimiter row included: a table only when those two
+// agree, else text.
+fn uneven_table() -> impl Strategy<Value = String> {
+    let cells = |cell: BoxedStrategy<String>| {
+        prop::collection::vec(cell, 1..4).prop_map(|cells| format!("| {} |", cells.join(" | ")))
+    };
+    let delimiter = prop::sample::select(vec!["---", ":--", "--:", ":-:"]).prop_map(str::to_string);
+    (
+        prop::option::of(word()),
+        cells(plain().boxed()),
+        cells(delimiter.boxed()),
+        prop::collection::vec(cells(plain().boxed()), 0..3),
+    )
+        .prop_map(|(above, header, delimiter, rows)| {
+            let head = above.into_iter().chain([header, delimiter]);
+            head.chain(rows).collect::<Vec<_>>().join("\n")
+        })
+}
+
+// Links and definitions no app opens.
+fn plain_link() -> impl Strategy<Value = String> {
+    (word(), word(), 0..5).prop_map(|(label, address, form)| match form {
+        0 => format!("x [{label}](obsidian://{address}) y"),
+        1 => format!("![{label}](slack://{address} \"t\")"),
+        2 => format!("<obsidian://{address}>"),
+        3 => format!("[*{label}*][{address}]\n\n[{address}]: obsidian://{label}"),
+        _ => format!("[{label}]: obsidian://{address}"),
+    })
+}
+
 fn leaf_block() -> impl Strategy<Value = String> {
     prop_oneof![
         5 => paragraph(),
         2 => heading(),
         2 => code_block(),
         1 => table(),
+        1 => uneven_table(),
+        1 => plain_link(),
         1 => Just("---".to_string()),
         // A list whose only item is empty.
         1 => Just("-".to_string()),

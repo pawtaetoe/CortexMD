@@ -8,11 +8,12 @@ use fancy_regex::Regex;
 
 use crate::edge_whitespace;
 use crate::escape::{
-    OpenBrackets, encode_html_entities, escape_block_starts, escape_inline_text, link_destination,
-    link_title,
+    OpenBrackets, encode_html_entities, escape_block_starts, escape_inline_text,
+    escape_table_starts, link_destination, link_title,
 };
 use crate::js::{self, WS, re, test};
 use crate::lexer::HEADING_LINE;
+use crate::links::{joins_reference, reads_as_plain_definitions, reads_as_plain_links};
 use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
@@ -33,6 +34,7 @@ fn mark_rank(mark: &Mark) -> usize {
         Mark::Strike => 4,
         Mark::Underline => 5,
         Mark::ReviewHighlight { .. } => 6,
+        Mark::PlainLink => 7,
         Mark::Unknown => usize::MAX,
     }
 }
@@ -71,9 +73,11 @@ fn shortest_unused_backtick_run(text: &str) -> usize {
     length
 }
 
-// Backticks one longer than any fence-like run opening a line of `code`, at least three,
-// so no content line closes the block.
-fn code_block_fence(code: &str) -> String {
+// One longer than any fence-like run opening a line of `code`, at least three, so no content
+// line closes the block. Tildes only for a language with a backtick, which ends a fence of
+// backticks.
+fn code_block_fence(code: &str, language: &str) -> String {
+    let mark = if language.contains('`') { '~' } else { '`' };
     let longest = code
         .split('\n')
         .map(|line| {
@@ -82,12 +86,12 @@ fn code_block_fence(code: &str) -> String {
             if indent > 3 {
                 0
             } else {
-                unindented.len() - unindented.trim_start_matches('`').len()
+                unindented.len() - unindented.trim_start_matches(mark).len()
             }
         })
         .max()
         .unwrap_or(0);
-    "`".repeat((longest + 1).max(3))
+    mark.to_string().repeat((longest + 1).max(3))
 }
 
 fn mark_opening(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
@@ -106,7 +110,7 @@ fn mark_opening(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
             let (fence, padding) = code_fence(mark_text.unwrap_or(""));
             format!("{fence}{padding}")
         }
-        Mark::Unknown => String::new(),
+        Mark::PlainLink | Mark::Unknown => String::new(),
     }
 }
 
@@ -129,7 +133,7 @@ fn mark_closing(mark: &Mark, mode: Mode, mark_text: Option<&str>) -> String {
             let (fence, padding) = code_fence(mark_text.unwrap_or(""));
             format!("{padding}{fence}")
         }
-        Mark::Unknown => String::new(),
+        Mark::PlainLink | Mark::Unknown => String::new(),
     }
 }
 
@@ -465,6 +469,24 @@ fn encode_text(
     )
 }
 
+// Whether a link no app opens is written as it stands: it still reads as one, or, on the first
+// lines of a paragraph, as its definition.
+fn is_plain_source(node: &Node, leads_paragraph: bool, next: Option<&Node>) -> bool {
+    let NodeKind::Text { text, .. } = &node.kind else {
+        return false;
+    };
+    if !node.kind.marks().contains(&Mark::PlainLink) {
+        return false;
+    }
+    let ends_line = |next: &Node| {
+        node_text(next)
+            .map(|text| text.trim_start_matches(' '))
+            .is_some_and(|text| text.is_empty() || text.starts_with('\n'))
+    };
+    let leads_lines = leads_paragraph && next.is_none_or(ends_line);
+    reads_as_plain_links(text) || (leads_lines && reads_as_plain_definitions(text))
+}
+
 // `renderNodesWithMarkBoundaries`.
 fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usize) -> String {
     let pieces = expel_mark_whitespace(nodes);
@@ -489,6 +511,15 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         i.and_then(|i| spans.get(i))
             .and_then(|s| s.get(key))
             .map(String::as_str)
+    };
+
+    // Whether a paragraph starts with piece `at`, but for its indent.
+    let leads_paragraph = |at: usize| {
+        matches!(parent.kind(), Some(NodeKind::Paragraph { .. }))
+            && at <= 1
+            && pieces[..at].iter().all(|piece| {
+                node_text(&piece.node).is_some_and(|text| text.chars().all(|c| c == ' '))
+            })
     };
 
     for (i, piece) in pieces.iter().enumerate() {
@@ -528,7 +559,22 @@ fn render_nodes(nodes: &[Node], parent: Parent<'_>, separator: &str, level: usiz
         };
 
         let marks = node.kind.marks();
-        let mut content = encode_text(text, marks, parent, next, &mut brackets);
+        let previous = i.checked_sub(1).map(|at| pieces[at].node.as_ref());
+        let mut content = if is_plain_source(node, leads_paragraph(i), next) {
+            text.clone()
+        } else {
+            encode_text(text, marks, parent, next, &mut brackets)
+        };
+        if let Some(NodeKind::Text {
+            text: link,
+            marks: Some(link_marks),
+        }) = previous.map(|node| &node.kind)
+            && marks.is_empty()
+            && link_marks.contains(&Mark::PlainLink)
+            && joins_reference(link, &content, leads_paragraph(i - 1))
+        {
+            content.insert(0, '\\');
+        }
         let current = MarkMap::<Mark>::from_marks(marks);
 
         // Marks to open: ending here first, then continuing, inner first within each.
@@ -735,7 +781,20 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
                     String::new()
                 }
             }
-            Some(content) => escape_block_starts(&children(content, "", level)),
+            Some(content) => {
+                let markdown = escape_block_starts(&children(content, "", level));
+                // An item escapes its own text, by how its list reads it.
+                let is_item_text = index == 0
+                    && matches!(
+                        parent.kind(),
+                        Some(NodeKind::ListItem { .. } | NodeKind::TaskItem { .. })
+                    );
+                if is_item_text {
+                    markdown
+                } else {
+                    escape_table_starts(&markdown, false)
+                }
+            }
         },
         NodeKind::Heading { attrs, content } => match content {
             None => String::new(),
@@ -825,7 +884,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, level: usize) -> S
             let code = content
                 .as_ref()
                 .map_or_else(String::new, |content| children(content, "", level));
-            let fence = code_block_fence(&code);
+            let fence = code_block_fence(&code, language);
             format!("{fence}{language}\n{code}\n{fence}")
         }
         NodeKind::BlockMath { attrs } => format!("$$\n{}\n$$", attrs.latex),
@@ -998,7 +1057,12 @@ fn render_nested(
     indent_main: bool,
 ) -> String {
     let main = content.first().map_or_else(String::new, |first| {
-        render_nodes(std::slice::from_ref(first), me, "", level)
+        let main = render_nodes(std::slice::from_ref(first), me, "", level);
+        if !matches!(first.kind, NodeKind::Paragraph { .. }) {
+            return main;
+        }
+        let in_task = matches!(me.kind(), Some(NodeKind::TaskItem { .. }));
+        escape_table_starts(&main, align_to_prefix || in_task)
     });
     let main = if indent_main {
         main.split('\n')

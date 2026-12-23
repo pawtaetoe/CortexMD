@@ -9,6 +9,7 @@ mod edge_whitespace;
 mod escape;
 mod js;
 mod lexer;
+mod links;
 mod model;
 mod parse;
 mod serialize;

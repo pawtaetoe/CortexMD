@@ -93,6 +93,37 @@ describe('setLink', () => {
 })
 
 describe('links written in a note', () => {
+  it('refuses schemes no app opens', () => {
+    open('Some plain words\n')
+    select('plain')
+    expect(setLink(editor, 'obsidian://x')).toBe(false)
+    expect(setLink(editor, 'ftp://x.y')).toBe(false)
+    expect(markdown()).toBe('Some plain words\n')
+  })
+
+  it.each([
+    '[a](obsidian://x)\n',
+    '<obsidian://x>\n',
+    '![a](slack://x)\n',
+    '[a][r]\n\n[r]: obsidian://x\n',
+    '[a](JaVaScript:alert(1))\n',
+    '[a](java&#115;cript:x)\n',
+    '[a](data:text/html,x)\n',
+    '[a](file:///etc)\n',
+  ])('shows %j as text, with nothing to open, and saves it as written', (written) => {
+    open(written)
+    expect(editor.view.dom.querySelector('a, img')).toBeNull()
+    expect(editor.view.dom.textContent).toBe(written.replaceAll('\n', ''))
+    expect(markdown()).toBe(written)
+  })
+
+  it('opens no link the document holds with such an address', () => {
+    open('[a](https://x.y)\n')
+    const doc = JSON.parse(JSON.stringify(editor.getJSON()).replace('https://x.y', 'ftp://x.y'))
+    editor.commands.setContent(doc)
+    expect(editor.view.dom.querySelector('a').getAttribute('href')).toBe('')
+  })
+
   it.each(['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,x', 'vbscript:x'])(
     'never draws %s as a live address',
     (href) => {

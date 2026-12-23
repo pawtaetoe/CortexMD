@@ -307,6 +307,20 @@ void main() {
 
       expect(inline.marksAt(2), [Mark.bold]);
     });
+
+    test('text typed after a link no app opens is plain', () {
+      final inline = Inline.fromJson([
+        {
+          'type': 'text',
+          'text': '[a](obsidian://b)',
+          'marks': [
+            {'type': 'plainLink'},
+          ],
+        },
+      ]);
+
+      expect(inline.marksAt(17), isEmpty);
+    });
   });
 
   group('Markdown shortcuts', () {

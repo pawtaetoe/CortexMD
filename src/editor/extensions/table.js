@@ -1,4 +1,5 @@
 import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
+import { unevenTableStart } from '../tableRows.js'
 
 // Column widths live in a comment line just above the table, in pixels, `-` for a column
 // left to share the rest: `<!-- column-widths: 160 - 240 -->` (docs/03 §3).
@@ -58,20 +59,23 @@ export const CanonicalTable = Table.extend({
     ...upstream,
     start: (src) => {
       const comment = src.search(/^<!-- column-widths:/m)
-      const table = upstream.start(src)
+      const table = unevenTableStart(src)
       if (comment < 0) return table
       return table < 0 ? comment : Math.min(comment, table)
     },
     tokenize(src, tokens, helper) {
       const line = WIDTHS_LINE.exec(src)
-      if (!line) return upstream.tokenize.call(this, src, tokens, helper)
+      if (!line) return helper.attempt(() => upstream.tokenize(src, tokens, helper))
       // Only a table right below the comment takes it; otherwise it stays text. Lexing
       // just up to the blank line keeps later tables from being lexed again and again.
       const rest = src.slice(line[0].length)
       const end = rest.indexOf('\n\n')
-      const [table] = helper.blockTokens(end < 0 ? rest : rest.slice(0, end + 1))
-      if (table?.type !== 'table' || !rest.startsWith(table.raw)) return undefined
-      return { ...table, raw: line[0] + table.raw, widths: parseColumnWidths(line[1]) }
+      const body = end < 0 ? rest : rest.slice(0, end + 1)
+      const table = helper.attempt(() => {
+        const [first] = helper.blockTokens(body)
+        return first?.type === 'table' && rest.startsWith(first.raw) ? first : undefined
+      })
+      return table && { ...table, raw: line[0] + table.raw, widths: parseColumnWidths(line[1]) }
     },
   },
 

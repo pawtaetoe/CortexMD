@@ -8,6 +8,7 @@ import { CanonicalListItem } from './listItem.js'
 import { LineStartBlockMath, StrictInlineMath } from './math.js'
 import { CanonicalOrderedList } from './orderedList.js'
 import { CanonicalParagraph } from './paragraph.js'
+import { PlainLink } from './plainLink.js'
 import { ReviewHighlight } from './reviewHighlight.js'
 import { CanonicalTable, TableCell, TableHeader, TableRow } from './table.js'
 import { CanonicalTaskItem, CanonicalTaskList } from './taskList.js'
@@ -48,5 +49,6 @@ export function createExtensions() {
     Wikilink,
     FileEmbed,
     ReviewHighlight,
+    PlainLink,
   ]
 }

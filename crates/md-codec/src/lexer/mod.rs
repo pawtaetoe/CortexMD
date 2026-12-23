@@ -6,7 +6,9 @@ mod extensions;
 mod inline;
 pub(crate) mod rules;
 
+pub(crate) use block::opens_table;
 pub(crate) use extensions::{FENCE_LINE, HEADING_LINE, to_roman};
+pub(crate) use inline::{autolink_address, starts_inline_link};
 
 use std::cell::RefCell;
 use std::collections::HashMap;

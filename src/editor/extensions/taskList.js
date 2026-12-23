@@ -1,4 +1,5 @@
 import { TaskItem, TaskList } from '@tiptap/extension-list'
+import { opensTable, tableColumns } from '../tableRows.js'
 import { itemTokens } from './blockTokens.js'
 import { FENCE_LINE, indentOf, startsTable, stripIndent } from './itemLines.js'
 import { renderItem } from './listItem.js'
@@ -46,9 +47,16 @@ function itemToken([, { length: indent }, mark, content], nested, lexer) {
     lines = [content, ...alignFencedLines(content, lines)]
     text = ''
   }
+  // The probe knows no line above, so it takes any delimiter row for a table's.
+  const inUnevenTable = (line, at) =>
+    !/^\s*- /.test(line) &&
+    tableColumns(line) !== null &&
+    !opensTable(at ? lines[at - 1] : text, line)
   const end = lines.findIndex(
     (line, at) =>
-      !line.trim() || startsTable(line, lines[at + 1]) || !lexer.isParagraphContinuation(line),
+      !line.trim() ||
+      startsTable(line, lines[at + 1]) ||
+      !(inUnevenTable(line, at) || lexer.isParagraphContinuation(line)),
   )
   const textLines = end < 0 ? lines : lines.slice(0, end)
   const blocks = lines.slice(textLines.length).join('\n')
@@ -58,7 +66,7 @@ function itemToken([, { length: indent }, mark, content], nested, lexer) {
     raw: '',
     checked: mark !== ' ',
     text,
-    tokens: lexer.inlineTokens(text),
+    tokens: lexer.inline(text),
     nestedTokens: blocks.trim() ? itemTokens(lexer, blocks) : undefined,
   }
 }

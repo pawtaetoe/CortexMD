@@ -3,11 +3,12 @@
 // - block: fileEmbed, details, callout, blockMath, table, taskList, orderedList;
 // - inline: reviewHighlight, wikilink, inlineMath, underline.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
-use super::block::advance;
+use super::block::{advance, opens_table, starts_with_table, table_columns};
 use super::{Kind, Lexer, MAX_NESTING, Token, shared};
 use crate::escape::INLINE_MATH;
 use crate::js::{self, DOT, WS, captures, group, re, test};
@@ -106,6 +107,13 @@ impl Needle {
 pub(super) struct BlockStarts<'a> {
     base: &'a str,
     cache: [Option<(usize, Option<usize>)>; 5],
+    uneven_table: Option<UnevenTable>,
+}
+
+// The next uneven table for every position in `searched`, which ends at it or at the block's end.
+struct UnevenTable {
+    searched: Range<usize>,
+    at: Option<usize>,
 }
 
 impl<'a> BlockStarts<'a> {
@@ -113,7 +121,37 @@ impl<'a> BlockStarts<'a> {
         Self {
             base,
             cache: [None; 5],
+            uneven_table: None,
         }
+    }
+
+    // First line after `after`, in the same run of text, over a delimiter row of another width.
+    // The paragraph rule ends the text there as for a table; a cut lets it go on.
+    fn next_uneven_table(&mut self, after: usize) -> Option<usize> {
+        if let Some(known) = &self.uneven_table
+            && known.searched.contains(&after)
+        {
+            return known.at;
+        }
+        let mut start = after;
+        let mut lines = self.base[after..].split('\n').peekable();
+        let mut at = None;
+        while let Some(line) = lines.next() {
+            let Some(next) = lines.peek() else { break };
+            if start > after && js::is_blank(line) {
+                break;
+            }
+            if start > after && table_columns(next).is_some() && !opens_table(line, next) {
+                at = Some(start);
+                break;
+            }
+            start += line.len() + 1;
+        }
+        self.uneven_table = Some(UnevenTable {
+            searched: after..start.max(after + 1),
+            at,
+        });
+        at
     }
 
     // First position after `after` (a char boundary) that follows a line terminator and matches.
@@ -167,13 +205,8 @@ impl<'a> BlockStarts<'a> {
                 offer(found - at);
             }
         }
-        // Upstream table start: a pipe row over a delimiter row, at index 0 only.
-        let mut lines = tmp.split('\n');
-        if let (Some(first), Some(second)) = (lines.next(), lines.next())
-            && is_table_delimiter(second)
-            && first.contains('|')
-        {
-            offer(0);
+        if let Some(found) = self.next_uneven_table(at) {
+            offer(found - at);
         }
         if !lone_surrogate && test(&TASK_START, tmp) {
             offer(0);
@@ -182,19 +215,8 @@ impl<'a> BlockStarts<'a> {
     }
 }
 
-// `/^[ \t|:]*-[ \t|:-]*$/` plus a pipe.
-fn is_table_delimiter(line: &str) -> bool {
-    let allowed = |c: char| matches!(c, ' ' | '\t' | '|' | ':');
-    let Some(dash) = line.find('-') else {
-        return false;
-    };
-    line[..dash].chars().all(allowed)
-        && line[dash..].chars().all(|c| allowed(c) || c == '-')
-        && line.contains('|')
-}
-
 // Escapes pipes inside code spans on a table row (upstream `escapeTableCellPipes`).
-fn escape_table_cell_pipes(line: &str) -> String {
+pub(super) fn escape_table_cell_pipes(line: &str) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut result = String::with_capacity(line.len() + 4);
     let mut i = 0;
@@ -492,7 +514,7 @@ fn starts_block(lines: &[String]) -> bool {
 }
 
 fn starts_table(line: &str, next: Option<&String>) -> bool {
-    line.contains('|') && next.is_some_and(|next| is_table_delimiter(next))
+    line.contains('|') && next.is_some_and(|next| opens_table(line, next))
 }
 
 fn starts_toggle(line: &str, next: &str) -> bool {
@@ -653,7 +675,7 @@ impl Lexer {
             .or_else(|| self.details(src))
             .or_else(|| self.callout(src))
             .or_else(|| Self::block_math(src))
-            .or_else(|| self.canonical_table(src))
+            .or_else(|| self.attempt(|lexer| lexer.canonical_table(src)))
             .or_else(|| self.task_list(src))
             .or_else(|| self.ordered_list(src))
     }
@@ -827,7 +849,7 @@ impl Lexer {
         let close_end = lines[..=index].join("\n").len();
         let length = close_end + usize::from(index < lines.len() - 1);
         let mut token = Token::new(Kind::Details, &src[..open_raw.len() + length]);
-        token.summary = shared(self.inline_tokens(group(&open, 1).unwrap_or("")));
+        token.summary = self.queue_inline(group(&open, 1).unwrap_or(""));
         token.tokens = shared(self.container_tokens(&body));
         Some(token)
     }
@@ -872,6 +894,17 @@ impl Lexer {
         Some(token)
     }
 
+    // `read`, dropping the text it queued when it finds nothing: a paragraph that goes on takes
+    // the last one queued for its own.
+    fn attempt(&mut self, read: impl FnOnce(&mut Self) -> Option<Token>) -> Option<Token> {
+        let queued = self.queue.len();
+        let token = read(self);
+        if token.is_none() {
+            self.queue.truncate(queued);
+        }
+        token
+    }
+
     fn canonical_table(&mut self, src: &str) -> Option<Token> {
         let Some(line) = captures(&WIDTHS_LINE, src) else {
             return self.upstream_table(src);
@@ -892,14 +925,10 @@ impl Lexer {
     }
 
     fn upstream_table(&mut self, src: &str) -> Option<Token> {
-        let candidate = &src[..src.find("\n\n").unwrap_or(src.len())];
-        let mut lines = candidate.split('\n');
-        let (Some(_), Some(separator)) = (lines.next(), lines.next()) else {
-            return None;
-        };
-        if !is_table_delimiter(separator) {
+        if !starts_with_table(src) {
             return None;
         }
+        let candidate = &src[..src.find("\n\n").unwrap_or(src.len())];
         let preprocessed = preprocess_table_pipes(candidate);
         if preprocessed == candidate {
             return None;
@@ -1031,7 +1060,7 @@ impl Lexer {
 
             let mut token = Token::new(Kind::TaskItem, "");
             token.checked = Some(checked);
-            token.tokens = shared(self.inline_tokens(&main_content));
+            token.tokens = self.queue_inline(&main_content);
             token.text = main_content;
             token.nested_tokens = nested_tokens;
             items.push(token);
@@ -1047,9 +1076,14 @@ impl Lexer {
     fn parse_continuation(&mut self, main: &str, lines: &[String]) -> (String, String) {
         let mut count = 0;
         for (index, line) in lines.iter().enumerate() {
+            // The probe below knows no line above, so it takes any delimiter row for a table's.
+            let above = index.checked_sub(1).map_or(main, |above| &lines[above]);
+            let in_uneven_table = !line.trim_start().starts_with("- ")
+                && table_columns(line).is_some()
+                && !opens_table(above, line);
             if js::is_blank(line)
                 || starts_table(line, lines.get(index + 1))
-                || !self.is_paragraph_continuation(line)
+                || !(in_uneven_table || self.is_paragraph_continuation(line))
             {
                 break;
             }
@@ -1117,7 +1151,7 @@ impl Lexer {
         let mut tokens = Vec::new();
         if !main_text.is_empty() {
             let mut paragraph = Token::new(Kind::Paragraph, main_text.clone());
-            paragraph.tokens = shared(self.inline_tokens(&main_text));
+            paragraph.tokens = self.queue_inline(&main_text);
             tokens.push(paragraph);
         }
         let blocks = item_blocks(block_lines);

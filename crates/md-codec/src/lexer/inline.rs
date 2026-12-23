@@ -97,6 +97,17 @@ struct LinkParts {
     title: String,
 }
 
+// Whether `src` starts with an inline link or image.
+pub(crate) fn starts_inline_link(src: &str) -> bool {
+    link_parts(src).is_some()
+}
+
+// The address in `<...>` when that is all of `src`.
+pub(crate) fn autolink_address(src: &str) -> Option<&str> {
+    let caps = captures(&AUTOLINK, src)?;
+    group(&caps, 1).filter(|address| address.len() + 2 == src.len())
+}
+
 fn link_parts(src: &str) -> Option<LinkParts> {
     let caps = captures(&LINK, src)?;
     let mut whole = group(&caps, 0)?.to_string();
@@ -406,13 +417,26 @@ impl Lexer {
         let caps = captures(&REFLINK, src).or_else(|| captures(&NOLINK, src))?;
         let whole = group(&caps, 0)?;
         let label = group(&caps, 1).unwrap_or("");
-        let reference = group(&caps, 2).filter(|r| !r.is_empty()).unwrap_or(label);
-        let key = collapse_ws(reference).to_lowercase();
-        let Some(link) = self.links.get(&key).cloned() else {
+        let Some(link) = self.links.get(&reference_key(&caps)).cloned() else {
             let first = whole.chars().next().map(String::from).unwrap_or_default();
             return Some(link_text(Kind::Text, &first, &first));
         };
         Some(self.output_link(whole, label, &link))
+    }
+
+    // Gives every reference in `src` an address, for text read apart from its note.
+    pub(crate) fn define_references(&mut self, src: &str, href: &str) {
+        for (at, _) in src.match_indices('[') {
+            let rest = &src[at..];
+            let Some(caps) = captures(&REFLINK, rest).or_else(|| captures(&NOLINK, rest)) else {
+                continue;
+            };
+            let link = LinkDef {
+                href: href.to_string(),
+                title: None,
+            };
+            self.links.insert(reference_key(&caps), link);
+        }
     }
 
     fn em_strong(&mut self, src: &str, masked: &str, prev: Prev) -> Option<Token> {
@@ -587,6 +611,15 @@ impl Lexer {
         token.tokens = shared(vec![link_text(Kind::Text, &whole, &whole)]);
         Some(token)
     }
+}
+
+// The definition a reference link's match names.
+fn reference_key(caps: &Captures) -> String {
+    let reference = group(caps, 2)
+        .filter(|reference| !reference.is_empty())
+        .or_else(|| group(caps, 1))
+        .unwrap_or("");
+    collapse_ws(reference).to_lowercase()
 }
 
 // `raw.slice(n, -n)` for ASCII delimiters.

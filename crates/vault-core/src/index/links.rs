@@ -66,6 +66,9 @@ pub fn note_links(text: &str) -> Vec<NoteLink<'_>> {
 // `[[gh:…]]` references to issues, where note links are found; malformed ones are skipped.
 pub fn gh_links(text: &str) -> Vec<GhLink> {
     let mut links = Vec::new();
+    if !text.contains(GH_SCHEME) {
+        return links;
+    }
     for inner in plain_wikilink_inners(text) {
         let inner_text = &text[inner.clone()];
         let raw = &inner_text[..inner_text.find('|').unwrap_or(inner_text.len())];
@@ -88,6 +91,9 @@ pub fn gh_links(text: &str) -> Vec<GhLink> {
 // path is skipped.
 pub fn space_links(text: &str) -> Vec<SpaceLink<'_>> {
     let mut links = Vec::new();
+    if !text.contains(SPACE_SCHEME) {
+        return links;
+    }
     for inner in plain_wikilink_inners(text) {
         let inner_text = &text[inner.clone()];
         let raw = &inner_text[..inner_text.find(['|', '#']).unwrap_or(inner_text.len())];
@@ -315,8 +321,16 @@ pub(crate) fn wikilink_inners(text: &str) -> Vec<(Range<usize>, bool)> {
 // Every link of `text` outside fenced code, placed in `text`. One is in inline code only when
 // its line and its paragraph both say so, to every reader.
 fn text_links(text: &str) -> Vec<LineLink> {
+    if !text.contains(OPEN) {
+        return Vec::new();
+    }
     let lines = code_free_lines(text);
-    let paragraphs = paragraphs(text, &lines);
+    // Only code around a link counts.
+    let mut paragraphs = match text.contains('`') {
+        true => paragraphs(text, &lines),
+        false => Vec::new(),
+    };
+    paragraphs.retain(|paragraph| text[paragraph.clone()].contains(OPEN));
     let mut readings = [inline_code_ranges, plain_code_ranges].map(|code_ranges| {
         paragraphs
             .iter()

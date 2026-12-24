@@ -21,9 +21,10 @@ pub(crate) fn code_free_lines(text: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
     let mut offset = 0;
     let mut blocks = Blocks::default();
+    let fenced = holds_fence(text);
     for raw in text.split_inclusive('\n') {
         let line = raw.trim_end_matches(['\n', '\r']);
-        if !blocks.is_code(line) {
+        if !(fenced && blocks.is_code(line)) {
             lines.push((offset, line));
         }
         offset += raw.len();
@@ -33,6 +34,9 @@ pub(crate) fn code_free_lines(text: &str) -> Vec<(usize, &str)> {
 
 // Whether `text` can be read to end inside a fenced code block.
 pub(crate) fn ends_in_code(text: &str) -> bool {
+    if !holds_fence(text) {
+        return false;
+    }
     let mut blocks = Blocks::default();
     for line in text.lines() {
         blocks.is_code(line);
@@ -41,17 +45,30 @@ pub(crate) fn ends_in_code(text: &str) -> bool {
     blocks.readings.iter().any(open)
 }
 
+// Whether `text` holds the marks of a fence anywhere, without which none of it is fenced code.
+fn holds_fence(text: &str) -> bool {
+    FENCE_MARKS
+        .iter()
+        .any(|mark| text.contains(&mark.to_string().repeat(MIN_FENCE)))
+}
+
 // The ways to read a text, line by line.
 struct Blocks {
     readings: Vec<Reading>,
+    // Those of the line before, kept for their memory.
+    spent: Vec<Reading>,
     after_blank: bool,
+    // Whether the last line was code, if it was blank: one more then changes nothing.
+    blank_code: Option<bool>,
 }
 
 impl Default for Blocks {
     fn default() -> Self {
         Self {
             readings: vec![Reading::default()],
+            spent: Vec::new(),
             after_blank: true,
+            blank_code: None,
         }
     }
 }
@@ -59,18 +76,50 @@ impl Default for Blocks {
 impl Blocks {
     // Whether the next line, `line`, is fenced code or a fence.
     fn is_code(&mut self, line: &str) -> bool {
+        let blank = line.bytes().all(|byte| matches!(byte, b' ' | b'\t'));
+        if blank && let Some(code) = self.blank_code {
+            return code;
+        }
         let mut code = true;
-        let mut readings: Vec<Reading> = Vec::new();
-        for reading in self.readings.drain(..) {
-            for (reading, in_code) in reading.read(line, self.after_blank).into_iter().flatten() {
-                code &= in_code;
-                if readings.len() < MAX_READINGS && !readings.contains(&reading) {
-                    readings.push(reading);
+        let mut readings = std::mem::take(&mut self.spent);
+        let mut kept = 0;
+        let mut start = Start::of(Rest::new(line));
+        for reading in &mut self.readings {
+            let held = reading.held(line);
+            if start.rest != held.rest {
+                start = Start::of(held.rest);
+            }
+            // One set in less than its list item is outside it to some readers and goes on in
+            // it to others.
+            let goes_on = reading.goes_on(&held, start.goes_on && !self.after_blank);
+            for depth in [Some(held.depth), goes_on].into_iter().flatten() {
+                if kept == readings.len() {
+                    readings.push(Reading {
+                        containers: Vec::with_capacity(MAX_CONTAINERS),
+                        open: None,
+                    });
+                }
+                let next = &mut readings[kept];
+                next.open = reading.open.filter(|_| depth == reading.containers.len());
+                // The deepest comes last, and can be long.
+                if depth == reading.containers.len() {
+                    std::mem::swap(&mut next.containers, &mut reading.containers);
+                } else {
+                    next.containers.clear();
+                    next.containers
+                        .extend_from_slice(&reading.containers[..depth]);
+                }
+                code &= next.read_in(&start);
+                let (known, rest) = readings.split_at(kept);
+                if kept < MAX_READINGS && !known.contains(&rest[0]) {
+                    kept += 1;
                 }
             }
         }
-        self.readings = readings;
+        readings.truncate(kept);
+        self.spent = std::mem::replace(&mut self.readings, readings);
         self.after_blank = line.trim().is_empty();
+        self.blank_code = blank.then_some(code);
         code
     }
 }
@@ -78,16 +127,13 @@ impl Blocks {
 // The quotes and list items a line is in, and the code fence or comment open there.
 #[derive(Clone, Default, PartialEq)]
 struct Reading {
-    containers: Vec<Container>,
+    // `QUOTE`, or how far a list item's text is set in: numbers alone, as many are copied and
+    // compared for each line.
+    containers: Vec<usize>,
     open: Option<Open>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Container {
-    Quote,
-    // A list item, by how far its text is set in.
-    Item(usize),
-}
+const QUOTE: usize = 0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Open {
@@ -96,32 +142,34 @@ enum Open {
     Comment,
 }
 
+// How much of a reading a line is still in: its first `depth` containers, with `rest` left.
+struct Held<'a> {
+    depth: usize,
+    rest: Rest<'a>,
+}
+
 impl Reading {
-    // The readings `line` leaves and whether it is fenced code, or a fence, in each. One set in
-    // less than its list item is outside it to some readers and goes on in it to others.
-    fn read(mut self, line: &str, after_blank: bool) -> [Option<(Self, bool)>; 2] {
+    fn held<'a>(&self, line: &'a str) -> Held<'a> {
         let mut rest = Rest::new(line);
-        let held = self
+        let depth = self
             .containers
             .iter()
             .take_while(|container| rest.enter(**container))
             .count();
-        let mut inside = None;
-        if held < self.containers.len() {
-            let paragraph =
-                !after_blank && (rest.text.starts_with('>') || !starts_block(rest.text));
-            let goes_on = rest.spaces > 0 || paragraph;
-            if goes_on && matches!(self.containers[held], Container::Item(_)) {
-                inside = Some(self.clone().read_in(rest));
-            }
-            self.containers.truncate(held);
-            self.open = None;
-        }
-        [Some(self.read_in(rest)), inside]
+        Held { depth, rest }
     }
 
-    // As `read`, for `rest` of a line in all of the containers.
-    fn read_in(mut self, mut rest: Rest) -> (Self, bool) {
+    // How deep the line `held` can still be read to be, when that is further; `paragraph` when
+    // it may go on with the one before.
+    fn goes_on(&self, held: &Held, paragraph: bool) -> Option<usize> {
+        let in_item = self.containers.get(held.depth)? != &QUOTE;
+        (in_item && (held.rest.spaces > 0 || paragraph)).then_some(self.containers.len())
+    }
+
+    // Reads the rest of a line, which `start` is of, in all of the containers; whether it is
+    // fenced code, or a fence.
+    fn read_in(&mut self, start: &Start) -> bool {
+        let rest = start.rest;
         match self.open {
             Some(Open::Fence(mark, len, indent)) => {
                 let after = rest.text.trim_start_matches(mark);
@@ -131,38 +179,56 @@ impl Reading {
                 if closes {
                     self.open = None;
                 }
-                return (self, true);
+                return true;
             }
             Some(Open::Comment) => {
                 if rest.text.contains(COMMENT_CLOSE) {
                     self.open = None;
                 }
-                return (self, false);
+                return false;
             }
             None => {}
         }
-        while self.containers.len() < MAX_CONTAINERS
-            && let Some(container) = rest.open_container()
-        {
-            self.containers.push(container);
+        let room = MAX_CONTAINERS - self.containers.len();
+        self.open = if start.containers.len() <= room {
+            self.containers.extend_from_slice(&start.containers);
+            start.open
+        } else {
+            let mut rest = rest;
+            self.containers
+                .extend((0..room).filter_map(|_| rest.open_container()));
+            rest.open()
+        };
+        matches!(self.open, Some(Open::Fence(..)))
+    }
+}
+
+// What starts in `rest` of a line, worked out once for all readings that leave the same.
+struct Start<'a> {
+    rest: Rest<'a>,
+    containers: Vec<usize>,
+    open: Option<Open>,
+    // Whether it can go on with a paragraph.
+    goes_on: bool,
+}
+
+impl<'a> Start<'a> {
+    fn of(rest: Rest<'a>) -> Self {
+        let mut inner = rest;
+        let containers = std::iter::from_fn(|| inner.open_container())
+            .take(MAX_CONTAINERS)
+            .collect();
+        Self {
+            rest,
+            containers,
+            open: inner.open(),
+            goes_on: rest.text.starts_with('>') || !starts_block(rest.text),
         }
-        if rest.spaces < CODE_INDENT {
-            self.open = match opened_fence(rest.text) {
-                Some((mark, len)) => Some(Open::Fence(mark, len, rest.end_indent)),
-                None => rest
-                    .text
-                    .strip_prefix(COMMENT_OPEN)
-                    .filter(|comment| !comment.contains(COMMENT_CLOSE))
-                    .map(|_| Open::Comment),
-            };
-        }
-        let in_code = matches!(self.open, Some(Open::Fence(..)));
-        (self, in_code)
     }
 }
 
 // What is left of a line: `spaces` columns of indent, then `text`, which starts at `column`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Rest<'a> {
     text: &'a str,
     spaces: usize,
@@ -202,11 +268,11 @@ impl<'a> Rest<'a> {
     }
 
     // Goes into `container` if this line is still in it.
-    fn enter(&mut self, container: Container) -> bool {
+    fn enter(&mut self, container: usize) -> bool {
         match container {
-            Container::Quote => self.enter_quote(),
-            Container::Item(_) if self.text.is_empty() => true,
-            Container::Item(width) => {
+            QUOTE => self.enter_quote(),
+            _ if self.text.is_empty() => true,
+            width => {
                 let inside = self.spaces >= width;
                 if inside {
                     self.spaces -= width;
@@ -225,10 +291,25 @@ impl<'a> Rest<'a> {
         quoted
     }
 
+    // The fence or comment that opens here.
+    fn open(&self) -> Option<Open> {
+        if self.spaces >= CODE_INDENT {
+            return None;
+        }
+        match opened_fence(self.text) {
+            Some((mark, len)) => Some(Open::Fence(mark, len, self.end_indent)),
+            None => self
+                .text
+                .strip_prefix(COMMENT_OPEN)
+                .filter(|comment| !comment.contains(COMMENT_CLOSE))
+                .map(|_| Open::Comment),
+        }
+    }
+
     // Goes into a quote or list item that starts here.
-    fn open_container(&mut self) -> Option<Container> {
+    fn open_container(&mut self) -> Option<usize> {
         if self.enter_quote() {
-            return Some(Container::Quote);
+            return Some(QUOTE);
         }
         let marker = list_marker(self.text).filter(|_| self.spaces < CODE_INDENT)?;
         let before = self.spaces + marker;
@@ -244,7 +325,7 @@ impl<'a> Rest<'a> {
             self.skip(task.len());
             self.end_indent = usize::MAX;
         }
-        Some(Container::Item(before + gap))
+        Some(before + gap)
     }
 }
 

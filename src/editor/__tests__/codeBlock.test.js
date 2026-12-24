@@ -95,6 +95,21 @@ describe('text that becomes code', () => {
     expect(saved()).toBe(`${code('x')}\n${LINE}\n`)
   })
 
+  it.each([
+    ['list item', '- a\n  ```\n  x\n  ```\n- ', '- a\n  ```\n  x'],
+    ['task', '- [ ] a\n  ```\n  x\n  ```\n- [ ] ', '- [ ] a\n  ```\n  x'],
+  ])('keeps the links of the next %s when Delete joins it to code', (_what, before, joined) => {
+    const page = `${before}${LINE}\n`
+    open(page)
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.spec.code) editor.commands.setTextSelection(pos + node.nodeSize - 1)
+    })
+    press('Delete')
+    expect(saved()).toBe(`${joined}${written}\n  \`\`\`\n`)
+    editor.commands.undo()
+    expect(saved()).toBe(page)
+  })
+
   it('still joins plain text', () => {
     open(`${code('x')}\nEnd **b**\n`)
     editor.commands.setTextSelection(4)

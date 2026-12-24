@@ -17,8 +17,8 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use vault_core::{
-    ActorKind, CommitListener, RemoteError, SyncDevice, SyncError, SyncStep, SyncVault, VaultQueue,
-    sync_once,
+    ActorKind, CommitListener, RemoteError, SyncDevice, SyncError, SyncStep, SyncVault, VaultPath,
+    VaultQueue, is_conflict_copy, sync_once,
 };
 
 use crate::lock;
@@ -64,12 +64,25 @@ pub enum RunOutcome {
     Failed,
 }
 
+// A page that stays unsynced until its text is changed.
+// - `path`: as the webview names it.
+// - `reason`: the server's words.
+// - `copy`: whether it is the conflict copy the text went to, as the page changed there too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnsavedPage {
+    pub path: String,
+    pub reason: String,
+    pub copy: bool,
+}
+
 // What the window hears.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncEvent {
     Status(SyncStatus),
     // Paths a round wrote, as the webview names them.
     Changed(Vec<String>),
+    // Every page of `side` that stays unsynced until its text is changed.
+    Unsaved { side: Side, pages: Vec<UnsavedPage> },
     // A round ended so.
     Finished(RunOutcome),
 }
@@ -97,6 +110,8 @@ pub struct Syncer {
     // The last request number a finished round covers.
     finished: watch::Sender<u64>,
     status: Mutex<SyncStatus>,
+    // The pages the window was last told of.
+    unsaved: Mutex<Vec<UnsavedPage>>,
     saved: Notify,
     // Commits made here other than sync's own, so a round can tell whether any landed.
     edits: Arc<AtomicU64>,
@@ -144,6 +159,7 @@ impl Syncer {
             space,
             runs: Mutex::new(Runs::default()),
             finished: watch::Sender::new(0),
+            unsaved: Mutex::default(),
             status: Mutex::new(SyncStatus {
                 reach: None,
                 state: SyncState::Idle,
@@ -294,6 +310,11 @@ impl Syncer {
             let paths = changed.iter().map(|path| side.qualify(path));
             (self.notify)(SyncEvent::Changed(paths.collect()));
         }
+        if let Ok(report) = &result
+            && !self.stop.is_cancelled()
+        {
+            self.tell_unsaved(&report.unsaved);
+        }
         let outcome = match result {
             Ok(report) => RunOutcome::Synced {
                 settled: report.skipped.is_empty() && report.failed.is_empty(),
@@ -315,6 +336,28 @@ impl Syncer {
             }
         };
         self.settle(outcome)
+    }
+
+    // Tells the window which pages stay unsynced, when others did than after the last round.
+    pub fn tell_unsaved(&self, unsaved: &[(String, String)]) {
+        let side = self.side();
+        let pages: Vec<_> = unsaved
+            .iter()
+            .map(|(path, reason)| UnsavedPage {
+                path: side.qualify(path),
+                reason: reason.clone(),
+                copy: VaultPath::parse(path).is_ok_and(|path| is_conflict_copy(&path)),
+            })
+            .collect();
+        let changed = {
+            let mut told = lock(&self.unsaved);
+            let changed = *told != pages;
+            told.clone_from(&pages);
+            changed
+        };
+        if changed {
+            (self.notify)(SyncEvent::Unsaved { side, pages });
+        }
     }
 
     // Keeps `outcome` in the status, and hands it back.
@@ -519,7 +562,7 @@ pub(crate) mod tests {
                 .iter()
                 .filter_map(|event| match event {
                     SyncEvent::Changed(paths) => Some(paths.clone()),
-                    SyncEvent::Status(_) | SyncEvent::Finished(_) => None,
+                    _ => None,
                 })
                 .flatten()
                 .collect()

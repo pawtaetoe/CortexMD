@@ -1615,6 +1615,41 @@ async fn an_invitee_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
 }
 
 #[tokio::test]
+async fn an_invitee_adds_little_to_a_page_too_large_to_save() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let save = |text: String, base: String| {
+        let (s, vault_id) = (&s, &vault_id);
+        async move {
+            let sent = text.as_bytes();
+            push(&s.server, &s.bob, vault_id, "acme.md", sent, Some(&base)).await
+        }
+    };
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let stored = owner_text(&s.server, ACME);
+    // By its length, then by its lines.
+    for more in ["More. ".repeat(400_000), "a\n".repeat(140_000)] {
+        let (status, body) = save(format!("{text}\n{more}"), base.clone()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["code"], "TOO_LARGE", "{body}");
+        assert_eq!(owner_text(&s.server, ACME), stored);
+    }
+    // The owner may, and the page can then still be edited.
+    let large = stored + "\n" + &"More. ".repeat(400_000) + "\n";
+    let (_, owner_base, _) = fetch(&s.server, &s.alice, &s.vault, ACME).await;
+    let owner_base = RevHash::of(&owner_base);
+    let base = Some(owner_base.as_str());
+    let (status, body) = push(&s.server, &s.alice, &s.vault, ACME, large.as_bytes(), base).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let (status, _) = save(text.clone() + &"More. ".repeat(1_000), base.clone()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, body) = save(text + "Some more.\n", base).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(owner_text(&s.server, ACME).ends_with("Some more.\n"));
+}
+
+#[tokio::test]
 async fn a_guests_comment_never_spells_out_a_link_it_names() {
     let s = setup().await;
     let vault_id = share_acme(&s, "comment").await;

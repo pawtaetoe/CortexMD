@@ -127,16 +127,16 @@ fn is_html_begin(line: &str, max: usize) -> bool {
 }
 
 // Adds a container `src` starts with, and returns how much it took of what comes after `src`.
-fn add_container(token: Box<Token>, src: &mut &str, tokens: &mut Vec<Token>) -> usize {
+fn add_container(token: Token, src: &mut &str, tokens: &mut Vec<Token>) -> usize {
     let taken = token.raw.len().saturating_sub(src.len());
     *src = advance(src, token.raw.len());
-    tokens.push(*token);
+    tokens.push(token);
     taken
 }
 
 // `src` and the unquoted lines after it as a code block, which keeps as written what is too
 // much to show.
-fn source_block(src: &str, lazy: &str) -> Box<Token> {
+fn source_block(src: &str, lazy: &str) -> Token {
     let raw = if lazy.is_empty() {
         src.to_string()
     } else {
@@ -145,7 +145,7 @@ fn source_block(src: &str, lazy: &str) -> Box<Token> {
     let mut token = Token::new(Kind::Code, raw);
     token.text = js::trim_end(&token.raw).to_string();
     token.source = true;
-    Box::new(token)
+    token
 }
 
 // The lines of `text` up to the first unquoted one after a quoted one.
@@ -363,14 +363,14 @@ impl Lexer {
                 && self.use_extensions
                 && let Some(token) = self.block_extension(src, &mut starts, lazy)
             {
-                taken = add_container(token, &mut src, tokens);
+                taken = add_container(*token, &mut src, tokens);
                 continue;
             }
             if self.leading_leaf_block(&mut src, tokens) {
                 continue;
             }
             if containers && let Some(token) = self.container_block(src, &mut starts, lazy) {
-                taken = add_container(token, &mut src, tokens);
+                taken = add_container(*token, &mut src, tokens);
                 continue;
             }
             if !containers && self.use_extensions && starts_container(src, &mut starts) {
@@ -427,7 +427,7 @@ impl Lexer {
                 }
                 // Links in it are read as links elsewhere, which a fence would end.
                 _ if !Self::wikilinks(&token.raw).is_empty() => {
-                    tokens.push(*source_block(&token.raw, ""));
+                    tokens.push(source_block(&token.raw, ""));
                 }
                 _ => tokens.push(token),
             }
@@ -494,7 +494,7 @@ impl Lexer {
                     });
                     // Another address under the same label is never referred to.
                     if link.href == token.href && link.title == token.title {
-                        token.uses = link.uses.clone();
+                        token.uses = Some(link.uses.clone());
                     }
                     tokens.push(token);
                 }
@@ -797,6 +797,7 @@ impl Lexer {
 
     #[inline(never)]
     fn finish_item(&mut self, list: &mut Token, index: usize, mut item_tokens: Vec<Token>) {
+        let loose = list.loose;
         let item = &mut list.items[index];
         if item.task {
             item.text = strip_task_box(&item.text);
@@ -818,12 +819,12 @@ impl Lexer {
                 let mut checkbox = Token::new(Kind::Checkbox, format!("{checkbox_raw} "));
                 checkbox.checked = Some(checkbox_raw != "[ ]");
                 item.checked = checkbox.checked;
-                if list.loose {
+                if loose {
                     match item_tokens.first_mut() {
                         Some(first) if matches!(first.kind, Kind::Paragraph | Kind::Text) => {
                             first.raw = format!("{}{}", checkbox.raw, first.raw);
                             first.text = format!("{}{}", checkbox.raw, first.text);
-                            first.tokens.borrow_mut().insert(0, checkbox);
+                            first.lead_with(checkbox);
                         }
                         _ => {
                             let mut paragraph = Token::new(Kind::Paragraph, checkbox.raw.clone());
@@ -837,12 +838,12 @@ impl Lexer {
                 }
             }
         }
-        if !list.loose {
-            list.loose = item_tokens
+        let parted = !loose
+            && item_tokens
                 .iter()
                 .any(|t| t.kind == Kind::Space && test(&ANY_LINE, &t.raw));
-        }
         item.tokens = shared(item_tokens);
+        list.loose = loose || parted;
     }
 
     fn html(src: &str) -> Option<Token> {
@@ -916,7 +917,7 @@ impl Lexer {
             written += cells.len();
         }
         if (columns * rows.len()).saturating_sub(written) > MAX_FILLER_CELLS {
-            return Some(*source_block(group(&caps, 0)?, ""));
+            return Some(source_block(group(&caps, 0)?, ""));
         }
         headers.resize(columns, String::new());
         token.align.resize(columns, None);

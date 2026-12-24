@@ -171,7 +171,7 @@ impl Vault {
             }
         };
         let stored = match view {
-            Some(view) => view.unproject(&changed, &[&text]),
+            Some(view) => view.unproject(&changed, &[&text])?,
             None => changed.clone(),
         };
         if let Some(view) = view {
@@ -892,11 +892,7 @@ mod tests {
         let path = VaultPath::parse("acme.md").unwrap();
         let scope = ShareScope::new("acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         let start = |quote: &str| CommentOp::Start {
             quote: quote.to_owned(),
             text: "Hm".to_owned(),
@@ -1011,8 +1007,14 @@ mod tests {
         };
         let text = reopen_frontmatter(text, &own);
         joined(&text)?;
-        let raw = view.unproject(&keep_member_keys(&text, &seen), &[&own]);
-        let raw = joined(&view.restore_links(raw, &[&own], std::iter::empty()))?;
+        let raw = view
+            .unproject(&keep_member_keys(&text, &seen), &[&own])
+            .unwrap();
+        let raw = joined(
+            &view
+                .restore_links(raw, &[&own], std::iter::empty())
+                .unwrap(),
+        )?;
         check_member_keys(path, &raw, &own).ok()?;
         Some(raw)
     }
@@ -1050,7 +1052,7 @@ mod tests {
             let policies = [WritePolicy::of_note(&path, &own), WritePolicy::HumanLocked];
             let scope = ShareScope::new("work/acme.md");
             let none = HashMap::new();
-            let view = Projection { scope: &scope, key: b"k", attachments: &none };
+            let view = Projection::new(&scope, b"k", &none);
             for step in steps {
                 let before = text(&vault, path.as_str());
                 let seen = view.project(&before);

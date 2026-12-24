@@ -41,7 +41,7 @@ pub(crate) fn is_plain_link(token: &Token) -> bool {
     match token.kind {
         Kind::Image | Kind::Def => true,
         Kind::Link => {
-            token.uses.get().too_long
+            token.saved_uses().too_long
                 || js::is_blank(&token.text)
                 || !is_safe_href(&token.href)
                 || loses_address(token)
@@ -92,7 +92,7 @@ fn holds_other_link(token: &Token, link: &Token) -> bool {
 // Whether `token` is a definition the note still needs, or that nothing refers to.
 pub(crate) fn is_kept_definition(token: &Token) -> bool {
     token.kind == Kind::Def && {
-        let uses = token.uses.get();
+        let uses = token.saved_uses();
         uses.as_written || !uses.as_inline_link
     }
 }
@@ -175,10 +175,9 @@ fn collect_definition_labels(nodes: &[Node], labels: &mut HashSet<String>) {
 }
 
 fn text_token(text: &str) -> Token {
-    Token {
-        text: text.to_string(),
-        ..Token::new(Kind::Text, text)
-    }
+    let mut token = Token::new(Kind::Text, text);
+    token.text = text.to_string();
+    token
 }
 
 // Whether `text` right after the reference link `link` would turn it into another link or, at

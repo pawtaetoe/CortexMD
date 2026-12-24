@@ -4,6 +4,7 @@
 mod ahead;
 mod block;
 mod delimiters;
+mod details;
 mod extensions;
 mod inline;
 mod link;
@@ -21,6 +22,7 @@ pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts
 
 use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use crate::js::{self, test};
@@ -28,7 +30,8 @@ use crate::js::{self, test};
 // A token list shared by reference, as JS arrays are: inline tokens fill in later.
 pub(crate) type Shared = Rc<RefCell<Vec<Token>>>;
 
-pub(crate) fn shared(tokens: Vec<Token>) -> Shared {
+pub(crate) fn shared(mut tokens: Vec<Token>) -> Shared {
+    tokens.shrink_to_fit();
     Rc::new(RefCell::new(tokens))
 }
 
@@ -76,37 +79,50 @@ pub(crate) enum Align {
     Center,
 }
 
+thread_local! {
+    // The list of every token without any, as most are.
+    static NO_TOKENS: Shared = shared(Vec::new());
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Cell {
     pub tokens: Shared,
 }
 
-#[derive(Clone, Debug, Default)]
+// A piece of a text. A long text has one for every few bytes, so what few kinds have is apart.
+#[derive(Clone, Debug)]
 pub(crate) struct Token {
     pub kind: Kind,
-    pub raw: String,
-    pub text: String,
-    pub tokens: Shared,
-    // Lists.
-    pub items: Vec<Token>,
+    // Of a list and its items.
     pub ordered: bool,
-    pub start: Option<i64>,
     pub loose: bool,
     pub task: bool,
     pub checked: Option<bool>,
-    pub type_marker: Option<String>,
+    // Of HTML.
+    pub block: bool,
     // Of a heading, or how many containers a list is in.
     pub depth: usize,
+    pub raw: String,
+    pub text: String,
+    pub tokens: Shared,
+    details: Option<Box<Details>>,
+}
+
+// What only some kinds of token have.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Details {
+    // Lists.
+    pub items: Vec<Token>,
+    pub start: Option<i64>,
+    pub type_marker: Option<String>,
     // Code, or the `source` of what is too much to show.
     pub lang: Option<String>,
     pub source: bool,
-    // HTML.
-    pub block: bool,
     // Links.
     pub href: String,
     pub title: Option<String>,
     // Of a definition, and of a reference to one.
-    pub uses: SharedUses,
+    pub uses: Option<SharedUses>,
     // Tables.
     pub header: Vec<Cell>,
     pub align: Vec<Option<Align>>,
@@ -120,17 +136,80 @@ pub(crate) struct Token {
     pub src: String,
     pub name: Option<String>,
     pub comment_id: String,
-    pub summary: Shared,
+    pub summary: Option<Shared>,
     pub nested_tokens: Option<Vec<Token>>,
+}
+
+const NO_DETAILS: &Details = &Details {
+    items: Vec::new(),
+    start: None,
+    type_marker: None,
+    lang: None,
+    source: false,
+    href: String::new(),
+    title: None,
+    uses: None,
+    header: Vec::new(),
+    align: Vec::new(),
+    rows: Vec::new(),
+    widths: None,
+    callout_kind: String::new(),
+    latex: String::new(),
+    target: String::new(),
+    alias: None,
+    src: String::new(),
+    name: None,
+    comment_id: String::new(),
+    summary: None,
+    nested_tokens: None,
+};
+
+impl Deref for Token {
+    type Target = Details;
+
+    fn deref(&self) -> &Details {
+        self.details.as_deref().unwrap_or(NO_DETAILS)
+    }
+}
+
+impl DerefMut for Token {
+    fn deref_mut(&mut self) -> &mut Details {
+        self.details.get_or_insert_default()
+    }
 }
 
 impl Token {
     pub(crate) fn new(kind: Kind, raw: impl Into<String>) -> Self {
         Self {
             kind,
+            ordered: false,
+            loose: false,
+            task: false,
+            checked: None,
+            block: false,
+            depth: 0,
             raw: raw.into(),
-            ..Self::default()
+            text: String::new(),
+            tokens: NO_TOKENS.with(Shared::clone),
+            details: None,
         }
+    }
+
+    // Puts `token` before the others in this one.
+    fn lead_with(&mut self, token: Self) {
+        if NO_TOKENS.with(|none| Rc::ptr_eq(none, &self.tokens)) {
+            self.tokens = shared(vec![token]);
+        } else {
+            self.tokens.borrow_mut().insert(0, token);
+        }
+    }
+
+    // How references to a definition are saved, as far as known.
+    pub(crate) fn saved_uses(&self) -> Uses {
+        self.uses
+            .as_ref()
+            .map(|uses| uses.get())
+            .unwrap_or_default()
     }
 
     // Whether this list item is a task's, by its source.
@@ -236,8 +315,10 @@ impl Lexer {
             if Rc::strong_count(&target) == 2 {
                 continue;
             }
-            let lexed = self.inline_tokens(&text);
-            target.borrow_mut().extend(lexed);
+            let mut lexed = self.inline_tokens(&text);
+            let mut target = target.borrow_mut();
+            target.reserve_exact(lexed.len());
+            target.append(&mut lexed);
         }
         self.queue.clear();
         tokens

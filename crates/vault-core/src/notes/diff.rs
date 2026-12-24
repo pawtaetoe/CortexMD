@@ -5,7 +5,7 @@ use diffy::{DiffOptions, Line, Patch};
 // Unchanged lines shown around each change.
 const CONTEXT_LINES: usize = 3;
 // Most steps the search for the changes may take: about 14,000 changed lines, or half a second.
-const MAX_STEPS: usize = 100_000_000;
+pub(crate) const MAX_STEPS: usize = 100_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffKind {
@@ -37,7 +37,7 @@ pub struct DiffLine {
 // the texts match. Lines are compared whole, so a changed line shows as removed then added.
 // Texts with too many changes to look for are one region, all removed then all added.
 pub fn line_diff(old: &str, new: &str) -> Vec<Vec<DiffLine>> {
-    let Some(patch) = patch(old, new, CONTEXT_LINES) else {
+    let Some(patch) = patch(old, new, CONTEXT_LINES, MAX_STEPS) else {
         let removed = old.split_inclusive('\n').map(Line::Delete);
         let added = new.split_inclusive('\n').map(Line::Insert);
         return vec![removed.chain(added).map(|line| shown(&line)).collect()];
@@ -63,8 +63,13 @@ fn shown(line: &Line<'_, str>) -> DiffLine {
 }
 
 // The changes turning `old` into `new`, each with `context` unchanged lines around it. `None`
-// when finding them takes over `MAX_STEPS`, as it grows with the square of the lines changed.
-pub(crate) fn patch<'a>(old: &'a str, new: &'a str, context: usize) -> Option<Patch<'a, str>> {
+// when finding them takes over `steps`, as it grows with the square of the lines changed.
+pub(crate) fn patch<'a>(
+    old: &'a str,
+    new: &'a str,
+    context: usize,
+    steps: usize,
+) -> Option<Patch<'a, str>> {
     let mut ids = HashMap::new();
     let mut lines = |text: &'a str| -> Vec<usize> {
         let id = |line| {
@@ -74,16 +79,16 @@ pub(crate) fn patch<'a>(old: &'a str, new: &'a str, context: usize) -> Option<Pa
         text.split_inclusive('\n').map(id).collect()
     };
     let (old_lines, new_lines) = (lines(old), lines(new));
-    is_quick(&old_lines, &new_lines).then(|| {
+    is_quick(&old_lines, &new_lines, steps).then(|| {
         DiffOptions::new()
             .set_context_len(context)
             .create_patch(old, new)
     })
 }
 
-// Whether the fewest edits from `old` to `new` are found within `MAX_STEPS`, by Myers' search
+// Whether the fewest edits from `old` to `new` are found within `max_steps`, by Myers' search
 // from the start alone. diffy's, from both ends and then in each part, takes about as many.
-fn is_quick(old: &[usize], new: &[usize]) -> bool {
+fn is_quick(old: &[usize], new: &[usize], max_steps: usize) -> bool {
     let same = |pairs: &mut dyn Iterator<Item = (&usize, &usize)>| {
         pairs.take_while(|(old, new)| old == new).count()
     };
@@ -118,7 +123,7 @@ fn is_quick(old: &[usize], new: &[usize]) -> bool {
             reached[diagonal] = at;
         }
         steps += edits;
-        if steps > MAX_STEPS {
+        if steps > max_steps {
             return false;
         }
     }

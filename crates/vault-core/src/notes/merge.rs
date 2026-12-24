@@ -5,9 +5,12 @@ use std::vec::IntoIter;
 
 use diffy::Line;
 
-use crate::notes::diff::patch;
+use crate::notes::diff::{MAX_STEPS, patch};
 use crate::notes::envelope::Envelope;
 use crate::notes::review::{note_text, with_block};
+
+// `MAX_STEPS` for a guest's save, about 4,000 changed lines, as the owner's vault waits for it.
+const MAX_GUEST_STEPS: usize = 10_000_000;
 
 // Merge outcome; on conflict the caller keeps both versions whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +42,16 @@ type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
 // - A review block that ended a side still ends the result.
 // - Sides with too many changes to look for conflict.
 pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
-    let merged = merge_lines(base, current, incoming);
+    merge_within(base, current, incoming, MAX_STEPS)
+}
+
+// `merge` for a guest's save.
+pub fn merge_guest(base: &str, current: &str, incoming: &str) -> Merge {
+    merge_within(base, current, incoming, MAX_GUEST_STEPS)
+}
+
+fn merge_within(base: &str, current: &str, incoming: &str, steps: usize) -> Merge {
+    let merged = merge_lines(base, current, incoming, steps);
     let Merge::Clean(text) = &merged else {
         return merged;
     };
@@ -53,7 +65,7 @@ pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
         // Two first blocks both count from c1, so they can't be joined.
         return Merge::Conflict;
     }
-    let Merge::Clean(block) = merge_lines(blocks[0], blocks[1], blocks[2]) else {
+    let Merge::Clean(block) = merge_lines(blocks[0], blocks[1], blocks[2], steps) else {
         return merged;
     };
     let kept = Envelope::split(text).review.unwrap_or_default();
@@ -62,13 +74,13 @@ pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
     }
     // Text landed below the block, so the note and its block merge apart.
     let [base, current, incoming] = sides.map(note_text);
-    match merge_lines(base, current, incoming) {
+    match merge_lines(base, current, incoming, steps) {
         Merge::Clean(note) => with_block(note, &block).map_or(merged, Merge::Clean),
         Merge::Conflict => Merge::Conflict,
     }
 }
 
-fn merge_lines(base: &str, current: &str, incoming: &str) -> Merge {
+fn merge_lines(base: &str, current: &str, incoming: &str, steps: usize) -> Merge {
     if current == incoming || incoming == base {
         return Merge::Clean(current.to_owned());
     }
@@ -86,7 +98,8 @@ fn merge_lines(base: &str, current: &str, incoming: &str) -> Merge {
         return Merge::Clean(current.into_owned());
     }
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
-    let (Some(ours), Some(theirs)) = (edits(&base, &current), edits(&base, &incoming)) else {
+    let ours = edits(&base, &current, steps);
+    let (Some(ours), Some(theirs)) = (ours, edits(&base, &incoming, steps)) else {
         return Merge::Conflict;
     };
     let mut ours = ours.into_iter().peekable();
@@ -201,9 +214,9 @@ fn render<'a>(base: &[&'a str], lo: usize, hi: usize, group: &[Edit<'a>]) -> Vec
 }
 
 // The edits turning `base` into `side`, in base order; `None` when they are too many to find.
-fn edits<'a>(base: &'a str, side: &'a str) -> Option<Vec<Edit<'a>>> {
+fn edits<'a>(base: &'a str, side: &'a str, steps: usize) -> Option<Vec<Edit<'a>>> {
     // Context longer than both texts yields one whole-file hunk.
-    let patch = patch(base, side, base.len() + side.len() + 1)?;
+    let patch = patch(base, side, base.len() + side.len() + 1, steps)?;
     // Hunk lines borrow the patch, so inserted text comes from `side`.
     let side_lines: Vec<&str> = side.split_inclusive('\n').collect();
     let mut edits = Vec::new();
@@ -328,6 +341,22 @@ mod tests {
         let (base, rewritten) = (lines("a"), lines("b"));
         let edited = format!("{base}end\n");
         assert_eq!(merge(&base, &edited, &rewritten), Merge::Conflict);
+        // A guest's save gets less time, but enough for a large edit.
+        let rewrite = |count: usize| {
+            let kept = lines("a")
+                .split_inclusive('\n')
+                .skip(2 * count)
+                .collect::<String>();
+            lines("b")
+                .split_inclusive('\n')
+                .take(2 * count)
+                .collect::<String>()
+                + &kept
+        };
+        let settled = |merged| matches!(merged, Merge::Clean(_));
+        assert!(settled(merge_guest(&base, &edited, &rewrite(2_000))));
+        assert!(!settled(merge_guest(&base, &edited, &rewrite(6_000))));
+        assert!(settled(merge(&base, &edited, &rewrite(6_000))));
         assert_eq!(clean(&base, &base, &rewritten), rewritten);
         assert_eq!(clean(&base, &rewritten, &base), rewritten);
         assert_eq!(

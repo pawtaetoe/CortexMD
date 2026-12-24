@@ -20,7 +20,7 @@ use crate::agent_host::AppVaultHost;
 use crate::comment_queue::CommentQueue;
 use crate::events::{
     EventSink, GITHUB_CHANGED, GITHUB_STATUS, PRESENCE, SHARED_CHANGED, SHARED_PAGES_CHANGED,
-    SHARED_REMOVED, SPACE_REMOVED, SPACES_CHANGED, SYNC_STATUS, VAULT_CHANGED, emit,
+    SHARED_REMOVED, SPACE_REMOVED, SPACES_CHANGED, SYNC_STATUS, UNSAVED_PAGES, VAULT_CHANGED, emit,
 };
 use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
@@ -37,7 +37,7 @@ use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings, copy_folder};
 use crate::sides::{Side, Sides};
 use crate::spaces::{Space, SpaceEvent, SpaceManager, SpaceSetup};
-use crate::sync_runner::{SyncEvent, Syncer};
+use crate::sync_runner::{SyncEvent, Syncer, UnsavedPage};
 #[cfg(feature = "desktop")]
 use crate::watcher::VaultWatcher;
 use crate::{LOCAL_USER, open_renaming, server_commands, vault_place};
@@ -404,6 +404,7 @@ fn syncer(
     let notify = Arc::new(move |event: SyncEvent| match event {
         SyncEvent::Status(status) => emit(sink.as_ref(), SYNC_STATUS, status),
         SyncEvent::Changed(paths) => emit(sink.as_ref(), VAULT_CHANGED, paths),
+        SyncEvent::Unsaved { side, pages } => emit_unsaved(sink.as_ref(), &side, &pages),
         SyncEvent::Finished(_) => spaces.refresh_soon(),
     });
     Syncer::new(
@@ -413,6 +414,11 @@ fn syncer(
         notify,
         runtime.clone(),
     )
+}
+
+fn emit_unsaved(sink: &dyn EventSink, side: &Side, pages: &[UnsavedPage]) {
+    let payload = serde_json::json!({ "side": side.to_string(), "pages": pages });
+    emit(sink, UNSAVED_PAGES, payload);
 }
 
 // The spaces' linked repositories; a name the server kept that won't parse is skipped.
@@ -465,6 +471,7 @@ fn space_manager(
             ),
             SpaceEvent::Removed { .. } => {}
             SpaceEvent::Changed(paths) => emit(sink, VAULT_CHANGED, paths),
+            SpaceEvent::Unsaved { side, pages } => emit_unsaved(sink, &side, &pages),
             SpaceEvent::Opened(root) => sink.allow_attachments(&root),
         }
     });

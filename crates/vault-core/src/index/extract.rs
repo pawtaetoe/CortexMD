@@ -110,7 +110,7 @@ impl NoteFacts {
                 .filter_map(|(_, line)| observation(line))
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
-            tasks: tasks(envelope.body, envelope.body_line()),
+            tasks: tasks(envelope.body, &lines, envelope.body_line()),
             properties: json_properties(frontmatter.as_ref()),
             page_id: envelope
                 .page_id(frontmatter.as_ref())

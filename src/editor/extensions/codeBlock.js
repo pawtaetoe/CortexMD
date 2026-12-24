@@ -1,7 +1,8 @@
-import { InputRule, isNodeActive } from '@tiptap/core'
+import { commands, InputRule, isNodeActive } from '@tiptap/core'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
 import { joinBackward, joinForward } from '@tiptap/pm/commands'
 import { Plugin, TextSelection } from '@tiptap/pm/state'
+import { joinPoint } from '@tiptap/pm/transform'
 import { common, createLowlight } from 'lowlight'
 import { setBlock, writeAsText } from '../codeText.js'
 import { withoutMissingImages } from '../diagramImages.js'
@@ -251,6 +252,17 @@ const joiningCode =
     return true
   }
 
+// The core's join of a list item with the next, which joins the code ending the one with the text
+// block opening the other, keeping its links as their Markdown.
+const joiningItems = (props) => {
+  const { $from } = props.state.selection
+  const cut = $from.parent.type.spec.code ? joinPoint(props.tr.doc, $from.pos, 1) : null
+  const { nodeBefore, nodeAfter } = cut == null ? {} : props.tr.doc.resolve(cut)
+  const takesText = nodeBefore?.lastChild === $from.parent && nodeAfter?.firstChild?.isTextblock
+  if (takesText) writeAsText(props.tr, cut + 2)
+  return commands.joinItemForward()(props)
+}
+
 // Upstream's input rule for a typed fence, keeping the links after it as their Markdown.
 const keepingLinks = (rule) =>
   new InputRule({
@@ -276,7 +288,8 @@ export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).ex
     }
   },
 
-  // Every key that joins blocks runs the core's `joinBackward` or `joinForward`.
+  // Every key that joins blocks runs the core's `joinBackward`, `joinForward` or, in a list,
+  // `joinItemForward`.
   addCommands() {
     const { name, parent } = this
     const upstream = parent()
@@ -299,6 +312,7 @@ export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).ex
         joiningCode(joinBackward, ($from) => ($from.parentOffset ? null : $from.before())),
       joinForward: () =>
         joiningCode(joinForward, ($from) => ($from.pos < $from.end() ? null : $from.after())),
+      joinItemForward: () => joiningItems,
     }
   },
 

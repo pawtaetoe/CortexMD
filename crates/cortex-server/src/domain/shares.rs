@@ -384,11 +384,7 @@ impl ShareView {
         }
         let (text, _) = vault.read(&root)?;
         let text = String::from_utf8_lossy(&text);
-        let projection = Projection {
-            scope: &scope,
-            key: &grant.key,
-            attachments: &attachments,
-        };
+        let projection = Projection::new(&scope, &grant.key, &attachments);
         let title = NoteFacts::extract(&root, &projection.project(&text)).title;
         Ok(Resolved::Root(Self {
             scope,
@@ -419,11 +415,7 @@ impl ShareView {
     }
 
     pub fn projection(&self) -> Projection<'_> {
-        Projection {
-            scope: &self.scope,
-            key: &self.key,
-            attachments: &self.attachments,
-        }
+        Projection::new(&self.scope, &self.key, &self.attachments)
     }
 
     // The owner's path for guest path `guest`, when the guest can see what is there: a note
@@ -466,8 +458,7 @@ pub async fn with_view<T: Send + 'static>(
 ) -> DirectoryResult<Option<T>> {
     let seen = grant.clone();
     let (found, done) = hosted
-        .service
-        .run(move |vault| -> Result<_, VaultError> {
+        .run_for_guest(move |vault| -> Result<_, VaultError> {
             Ok(match ShareView::resolve(vault, &seen)? {
                 Resolved::Root(view) => {
                     let found = Some((view.scope.root(), view.owner_title.clone()));

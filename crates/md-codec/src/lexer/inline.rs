@@ -129,7 +129,7 @@ impl Lexer {
                 .or_else(|| self.leaf_token(&mut ahead, at))
             {
                 rest = advance(rest, token.raw.len());
-                push_token(&mut tokens, token);
+                push_token(&mut tokens, *token);
                 continue;
             }
 
@@ -146,7 +146,7 @@ impl Lexer {
                 prev = Prev::of(raw);
             }
             keep_prev = true;
-            push_token(&mut tokens, Box::new(link_text(Kind::Text, raw, raw)));
+            push_token(&mut tokens, link_text(Kind::Text, raw, raw));
         }
         if !self.links.is_empty() {
             note_html_pairs(&tokens);
@@ -352,11 +352,11 @@ impl Lexer {
         token.tokens = shared(self.inline_tokens(label));
         self.in_link = false;
 
-        token.uses = link.uses.clone();
-        token.uses.set(Uses {
+        link.uses.set(Uses {
             as_inline_link: true,
-            ..token.uses.get()
+            ..link.uses.get()
         });
+        token.uses = Some(link.uses.clone());
         if is_plain_link(&token) {
             note_written(&token);
         }
@@ -495,13 +495,13 @@ impl Lexer {
 }
 
 // Adds `token`, or joins its text to the text before it.
-fn push_token(tokens: &mut Vec<Token>, token: Box<Token>) {
+fn push_token(tokens: &mut Vec<Token>, token: Token) {
     match tokens.last_mut() {
         Some(last) if token.kind == Kind::Text && last.kind == Kind::Text => {
             last.raw.push_str(&token.raw);
             last.text.push_str(&token.text);
         }
-        _ => tokens.push(*token),
+        _ => tokens.push(token),
     }
 }
 
@@ -561,10 +561,12 @@ fn trim_url_end(url: &str) -> &str {
 
 // Notes that `token` is saved as written, so the definitions named in it have to stay.
 fn note_written(token: &Token) {
-    token.uses.set(Uses {
-        as_written: true,
-        ..token.uses.get()
-    });
+    if let Some(uses) = &token.uses {
+        uses.set(Uses {
+            as_written: true,
+            ..uses.get()
+        });
+    }
     token.tokens.borrow().iter().for_each(note_written);
 }
 

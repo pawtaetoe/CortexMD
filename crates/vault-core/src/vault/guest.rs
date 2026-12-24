@@ -372,7 +372,7 @@ impl Vault {
                 (moved_event(&guest, &seen, date)?, Vec::new())
             }
         };
-        let stored = view.unproject(&edited, &[&text]);
+        let stored = view.unproject(&edited, &[&text])?;
         check_member_keys(owner, &stored, &text).map_err(|error| error.naming(&shown))?;
         self.check_links(view, &shown, &edited, &stored, &[&text])?;
         let change = Change::Write {
@@ -513,11 +513,7 @@ mod tests {
         let (_dir, vault) = vault_with_acme();
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         let filter = SearchFilter::default();
         let found = |query: &str| -> Vec<String> {
             vault
@@ -543,11 +539,7 @@ mod tests {
         let (_dir, vault) = vault_with_acme();
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         let outline = vault.guest_outline(&owner("work/acme.md"), &view).unwrap();
         let referrers: Vec<&str> = outline.backlinks.iter().map(|l| l.path.as_str()).collect();
         assert_eq!(referrers, ["acme/notes.md"]);
@@ -564,11 +556,7 @@ mod tests {
         let (_dir, mut vault) = vault_with_acme();
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         let agent = Actor::new("bob", ActorKind::Agent);
         let acme = owner("work/acme.md");
         let patch = ProjectedEdit::PatchSection {
@@ -610,11 +598,7 @@ mod tests {
         let (_dir, mut vault) = vault_with_acme();
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         // The comment's link comes last once the block moves, so the aliases must not swap.
         let (commented, _) = review::start_thread(
             "work/acme.md",
@@ -664,11 +648,7 @@ mod tests {
         );
         let scope = ShareScope::new("work/acme.md");
         let none = HashMap::new();
-        let view = Projection {
-            scope: &scope,
-            key: b"k",
-            attachments: &none,
-        };
+        let view = Projection::new(&scope, b"k", &none);
         let (events, dated) = vault
             .guest_calendar("2026-12-10", "2026-12-10", &view)
             .unwrap();

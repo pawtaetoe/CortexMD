@@ -262,7 +262,9 @@ impl Linked {
         guest: &str,
         work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
     ) -> Result<T, Response> {
-        with_checked_view(state, &self.hosted, &self.grant, guest, work)
+        // No user's name holds a colon.
+        let asker = format!("link:{}", self.link().link_id);
+        with_checked_view(state, &self.hosted, &self.grant, &asker, guest, work)
             .await
             .map_err(IntoResponse::into_response)?
             .ok_or_else(gone)

@@ -413,13 +413,14 @@ impl Parser {
     #[inline(never)]
     fn task_and_other_lists(&mut self, token: &Token) -> Vec<Token> {
         // Never the whole token per run, as many short runs would copy every item each time.
-        let list_of = |task: bool| Token {
-            depth: token.depth,
-            ordered: token.ordered,
-            start: token.start,
-            loose: token.loose,
-            type_marker: token.type_marker.clone(),
-            ..Token::new(if task { Kind::TaskList } else { Kind::List }, "")
+        let list_of = |task: bool| {
+            let mut list = Token::new(if task { Kind::TaskList } else { Kind::List }, "");
+            list.depth = token.depth;
+            list.ordered = token.ordered;
+            list.start = token.start;
+            list.loose = token.loose;
+            list.type_marker = token.type_marker.clone();
+            list
         };
         let mut lists: Vec<(bool, Token)> = Vec::new();
         for item in &token.items {
@@ -536,12 +537,13 @@ impl Parser {
             }
             Kind::Details => {
                 let body = self.parse_tokens(&tokens, true);
-                let summary = token.summary.borrow();
+                let summary = token.summary.as_ref().map(|summary| summary.borrow());
+                let summary = summary.as_deref().map_or(&[][..], Vec::as_slice);
                 NodeKind::Details {
                     attrs: DetailsAttrs { open: false },
                     content: Some(vec![
                         node(NodeKind::DetailsSummary {
-                            content: Some(self.parse_inline(&summary)),
+                            content: Some(self.parse_inline(summary)),
                         }),
                         node(NodeKind::DetailsContent {
                             content: Some(if body.is_empty() {

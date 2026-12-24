@@ -10,6 +10,7 @@ use fancy_regex::Regex;
 
 use super::ahead::{Ahead, CodeRuns, NextMatch};
 use super::block::{advance, first_line, is_quote_line, opens_table, table_columns};
+use super::details::{DetailsEnds, fence_run};
 use super::markers::{ListMarkers, marker_line, starts_item};
 use super::rules::{BLOCKQUOTE, LHEADING_STOP, LIST, TABLE};
 use super::table_header::HeaderCells;
@@ -122,6 +123,7 @@ pub(super) struct BlockStarts<'a> {
     wikilinks: Box<Ahead<'a>>,
     // Where the space after a wikilink ends.
     after_link: NextMatch,
+    details_ends: Option<DetailsEnds>,
 }
 
 // How much of `src` the run of quotes it starts with takes, without its last line ends.
@@ -173,6 +175,7 @@ impl<'a> BlockStarts<'a> {
             code_pipes: NextMatch::default(),
             wikilinks: Ahead::boxed(base),
             after_link: NextMatch::default(),
+            details_ends: None,
         }
     }
 
@@ -185,7 +188,7 @@ impl<'a> BlockStarts<'a> {
     // quote in it starts at a line the rule starts over at, so reaches the same end.
     pub(super) fn quote(&mut self, src: &str, lazy: &str) -> Option<&str> {
         let at = self.offset_of(src);
-        if !is_quote_line(first_line(src)) {
+        if !is_quote_line(src) {
             return None;
         }
         if at >= self.quotes_end {
@@ -707,7 +710,7 @@ impl Lexer {
         starts: &mut BlockStarts,
         lazy: &str,
     ) -> Option<Box<Token>> {
-        self.details(src)
+        self.details(src, starts)
             .or_else(|| self.callout(src))
             .or_else(|| self.leaf_extension(src, starts))
             .or_else(|| self.task_list(src, starts))
@@ -885,54 +888,24 @@ impl Lexer {
         }
         let end = starts.base.len().min(end + 1);
         let mut token = Token::new(Kind::FileEmbed, &starts.base[starts.offset_of(src)..end]);
-        token.src = link.target;
-        token.name = link.alias;
+        token.src = link.target.clone();
+        token.name = link.alias.clone();
         Some(token)
     }
 
-    fn details(&mut self, src: &str) -> Option<Box<Token>> {
+    fn details(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Box<Token>> {
         let open = captures(&DETAILS_OPEN, src)?;
-        let open_raw = group(&open, 0)?;
-        let after = &src[open_raw.len()..];
-        let lines: Vec<&str> = after.split('\n').collect();
-        let mut depth = 1;
-        let mut open_fence: Option<(char, usize)> = None;
-        let mut close = None;
-        for (index, line) in lines.iter().enumerate() {
-            match (open_fence, fence_run(line)) {
-                (None, Some(run)) => open_fence = Some(run),
-                (Some((mark, length)), Some((run_mark, run_length)))
-                    if run_mark == mark
-                        && run_length >= length
-                        && line[run_length..].trim_end_matches([' ', '\t']).is_empty() =>
-                {
-                    open_fence = None;
-                    continue;
-                }
-                _ => {}
-            }
-            if open_fence.is_some() {
-                continue;
-            }
-            let trimmed = line.trim_end_matches([' ', '\t']);
-            if trimmed == "<details>" {
-                depth += 1;
-            }
-            if trimmed == "</details>" {
-                depth -= 1;
-            }
-            if depth == 0 {
-                close = Some(index);
-                break;
-            }
-        }
-        let index = close?;
-        let body = lines[..index].join("\n");
-        let close_end = lines[..=index].join("\n").len();
-        let length = close_end + usize::from(index < lines.len() - 1);
-        let mut token = Token::new(Kind::Details, &src[..open_raw.len() + length]);
-        token.summary = self.queue_inline(group(&open, 1).unwrap_or(""));
-        token.tokens = shared(self.container_tokens(&body));
+        let text = starts.offset_of(src) + group(&open, 0)?.len();
+        let base = starts.base;
+        let ends = starts
+            .details_ends
+            .get_or_insert_with(|| DetailsEnds::new(base));
+        let close = ends.close(text)?;
+        let body = &base[text..text.max(close.start.saturating_sub(1))];
+        let end = base.len().min(close.end + 1);
+        let mut token = Token::new(Kind::Details, &base[starts.offset_of(src)..end]);
+        token.summary = Some(self.queue_inline(group(&open, 1).unwrap_or("")));
+        token.tokens = shared(self.container_tokens(body));
         Some(Box::new(token))
     }
 
@@ -1337,13 +1310,6 @@ fn align_fenced_lines(fence: &str, lines: &mut [String]) {
     for line in lines {
         *line = strip_indent(line, shift).to_string();
     }
-}
-
-// The backtick or tilde run of three or more opening `line`, as `(mark, length)`.
-fn fence_run(line: &str) -> Option<(char, usize)> {
-    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.len() - line.trim_start_matches(mark).len();
-    (length >= 3).then_some((mark, length))
 }
 
 #[cfg(test)]

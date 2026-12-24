@@ -7,10 +7,12 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, VaultPath};
 
+use crate::lock;
 use crate::server_link::tests::{Running, serve};
 use crate::sides::{Side, SyncedRoot};
-use crate::spaces::root_folder;
+use crate::spaces::{SpaceEvent, root_folder};
 use crate::spaces_e2e_tests::{Device, device};
+use crate::sync_runner::UnsavedPage;
 use crate::sync_runner::tests::{put, text};
 
 const ACME: &str = "work/clients/acme.md";
@@ -65,6 +67,16 @@ impl Device {
 
     async fn shared_text(&self, at: &str) -> Option<String> {
         text(&self.shared().unwrap().service, at).await
+    }
+
+    // The pages the window was last told stay unsynced.
+    fn unsaved(&self) -> Vec<UnsavedPage> {
+        let heard = lock(&self.heard);
+        let told = heard.iter().rev().find_map(|event| match event {
+            SpaceEvent::Unsaved { pages, .. } => Some(pages.clone()),
+            _ => None,
+        });
+        told.unwrap_or_default()
     }
 
     // Writes `text` at `at` in the root's folder as another app would, then has the vault look.
@@ -232,6 +244,84 @@ async fn a_sub_page_is_shared_synced_suspended_and_ended() {
     assert!(!root_folder(bob.dir.path(), &root_vault).exists());
 
     for each in [&alice, &bob, &carol] {
+        each.manager.stop();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_page_says_why_and_the_owners_edits_still_arrive() {
+    const REASON: &str = "a link to a page its owner hasn't shared would stop being a link there";
+    let server = serve().await;
+    let alice = device(&server, "alice", "laptop").await;
+    let vault = owner_vault(&server);
+    let page = VaultPath::parse(ACME).unwrap();
+    let at = page.clone();
+    on_owner(&server, move |vault| {
+        vault
+            .save(&at, ACME_TEXT.as_bytes(), None, &owner())
+            .unwrap()
+    })
+    .await;
+    let route = format!("/api/v1/vaults/{vault}/shares?path={ACME}");
+    let to_carol = json!({ "email": "carol@example.com", "level": "edit" });
+    let added: Value = alice
+        .link
+        .api()
+        .put(&alice.session().await, &route, &to_carol)
+        .await
+        .unwrap();
+    let carol = device(&server, added["share"]["user"].as_str().unwrap(), "tablet").await;
+    carol.manager.refresh().await.unwrap();
+    carol.sync_shared().await;
+    assert_eq!(carol.unsaved(), []);
+
+    // Her edit puts the hidden link in code, which the server refuses.
+    let seen = carol.shared_text("acme.md").await.unwrap();
+    let root = carol.shared().unwrap();
+    let mine = seen
+        .replace("Pay: [[", "Pay: `x [[")
+        .replace("]]\n\nNotes", "]]`\n\nNotes");
+    put(&root.service, "acme.md", &mine).await;
+    carol.sync_shared().await;
+    let [told] = &carol.unsaved()[..] else {
+        panic!("{:?}", carol.unsaved());
+    };
+    assert_eq!(
+        (told.path.as_str(), told.copy),
+        ("shared:acme:acme.md", false)
+    );
+    assert!(told.reason.ends_with(REASON), "{}", told.reason);
+    assert_eq!(carol.shared_text("acme.md").await.as_ref(), Some(&mine));
+
+    // Alice's edit arrives, and Carol's text goes to a copy.
+    on_owner(&server, move |vault| {
+        let (bytes, rev) = vault.read(&page).unwrap();
+        let edited = String::from_utf8(bytes)
+            .unwrap()
+            .replace("# Acme", "# Acme Ltd");
+        vault
+            .save(&page, edited.as_bytes(), Some(&rev), &owner())
+            .unwrap()
+    })
+    .await;
+    carol.sync_shared().await;
+    assert_eq!(
+        carol.shared_text("acme.md").await,
+        Some(seen.replace("# Acme", "# Acme Ltd"))
+    );
+    let [told] = &carol.unsaved()[..] else {
+        panic!("{:?}", carol.unsaved());
+    };
+    assert!(told.copy && told.reason.ends_with(REASON), "{told:?}");
+    let copy = told.path.strip_prefix("shared:acme:").unwrap().to_owned();
+    let kept = carol.shared_text(&copy).await.unwrap();
+    assert!(mine.ends_with(kept.trim_start_matches("---\n")), "{kept}");
+
+    // Once put right, it syncs and nothing is left to say.
+    put(&root.service, &copy, "# Mine\n").await;
+    carol.sync_shared().await;
+    assert_eq!(carol.unsaved(), []);
+    for each in [&alice, &carol] {
         each.manager.stop();
     }
 }

@@ -9,12 +9,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cortex_mcp::links;
+use cortex_mcp::links::{self, Checked};
 use vault_core::{
     Actor, ActorKind, CommentOp, Commented, ErrorCode, LinkCheck, Manifest, ManifestEntry, Merge,
     Projection, PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
-    check_member_keys, keep_member_keys, link_guest_text, merge, note_text, reopen_frontmatter,
-    with_review_of,
+    check_member_keys, keep_member_keys, link_guest_text, merge_guest, note_text,
+    reopen_frontmatter, with_review_of,
 };
 
 use crate::db::shares::Upload;
@@ -39,6 +39,8 @@ const MAX_EARLIER_BYTES: usize = 4 * 1024 * 1024;
 pub struct Root {
     hosted: Arc<HostedVault>,
     grant: Grant,
+    // Who asks, among all guests.
+    asker: String,
 }
 
 // The share root `vault_id` for `user`; NOT_FOUND as for any vault they can't open.
@@ -53,16 +55,21 @@ pub async fn open(state: &AppState, user: &UserRow, vault_id: &str) -> Result<Ro
         .get_or_open(&grant.vault_id)
         .await
         .ok_or_else(|| ApiError::not_found("vault"))?;
-    Ok(Root { hosted, grant })
+    Ok(Root {
+        hosted,
+        grant,
+        asker: user.name.clone(),
+    })
 }
 
 // `work` on the owner's vault thread with the root of `grant` as its guest sees it now, done
-// again once the links in what it stores are checked, away from that thread; `None` when it is
-// no root now.
+// again once the links in what it stores are checked, away from that thread and in turn with
+// other work of the guest `asker` names; `None` when it is no root now.
 pub(crate) async fn with_checked_view<T: Send + 'static>(
     state: &AppState,
     hosted: &HostedVault,
     grant: &Grant,
+    asker: &str,
     guest: &str,
     work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
 ) -> Result<Option<T>, ApiError> {
@@ -72,8 +79,10 @@ pub(crate) async fn with_checked_view<T: Send + 'static>(
             Err(ApiError::Vault(VaultError::LinksUnchecked(check))) => *check,
             done => return done,
         };
-        let Some(passed) = links::passed(check).await else {
-            return Err(ApiError::Vault(LinkCheck::refusal(guest)));
+        let passed = match links::passed(check, asker).await {
+            Checked::Passed(id) => id,
+            Checked::Failed => return Err(ApiError::Vault(LinkCheck::refusal(guest))),
+            Checked::Busy => break,
         };
         hosted
             .service
@@ -81,7 +90,7 @@ pub(crate) async fn with_checked_view<T: Send + 'static>(
             .await
             .map_err(|_| ApiError::not_found("vault"))?;
     }
-    // The page keeps changing meanwhile.
+    // The page keeps changing meanwhile, or this guest has saves waiting.
     Err(ApiError::RateLimited(Duration::from_secs(1)))
 }
 
@@ -109,7 +118,7 @@ impl Root {
         guest: &str,
         work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
     ) -> Result<T, ApiError> {
-        with_checked_view(state, &self.hosted, &self.grant, guest, work)
+        with_checked_view(state, &self.hosted, &self.grant, &self.asker, guest, work)
             .await?
             .ok_or_else(|| ApiError::not_found("vault"))
     }
@@ -141,6 +150,7 @@ pub(crate) fn guest_error(error: VaultError, guest: &str) -> ApiError {
         ),
         error @ (VaultError::FrontmatterInvalid
         | VaultError::TooLarge { .. }
+        | VaultError::PageTooLarge
         | VaultError::LinksUnchecked(_)) => ApiError::Vault(error),
         error => ApiError::Internal(error.to_string()),
     }
@@ -440,6 +450,9 @@ pub(crate) fn save_projected(
         .inspect(|text| read_back.push(text.clone()));
     let kept = current.as_ref().map_or("", |(text, _)| text.as_str());
     let seen = projection.project(kept);
+    // An app may send more than a web page can.
+    let refused = |error: VaultError| guest_error(error, guest);
+    Projection::check_size(pushed, &seen).map_err(refused)?;
     let joined = |text: &str| match keep_comments {
         true => with_review_of(text, kept).ok_or_else(|| {
             ApiError::Vault(VaultError::PathInvalid {
@@ -461,14 +474,14 @@ pub(crate) fn save_projected(
     let raw = match &current {
         None => {
             let raw = projection.unproject(&with_keys(&incoming(""))?, &[]);
-            projection.restore_links(raw, &[], earlier)
+            projection.restore_links(raw.map_err(refused)?, &[], earlier)
         }
         Some((current, _)) => {
             let seen_hash = RevHash::of(seen.as_bytes());
             if base == Some(&seen_hash) || seen == pushed {
                 let known = [current.as_str()];
                 let raw = projection.unproject(&with_keys(&incoming(current))?, &known);
-                projection.restore_links(raw, &known, earlier)
+                projection.restore_links(raw.map_err(refused)?, &known, earlier)
             } else {
                 let base_text = raw_base
                     .map(|raw| vault.sync_base(raw))
@@ -480,7 +493,7 @@ pub(crate) fn save_projected(
                     let base_seen = projection.project(base_text);
                     (Some(&RevHash::of(base_seen.as_bytes())) == base).then(|| {
                         let incoming = incoming(base_text);
-                        merge(editable(&base_seen), editable(&seen), &incoming)
+                        merge_guest(editable(&base_seen), editable(&seen), &incoming)
                     })
                 });
                 let Some(Merge::Clean(merged)) = merged else {
@@ -488,13 +501,13 @@ pub(crate) fn save_projected(
                 };
                 let texts = [current.as_str(), base_text.as_deref().unwrap_or_default()];
                 let raw = projection.unproject(&with_keys(&merged)?, &texts);
-                let raw = projection.restore_links(raw, &texts, earlier);
+                let raw = projection.restore_links(raw.map_err(refused)?, &texts, earlier);
                 known.extend(base_text);
                 raw
             }
         }
     };
-    let raw = joined(&raw)?;
+    let raw = joined(&raw.map_err(refused)?)?;
     // Putting a link back can close a YAML quote around a key.
     check_member_keys(owner, &raw, kept).map_err(|error| guest_error(error, guest))?;
     known.append(&mut read_back);

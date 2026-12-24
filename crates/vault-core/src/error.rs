@@ -41,6 +41,9 @@ pub enum VaultError {
     ResyncRequired,
     #[error("file is {size} bytes, over the {limit}-byte attachment limit")]
     TooLarge { size: usize, limit: usize },
+    // A guest's text of a page (`Projection::check_size`).
+    #[error("this page is too large for a guest to save; its owner can")]
+    PageTooLarge,
     #[error("{0} isn't a PNG, JPEG, GIF, WebP or SVG image, so it can't be a cover")]
     NotAnImage(String),
     #[error(
@@ -199,7 +202,7 @@ impl VaultError {
             Self::AmbiguousQuote { .. } => ErrorCode::AmbiguousQuote,
             Self::Conflict { .. } => ErrorCode::Conflict,
             Self::ResyncRequired => ErrorCode::ResyncRequired,
-            Self::TooLarge { .. } => ErrorCode::TooLarge,
+            Self::TooLarge { .. } | Self::PageTooLarge => ErrorCode::TooLarge,
             Self::NotAnImage(_) => ErrorCode::NotAnImage,
             Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => {
                 ErrorCode::FrontmatterInvalid

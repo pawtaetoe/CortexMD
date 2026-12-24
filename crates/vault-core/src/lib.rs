@@ -34,7 +34,7 @@ pub use notes::folder::{
 };
 pub use notes::format::mark_server_vault;
 pub use notes::gh_ref::{IssueNumber, IssueRef, RepoName};
-pub use notes::merge::{Merge, merge};
+pub use notes::merge::{Merge, merge, merge_guest};
 pub use notes::network_drive::on_network_drive;
 pub use notes::path::VaultPath;
 pub use notes::policy::{AgentOp, WritePolicy, authorize};

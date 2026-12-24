@@ -16,7 +16,7 @@ use vault_core::{
 use crate::clock::Clock;
 use crate::github_host::GitHubHost;
 use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
-use crate::links;
+use crate::links::{self, Checked};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
@@ -270,7 +270,7 @@ impl CortexMcp {
                     let guest = slug_path(path);
                     let owner = lens.new_page(side, guest)?;
                     let sent = draft.body;
-                    draft.body = lens.projection.unproject(&sent, &[]);
+                    draft.body = lens.projection.unproject(&sent, &[])?;
                     let at = format!("{guest}.md");
                     vault.check_links(&lens.projection, &at, &sent, &draft.body, &[])?;
                     let (path, _) = vault
@@ -857,8 +857,10 @@ impl CortexMcp {
                 Err(ToolError::Vault(VaultError::LinksUnchecked(check))) => *check,
                 result => return result,
             };
-            let Some(passed) = links::passed(check).await else {
-                return Err(LinkCheck::refusal(&side.name(path)).into());
+            let passed = match links::passed(check, &self.identity.user).await {
+                Checked::Passed(id) => id,
+                Checked::Failed => return Err(LinkCheck::refusal(&side.name(path)).into()),
+                Checked::Busy => break,
             };
             self.on_side(side.clone(), access, move |vault, _, _| {
                 vault.links_passed(passed);

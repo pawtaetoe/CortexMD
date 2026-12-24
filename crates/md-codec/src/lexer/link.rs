@@ -6,12 +6,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
 use super::ahead::{LastClose, NextMatch, backticks};
 use super::block::collapse_ws;
 use super::rules::LINK_TAIL;
-use crate::js::{self, WS, captures, re};
+use crate::js::{self, Regex, WS, captures, re};
+use crate::meter;
 
 static QUOTE_THEN_CLOSE: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     ['"', '\'', ')'].map(|close| {
@@ -63,7 +62,10 @@ impl Reference {
 
 impl<'s> Labels<'s> {
     pub(crate) fn new(src: &'s str) -> Self {
-        let mut stops = Vec::new();
+        let may_stop = |byte: &u8| matches!(byte, b'[' | b']' | b'`');
+        let most = src.bytes().filter(may_stop).count();
+        meter::charge_brief(most * size_of::<Stop>());
+        let mut stops = Vec::with_capacity(most);
         let mut chars = src.char_indices();
         while let Some((at, c)) = chars.next() {
             if c == '\\' {
@@ -232,6 +234,7 @@ pub(super) fn backtick_runs(src: &str) -> Vec<Range<usize>> {
         at = start + backticks(&src[start..]);
         runs.push(start..at);
     }
+    meter::charge_brief(2 * runs.len() * size_of::<Range<usize>>());
     runs
 }
 
@@ -247,6 +250,7 @@ struct Parens {
 impl Parens {
     fn new(src: &str) -> Self {
         let bytes = src.as_bytes();
+        meter::charge_brief(bytes.len() * size_of::<(i32, u8, Option<usize>)>());
         // Escaped ones count as text.
         let mut depths = Vec::with_capacity(bytes.len() + 1);
         let mut kinds = Vec::with_capacity(bytes.len());

@@ -860,6 +860,7 @@ impl CortexMcp {
             let passed = match links::passed(check, &self.identity.user).await {
                 Checked::Passed(id) => id,
                 Checked::Failed => return Err(LinkCheck::refusal(&side.name(path)).into()),
+                Checked::TooLarge => return Err(VaultError::PageTooLarge.into()),
                 Checked::Busy => break,
             };
             self.on_side(side.clone(), access, move |vault, _, _| {

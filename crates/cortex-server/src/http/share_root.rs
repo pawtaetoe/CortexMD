@@ -82,6 +82,7 @@ pub(crate) async fn with_checked_view<T: Send + 'static>(
         let passed = match links::passed(check, asker).await {
             Checked::Passed(id) => id,
             Checked::Failed => return Err(ApiError::Vault(LinkCheck::refusal(guest))),
+            Checked::TooLarge => return Err(ApiError::Vault(VaultError::PageTooLarge)),
             Checked::Busy => break,
         };
         hosted

@@ -3,8 +3,6 @@
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
 use super::extensions::{BlockStarts, starts_container};
 use super::rules::{
     ANY_LINE, BLOCK_CODE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE, PARAGRAPH,
@@ -12,7 +10,8 @@ use super::rules::{
 };
 use super::table_header::HeaderCells;
 use super::{Align, Cell, Kind, Lexer, LinkDef, SharedUses, Token, shared};
-use crate::js::{self, captures, group, re, test};
+use crate::js::{self, Regex, captures, group, re, test};
+use crate::meter;
 
 // A table that needs more cells than this to fill its rows stays source, as a page of 100 KB
 // can ask for hundreds of millions.
@@ -126,12 +125,32 @@ fn is_html_begin(line: &str, max: usize) -> bool {
     tail[..line_end].contains('>')
 }
 
-// Adds a container `src` starts with, and returns how much it took of what comes after `src`.
-fn add_container(token: Token, src: &mut &str, tokens: &mut Vec<Token>) -> usize {
-    let taken = token.raw.len().saturating_sub(src.len());
-    *src = advance(src, token.raw.len());
-    tokens.push(token);
-    taken
+// How far one block pass over a source is.
+pub(super) struct BlockPass<'a> {
+    source: &'a str,
+    src: &'a str,
+    starts: BlockStarts<'a>,
+    last_paragraph_clipped: bool,
+    // How much the last container took of what comes after the source.
+    taken: usize,
+}
+
+impl<'a> BlockPass<'a> {
+    pub(super) fn new(source: &'a str, last_paragraph_clipped: bool) -> Self {
+        Self {
+            source,
+            src: source,
+            starts: BlockStarts::new(source),
+            last_paragraph_clipped,
+            taken: 0,
+        }
+    }
+
+    fn add_container(&mut self, token: Token, tokens: &mut Vec<Token>) {
+        self.taken = token.raw.len().saturating_sub(self.src.len());
+        self.src = advance(self.src, token.raw.len());
+        tokens.push(token);
+    }
 }
 
 // `src` and the unquoted lines after it as a code block, which keeps as written what is too
@@ -348,50 +367,53 @@ impl Lexer {
         &mut self,
         source: &str,
         tokens: &mut Vec<Token>,
-        mut last_paragraph_clipped: bool,
+        last_paragraph_clipped: bool,
         lazy: &str,
     ) -> usize {
-        let mut taken = 0;
-        let mut starts = BlockStarts::new(source);
-        let mut src = source;
+        // A copy of the text of what it is in, and what that holds of it.
+        meter::charge(2 * source.len());
+        let mut pass = BlockPass::new(source, last_paragraph_clipped);
         self.depth += 1;
-        let containers = !self.too_deep();
         let only_first = std::mem::take(&mut self.only_first);
-        // Containers recurse here, so the big leaf frames stay off the stack.
-        while !src.is_empty() && !(only_first && !tokens.is_empty()) {
-            if containers
-                && self.use_extensions
-                && let Some(token) = self.block_extension(src, &mut starts, lazy)
-            {
-                taken = add_container(*token, &mut src, tokens);
-                continue;
-            }
-            if self.leading_leaf_block(&mut src, tokens) {
-                continue;
-            }
-            if containers && let Some(token) = self.container_block(src, &mut starts, lazy) {
-                taken = add_container(*token, &mut src, tokens);
-                continue;
-            }
-            if !containers && self.use_extensions && starts_container(src, &mut starts) {
-                taken = add_container(source_block(src, lazy), &mut src, tokens);
-                continue;
-            }
-            if self.trailing_leaf_block(
-                source,
-                &mut src,
-                tokens,
-                &mut starts,
-                &mut last_paragraph_clipped,
-            ) {
-                continue;
-            }
-            // marked throws here; every non-empty source matches `text` or `space`.
-            break;
-        }
+        while !(only_first && !tokens.is_empty()) && self.next_block(&mut pass, tokens, lazy) {}
         self.depth -= 1;
         self.top = true;
-        taken
+        pass.taken
+    }
+
+    // Reads the block `pass` is at, which may go on with the last of `tokens`. False at the end.
+    pub(super) fn next_block(
+        &mut self,
+        pass: &mut BlockPass<'_>,
+        tokens: &mut Vec<Token>,
+        lazy: &str,
+    ) -> bool {
+        let src = pass.src;
+        if src.is_empty() {
+            return false;
+        }
+        let containers = !self.too_deep();
+        // Containers recurse here, so the big leaf frames stay off the stack.
+        if containers
+            && self.use_extensions
+            && let Some(token) = self.block_extension(src, &mut pass.starts, lazy)
+        {
+            pass.add_container(*token, tokens);
+            return true;
+        }
+        if self.leading_leaf_block(&mut pass.src, tokens) {
+            return true;
+        }
+        if containers && let Some(token) = self.container_block(src, &mut pass.starts, lazy) {
+            pass.add_container(*token, tokens);
+            return true;
+        }
+        if !containers && self.use_extensions && starts_container(src, &mut pass.starts) {
+            pass.add_container(source_block(src, lazy), tokens);
+            return true;
+        }
+        // marked throws where none is found; every non-empty source matches `text` or `space`.
+        self.trailing_leaf_block(pass, tokens)
     }
 
     #[inline(never)]
@@ -465,14 +487,14 @@ impl Lexer {
 
     // Html, def, table, setext heading, paragraph and text, in marked's order.
     #[inline(never)]
-    fn trailing_leaf_block(
-        &mut self,
-        source: &str,
-        src: &mut &str,
-        tokens: &mut Vec<Token>,
-        starts: &mut BlockStarts,
-        last_paragraph_clipped: &mut bool,
-    ) -> bool {
+    fn trailing_leaf_block(&mut self, pass: &mut BlockPass<'_>, tokens: &mut Vec<Token>) -> bool {
+        let BlockPass {
+            source,
+            src,
+            starts,
+            last_paragraph_clipped,
+            ..
+        } = pass;
         if let Some(token) = Self::html(src) {
             *src = advance(src, token.raw.len());
             tokens.push(token);
@@ -777,15 +799,20 @@ impl Lexer {
                 continue;
             }
             self.top = false;
-            let item_text = list.items[index].text.clone();
+            let item_text = std::mem::take(&mut list.items[index].text);
             let mut item_tokens = Vec::new();
             self.block_tokens(&item_text, &mut item_tokens, false);
+            list.items[index].text = item_text;
             self.finish_item(list, index, item_tokens);
         }
 
         if list.loose {
             for item in &mut list.items {
                 item.loose = true;
+                // The list all tokens without any share may be in use, by a reread of one of them.
+                if item.tokens.borrow().is_empty() {
+                    continue;
+                }
                 for token in item.tokens.borrow_mut().iter_mut() {
                     if token.kind == Kind::Text {
                         token.kind = Kind::Paragraph;

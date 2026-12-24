@@ -2,15 +2,18 @@
 // editor reads and writes the whole of it, so a link in a shape it reads otherwise, such as
 // one at the end of a web address, becomes text that projection shows as stored.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+use md_codec::{Limits, Stopped};
 
 use crate::error::{Result, VaultError};
 use crate::notes::projection::{Projection, targets_of, token_counts};
 use crate::notes::review::{note_text, settled};
-use crate::notes::trial::{Trial, weight};
+use crate::notes::trial::Trial;
 use crate::store::hash::RevHash;
 
-// Longest one check runs before its text counts as failing.
+// Longest one check runs.
 const MAX_TIME: Duration = Duration::from_secs(20);
 
 // A guest's text about to be stored, to be tried away from the vault, as a page of megabytes
@@ -85,13 +88,6 @@ impl LinkCheck {
         RevHash::of(&parts)
     }
 
-    // How much memory `passes` may take, in marks of a note at up to 700 bytes each.
-    pub fn weight(&self) -> usize {
-        let known = self.known.iter().flat_map(|known| forms(known));
-        let most = self.texts.iter().cloned().chain(known);
-        most.map(|text| weight(&text)).max().unwrap_or(0)
-    }
-
     // The answer to a text that doesn't pass, at the guest's path `at`.
     pub fn refusal(at: &str) -> VaultError {
         VaultError::PathInvalid {
@@ -101,28 +97,32 @@ impl LinkCheck {
     }
 
     // Whether the owner's next edit leaves every hidden link one, but for those it would break
-    // in a text the guest was served too. Stops soon after `goes_on` says nobody waits.
-    pub fn passes(&self, goes_on: impl Fn() -> bool) -> bool {
+    // in a text the guest was served too. Stops where that takes more than about `memory` bytes
+    // or too long, and soon after `goes_on` says nobody waits.
+    pub fn passes(
+        &self,
+        memory: usize,
+        goes_on: impl Fn() -> bool + 'static,
+    ) -> std::result::Result<bool, Stopped> {
         let until = Instant::now() + MAX_TIME;
-        let goes_on = || Instant::now() < until && goes_on();
-        let mut trial = Trial::new(self.hidden.keys(), &goes_on);
-        let Some(broken) = trial.broken(&self.texts) else {
-            return false;
+        let limits = Limits {
+            memory,
+            goes_on: Rc::new(move || Instant::now() < until && goes_on()),
         };
+        let trial = Trial::new(self.hidden.keys(), limits);
+        let broken = trial.broken(&self.texts)?;
         let typed = self.hidden.values();
         let mut stays: Vec<bool> = broken.iter().zip(typed).map(|(a, b)| a <= b).collect();
         for known in &self.known {
             if stays.iter().all(|stays| *stays) {
                 break;
             }
-            let Some(before) = trial.broken(&forms(known)) else {
-                return false;
-            };
+            let before = trial.broken(&forms(known))?;
             for (stays, (count, before)) in stays.iter_mut().zip(broken.iter().zip(before)) {
                 *stays |= *count <= before;
             }
         }
-        stays.iter().all(|stays| *stays)
+        Ok(stays.iter().all(|stays| *stays))
     }
 }
 
@@ -154,13 +154,17 @@ pub(crate) mod tests {
     use crate::notes::projection::ShareScope;
     use crate::vault::Vault;
 
+    fn passes(check: &LinkCheck) -> bool {
+        check.passes(usize::MAX, || true).unwrap()
+    }
+
     // `work` by a guest as the server does it: again once its links are checked.
     pub(crate) fn checked<T>(
         vault: &mut Vault,
         work: impl Fn(&mut Vault) -> Result<T>,
     ) -> Result<T> {
         match work(vault) {
-            Err(VaultError::LinksUnchecked(check)) if check.passes(|| true) => {
+            Err(VaultError::LinksUnchecked(check)) if passes(&check) => {
                 vault.links_passed(check.id());
                 work(vault)
             }
@@ -169,9 +173,8 @@ pub(crate) mod tests {
         }
     }
 
-    // Whether a guest served `served` may store what they send with `LINK` in the place of its
-    // hidden link.
-    fn may_store(served: &str, sent: &str) -> bool {
+    // The check of what a guest served `served` sends, `LINK` in it being its hidden link.
+    fn try_check(served: &str, sent: &str) -> Result<Option<LinkCheck>> {
         let (scope, none) = (ShareScope::new("work/acme.md"), HashMap::new());
         let view = Projection::new(&scope, b"k", &none);
         let seen = view.project(served);
@@ -179,10 +182,11 @@ pub(crate) mod tests {
         let end = at + seen[at..].find("]]").unwrap() + 2;
         let sent = sent.replace("LINK", &seen[at..end]);
         let stored = view.unproject(&sent, &[served]).unwrap();
-        match LinkCheck::of(&view, "acme.md", &sent, &stored, &[served]) {
-            Ok(check) => check.is_none_or(|check| check.passes(|| true)),
-            Err(_) => false,
-        }
+        LinkCheck::of(&view, "acme.md", &sent, &stored, &[served])
+    }
+
+    fn may_store(served: &str, sent: &str) -> bool {
+        try_check(served, sent).is_ok_and(|check| check.is_none_or(|check| passes(&check)))
     }
 
     const PAGE: &str = "See [[hr/pay#May|the pay]] for it.\n";
@@ -194,6 +198,9 @@ pub(crate) mod tests {
             "See www.example.com/LINK for it.\n",
             "1. ````\n  LINK\n",
             "a\n\n    ```\n    LINK\n",
+            // The list goes on past the blank line, so its second item holds a fence.
+            "a. x\n\nb. ````\n   LINK\n",
+            "ii) x\n\niii) ```LINK\n",
             // Read as code here, so its token would stay for good.
             "`LINK`\n",
             "<mark data-c=\"c1\">https://a.b/</mark>LINK\n",
@@ -278,6 +285,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_check_stops_at_its_memory_and_when_nobody_waits() {
+        let deep = format!("{}{} LINK\n", "- ".repeat(99), "a".repeat(300_000));
+        let check = try_check(PAGE, &deep).unwrap().unwrap();
+        let stopped = check.passes(64 << 20, || true);
+        assert_eq!(stopped, Err(Stopped::TooLarge));
+        assert_eq!(check.passes(usize::MAX, || false), Err(Stopped::Ended));
+    }
+
+    #[test]
     fn a_name_the_guest_typed_is_theirs() {
         assert!(may_store("[[hr/tax]]\n", "https://a.b/[[hr/pay]]\n"));
     }
@@ -312,7 +328,7 @@ pub(crate) mod tests {
                 "{stored}"
             );
             let check = LinkCheck::of(&view, "acme.md", &sent, &stored, &[served]).unwrap();
-            assert!(check.is_none_or(|check| check.passes(|| true)), "{served}");
+            assert!(check.is_none_or(|check| passes(&check)), "{served}");
         }
     }
 }

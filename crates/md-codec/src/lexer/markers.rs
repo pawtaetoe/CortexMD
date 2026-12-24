@@ -3,12 +3,10 @@
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
 use super::extensions::{
     HEADING_LINE, indent_units, interrupts_lazy_continuation, starts_other_block, starts_toggle,
 };
-use crate::js::{self, DOT, WS, captures, group, re, test};
+use crate::js::{self, DOT, Regex, WS, captures, group, re, test};
 
 static ORDERED_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(

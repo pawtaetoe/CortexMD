@@ -4,11 +4,10 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, WS, captures, group, re, test};
+use crate::js::{self, Regex, WS, captures, group, re, test};
 use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, TASK_START, Token, closing_tags};
 use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
+use crate::meter;
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -101,14 +100,15 @@ pub(crate) fn decode_entities(text: &str) -> String {
 }
 
 fn node(kind: NodeKind) -> Node {
+    // With what a growing list of nodes keeps free.
+    meter::charge(2 * size_of::<Node>());
     Node::from(kind)
 }
 
 fn text(text: impl Into<String>) -> Node {
-    node(NodeKind::Text {
-        text: text.into(),
-        marks: None,
-    })
+    let text = text.into();
+    meter::charge(text.len());
+    node(NodeKind::Text { text, marks: None })
 }
 
 // The source of a link kept as text.
@@ -297,6 +297,11 @@ fn mark_for(token: &Token) -> Option<Mark> {
 
 // `applyMarkToContent`: marks go on text nodes only, innermost first.
 fn apply_mark(mark: &Mark, content: Vec<Node>) -> Vec<Node> {
+    let address = match mark {
+        Mark::Link { attrs } => attrs.href.len() + attrs.title.as_ref().map_or(0, String::len),
+        _ => 0,
+    };
+    meter::charge(content.len() * (2 * size_of::<Mark>() + address));
     content
         .into_iter()
         .map(|mut child| {
@@ -336,14 +341,43 @@ pub(crate) struct Parser {
 impl Parser {
     pub(crate) fn parse(markdown: &str) -> Document {
         let mut lexer = Lexer::new();
+        let before = meter::held();
         let tokens = lexer.lex(markdown);
+        let lexed = meter::held();
         let mut parser = Parser { lexer };
-        Document {
-            content: parser.parse_tokens(&tokens, true),
-        }
+        let content = parser.parse_tokens(&tokens, true);
+        meter::hold_only(before + meter::held() - lexed);
+        Document { content }
+    }
+
+    // `parse` of a text whose blocks stand on their own (`Lexer::lex_apart`), a few at a time.
+    // `each` gets the memory each part takes too, and returns what `lex_apart` asks for.
+    pub(crate) fn parse_apart(
+        markdown: &str,
+        mut each: impl FnMut(Document, usize) -> Option<usize>,
+    ) -> bool {
+        Lexer::lex_apart(markdown, |lexer, tokens, goes_on| {
+            let mut parser = Parser {
+                lexer: std::mem::take(lexer),
+            };
+            let before = meter::held();
+            let content = parser.parse_blocks(tokens, true, goes_on);
+            *lexer = parser.lexer;
+            each(Document { content }, meter::held() - before)
+        })
     }
 
     fn parse_tokens(&mut self, tokens: &[Token], implicit_paragraphs: bool) -> Vec<Node> {
+        self.parse_blocks(tokens, implicit_paragraphs, false)
+    }
+
+    // The nodes of `tokens`, with another block after them if it `goes_on`.
+    fn parse_blocks(
+        &mut self,
+        tokens: &[Token],
+        implicit_paragraphs: bool,
+        goes_on: bool,
+    ) -> Vec<Node> {
         let tokens = &*definitions_as_paragraphs(tokens);
         let tokens: Vec<Cow<'_, Token>> = if implicit_paragraphs {
             extract_absorbed_blank_lines(tokens)
@@ -366,12 +400,13 @@ impl Parser {
             }
             if implicit_paragraphs && token.kind == Kind::Space {
                 let separators = token.raw.matches("\n\n").count();
-                let at_edge = previous.is_none() || pointer >= non_space.len();
+                let at_edge = previous.is_none() || (pointer >= non_space.len() && !goes_on);
                 let count = if at_edge {
                     separators
                 } else {
                     separators.saturating_sub(1)
                 };
+                meter::charge(count * size_of::<Node>());
                 out.extend((0..count).map(|_| paragraph(Vec::new())));
                 continue;
             }

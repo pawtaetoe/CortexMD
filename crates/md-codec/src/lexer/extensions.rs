@@ -6,8 +6,6 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
 use super::ahead::{Ahead, CodeRuns, NextMatch};
 use super::block::{advance, first_line, is_quote_line, opens_table, table_columns};
 use super::details::{DetailsEnds, fence_run};
@@ -16,7 +14,8 @@ use super::rules::{BLOCKQUOTE, LHEADING_STOP, LIST, TABLE};
 use super::table_header::HeaderCells;
 use super::{Kind, Lexer, MAX_NESTING, Token, shared};
 use crate::escape::INLINE_MATH;
-use crate::js::{self, DOT, WS, captures, group, re, test};
+use crate::js::{self, DOT, Regex, WS, captures, group, re, test};
+use crate::meter;
 
 static DETAILS_OPEN: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -679,6 +678,7 @@ fn collect_ordered_items(lines: &[&str]) -> Option<OrderedLines> {
             }
             next += 1;
         }
+        meter::charge(content_lines.iter().map(|line| held_line(line)).sum());
         items.push(OrderedItem {
             content_lines,
             raw: lines[current..next].join("\n"),
@@ -691,6 +691,11 @@ fn collect_ordered_items(lines: &[&str]) -> Option<OrderedLines> {
         consumed: current,
         ran_out,
     })
+}
+
+// The memory a line held on its own takes.
+fn held_line(line: &str) -> usize {
+    3 * size_of::<String>() + line.len()
 }
 
 // `line` without its first `size` units of leading whitespace, or all it has.
@@ -873,6 +878,7 @@ impl Lexer {
                 pos = next + 1;
             }
         }
+        meter::charge_brief(4 * looked.len() * size_of::<usize>());
         ahead.no_underline_end.extend(looked);
         None
     }
@@ -1058,6 +1064,7 @@ impl Lexer {
 
     // Core `parseIndentedBlocks` with the task list's item pattern.
     fn parse_indented_blocks(&mut self, src: &str) -> Option<Indented> {
+        meter::charge(2 * src.len());
         let mut lines = Lines::new(src);
         let mut items = Vec::new();
         let mut total_raw = String::new();
@@ -1109,6 +1116,7 @@ impl Lexer {
                     .iter()
                     .map(|line| dedent_line(line, indent_level + 2))
                     .collect();
+                meter::charge(dedented.iter().map(|line| held_line(line)).sum());
                 if let Some(fence) = fence {
                     align_fenced_lines(&fence, &mut dedented);
                     dedented.insert(0, fence);

@@ -11,16 +11,18 @@ use std::time::Duration;
 
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::Semaphore;
-use vault_core::{LinkCheck, RevHash};
+use vault_core::{LinkCheck, RevHash, Stopped};
 
 // Times one save is worked out: a page may change while its text is checked.
 pub const MAX_TRIES: usize = 4;
 
-// Marks in the text of a light check, at up to 700 bytes of memory each: about 45 MB.
-const LIGHT: usize = 64 * 1024;
+// A check first runs where others wait little for it, with about this much memory.
+const LIGHT_MEMORY: usize = 64 << 20;
 static LIGHT_CHECKS: LazyLock<io::Result<Runtime>> = LazyLock::new(|| threads(3));
-// The others, up to about 350 MB.
-static HEAVY_CHECKS: LazyLock<io::Result<Runtime>> = LazyLock::new(|| threads(1));
+// One that needs more runs again with others like it, two at once so that no guest's holds up
+// another's.
+const HEAVY_MEMORY: usize = 224 << 20;
+static HEAVY_CHECKS: LazyLock<io::Result<Runtime>> = LazyLock::new(|| threads(2));
 
 // Most saves of one guest checked or waiting at once.
 const MAX_WAITING: usize = 4;
@@ -31,6 +33,8 @@ pub enum Checked {
     // The id to let its text be stored with.
     Passed(RevHash),
     Failed,
+    // It takes more memory or time than there is for one.
+    TooLarge,
     // The guest has too many waiting already.
     Busy,
 }
@@ -85,26 +89,29 @@ pub async fn passed(check: LinkCheck, guest: &str) -> Checked {
     let Some((turn, one)) = Turn::take(guest) else {
         return Checked::Busy;
     };
-    let ran = run(check, turn, one).await;
-    ran.map_or(Checked::Failed, Checked::Passed)
+    run(check, turn, one).await.unwrap_or(Checked::Failed)
 }
 
-async fn run(check: LinkCheck, turn: Turn, one: Arc<Semaphore>) -> Option<RevHash> {
+async fn run(check: LinkCheck, turn: Turn, one: Arc<Semaphore>) -> Option<Checked> {
     let gone = Arc::new(AtomicBool::new(false));
     let _asker = Asker(Arc::clone(&gone));
     let one = one.acquire_owned().await.ok()?;
-    let (check, light, held) = work(&LIGHT_CHECKS, move || {
-        let light = check.weight() <= LIGHT;
-        (check, light, (turn, one))
-    })
-    .await?;
-    let lane = if light { &LIGHT_CHECKS } else { &HEAVY_CHECKS };
-    work(lane, move || {
-        let _held = held;
-        let goes_on = || !gone.load(Ordering::Relaxed);
-        check.passes(goes_on).then(|| check.id())
-    })
-    .await?
+    let mut held = (check, turn, one);
+    for (lane, memory) in [(&LIGHT_CHECKS, LIGHT_MEMORY), (&HEAVY_CHECKS, HEAVY_MEMORY)] {
+        let gone = Arc::clone(&gone);
+        let (passed, back) = work(lane, move || {
+            let check = &held.0;
+            let passes = check.passes(memory, move || !gone.load(Ordering::Relaxed));
+            (passes.map(|passes| passes.then(|| check.id())), held)
+        })
+        .await?;
+        match passed {
+            Ok(passed) => return Some(passed.map_or(Checked::Failed, Checked::Passed)),
+            Err(Stopped::TooLarge) => held = back,
+            Err(Stopped::Ended) => break,
+        }
+    }
+    Some(Checked::TooLarge)
 }
 
 // `count` threads for work that blocks, kept for good: the allocator keeps what each thread
@@ -188,6 +195,15 @@ mod tests {
         ));
         let took = started.elapsed();
         assert!(took < whole * 2, "{took:?} of {whole:?}");
+    }
+
+    #[tokio::test]
+    async fn a_text_that_takes_too_much_memory_is_told_apart() {
+        let deep = format!("{}{} LINK", "- ".repeat(99), "a".repeat(1_000_000));
+        assert!(matches!(
+            passed(check(&deep), "dan").await,
+            Checked::TooLarge
+        ));
     }
 
     #[tokio::test]

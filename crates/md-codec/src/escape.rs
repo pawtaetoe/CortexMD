@@ -6,9 +6,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, WS, re, test};
+use crate::js::{self, Regex, WS, re, test};
 use crate::lexer::{Labels, NextMatch, opens_table};
 
 // Inline math `$x$`, not followed by a digit or `$`.
@@ -106,7 +104,6 @@ pub(crate) fn escape_inline_text(
     before_wikilink: bool,
     brackets: &mut OpenBrackets<'_>,
 ) -> String {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
     let has_tilde_pair = text.matches('~').count() > 1;
     let labels = (!brackets.labels.is_empty()).then(|| Labels::new(text));
     let mut label_end = NextMatch::default();
@@ -119,9 +116,11 @@ pub(crate) fn escape_inline_text(
             })
     };
     let mut out = String::with_capacity(text.len() + 8);
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| chars[p].1);
-        let next = chars.get(i + 1).map(|n| n.1);
+    let mut chars = text.char_indices().peekable();
+    let mut last = None;
+    while let Some((at, c)) = chars.next() {
+        let prev = last.replace(c);
+        let next = chars.peek().map(|n| n.1);
         match c {
             '*' | '`' => {
                 out.push('\\');

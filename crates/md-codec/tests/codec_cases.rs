@@ -885,3 +885,11 @@ fn text_next_to_tables_lists_and_links_is_kept() {
         assert_saves_as(text("markdown"), text("saved"));
     }
 }
+
+// The items without text are read while the list around them is.
+#[test]
+fn a_loose_list_of_empty_items_in_a_task_is_read() {
+    let markdown = "- -\n  - [ ]\n    -\n\n\t- [ ] x";
+    let saved = "- &nbsp;\n  - &nbsp;\n  - [ ] \n    - &nbsp;\n    - [ ] x\n";
+    assert_saves_as(markdown, saved);
+}

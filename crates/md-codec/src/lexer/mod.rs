@@ -20,12 +20,15 @@ pub(crate) use link::Labels;
 use link::bare_label;
 pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 
+use block::BlockPass;
+
 use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use crate::js::{self, test};
+use crate::meter;
 
 // A token list shared by reference, as JS arrays are: inline tokens fill in later.
 pub(crate) type Shared = Rc<RefCell<Vec<Token>>>;
@@ -90,7 +93,7 @@ pub(crate) struct Cell {
 }
 
 // A piece of a text. A long text has one for every few bytes, so what few kinds have is apart.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Token {
     pub kind: Kind,
     // Of a list and its items.
@@ -174,12 +177,31 @@ impl Deref for Token {
 
 impl DerefMut for Token {
     fn deref_mut(&mut self) -> &mut Details {
-        self.details.get_or_insert_default()
+        self.details.get_or_insert_with(|| {
+            meter::charge(size_of::<Details>());
+            Box::default()
+        })
+    }
+}
+
+impl Clone for Token {
+    fn clone(&self) -> Self {
+        meter::charge(size_of::<Self>() + self.raw.len() + self.text.len());
+        Self {
+            raw: self.raw.clone(),
+            text: self.text.clone(),
+            tokens: self.tokens.clone(),
+            details: self.details.clone(),
+            ..*self
+        }
     }
 }
 
 impl Token {
     pub(crate) fn new(kind: Kind, raw: impl Into<String>) -> Self {
+        let raw = raw.into();
+        // With its text, and what a growing list of tokens keeps free.
+        meter::charge(2 * (size_of::<Self>() + raw.len()));
         Self {
             kind,
             ordered: false,
@@ -188,7 +210,7 @@ impl Token {
             checked: None,
             block: false,
             depth: 0,
-            raw: raw.into(),
+            raw,
             text: String::new(),
             tokens: NO_TOKENS.with(Shared::clone),
             details: None,
@@ -280,6 +302,17 @@ pub(crate) struct Lexer {
     links: HashMap<String, LinkDef>,
 }
 
+// What `text` takes in a lexer's queue.
+fn queued_size(text: &str) -> usize {
+    2 * (size_of::<(String, Shared)>() + text.len())
+}
+
+impl Default for Lexer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Lexer {
     pub(crate) fn new() -> Self {
         Self::with_extensions(true)
@@ -307,12 +340,17 @@ impl Lexer {
         if !self.rereads {
             self.note_long_definitions(&src);
         }
-        let mut index = 0;
-        while index < self.queue.len() {
-            let (text, target) = self.queue[index].clone();
-            index += 1;
+        let queue = std::mem::take(&mut self.queue);
+        self.fill(queue);
+        tokens
+    }
+
+    // Reads the inline tokens of each text in `queue`.
+    fn fill(&mut self, queue: Vec<(String, Shared)>) {
+        for (text, target) in queue {
+            meter::release(queued_size(&text));
             // Text of a dropped token, read again in another, must not count as using links.
-            if Rc::strong_count(&target) == 2 {
+            if Rc::strong_count(&target) == 1 {
                 continue;
             }
             let mut lexed = self.inline_tokens(&text);
@@ -320,8 +358,52 @@ impl Lexer {
             target.reserve_exact(lexed.len());
             target.append(&mut lexed);
         }
-        self.queue.clear();
-        tokens
+    }
+
+    // `lex` for a text whose blocks stand on their own: hands each to `each`, with a lexer for what
+    // is in it and whether another follows, once the next one starts. `each` returns the memory
+    // still held for the blocks so far if that is no longer all. Returns false, at any point, for
+    // a text where one block says how others read: by a definition, or by a tag that opens a link
+    // and does not end it.
+    pub(crate) fn lex_apart(
+        src: &str,
+        mut each: impl FnMut(&mut Self, &[Token], bool) -> Option<usize>,
+    ) -> bool {
+        let src = src.replace("\r\n", "\n").replace('\r', "\n");
+        let (mut blocks, mut inline) = (Self::new(), Self::new());
+        let mut pass = BlockPass::new(&src, false);
+        let mut tokens = Vec::new();
+        blocks.depth = 1;
+        loop {
+            let (count, queued, held) = (tokens.len(), blocks.queue.len(), meter::held());
+            let goes_on = blocks.next_block(&mut pass, &mut tokens, "");
+            if !blocks.links.is_empty() || tokens.last().is_some_and(|t| t.kind == Kind::Def) {
+                return false;
+            }
+            // The last block may still go on, and space belongs to the one before.
+            let starts = tokens.len() > count && tokens[count].kind != Kind::Space;
+            if goes_on && !(starts && count > 0) {
+                continue;
+            }
+            let (last, rest) = if goes_on {
+                (tokens.split_off(count), blocks.queue.split_off(queued))
+            } else {
+                Default::default()
+            };
+            inline.fill(std::mem::replace(&mut blocks.queue, rest));
+            let left_open = inline.in_link;
+            let kept = each(&mut inline, &tokens, goes_on);
+            if let Some(kept) = kept {
+                meter::hold_only(kept + meter::held() - held);
+            }
+            if left_open || inline.in_link || !inline.links.is_empty() {
+                return false;
+            }
+            if !goes_on {
+                return true;
+            }
+            tokens = last;
+        }
     }
 
     // `lex` for the source of an item of a list in `depth` containers.
@@ -359,6 +441,7 @@ impl Lexer {
 
     // `lexer.inline`: queues `src` to fill `tokens` after the block pass.
     fn queue_inline(&mut self, src: &str) -> Shared {
+        meter::charge(queued_size(src));
         let tokens = shared(Vec::new());
         self.queue.push((src.to_string(), tokens.clone()));
         tokens

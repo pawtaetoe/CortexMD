@@ -10,19 +10,23 @@ mod escape;
 mod js;
 mod lexer;
 mod links;
+mod meter;
 mod model;
 mod parse;
+mod rewrite;
 mod serialize;
 #[cfg(feature = "wasm")]
 mod wasm;
 
 use serde::Deserialize;
 
+pub use meter::{Limits, Stopped};
 pub use model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
     WikilinkAttrs,
 };
+pub use rewrite::{Rewrite, rewrite};
 
 // Parses a note body (no frontmatter) into a document.
 pub fn parse(markdown: &str) -> Document {
@@ -31,7 +35,7 @@ pub fn parse(markdown: &str) -> Document {
 
 // Writes a document as canonical Markdown.
 pub fn serialize(doc: &Document) -> String {
-    serialize::serialize(doc)
+    serialize::serialize(doc.clone())
 }
 
 // `parse` with the document as Tiptap JSON.

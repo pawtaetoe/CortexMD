@@ -2,24 +2,24 @@
 // extensions' `renderMarkdown` handlers write it.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::iter::repeat_n;
 use std::rc::Rc;
 use std::sync::LazyLock;
-
-use fancy_regex::Regex;
 
 use crate::edge_whitespace;
 use crate::escape::{
     OpenBrackets, encode_html_entities, escape_block_starts, escape_inline_text,
     escape_table_starts, link_destination, link_title,
 };
-use crate::js::{self, WS, re, test};
+use crate::js::{self, Regex, WS, re, test};
 use crate::lexer::{HEADING_LINE, ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 use crate::links::{
     definition_labels, joins_reference, reads_as_definitions, reads_as_plain_links,
 };
-use crate::model::{CellAttrs, Document, Mark, Node, NodeKind, link_source};
+use crate::meter;
+use crate::model::{CellAttrs, Document, Mark, Node, NodeKind, OrderedListAttrs, link_source};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
 static INDENTED_CODE_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?: {4}| {0,3}\t)"));
@@ -240,16 +240,30 @@ struct Context<'a> {
     level: usize,
     // Labels the note defines, which text in brackets must not name.
     labels: &'a HashSet<String>,
+    lists: &'a ListRun,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
     fn nested(self) -> Self {
         Self {
             level: self.level + 1,
             ..self
         }
     }
+
+    // For the blocks inside a node, whose own `lists` they are.
+    fn among<'b>(self, lists: &'b ListRun) -> Context<'b>
+    where
+        'a: 'b,
+    {
+        Context { lists, ..self }
+    }
 }
+
+// The ordered list among the blocks being written that was last asked for: its index, and how
+// many such lists are right before it.
+#[derive(Default)]
+struct ListRun(Cell<Option<(usize, usize)>>);
 
 struct Piece<'a> {
     node: Cow<'a, Node>,
@@ -372,14 +386,21 @@ fn siblings(parent: Parent<'_>) -> &[Node] {
 
 // Ordered lists right after each other alternate `1.` and `1)`, as one delimiter makes them
 // one list. Empty paragraphs between them read back as nothing.
-fn list_delimiter(parent: Parent<'_>, index: usize) -> char {
-    let before = siblings(parent)
-        .iter()
-        .take(index)
-        .rev()
-        .filter(|node| !is_empty_paragraph(node))
-        .take_while(|node| matches!(node.kind, NodeKind::OrderedList { .. }))
-        .count();
+fn list_delimiter(parent: Parent<'_>, index: usize, run: &ListRun) -> char {
+    let known = run.0.get().filter(|(at, _)| *at <= index);
+    let mut before = 0;
+    for at in (0..=index).rev() {
+        if let Some((_, count)) = known.filter(|(known, _)| *known == at) {
+            before += count;
+            break;
+        }
+        match siblings(parent).get(at.wrapping_sub(1)) {
+            Some(node) if is_empty_paragraph(node) => {}
+            Some(node) if matches!(node.kind, NodeKind::OrderedList { .. }) => before += 1,
+            _ => break,
+        }
+    }
+    run.0.set(Some((index, before)));
     if before % 2 == 0 { '.' } else { ')' }
 }
 
@@ -390,6 +411,7 @@ fn escape_letters(
     markdown: &str,
     parent: Parent<'_>,
     index: usize,
+    lists: &ListRun,
     may_start: impl Fn(usize) -> bool,
 ) -> String {
     let mut lines: Vec<&str> = markdown.split('\n').collect();
@@ -399,13 +421,13 @@ fn escape_letters(
     let blocks = siblings(parent);
     let is_filled = |node: &Node| !is_empty_paragraph(node);
     let after = blocks[index + 1..].iter().position(is_filled);
-    let after = after.and_then(|skipped| first_marker(parent, index + 1 + skipped));
+    let after = after.and_then(|skipped| first_marker(parent, index + 1 + skipped, lists));
     if let Some(after) = &after {
         lines.extend(["", after]);
     }
     let before = blocks[..index].iter().rposition(is_filled);
     with_marker_lines(markdown, |at, item, line| {
-        let goes_on = || before.is_some_and(|before| goes_on_with(parent, before, item));
+        let goes_on = || before.is_some_and(|before| goes_on_with(parent, before, lists, item));
         // One without text always, as the text below a blank line may read apart from it.
         let stands_empty =
             || item.content.is_empty() && lines.get(at + 1).is_none_or(|next| js::is_blank(next));
@@ -435,12 +457,15 @@ fn with_marker_lines(
 }
 
 // The marker the block at `index` in `parent` starts with, as a line of its own.
-fn first_marker(parent: Parent<'_>, index: usize) -> Option<String> {
+fn first_marker(parent: Parent<'_>, index: usize, lists: &ListRun) -> Option<String> {
     match &siblings(parent)[index].kind {
         NodeKind::OrderedList { attrs, .. } => {
             let attrs = attrs.as_ref()?;
             let marker = marker_at(attrs.marker.as_deref(), attrs.start.unwrap_or(1));
-            Some(format!("{marker}{} x", list_delimiter(parent, index)))
+            Some(format!(
+                "{marker}{} x",
+                list_delimiter(parent, index, lists)
+            ))
         }
         NodeKind::Paragraph { content } => match &content.as_ref()?.first()?.kind {
             NodeKind::Text { text, marks } if marks.as_ref().is_none_or(Vec::is_empty) => {
@@ -454,7 +479,7 @@ fn first_marker(parent: Parent<'_>, index: usize) -> Option<String> {
 }
 
 // Whether `line` after the block at `index` in `parent` goes on with it, as a lettered list.
-fn goes_on_with(parent: Parent<'_>, index: usize, line: &MarkerLine<'_>) -> bool {
+fn goes_on_with(parent: Parent<'_>, index: usize, lists: &ListRun, line: &MarkerLine<'_>) -> bool {
     let NodeKind::OrderedList {
         attrs: Some(attrs),
         content: Some(items),
@@ -465,7 +490,8 @@ fn goes_on_with(parent: Parent<'_>, index: usize, line: &MarkerLine<'_>) -> bool
     let (Some(kind), Some(last)) = (attrs.marker.as_deref(), items.len().checked_sub(1)) else {
         return false;
     };
-    line.delimiter.starts_with(list_delimiter(parent, index))
+    line.delimiter
+        .starts_with(list_delimiter(parent, index, lists))
         && ListMarkers::up_to(kind, attrs.start.unwrap_or(1), last).goes_on_with(line.marker)
 }
 
@@ -479,26 +505,131 @@ fn round_width(width: f64) -> String {
     }
 }
 
-pub(crate) fn serialize(doc: &Document) -> String {
-    let doc = edge_whitespace::trim(doc);
-    let labels = definition_labels(&doc.content);
-    let context = Context {
-        level: 0,
-        labels: &labels,
+pub(crate) fn serialize(doc: Document) -> String {
+    let mut open = doc.content;
+    open.iter_mut().for_each(edge_whitespace::trim_node);
+    let writer = Writer {
+        open,
+        ..Writer::default()
     };
-    let markdown = render_nodes(&doc.content, Parent::Doc(&doc.content), "\n\n", context);
-    let without_nbsp = markdown.replace(EMPTY_PARAGRAPH, "").replace('\u{A0}', "");
-    if js::is_blank(&markdown) || js::is_blank(&without_nbsp) {
-        return String::new();
+    // Never `None` for blocks all written at once.
+    writer.finish().unwrap_or_default()
+}
+
+// Writes a document a few of its blocks at a time.
+#[derive(Default)]
+pub(crate) struct Writer {
+    // What is written so far.
+    markdown: Option<String>,
+    // The blocks that one still to come may have written otherwise.
+    open: Vec<Node>,
+    // Whether a block written defines a label.
+    defines: bool,
+}
+
+impl Writer {
+    // Adds `blocks`, and writes all up to the last two that stand apart.
+    pub(crate) fn add(&mut self, mut blocks: Vec<Node>) {
+        blocks.iter_mut().for_each(edge_whitespace::trim_node);
+        // Those before are all looked at already.
+        let from = self.open.len().saturating_sub(1);
+        self.open.append(&mut blocks);
+        let mut pairs = self.open[from..].windows(2);
+        if let Some(last) = pairs.rposition(|pair| stand_apart(&pair[0], &pair[1])) {
+            let rest = self.open.split_off(from + last + 1);
+            self.write_open();
+            self.open = rest;
+        }
     }
-    let trimmed = markdown.trim_end_matches('\n');
-    if trimmed.is_empty() {
-        return String::new();
+
+    // The bytes written, and how many blocks are not yet.
+    pub(crate) fn progress(&self) -> (usize, usize) {
+        let written = self.markdown.as_ref().map_or(0, String::len);
+        (written, self.open.len())
     }
-    // A rule opening the note as `---` would start frontmatter.
-    match trimmed.strip_prefix("---") {
-        Some(rest) if rest.is_empty() || rest.starts_with('\n') => format!("***{rest}\n"),
-        _ => format!("{trimmed}\n"),
+
+    fn write_open(&mut self) {
+        let mut blocks = std::mem::take(&mut self.open);
+        edge_whitespace::trim_neighbours(&mut blocks);
+        let labels = definition_labels(&blocks);
+        self.defines |= !labels.is_empty();
+        let context = Context {
+            level: 0,
+            labels: &labels,
+            lists: &ListRun::default(),
+        };
+        let written = render_nodes(&blocks, Parent::Doc(&blocks), "\n\n", context);
+        match &mut self.markdown {
+            Some(markdown) => {
+                markdown.push_str("\n\n");
+                markdown.push_str(&written);
+            }
+            none => *none = Some(written),
+        }
+    }
+
+    // The document written. `None` for one in parts that defines a label, as all text in
+    // brackets must keep clear of it.
+    pub(crate) fn finish(mut self) -> Option<String> {
+        let in_parts = self.markdown.is_some();
+        self.write_open();
+        if in_parts && self.defines {
+            return None;
+        }
+        let markdown = self.markdown.unwrap_or_default();
+        if markdown.split(EMPTY_PARAGRAPH).all(js::is_blank) {
+            return Some(String::new());
+        }
+        let trimmed = markdown.trim_end_matches('\n');
+        // A rule opening the note as `---` would start frontmatter.
+        Some(match trimmed.strip_prefix("---") {
+            Some(rest) if rest.is_empty() || rest.starts_with('\n') => format!("***{rest}\n"),
+            _ => format!("{trimmed}\n"),
+        })
+    }
+}
+
+// Whether two blocks of a note are written the same without each other, whatever else is around
+// them.
+fn stand_apart(before: &Node, after: &Node) -> bool {
+    use NodeKind::{BulletList, OrderedList, TaskList};
+    // A lettered list goes on in text and lists that start with its next letter.
+    let is_lettered = |attrs: &Option<OrderedListAttrs>| {
+        attrs.as_ref().is_some_and(|attrs| attrs.marker.is_some())
+    };
+    let joined = match (&before.kind, &after.kind) {
+        (OrderedList { attrs, .. }, after) => {
+            is_lettered(attrs) || matches!(after, OrderedList { .. })
+        }
+        (BulletList { .. }, TaskList { .. }) | (TaskList { .. }, BulletList { .. }) => true,
+        _ => false,
+    };
+    let alone = Parent::Doc(std::slice::from_ref(after));
+    is_whole(before)
+        && is_whole(after)
+        && !joined
+        && first_marker(alone, 0, &ListRun::default()).is_none()
+}
+
+// Whether `node` is a block with something in it. Empty paragraphs are written by what is
+// around them, and inline nodes join.
+fn is_whole(node: &Node) -> bool {
+    use NodeKind::*;
+    match &node.kind {
+        Paragraph { .. } => !is_empty_paragraph(node),
+        Heading { .. }
+        | Blockquote { .. }
+        | Callout { .. }
+        | Details { .. }
+        | BulletList { .. }
+        | OrderedList { .. }
+        | TaskList { .. }
+        | CodeBlock { .. }
+        | BlockMath { .. }
+        | HorizontalRule {}
+        | FileEmbed { .. }
+        | Table { .. } => true,
+        _ => false,
     }
 }
 
@@ -558,7 +689,10 @@ fn render_nodes(
     separator: &str,
     context: Context<'_>,
 ) -> String {
+    let lists = ListRun::default();
+    let context = context.among(&lists);
     let pieces = expel_mark_whitespace(nodes);
+    meter::charge(pieces.len() * (size_of::<Piece<'_>>() + size_of::<Node>()));
     let piece_nodes: Vec<&Node> = pieces.iter().map(|p| p.node.as_ref()).collect();
     let spans = code_span_texts(&piece_nodes);
     let mut active: MarkMap<Mark> = MarkMap::default();
@@ -786,6 +920,7 @@ fn render_nodes(
         }
     }
     let markdown = rendered.join(separator);
+    meter::charge(2 * markdown.len());
     if matches!(parent.kind(), Some(NodeKind::Paragraph { .. }))
         && test(&INDENTED_CODE_START, &markdown)
     {
@@ -852,8 +987,9 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
                     markdown
                 } else {
                     // Only in an item does a list end a paragraph.
-                    let markdown =
-                        escape_letters(&markdown, parent, index, |at| at == 0 || in_item);
+                    let markdown = escape_letters(&markdown, parent, index, context.lists, |at| {
+                        at == 0 || in_item
+                    });
                     escape_table_starts(&markdown, false)
                 }
             }
@@ -921,7 +1057,7 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
         NodeKind::OrderedList { attrs, content } => {
             let start = attrs.as_ref().and_then(|a| a.start).unwrap_or(1);
             let marker = attrs.as_ref().and_then(|a| a.marker.as_deref());
-            let delimiter = list_delimiter(parent, index);
+            let delimiter = list_delimiter(parent, index, context.lists);
             let items = content.as_deref().unwrap_or(&[]).iter().enumerate();
             items
                 .map(|(at, item)| {
@@ -1031,7 +1167,9 @@ fn hard_break(parent: Parent<'_>, previous: Option<&Node>) -> &'static str {
 
 // Blockquote body: `> ` on each line, a bare `>` on blank ones.
 fn render_quote(content: &[Node], me: Parent<'_>, context: Context<'_>) -> String {
-    content
+    let lists = ListRun::default();
+    let context = context.among(&lists);
+    let quote = content
         .iter()
         .enumerate()
         .map(|(index, child)| {
@@ -1048,7 +1186,9 @@ fn render_quote(content: &[Node], me: Parent<'_>, context: Context<'_>) -> Strin
                 .join("\n")
         })
         .collect::<Vec<_>>()
-        .join("\n>\n")
+        .join("\n>\n");
+    meter::charge(2 * quote.len());
+    quote
 }
 
 // Whether `block` needs a blank line before it in a list item: right under `previous`, a
@@ -1171,7 +1311,9 @@ fn render_nested(
         if on_marker_line && content.len() == 1 && starts_item(&lines) == Some(true) {
             return main;
         }
-        escape_letters(&main, me, 0, |at| at > 0 || on_marker_line)
+        escape_letters(&main, me, 0, &ListRun::default(), |at| {
+            at > 0 || on_marker_line
+        })
     });
     let main = if indent_main {
         main.split('\n')
@@ -1193,6 +1335,8 @@ fn render_nested(
     };
     let mut output = format!("{prefix}{main}");
     let mut previous = 0;
+    let lists = ListRun::default();
+    let context = context.among(&lists);
     for (index, child) in content.iter().enumerate().skip(1) {
         let rendered = render_node(child, me, index, context);
         // Reads back as nothing, and its indent would drift: an empty quote, or an empty
@@ -1208,6 +1352,7 @@ fn render_nested(
             .map(|line| format!("{indent}{line}"))
             .collect::<Vec<_>>()
             .join("\n");
+        meter::charge(2 * indented.len());
         // A task's own text is one line to the reader, so a divider under it stays one.
         let under_task_text = previous == 0
             && matches!(me.kind(), Some(NodeKind::TaskItem { .. }))

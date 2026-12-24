@@ -11,9 +11,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, re, test};
+use crate::js::{self, Regex, re, test};
 use crate::lexer::{self, Kind, Lexer, Token};
 use crate::model::{Mark, Node, NodeKind};
 use crate::parse::decode_entities;

@@ -22,6 +22,7 @@ pub use index::index_db::{
 };
 pub use index::indexer::{Indexer, ScanReport};
 pub use index::links::embedded_page;
+pub use md_codec::Stopped;
 pub use notes::actor::{Actor, ActorKind};
 pub use notes::calendar::{DatedTask, EventDates, calendar_of, is_date};
 pub use notes::diff::{DiffKind, DiffLine, line_diff};

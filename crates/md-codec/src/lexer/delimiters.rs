@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use crate::escape::PUNCTUATION;
 use crate::js::{self, test};
+use crate::meter;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Delimiter {
@@ -149,6 +150,7 @@ impl Runs {
             }
             start += length;
         }
+        meter::charge_brief(2 * runs.len() * size_of::<Run>());
         Self {
             runs,
             ..Self::default()
@@ -160,6 +162,8 @@ impl Runs {
     fn depths(&self, opener: usize) -> &[i64] {
         let opener = opener % 3;
         self.depths[opener].get_or_init(|| {
+            // As all kept here is by the run.
+            meter::charge_brief(8 * self.runs.len() * size_of::<usize>());
             // Open delimiters before each run, middle runs left out.
             let mut heights = vec![0];
             let mut height = 0;
@@ -212,6 +216,7 @@ pub(super) struct Delimiters<'s> {
 impl<'s> Delimiters<'s> {
     pub(super) fn new(src: &'s str, masked: String) -> Self {
         let offsets = (!src.is_ascii()).then(|| {
+            meter::charge_brief(src.len() * size_of::<usize>());
             let mut offsets = Vec::with_capacity(src.len() + 1);
             for (at, c) in src.char_indices() {
                 offsets.push(at);
@@ -302,6 +307,7 @@ impl<'s> Delimiters<'s> {
                 }
                 unit += c.len_utf16();
             }
+            meter::charge_brief(2 * marks.len() * size_of::<(usize, char)>());
             marks
         });
         let from = marks.partition_point(|(unit, _)| *unit < after);

@@ -10,25 +10,22 @@
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, re};
-use crate::model::{Document, Mark, Node, NodeKind};
+use crate::js::{self, Regex, re};
+use crate::model::{Mark, Node, NodeKind};
 
 static FIRST_BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[ \t]*\n)+"));
 static LAST_BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\n[ \t]*)+$"));
 static LINE_INDENT: LazyLock<Regex> = LazyLock::new(|| re(r"\n[ \t]+"));
 
-pub(crate) fn trim(doc: &Document) -> Document {
-    let mut doc = doc.clone();
-    trim_nodes(&mut doc.content);
-    doc
-}
-
 fn trim_nodes(nodes: &mut [Node]) {
     for node in nodes.iter_mut() {
         trim_node(node);
     }
+    trim_neighbours(nodes);
+}
+
+// What trimming a node takes from those next to it.
+pub(crate) fn trim_neighbours(nodes: &mut [Node]) {
     for index in 1..nodes.len() {
         match (&nodes[index - 1].kind, &nodes[index].kind) {
             (NodeKind::BulletList { .. }, NodeKind::TaskList { .. }) => {
@@ -51,7 +48,7 @@ fn trim_task_blocks(list: &mut Node) {
     }
 }
 
-fn trim_node(node: &mut Node) {
+pub(crate) fn trim_node(node: &mut Node) {
     match &mut node.kind {
         NodeKind::Heading {
             content: Some(content),

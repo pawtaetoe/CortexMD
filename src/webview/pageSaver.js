@@ -5,8 +5,9 @@
 // - `api`, `path`: where it saves.
 // - `loaded`: `{ text, rev }` as `api/page` gave it.
 // - `currentBody()`: the editor's body Markdown, as the codec writes it.
-// - `onChange(state)`: `{ kind }`: 'saved', 'saving', 'error' (`error`), or 'conflict' (`mine`,
-//   this browser's text, which the server's replaced).
+// - `onChange(state)`: `{ kind }`: 'saved', 'saving', 'waiting' (the server is busy, and this
+//   tries again by itself), 'error' (`error`), or 'conflict' (`mine`, this browser's text, which
+//   the server's replaced).
 // - `onMerge(base, note)`: bring what changed from the body `base` to `{ body, review }` into the
 //   editor's text, keeping what was typed since `base`; false if both changed the same words.
 // - `onReplace(note)`: show `{ body, review }` in place of the editor's text.
@@ -15,11 +16,15 @@
 import { joinNote, splitNote } from './noteText.js'
 
 const SAVE_DELAY_MS = 800
+// Before the first try after the server was busy; each further one waits twice as long.
+const FIRST_WAIT_MS = 2000
+const LONGEST_WAIT_MS = 60_000
 
 export class PageSaver {
   #timer = null
   #running = null
   #again = false
+  #waitMs = FIRST_WAIT_MS
 
   constructor({
     api,
@@ -64,7 +69,13 @@ export class PageSaver {
     return this.currentBody() !== this.savedBody
   }
 
+  get #unsent() {
+    return ['error', 'waiting'].includes(this.state?.kind)
+  }
+
   schedule() {
+    // Typing never cuts a wait for a busy server short.
+    if (this.state?.kind === 'waiting') return
     clearTimeout(this.#timer)
     this.#timer = setTimeout(() => this.flush(), this.delayMs)
   }
@@ -87,11 +98,11 @@ export class PageSaver {
       this.#again = false
       if (!this.hasUnsaved) {
         // What failed to save was taken back.
-        if (this.state?.kind === 'error') this.#report({ kind: 'saved' })
+        if (this.#unsent) this.#report({ kind: 'saved' })
         return
       }
       await this.#saveOnce()
-    } while (this.#again && this.state?.kind !== 'error')
+    } while (this.#again && !this.#unsent)
   }
 
   async #saveOnce() {
@@ -105,6 +116,7 @@ export class PageSaver {
       this.#failed(error)
       return
     }
+    this.#waitMs = FIRST_WAIT_MS
     if (saved.text === sent) {
       this.#take(saved)
       this.savedBody = body
@@ -134,6 +146,12 @@ export class PageSaver {
   }
 
   #failed(error) {
+    if (error?.status === 429) {
+      this.#report({ kind: 'waiting' })
+      this.#timer = setTimeout(() => this.flush(), this.#waitMs)
+      this.#waitMs = Math.min(2 * this.#waitMs, LONGEST_WAIT_MS)
+      return
+    }
     if (error?.locked || error?.notFound) {
       this.#report({ kind: 'error', error })
       this.onLost(error)

@@ -218,8 +218,12 @@ impl Syncer {
         self.request();
     }
 
-    // The server's answer from a status check, so the window shows it at once.
+    // The server's answer from a status check, so the window shows it at once; None once this
+    // device is signed out, when no page waits to sync.
     pub fn heard(&self, reach: Option<Reach>) {
+        if reach.is_none() {
+            self.tell_unsaved(&[]);
+        }
         self.update(|status| status.reach = reach);
     }
 
@@ -362,6 +366,9 @@ impl Syncer {
 
     // Keeps `outcome` in the status, and hands it back.
     fn settle(&self, outcome: RunOutcome) -> RunOutcome {
+        if matches!(outcome, RunOutcome::NotPaired) {
+            self.tell_unsaved(&[]);
+        }
         self.update(|status| {
             status.state = SyncState::Idle;
             match outcome {
@@ -613,6 +620,30 @@ pub(crate) mod tests {
         // The user's vault was looked up once and kept with the pairing.
         let kept = ServerSettings::load(paired.dir.path()).vault_id;
         assert_eq!(kept.as_deref(), Some(paired.vault_id.as_str()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn signing_out_takes_back_which_pages_stay_unsynced() {
+        let paired = paired().await;
+        let told = || {
+            let heard = lock(&paired.heard);
+            let last = heard.iter().rev().find_map(|event| match event {
+                SyncEvent::Unsaved { pages, .. } => Some(pages.len()),
+                _ => None,
+            });
+            last.unwrap()
+        };
+        let refused = [("plan.md".to_owned(), "it is too large".to_owned())];
+        paired.syncer.tell_unsaved(&refused);
+        assert_eq!(told(), 1);
+        paired.link.sign_out().await.unwrap();
+        paired.syncer.heard(None);
+        assert_eq!(told(), 0);
+
+        // As does a round that finds it signed out.
+        paired.syncer.tell_unsaved(&refused);
+        assert_eq!(paired.syncer.sync_and_wait().await, RunOutcome::NotPaired);
+        assert_eq!(told(), 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]

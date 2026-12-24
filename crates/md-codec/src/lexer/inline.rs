@@ -5,8 +5,6 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
 use super::ahead::Ahead;
 use super::block::{advance, remove_escapes};
 use super::delimiters::{CharClass, Delimiter, Delimiters};
@@ -16,8 +14,9 @@ use super::rules::{
 };
 use super::{Kind, Lexer, LinkDef, MAX_NESTING, Token, Uses, shared};
 use crate::escape::INLINE_MATH;
-use crate::js::{self, Captures, WS, captures, find_at, find_at_starts, group, re, test};
+use crate::js::{self, Captures, Regex, WS, captures, find_at, find_at_starts, group, re, test};
 use crate::links::is_plain_link;
+use crate::meter;
 
 static HTML_OPEN: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?i)^<[{WS}]*([A-Za-z0-9_-]+)(?:[{WS}]|>|/|$)")));
@@ -107,6 +106,12 @@ fn link_parts(links: &mut Links, src: &str, at: usize) -> Option<LinkParts> {
 
 impl Lexer {
     pub(crate) fn inline_tokens(&mut self, src: &str) -> Vec<Token> {
+        meter::briefly(|| self.read_inline(src))
+    }
+
+    fn read_inline(&mut self, src: &str) -> Vec<Token> {
+        // The masked copies below.
+        meter::charge_brief(2 * src.len());
         let mut ahead = Ahead::boxed(src);
         let mut delimiters = None;
         let mut tokens: Vec<Token> = Vec::new();
@@ -498,6 +503,8 @@ impl Lexer {
 fn push_token(tokens: &mut Vec<Token>, token: Token) {
     match tokens.last_mut() {
         Some(last) if token.kind == Kind::Text && last.kind == Kind::Text => {
+            // What `Token::new` counted but for its text.
+            meter::release(2 * size_of::<Token>());
             last.raw.push_str(&token.raw);
             last.text.push_str(&token.text);
         }

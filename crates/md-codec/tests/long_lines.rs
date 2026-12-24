@@ -197,6 +197,14 @@ fn long_line_before_or_under_another_block() {
     assert_fast_and_stable(8_000, |count| format!("~---\n{}", "~~".repeat(count)));
 }
 
+// Each is a list of its own beside the next, and its marker tells the two apart.
+#[test]
+fn many_empty_lettered_items() {
+    for unit in ["a) \n", "A. \n", "A. \n\n"] {
+        assert_fast(20_000, |count| unit.repeat(count));
+    }
+}
+
 // Code spans, links and brackets around them are each read once.
 #[test]
 fn long_line_with_code_spans() {

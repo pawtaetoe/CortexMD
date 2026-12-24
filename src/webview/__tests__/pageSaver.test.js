@@ -185,6 +185,31 @@ describe('PageSaver', () => {
     expect(events.states.at(-1)).toBe('saved')
   })
 
+  it('tries again by itself, ever later, while the server is busy', async () => {
+    vi.useFakeTimers()
+    const savePage = vi.fn().mockRejectedValue(new LinkError(429))
+    const { saver, editor, events } = saverFor(savePage, { text: 'One.\n', rev: 'r1' })
+    editor.body = 'Two.\n'
+    await saver.flush()
+    expect(events.states).toEqual(['saving', 'waiting'])
+    await vi.advanceTimersByTimeAsync(1900)
+    // Typing keeps the wait as it is.
+    editor.body = 'Two, longer.\n'
+    saver.schedule()
+    await vi.advanceTimersByTimeAsync(99)
+    expect(savePage).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(savePage).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(savePage).toHaveBeenCalledTimes(2)
+    savePage.mockImplementation(async (_path, text) => ({ text, rev: 'r2' }))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(savePage).toHaveBeenLastCalledWith('plan.md', 'Two, longer.\n', 'r1', 'Bob')
+    expect(events.states.at(-1)).toBe('saved')
+    expect(saver.hasUnsaved).toBe(false)
+    vi.useRealTimers()
+  })
+
   it('is saved again once what failed to save is taken back', async () => {
     const savePage = vi.fn().mockRejectedValue(new LinkError(400, { code: 'PATH_INVALID' }))
     const { saver, editor, events } = saverFor(savePage)

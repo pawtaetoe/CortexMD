@@ -28,7 +28,12 @@ import { WebImagesBar } from './WebImagesBar.jsx'
 const NEW_PAGE = { id: 'new', label: 'New page' }
 const MOVE_TO_BIN = { id: 'bin', label: 'Move to Bin' }
 
-const SAVE_TEXT = { saving: 'Saving…', saved: 'Saved', conflict: 'Saved' }
+const SAVE_TEXT = {
+  saving: 'Saving…',
+  saved: 'Saved',
+  waiting: 'Not saved yet. Trying again soon.',
+  conflict: 'Saved',
+}
 
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.

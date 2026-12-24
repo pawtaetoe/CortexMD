@@ -1,6 +1,8 @@
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
+import { Plugin } from '@tiptap/pm/state'
 import { common, createLowlight } from 'lowlight'
 import { withoutMissingImages } from '../diagramImages.js'
+import { REPLACED_DOCUMENT } from '../replaceDocument.js'
 
 // Pause after the last keystroke before redrawing a diagram.
 const REDRAW_DELAY_MS = 300
@@ -212,16 +214,52 @@ function codeBlockFence(code, language) {
   return mark.repeat(Math.max(longest + 1, 3))
 }
 
+// Whether `tr`, an edit of `doc`, leaves the end of a source block in another block, which would
+// save its links as plain text.
+function losesSource(tr, doc) {
+  if (!tr.docChanged || tr.getMeta(REPLACED_DOCUMENT)) return false
+  let loses = false
+  doc.descendants((node, pos) => {
+    if (node.attrs.source && node.content.size) {
+      const end = tr.mapping.mapResult(pos + node.nodeSize - 1, -1)
+      loses ||= !end.deleted && !tr.doc.resolve(end.pos).parent.attrs.source
+    }
+    return !node.isTextblock
+  })
+  return loses
+}
+
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  // `source`: Markdown too much to show, saved as it is rather than in a fence.
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      source: {
+        default: false,
+        parseHTML: (element) => element.hasAttribute('data-source'),
+        renderHTML: ({ source }) => (source ? { 'data-source': '' } : {}),
+      },
+    }
+  },
+
+  addProseMirrorPlugins() {
+    const keepSource = new Plugin({
+      filterTransaction: (tr, { doc }) => !losesSource(tr, doc),
+    })
+    return [...this.parent(), keepSource]
+  },
+
   // Upstream drops a block whose fence is indented.
   parseMarkdown(token, helpers) {
-    return this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+    const block = this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+    return token.source ? { ...block, attrs: { ...block.attrs, source: true } } : block
   },
 
   renderMarkdown(node, h) {
     const language = node.attrs?.language || ''
     const code = node.content ? h.renderChildren(node.content) : ''
+    if (node.attrs?.source) return code
     const fence = codeBlockFence(code, language)
     return `${fence}${language}\n${code}\n${fence}`
   },

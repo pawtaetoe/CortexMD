@@ -192,6 +192,45 @@ void main() {
       expect(caret, DocPosition(document[0].id, 2));
     });
 
+    group('a source block', () {
+      final page = doc([p('ab'), sourceBlock('> [[Plan]]')]);
+
+      test('stays one on Backspace at its start', () {
+        final document = EditorDocument.fromJson(page);
+
+        expect(joinBackward(Edit(document), 1), isNull);
+        expect(document.toJson(), page);
+      });
+
+      test('does not join the line before it on Delete', () {
+        final document = EditorDocument.fromJson(page);
+
+        expect(joinForward(Edit(document), 0), isNull);
+        expect(document.toJson(), page);
+      });
+
+      test('keeps what a deletion from the line before leaves of it', () {
+        final document = EditorDocument.fromJson(page);
+        final range = OrderedRange.of(
+          document,
+          DocSelection(DocPosition(document[0].id, 1), DocPosition(document[1].id, 2)),
+        )!;
+
+        final caret = deleteRange(Edit(document), range);
+
+        expect(document.toJson(), doc([p('a'), sourceBlock('[[Plan]]')]));
+        expect(caret, DocPosition(document[0].id, 1));
+      });
+
+      test('is one on both sides of a split', () {
+        final document = EditorDocument.fromJson(doc([sourceBlock('> a\n> b')]));
+
+        splitLine(Edit(document), 0, 3);
+
+        expect(document.toJson(), doc([sourceBlock('> a'), sourceBlock('\n> b')]));
+      });
+    });
+
     test('Delete at the end of a line joins the next one', () {
       final document = EditorDocument.fromJson(doc([p('ab'), p('cd')]));
 

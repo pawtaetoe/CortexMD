@@ -599,6 +599,7 @@ impl Round<'_> {
             let copy = free_copy(vault, &at, &mine, &device_id)?;
             let mut changes = vec![write(&at, file.bytes, Some(hash))];
             if let Some(copy) = &copy {
+                vault.flag_copy(&at, copy)?;
                 changes.push(write(copy, mine, None));
             }
             let bases = vec![(at, Some(base))];

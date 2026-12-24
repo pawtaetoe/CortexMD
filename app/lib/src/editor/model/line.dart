@@ -121,7 +121,7 @@ class Line {
   final int id;
   final LineKind kind;
   final List<Frame> path;
-  // A heading's `level`, a code block's `language`.
+  // A heading's `level`, a code block's `language` and `source`.
   final Map<String, Object?>? attrs;
   // Empty for an atom.
   final Inline inline;
@@ -131,6 +131,10 @@ class Line {
   final Map<String, Object?>? source;
 
   bool get isText => kind != LineKind.atom;
+
+  // Markdown too much to show, which md-codec saves as it is: as any other text, its links
+  // would be saved as plain text.
+  bool get isSource => attrs?['source'] == true;
 
   String get text => inline.text;
 

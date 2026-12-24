@@ -90,6 +90,7 @@ impl Vault {
         actor: &Actor,
     ) -> Result<Pushed> {
         self.serving()?;
+        self.flag_pushed_copy(path)?;
         let pushed = if path.is_note() {
             normalize_text(bytes)
         } else {
@@ -100,6 +101,7 @@ impl Vault {
                 if let Some(base) = base {
                     locked.state().flag_as_before(path, base)?;
                 }
+                locked.state().flag_arrived(path, &RevHash::of(&pushed))?;
                 write(locked, path, &pushed, None, actor)?;
                 return Ok(pushed);
             };

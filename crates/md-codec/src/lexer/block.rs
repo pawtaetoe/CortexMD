@@ -144,6 +144,7 @@ fn source_block(src: &str, lazy: &str) -> Box<Token> {
     };
     let mut token = Token::new(Kind::Code, raw);
     token.text = js::trim_end(&token.raw).to_string();
+    token.source = true;
     Box::new(token)
 }
 
@@ -423,6 +424,10 @@ impl Lexer {
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
                     self.continue_text(last, &token.raw, &token.text);
+                }
+                // Links in it are read as links elsewhere, which a fence would end.
+                _ if !Self::wikilinks(&token.raw).is_empty() => {
+                    tokens.push(*source_block(&token.raw, ""));
                 }
                 _ => tokens.push(token),
             }

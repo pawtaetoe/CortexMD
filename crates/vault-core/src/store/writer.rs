@@ -337,8 +337,22 @@ impl VaultWriter {
         self.store.state.mark_external(page_id)
     }
 
+    pub fn unmark_external(&mut self, page_id: &str) -> Result<()> {
+        let _guard = self.lock.write()?;
+        self.store.state.unmark_external(page_id)
+    }
+
     pub fn is_external(&self, page_id: &str) -> Result<bool> {
         self.store.state.is_external(page_id)
+    }
+
+    // See `StateDb::was_external`.
+    pub fn was_external(&self, path: &VaultPath, hash: &RevHash) -> Result<bool> {
+        self.store.state.was_external(path, hash)
+    }
+
+    pub fn past_paths(&self) -> Result<Vec<String>> {
+        self.store.state.past_paths()
     }
 
     pub fn history(&self, path: &VaultPath) -> Result<Vec<HistoryEntry>> {
@@ -559,7 +573,13 @@ impl Store {
         let staging = self.stage_moves(&moved, &mut staged);
         staged.steps.extend(renames.iter().flat_map(rename_steps));
         staged.link = link.cloned();
-        let effects = SyncEffects::default();
+        let effects = SyncEffects {
+            moves: moved
+                .into_iter()
+                .filter_map(|(_, old, new)| Some((old?, exact(&new)?)))
+                .collect(),
+            ..SyncEffects::default()
+        };
         self.journal(staged, staging, &BinChange::None, &effects, actor)
     }
 

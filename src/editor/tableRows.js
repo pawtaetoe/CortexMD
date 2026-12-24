@@ -50,9 +50,10 @@ export function unevenTableStart(src) {
 const MAX_FILLER_CELLS = 100_000
 
 // `raw` as a code block, which keeps as written what is too much to show.
-export const codeToken = (raw) => ({
+export const sourceToken = (raw) => ({
   type: 'code',
   raw,
+  source: true,
   codeBlockStyle: 'indented',
   text: raw.trimEnd(),
 })
@@ -76,7 +77,7 @@ export const tableTokenizer = (upstream) =>
     )
     const { length } = table.header
     const written = rows.reduce((total, cells) => total + cells.length, 0)
-    if (columns * rows.length - written > MAX_FILLER_CELLS) return codeToken(table.raw)
+    if (columns * rows.length - written > MAX_FILLER_CELLS) return sourceToken(table.raw)
     if (columns === length) return table
     const widened = (cells, texts, header) => [
       ...cells,

@@ -26,6 +26,10 @@ static INDENTED_CODE_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?: {4}| {0
 static LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\n[ \t]*"));
 static CELL_LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\r?\n[ \t]*"));
 
+// Markdown that starts a block right under a paragraph.
+static ENDS_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^ {0,3}(?:>|<details>|(?:[-+*]|[0-9]{1,9}[.)])[ \t]+[^ \t\n])"));
+
 const INDENT: &str = "  ";
 const EMPTY_PARAGRAPH: &str = "&nbsp;";
 // Past this many spaces, a table is saved without lining up its columns.
@@ -939,6 +943,9 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
             let code = content
                 .as_ref()
                 .map_or_else(String::new, |content| children(content, "", context));
+            if attrs.source {
+                return code;
+            }
             let fence = code_block_fence(&code, language);
             format!("{fence}{language}\n{code}\n{fence}")
         }
@@ -1050,6 +1057,18 @@ fn needs_blank_line(previous: &NodeKind, block: &NodeKind) -> bool {
         BlockMath, Blockquote, BulletList, Callout, FileEmbed, HorizontalRule, OrderedList,
         Paragraph, Table,
     };
+    if is_source(previous) {
+        return true;
+    }
+    if is_source(block) {
+        let ends_text = matches!(previous, Paragraph { .. })
+            && block
+                .content()
+                .and_then(|content| content.first())
+                .and_then(node_text)
+                .is_some_and(|text| test(&ENDS_TEXT, text));
+        return !ends_text && !is_whole_block(previous);
+    }
     match block {
         Paragraph { .. } => true,
         HorizontalRule {} => {
@@ -1094,12 +1113,22 @@ fn ends_with_whole_block(items: Option<&[Node]>) -> bool {
     let blocks = items
         .and_then(<[Node]>::last)
         .and_then(|item| item.kind.content());
-    blocks.and_then(|blocks| blocks.last()).is_some_and(|last| {
-        matches!(
-            last.kind,
-            NodeKind::Heading { .. } | NodeKind::CodeBlock { .. } | NodeKind::HorizontalRule {}
-        )
-    })
+    blocks
+        .and_then(|blocks| blocks.last())
+        .is_some_and(|last| is_whole_block(&last.kind))
+}
+
+fn is_whole_block(kind: &NodeKind) -> bool {
+    match kind {
+        NodeKind::Heading { .. } | NodeKind::HorizontalRule {} => true,
+        NodeKind::CodeBlock { .. } => !is_source(kind),
+        _ => false,
+    }
+}
+
+// Whether this is Markdown shown as code, as it is too much to show.
+fn is_source(kind: &NodeKind) -> bool {
+    matches!(kind, NodeKind::CodeBlock { attrs, .. } if attrs.source)
 }
 
 // `renderNestedMarkdownContent`: prefix on the first block, the rest indented.

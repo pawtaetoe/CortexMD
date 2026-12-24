@@ -787,6 +787,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::index::links::rewrite_links;
     use crate::notes::envelope::keep_member_keys;
     use crate::notes::review::{link_guest_text, with_review_of};
 
@@ -941,6 +942,27 @@ mod tests {
         // A typed link to a hidden page projects as one the owner wrote.
         let typed = p.project("[[Work/HR/Salary]]");
         assert!(projected.contains(&typed[2..typed.len() - 2]));
+    }
+
+    // Editors keep such text as a source block, saved as it was read.
+    #[test]
+    fn a_link_past_the_nesting_limit_is_hidden_put_back_and_renamed() {
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = projection(&scope, &none);
+        for levels in [101, 600] {
+            for marks in [">".repeat(levels), "- ".repeat(levels)] {
+                let raw = format!("{marks} See [[work/hr/salary]]\n");
+                let seen = view.project(&raw);
+                assert!(seen.contains("[[?") && !seen.contains("salary"), "{seen}");
+                let back = view.unproject(&format!("{seen}\nMore\n"), &[&raw]);
+                assert_eq!(back, format!("{raw}\nMore\n"));
+                let renamed = rewrite_links(&raw, |slug| {
+                    (slug == "work/hr/salary").then(|| "work/hr/pay".to_owned())
+                });
+                assert_eq!(renamed, Some(raw.replace("salary", "pay")));
+            }
+        }
     }
 
     #[test]

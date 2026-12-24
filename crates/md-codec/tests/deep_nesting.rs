@@ -4,7 +4,7 @@ use std::thread;
 
 use md_codec::{parse, parse_to_json, serialize, serialize_json};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 // Nesting levels the lexer opens before keeping the rest as plain text.
 const CAP: usize = 100;
@@ -52,6 +52,15 @@ fn texts(node: &Value) -> Vec<String> {
     let mut out = Vec::new();
     collect_texts(node, &mut out);
     out
+}
+
+// The text of each source block, Markdown too much to show, in order.
+fn sources(node: &Value) -> Vec<String> {
+    if node["attrs"]["source"] == true {
+        return texts(node);
+    }
+    let children = node["content"].as_array().into_iter().flatten();
+    children.flat_map(sources).collect()
 }
 
 fn collect_texts(node: &Value, out: &mut Vec<String>) {
@@ -328,7 +337,67 @@ fn nesting_past_the_cap_is_a_source_block() {
     let doc = doc_json(&markdown);
     assert_eq!(depth_of(&doc, "codeBlock"), 1);
     assert_eq!(texts(&doc), ["> x\n> y"]);
-    let saved = serialize(&parse(&markdown));
-    assert_eq!(texts(&doc_json(&saved)), ["> x\n> y"]);
-    assert_eq!(serialize(&parse(&saved)), saved);
+    assert_eq!(sources(&doc), ["> x\n> y"]);
+    assert_eq!(serialize(&parse(&markdown)), markdown);
+}
+
+// Once fenced, which made a link in it code: hidden from no guest, and never put back.
+#[test]
+fn text_past_the_cap_is_saved_as_it_was_read() {
+    on_small_stack(|| {
+        for levels in [CAP + 1, 130, 300, 600] {
+            for unit in ["> ", "- "] {
+                let markdown = match unit {
+                    "- " => (0..levels)
+                        .map(|level| format!("{}- [[Plan|{level}]]\n", "  ".repeat(level)))
+                        .collect(),
+                    _ => format!("{}[[Plan]] `a`\n", unit.repeat(levels)),
+                };
+                let saved = serialize(&parse(&markdown));
+                assert_eq!(saved, markdown, "{levels} {unit}");
+                assert_eq!(serialize_json(&parse_to_json(&markdown)).unwrap(), markdown);
+            }
+        }
+    });
+}
+
+// Only its depth makes Markdown a source block: fenced, the same text is code.
+#[test]
+fn a_source_block_and_code_of_the_same_text_stay_apart() {
+    let fenced = "```\n> [[Plan]]\n```";
+    let quote = "> ".repeat(CAP);
+    let markdown = format!("{fenced}\n\n{quote}> [[Plan]]\n");
+    let doc = doc_json(&markdown);
+    assert_eq!(depth_of(&doc, "codeBlock"), 1);
+    assert_eq!(sources(&doc), ["> [[Plan]]"]);
+    assert_eq!(serialize(&parse(&markdown)), markdown);
+}
+
+// Where an edit may put a source block, its text is what is saved, on lines of its own.
+#[test]
+fn a_moved_source_block_keeps_its_text() {
+    let source = json!({
+        "type": "codeBlock",
+        "attrs": { "language": null, "source": true },
+        "content": [{ "type": "text", "text": "> [[Plan]]\n> b" }],
+    });
+    let text = json!({ "type": "paragraph", "content": [{ "type": "text", "text": "a" }] });
+    let node = |kind: &str, content: Value| json!({ "type": kind, "content": content });
+    let item = |blocks: Value| node("bulletList", json!([node("listItem", blocks)]));
+    for (content, saved) in [
+        (json!([source]), "> [[Plan]]\n> b\n"),
+        (json!([text, source, text]), "a\n\n> [[Plan]]\n> b\n\na\n"),
+        (
+            json!([node("blockquote", json!([source]))]),
+            "> > [[Plan]]\n> > b\n",
+        ),
+        (
+            json!([item(json!([text, source, text]))]),
+            "- a\n  > [[Plan]]\n  > b\n\n  a\n",
+        ),
+    ] {
+        let markdown = serialize_json(&node("doc", content).to_string()).unwrap();
+        assert_eq!(markdown, saved);
+        assert_eq!(serialize(&parse(&markdown)), markdown);
+    }
 }

@@ -8,9 +8,10 @@ import { createExtensions } from './extensions/index.js'
 import { definitionsAsParagraphs } from './extensions/blockTokens.js'
 import { startsContainer } from './extensions/itemLines.js'
 import { blockquote, listTokenizer, withLazyLines } from './extensions/quoteTokenizer.js'
+import { holdsWikilink, withWikilinks } from './extensions/wikilink.js'
 import { escapeLetters, listDelimiter } from './letteredLists.js'
 import { isPlainLink } from './linkAddress.js'
-import { codeToken, opensTable, tableTokenizer } from './tableRows.js'
+import { opensTable, sourceToken, tableTokenizer } from './tableRows.js'
 
 // Containers opened inside each other before the rest is a source block, as md-codec's
 // `MAX_NESTING`.
@@ -21,7 +22,7 @@ const noMatch = () => undefined
 // Past `MAX_NESTING`, `src` and any lazy lines as a code block, if it starts with a container.
 function sourceBlock(src) {
   if (!startsContainer(src, this.rules.block)) return undefined
-  return withLazyLines(this.lexer, src, codeToken)
+  return withLazyLines(this.lexer, src, sourceToken)
 }
 
 // A `#` run ending a heading, which the parser would drop as its closing sequence.
@@ -134,6 +135,22 @@ const linkTokenizer = (upstream) =>
     return token
   }
 
+// Indented code whose links are read as links elsewhere, which a fence would end.
+const isCodeWithLinks = ({ type, codeBlockStyle, raw }) =>
+  type === 'code' && codeBlockStyle === 'indented' && holdsWikilink(raw)
+
+// The code span `token` with its links on a line of their own, which stay links: once saved
+// it is one line. Mirrors md-codec's `code_span`.
+function codeSpanTokens(token) {
+  if (!token.raw.includes('\n')) return [token]
+  const source = token.raw.replace(/^`+|`+$/g, '')
+  const padding = (source.length - token.text.length) / 2
+  return withWikilinks(token.text, source.slice(padding, source.length - padding)).map(
+    ({ type, text, attrs }) =>
+      type === 'text' ? { type: 'codespan', raw: text, text } : { type, ...attrs },
+  )
+}
+
 const hasMark = (node, type) => Boolean(node?.marks?.some((mark) => mark.type === type))
 
 // Emphasis opened inside each other before the rest stays text, as md-codec's `delimited`.
@@ -204,6 +221,7 @@ class CanonicalMarkdownManager extends MarkdownManager {
         blockTokens(src, tokens, clipped)
         for (const token of tokens) {
           if (token.type === 'list') token.depth ??= manager.#depth
+          if (isCodeWithLinks(token)) Object.assign(token, sourceToken(token.raw))
         }
         if (manager.#depth === 1) noteLongDefinitions(this.tokens.links, src)
         return tokens
@@ -327,12 +345,21 @@ class CanonicalMarkdownManager extends MarkdownManager {
   // An address without slashes in `<...>`, like `<tel:1>`, comes as a tag.
   parseInlineTokens(tokens) {
     return super.parseInlineTokens(
-      tokens.map((token) =>
-        token.type === 'html' && isPlainLink(token)
+      tokens.flatMap((token) => {
+        if (token.type === 'codespan') return codeSpanTokens(token)
+        return token.type === 'html' && isPlainLink(token)
           ? { ...token, type: 'link', href: token.raw.slice(1, -1) }
-          : token,
-      ),
+          : token
+      }),
     )
+  }
+
+  // HTML kept as text keeps its links as links.
+  parseHTMLToken(token) {
+    const html = (token.text || token.raw || '').trimEnd()
+    if (!holdsWikilink(html)) return super.parseHTMLToken(token)
+    const content = withWikilinks(html)
+    return token.block ? { type: 'paragraph', content } : content
   }
 
   serialize(doc) {

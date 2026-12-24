@@ -422,6 +422,23 @@ After [[a/b|again]]
         assert_eq!(slugs, vec!["a/b", "a/c", "a/b"]);
     }
 
+    // Texts the editors save in another form, from the codecs' shared cases.
+    #[test]
+    fn links_stay_links_once_an_editor_saved_them() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../src/editor/__tests__/keptText.json"
+        ))
+        .unwrap();
+        for case in &cases {
+            let links = |key: &str| -> Vec<String> {
+                let text = case[key].as_str().unwrap();
+                let places = wikilink_inners(text).into_iter();
+                places.map(|(place, _)| text[place].to_owned()).collect()
+            };
+            assert_eq!(links("saved"), links("markdown"), "{}", case["name"]);
+        }
+    }
+
     #[test]
     fn page_embeds_link_to_their_page_and_file_embeds_do_not() {
         let text = "![[a/b#Part]]\n![[notes]]\n![[9f86d081884c.pdf|Report.pdf]]\n![[photo.PNG]]\n";

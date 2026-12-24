@@ -97,8 +97,9 @@ pub(crate) struct Token {
     pub type_marker: Option<String>,
     // Of a heading, or how many containers a list is in.
     pub depth: usize,
-    // Code.
+    // Code, or the `source` of what is too much to show.
     pub lang: Option<String>,
+    pub source: bool,
     // HTML.
     pub block: bool,
     // Links.

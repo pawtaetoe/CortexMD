@@ -350,11 +350,24 @@ describe('LinkView', () => {
     }
 
     it.each([
-      ["only its owner can change a page's id or write policy", 'Only the page’s owner'],
-      ["the page's text would take in its comments", 'would hide its comments'],
-    ])('says why a save can’t go through: %s', async (reason, words) => {
+      [
+        'its owner’s keys',
+        () => refused("only its owner can change a page's id or write policy"),
+        'Only the page’s owner',
+      ],
+      [
+        'its comments hidden',
+        () => refused("the page's text would take in its comments"),
+        'would hide its comments',
+      ],
+      [
+        'too large',
+        () => new Response('length limit exceeded', { status: 413 }),
+        'too large to save here',
+      ],
+    ])('says why a save can’t go through: %s', async (_name, refusal, words) => {
       serve({ level: 'write' })
-      let answer = () => refused(reason)
+      let answer = refusal
       routes['PUT api/page'] = (_url, init) => answer(init)
       await render()
       await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))

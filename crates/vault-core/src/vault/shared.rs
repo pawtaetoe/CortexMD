@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{Moved, Vault, rewrite_body, slug_of};
+use super::{ConflictOriginals, Moved, Vault, is_conflict_copy, rewrite_body, slug_of};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::{Envelope, check_member_keys, page_id, with_page_id};
@@ -199,21 +199,76 @@ impl Vault {
     // left open, as an id above it would keep it from ever being closed.
     pub fn mark_external(&mut self, path: &VaultPath, actor: &Actor) -> Result<()> {
         let (text, _) = self.read_text(path)?;
-        let id = match Envelope::split(&text).has_unreadable_frontmatter() {
-            true => path.as_str().to_owned(),
-            false => match self.assign_page_id(path, actor) {
-                Err(VaultError::FrontmatterInvalid) => path.as_str().to_owned(),
-                result => result?,
-            },
+        if let (false, Some(id)) = (
+            Envelope::split(&text).has_unreadable_frontmatter(),
+            page_id(&text),
+        ) {
+            return self.writer_mut()?.mark_external(&id);
+        }
+        // Flagged by path first, so its version without an id is flagged if restored.
+        let flagged = self.writer()?.is_external(path.as_str())?;
+        self.writer_mut()?.mark_external(path.as_str())?;
+        if Envelope::split(&text).has_unreadable_frontmatter() {
+            return Ok(());
+        }
+        let id = match self.assign_page_id(path, actor) {
+            Err(VaultError::FrontmatterInvalid) => return Ok(()),
+            result => result?,
         };
-        self.writer_mut()?.mark_external(&id)
+        let writer = self.writer_mut()?;
+        writer.mark_external(&id)?;
+        match flagged {
+            true => Ok(()),
+            false => writer.unmark_external(path.as_str()),
+        }
     }
 
     // Flags note `path` by its path if it is flagged, ahead of a move that drops its page id.
     pub(crate) fn flag_by_path(&mut self, path: &VaultPath) -> Result<()> {
-        match self.is_external(path)? {
-            true => self.writer_mut()?.mark_external(path.as_str()),
+        self.flag_copy(path, path)
+    }
+
+    // Flags `copy` by its path if note `path` is flagged, or was when it went.
+    pub(crate) fn flag_copy(&mut self, path: &VaultPath, copy: &VaultPath) -> Result<()> {
+        match self.is_or_was_external(path)? {
+            true => self.writer_mut()?.mark_external(copy.as_str()),
             false => Ok(()),
+        }
+    }
+
+    // Flags the conflict copy `copy`, which a client pushed, if the note it is of is flagged.
+    pub(crate) fn flag_pushed_copy(&mut self, copy: &VaultPath) -> Result<()> {
+        if !is_conflict_copy(copy) {
+            return Ok(());
+        }
+        let live = self.notes()?.into_iter().map(|note| note.path);
+        let paths: Vec<_> = live
+            .chain(self.writer()?.past_paths()?)
+            .filter_map(|path| VaultPath::parse(&path).ok())
+            .collect();
+        match ConflictOriginals::new(&paths).of(copy) {
+            Some(original) => self.flag_copy(original, copy),
+            None => Ok(()),
+        }
+    }
+
+    fn is_or_was_external(&self, path: &VaultPath) -> Result<bool> {
+        match self.is_external(path) {
+            Err(VaultError::NotFound(_)) => {}
+            result => return result,
+        }
+        let writer = self.writer()?;
+        let Some(last) = writer.history(path)?.into_iter().next() else {
+            return Ok(false);
+        };
+        if writer.was_external(path, &last.hash)? {
+            return Ok(true);
+        }
+        match page_id(&String::from_utf8_lossy(
+            &writer.history_version(&last.hash)?,
+        )) {
+            Some(id) => writer.is_external(&id),
+            None => Ok(false),
         }
     }
 
@@ -229,8 +284,8 @@ impl Vault {
         if writer.is_external(path.as_str())? {
             return Ok(true);
         }
-        let (text, _) = self.read_text(path)?;
-        match page_id(&text) {
+        // Text in another encoding still answers, as a conflict copy may be made of it.
+        match page_id(&String::from_utf8_lossy(&self.read(path)?.0)) {
             Some(id) => writer.is_external(&id),
             None => Ok(false),
         }
@@ -289,6 +344,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::EditorSave;
     use crate::attachments::text_extractor::TextExtractor;
     use crate::notes::actor::ActorKind;
     use crate::notes::envelope::{keep_member_keys, reopen_frontmatter};
@@ -436,6 +492,99 @@ mod tests {
             .sync_push(&at("b.md"), edited.as_bytes(), Some(&base), &human())
             .unwrap();
         assert!(flagged(&vault, "b.md"));
+    }
+
+    #[test]
+    fn a_page_with_the_same_text_as_a_flagged_one_is_not_flagged() {
+        let (_dir, mut vault) = setup();
+        put_flagged(&mut vault, &["a.md", "b.md", "c.md"]);
+        put(&mut vault, "own.md", &left_open("a"));
+        let current = rev(&vault, "a.md");
+        vault.bin_page(&at("a.md"), &current, &human()).unwrap();
+        let current = rev(&vault, "b.md");
+        vault
+            .move_note(&at("b.md"), &at("moved.md"), &current, &human())
+            .unwrap();
+        std::fs::remove_file(vault.file_path(&at("c.md"))).unwrap();
+        vault.adopt_external(&["c.md".to_owned()], "me").unwrap();
+        put(&mut vault, "later.md", &left_open("a"));
+        assert!(flagged(&vault, "moved.md"));
+        assert!(!flagged(&vault, "own.md"));
+        assert!(!flagged(&vault, "later.md"));
+    }
+
+    #[test]
+    fn a_first_outside_version_is_still_flagged_once_restored() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "a.md", "Mine\n");
+        let own = rev(&vault, "a.md");
+        vault
+            .save(&at("a.md"), b"Theirs\n", Some(&own), &human())
+            .unwrap();
+        let theirs = rev(&vault, "a.md");
+        vault.mark_external(&at("a.md"), &human()).unwrap();
+
+        for (version, outside) in [(&own, false), (&theirs, true)] {
+            let current = rev(&vault, "a.md");
+            vault
+                .restore(&at("a.md"), version, Some(&current), &human())
+                .unwrap();
+            assert_eq!(flagged(&vault, "a.md"), outside);
+        }
+    }
+
+    #[test]
+    fn a_conflict_copy_of_outside_text_is_flagged() {
+        for theirs in ["Theirs\n".to_owned(), left_open("c")] {
+            let (_dir, mut vault) = setup();
+            vault.serve_sync().unwrap();
+            put(&mut vault, "a.md", &theirs);
+            put(&mut vault, "own.md", "Mine\n");
+            vault.mark_external(&at("a.md"), &human()).unwrap();
+            let (base, base_rev) = vault.read(&at("a.md")).unwrap();
+            let base = String::from_utf8(base).unwrap();
+            let edited = |with: &str| base.trim_end().to_owned() + with;
+            vault
+                .save(
+                    &at("a.md"),
+                    edited(" one\n").as_bytes(),
+                    Some(&base_rev),
+                    &human(),
+                )
+                .unwrap();
+
+            // As an open editor and as a device push it, while the page is there and once it went.
+            for (gone, device) in [(false, "d1"), (true, "d2")] {
+                if gone {
+                    let current = rev(&vault, "a.md");
+                    vault.sync_delete(&at("a.md"), &current, &human()).unwrap();
+                }
+                let saved = vault
+                    .save_editor(
+                        &at("a.md"),
+                        (base.as_bytes(), &base_rev),
+                        edited(" two\n").as_bytes(),
+                        device,
+                        &human(),
+                    )
+                    .unwrap();
+                let (EditorSave::Conflict { copy, .. } | EditorSave::Deleted { copy }) = saved
+                else {
+                    panic!("saved over a newer version");
+                };
+                assert!(flagged(&vault, copy.as_str()), "{copy:?}");
+
+                let pushed = format!("a.conflict-pushed-{device}.md");
+                vault
+                    .sync_push(&at(&pushed), b"Two\n", None, &human())
+                    .unwrap();
+                assert!(flagged(&vault, &pushed), "{pushed}");
+            }
+            vault
+                .sync_push(&at("own.conflict-d1.md"), b"Mine too\n", None, &human())
+                .unwrap();
+            assert!(!flagged(&vault, "own.conflict-d1.md"));
+        }
     }
 
     #[test]

@@ -781,6 +781,25 @@ impl Lexer {
         Some(token)
     }
 
+    // The links in `text` that no backslash escapes, each with where it starts.
+    pub(crate) fn wikilinks(text: &str) -> Vec<(usize, Token)> {
+        let mut ahead = Ahead::boxed(text);
+        let mut links = Vec::new();
+        let mut from = 0;
+        while let Some(found) = text[from..].find("[[") {
+            let open = from + found;
+            let before = &text[..open];
+            let escaped = (open - before.trim_end_matches('\\').len()) % 2 == 1;
+            let link = (!escaped)
+                .then(|| Self::wikilink(&text[open..], &mut ahead))
+                .flatten()
+                .filter(|link| !link.target.is_empty());
+            from = open + link.as_ref().map_or(1, |link| link.raw.len());
+            links.extend(link.map(|link| (open, link)));
+        }
+        links
+    }
+
     // Smallest index in `src` at or after `from` where an inline extension may start, as
     // marked's `startInline`. Each needle is remembered on its own, so a near one does
     // not force rescans for the far ones.
@@ -1093,37 +1112,22 @@ impl Lexer {
             // A code fence on the marker line opens a block under an empty first line.
             let fence = test(&FENCE_LINE, &main_content).then(|| std::mem::take(&mut main_content));
 
-            while let Some(next) = lines.get(i) {
+            // Blank lines belong to the item when a nested line comes after them.
+            let mut end = i;
+            while let Some(next) = lines.get(end) {
+                end += 1;
                 if js::is_blank(next) {
-                    let mut look = i + 1;
-                    let mut next_non_empty = None;
-                    while let Some(candidate) = lines.get(look) {
-                        if !js::is_blank(candidate) {
-                            next_non_empty = Some(candidate);
-                            break;
-                        }
-                        look += 1;
-                    }
-                    let Some(candidate) = next_non_empty else {
-                        break;
-                    };
-                    if indent_units(candidate) > indent_level {
-                        nested_lines.push(next);
-                        total_raw.push_str(next);
-                        total_raw.push('\n');
-                        i += 1;
-                        continue;
-                    }
+                    continue;
+                }
+                if indent_units(next) <= indent_level {
                     break;
                 }
-                if indent_units(next) > indent_level {
-                    nested_lines.push(next);
-                    total_raw.push_str(next);
+                for line in &lines.lines[i..end] {
+                    nested_lines.push(line);
+                    total_raw.push_str(line);
                     total_raw.push('\n');
-                    i += 1;
-                } else {
-                    break;
                 }
+                i = end;
             }
 
             let mut nested_tokens = None;

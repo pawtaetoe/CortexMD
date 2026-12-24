@@ -203,6 +203,9 @@ pub struct TaskItemAttrs {
 pub struct CodeBlockAttrs {
     #[serde(default)]
     pub language: Option<String>,
+    // Markdown too much to show, saved as it is rather than in a fence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

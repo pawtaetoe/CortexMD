@@ -64,6 +64,83 @@ describe('code blocks', () => {
   })
 })
 
+// Text in more containers than are laid out, saved as it was read.
+describe('source blocks', () => {
+  const source = '> - [[Plan|the plan]]\n> - more'
+  const deep = (levels, text) => text.replace(/^/gm, '> '.repeat(levels))
+  const page = `Intro\n\n${deep(100, source)}\n\nEnd\n`
+  const saved = () => codec.serialize(editor.getJSON())
+
+  // The source block's position, node and place in the page.
+  function sourceBlock() {
+    let found = null
+    editor.state.doc.descendants((node, pos) => {
+      if (node.attrs.source) found ??= { node, pos, depth: editor.state.doc.resolve(pos).depth }
+    })
+    return found
+  }
+
+  beforeEach(() => open(page))
+
+  it('save as they were read, also after typing', () => {
+    expect(saved()).toBe(page)
+    const { node, pos } = sourceBlock()
+    expect(node.textContent).toBe(source)
+    editor.commands.insertContentAt(pos + node.nodeSize - 1, ' [[New]]')
+    expect(saved()).toBe(page.replace('more', 'more [[New]]'))
+  })
+
+  it('are not mistaken for code of the same text', () => {
+    const code = `\`\`\`\n${source}\n\`\`\`\n`
+    editor.destroy()
+    open(code)
+    expect(sourceBlock()).toBeNull()
+    expect(saved()).toBe(code)
+  })
+
+  it.each([
+    ['moved', (tr, { node, pos }) => tr.delete(pos, pos + node.nodeSize).insert(0, node)],
+    ['copied', (tr, { node }) => tr.insert(0, node)],
+  ])('keep their Markdown %s to the top of the page', (_how, change) => {
+    editor.view.dispatch(change(editor.state.tr, sourceBlock()))
+    expect(saved().startsWith(`${source}\n\nIntro\n`)).toBe(true)
+  })
+
+  it('keep their Markdown through the clipboard', () => {
+    const { pos } = sourceBlock()
+    editor.commands.setNodeSelection(pos)
+    const { dom } = editor.view.serializeForClipboard(editor.state.selection.content())
+    editor.commands.setTextSelection(1 + 'Intro'.length)
+    editor.view.pasteHTML(dom.innerHTML, new Event('paste'))
+    expect(saved()).toContain(`Intro\n\n${source}\n`)
+    expect(saved()).toContain(deep(100, source))
+  })
+
+  it.each([
+    ['text', (chain) => chain.setParagraph()],
+    ['a heading', (chain) => chain.toggleHeading({ level: 2 })],
+    ['a list', (chain) => chain.toggleBulletList()],
+    ['a toggle', (chain) => chain.setToggle()],
+    ['cleared blocks', (chain) => chain.clearNodes()],
+  ])('do not turn into %s, which would save their links as plain text', (_to, change) => {
+    const { pos } = sourceBlock()
+    change(editor.chain().setTextSelection(pos + 1)).run()
+    expect(saved()).toBe(page)
+  })
+
+  it('give their text to no paragraph that a deletion joins them to', () => {
+    const { pos } = sourceBlock()
+    editor.view.dispatch(editor.state.tr.delete(3, pos + 5))
+    expect(saved()).toBe(page)
+  })
+
+  it('go away when deleted whole', () => {
+    const { node, pos } = sourceBlock()
+    editor.view.dispatch(editor.state.tr.delete(pos, pos + node.nodeSize))
+    expect(saved()).not.toContain('Plan')
+  })
+})
+
 describe('Mermaid blocks', () => {
   it('draw the diagram and hide the source until the caret is inside', async () => {
     open('Intro\n\n```mermaid\ngraph TD\n```\n')

@@ -619,3 +619,34 @@ describe('turn a quote, callout or toggle into', () => {
     expect(turn(blockOf('Title'), 'callout')).toBe('> [!INFO]\n> Title\n>\n> Body\n')
   })
 })
+
+describe('a source block, Markdown nested past what is laid out', () => {
+  const source = '> - [[Plan]]'
+  const deep = `${'> '.repeat(100)}${source}\n`
+
+  // Its own block, moved out to the top of the page.
+  function openSource() {
+    open(deep)
+    let node
+    editor.state.doc.descendants((each) => {
+      if (each.attrs.source) node = each
+    })
+    const { tr, doc } = editor.state
+    editor.view.dispatch(tr.replaceWith(0, doc.content.size, node))
+    return blockAt(editor.state.doc, 0)
+  }
+
+  it('turns only into a quote or callout', () => {
+    const block = openSource()
+    expect(ids(turnIntoItems(editor, [block]))).toEqual(['quote', 'callout'])
+  })
+
+  it.each([
+    ['quote', `> ${source}\n`],
+    ['callout', `> [!INFO]\n> ${source}\n`],
+  ])('keeps its links in a %s', (id, expected) => {
+    const block = openSource()
+    expect(turnBlockInto(editor, block, item(id))).toBe(true)
+    expect(markdown()).toBe(expected)
+  })
+})

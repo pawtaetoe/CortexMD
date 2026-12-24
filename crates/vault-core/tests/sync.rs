@@ -116,6 +116,33 @@ fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
     cluster.assert_converged();
 }
 
+#[test]
+fn a_conflict_copy_of_a_page_with_outside_text_is_flagged_here_and_on_the_server() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "plan.md", "# Plan\nship friday\n");
+    let marked = |vault: &mut Vault| vault.mark_external(&path("plan.md"), &human()).unwrap();
+    marked(cluster.device(0));
+    cluster.settle();
+    marked(&mut cluster.server.lock().unwrap());
+    let edited = |vault: &mut Vault, day: &str| {
+        let edited = text(vault, "plan.md").unwrap().replace("friday", day);
+        put(vault, "plan.md", &edited);
+    };
+    edited(&mut cluster.server.lock().unwrap(), "monday");
+    edited(cluster.device(0), "tuesday");
+    let report = cluster.sync(0);
+    assert_eq!(report.conflict_copies, ["plan.conflict-alice-d0.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let flagged = |vault: &Vault| {
+        vault
+            .is_external(&path("plan.conflict-alice-d0.md"))
+            .unwrap()
+    };
+    assert!(flagged(cluster.device(0)));
+    assert!(flagged(&cluster.server.lock().unwrap()));
+}
+
 // The page's id finds it for its shared links, so only the page holds it.
 #[test]
 fn a_conflict_copy_never_holds_its_pages_id() {

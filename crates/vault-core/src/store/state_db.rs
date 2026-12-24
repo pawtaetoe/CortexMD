@@ -298,6 +298,11 @@ impl StateDb {
         let tx = self.conn.transaction()?;
         let actor = Actor::new(user, ActorKind::Outside);
         record(&tx, archived, heads, now, &actor)?;
+        for (path, hash) in heads {
+            if let Some(hash) = hash {
+                flag_arrived(&tx, path, hash)?;
+            }
+        }
         for page in binned {
             add_bin_batch(&tx, std::slice::from_ref(page), now)?;
         }
@@ -397,7 +402,7 @@ impl StateDb {
         tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
         tx.execute("DELETE FROM link_renames WHERE op = ?1", [op_id])?;
         record_heads(&tx, heads)?;
-        settle_flags(&tx, &[], heads)?;
+        settle_flags(&tx, heads)?;
         tx.commit()?;
         Ok(())
     }
@@ -541,6 +546,10 @@ impl StateDb {
         Ok(())
     }
 
+    pub fn unmark_external(&self, page_id: &str) -> Result<()> {
+        unmark_external(&self.conn, page_id)
+    }
+
     pub fn is_external(&self, page_id: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM external_pages WHERE page_id = ?1)",
@@ -551,12 +560,27 @@ impl StateDb {
 
     // Flags `path` again if its past version `hash` was flagged by path.
     pub fn flag_as_before(&self, path: &VaultPath, hash: &RevHash) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO external_pages (page_id)
-             SELECT path FROM history WHERE path = ?1 AND hash = ?2 AND external = 1",
+        flag_as_before(&self.conn, path, hash)
+    }
+
+    pub fn flag_arrived(&self, path: &VaultPath, hash: &RevHash) -> Result<()> {
+        flag_arrived(&self.conn, path, hash)
+    }
+
+    // Whether `path`'s past version `hash` was flagged by path.
+    pub fn was_external(&self, path: &VaultPath, hash: &RevHash) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM history WHERE path = ?1 AND hash = ?2 AND external = 1)",
             [path.as_str(), hash.as_str()],
-        )?;
-        Ok(())
+            |row| row.get(0),
+        )?)
+    }
+
+    // The path of every note with a past version kept, in the vault still or not.
+    pub fn past_paths(&self) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare("SELECT DISTINCT path FROM history")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // Removes a batch without touching any file; false if there was none.
@@ -649,33 +673,49 @@ fn record(
         )?;
     }
     record_heads(tx, heads)?;
-    settle_flags(tx, archived, heads)
+    settle_flags(tx, heads)
 }
 
-// Flags by path follow their text:
+// Flags by path after a commit:
 // - A path left empty loses its flag, so a new page there starts without one.
-// - A note with the text a flagged one had when it went is flagged, wherever it is.
-// - So is one back at a flagged version of its own.
-fn settle_flags(tx: &Transaction, archived: &[Archived], heads: &[Head]) -> Result<()> {
-    for (path, _) in heads.iter().filter(|(_, hash)| hash.is_none()) {
-        tx.execute(
-            "DELETE FROM external_pages WHERE page_id = ?1",
-            [path.as_str()],
-        )?;
+// - A note back at a flagged version of its own is flagged.
+fn settle_flags(tx: &Transaction, heads: &[Head]) -> Result<()> {
+    for (path, hash) in heads {
+        match hash {
+            Some(hash) => flag_as_before(tx, path, hash)?,
+            None => unmark_external(tx, path.as_str())?,
+        }
     }
-    let gone = archived
-        .iter()
-        .filter(|entry| entry.replaced_by.is_none())
-        .map(|entry| &entry.hash);
-    for hash in gone.chain(heads.iter().filter_map(|(_, hash)| hash.as_ref())) {
-        tx.execute(
-            "INSERT OR IGNORE INTO external_pages (page_id)
-             SELECT n.path FROM history v JOIN note_heads n USING (hash)
-             WHERE v.hash = ?1 AND v.external = 1
-             AND (v.replaced_by IS NULL OR v.path = n.path)",
-            [hash.as_str()],
-        )?;
-    }
+    Ok(())
+}
+
+fn unmark_external(conn: &Connection, page_id: &str) -> Result<()> {
+    conn.execute("DELETE FROM external_pages WHERE page_id = ?1", [page_id])?;
+    Ok(())
+}
+
+fn flag_as_before(conn: &Connection, path: &VaultPath, hash: &RevHash) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO external_pages (page_id)
+         SELECT path FROM history WHERE path = ?1 AND hash = ?2 AND external = 1",
+        [path.as_str(), hash.as_str()],
+    )?;
+    Ok(())
+}
+
+// Flags `path`, which got the text `hash` from outside this app, if that is a flagged page's
+// text or was one's when it went: another app's move, seen in either order, or its copy.
+fn flag_arrived(conn: &Connection, path: &VaultPath, hash: &RevHash) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO external_pages (page_id)
+         SELECT ?1 WHERE EXISTS (
+             SELECT 1 FROM history WHERE hash = ?2 AND external = 1 AND replaced_by IS NULL
+         ) OR EXISTS (
+             SELECT 1 FROM note_heads n JOIN external_pages e ON e.page_id = n.path
+             WHERE n.hash = ?2
+         )",
+        [path.as_str(), hash.as_str()],
+    )?;
     Ok(())
 }
 

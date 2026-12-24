@@ -2296,6 +2296,45 @@ async fn a_page_whose_frontmatter_takes_no_id_saves_and_is_marked() {
     assert!(!external("work/hr/salary.md").await.unwrap().unwrap());
 }
 
+// The web view tells the reader by this status alone.
+#[tokio::test]
+async fn a_save_too_large_to_take_answers_413_and_changes_nothing() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let before = owner_text(&s, ACME);
+    let sent = served["text"].as_str().unwrap().to_owned() + &"More. ".repeat(400_000);
+    let (status, _) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(owner_text(&s, ACME), before);
+}
+
+#[tokio::test]
+async fn a_guests_first_version_is_still_marked_once_the_owner_restores_it() {
+    let s = setup().await;
+    s.server
+        .write(SUB_PAGE, b"# Notes\n\nOne.\n", ActorKind::Human)
+        .await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme/notes.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let (status, saved) = put_page(&s, &uri, "# Notes\n\nTwo.\n", &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let hosted = s.server.vaults.get(&s.vault).unwrap();
+    let marked = hosted.service.run(|vault| {
+        let path = VaultPath::parse(SUB_PAGE).unwrap();
+        let first = RevHash::of(b"# Notes\n\nTwo.\n");
+        let current = vault.read(&path).unwrap().1;
+        let owner = Actor::new("alice", ActorKind::Human);
+        vault
+            .restore(&path, &first, Some(&current), &owner)
+            .unwrap();
+        vault.is_external(&path).unwrap()
+    });
+    assert!(marked.await.unwrap());
+}
+
 // The page's text with `line` put below its heading.
 fn with_line(served: &Value, line: &str) -> String {
     let text = served["text"].as_str().unwrap();

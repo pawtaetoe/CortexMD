@@ -654,6 +654,7 @@ impl Vault {
             Err(VaultError::NotFound(_)) => None,
             Err(error) => return Err(error),
         };
+        self.flag_copy(path, &copy)?;
         let bytes = conflict_copy_bytes(&copy, bytes.to_vec());
         self.save(&copy, &bytes, existing.as_ref(), actor)?;
         Ok(copy)

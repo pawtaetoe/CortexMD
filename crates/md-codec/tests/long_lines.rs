@@ -334,6 +334,7 @@ fn table_short_of_too_many_cells_is_a_source_block() {
     assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
     assert_eq!(doc["content"][0]["type"], "codeBlock");
     assert_eq!(text_of(&markdown), markdown.trim_end());
+    assert_eq!(serialize(&parse(&markdown)), markdown);
 }
 
 // Whole lines, each of which looked through the ones around it again.
@@ -381,4 +382,38 @@ fn many_references_to_a_long_definition_stay_references() {
     assert!(!few.contains("[b]:"));
     assert_eq!(serialize(&parse(&note(10))), note(10));
     assert_eq!(serialize(&parse(&note(2_000))), note(2_000));
+}
+
+#[test]
+fn blank_lines_inside_a_block() {
+    let blocks = [
+        ("- [ ] a", "  b"),
+        ("- [ ] a\n  - [ ] b", "    c"),
+        ("- a", "  b"),
+        ("1. a", "   b"),
+        ("> a", "> b"),
+        ("<details>\n<summary>a</summary>", "\nb\n</details>"),
+        ("> [!NOTE] a", "> b"),
+    ];
+    for (start, end) in blocks {
+        assert_fast(8_000, |count| {
+            format!("{start}\n{}{end}", "\n".repeat(count))
+        });
+    }
+}
+
+#[test]
+fn brackets_in_html_code_and_comments() {
+    for (start, end) in [
+        ("<b title=\"", "\">"),
+        ("<!-- ", " -->"),
+        ("`a\n", "`"),
+        ("    ", ""),
+    ] {
+        for piece in ["[[", "\\[[", "[[w]]"] {
+            assert_fast(8_000, |count| {
+                format!("{start}{}{end}", piece.repeat(count))
+            });
+        }
+    }
 }

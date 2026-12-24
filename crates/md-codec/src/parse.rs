@@ -141,18 +141,54 @@ fn align_name(align: Option<Align>) -> Option<String> {
 }
 
 // HTML is never parsed: it stays literal text (docs/03 §3).
-fn html_as_text(html: &str, block: bool) -> Option<Node> {
-    if js::is_blank(html) {
-        return None;
+fn html_as_text(html: &str, block: bool) -> Vec<Node> {
+    let source = js::trim_end(html);
+    if source.is_empty() {
+        return Vec::new();
     }
-    let text = js::trim_end(html);
-    if text.is_empty() {
-        return None;
-    }
-    Some(if block {
-        paragraph(vec![self::text(text)])
+    let content = with_wikilinks(source, source);
+    if block {
+        vec![paragraph(content)]
     } else {
-        self::text(text)
+        content
+    }
+}
+
+// `text` with the links of `source`, the same text as written, as links: as text they would
+// be escaped, and no longer hidden from a guest.
+fn with_wikilinks(text: &str, source: &str) -> Vec<Node> {
+    let mut content = Vec::new();
+    let mut from = 0;
+    for (start, link) in Lexer::wikilinks(source) {
+        if start > from {
+            content.push(self::text(&text[from..start]));
+        }
+        from = start + link.raw.len();
+        content.push(wikilink(&link));
+    }
+    if from < text.len() {
+        content.push(self::text(&text[from..]));
+    }
+    content
+}
+
+// A code span is one line once saved, so its links on a line of their own stay links.
+fn code_span(token: &Token) -> Vec<Node> {
+    if !token.raw.contains('\n') {
+        return vec![text(token.text.clone())];
+    }
+    let source = token.raw.trim_matches('`');
+    let padding = (source.len() - token.text.len()) / 2;
+    with_wikilinks(&token.text, &source[padding..source.len() - padding])
+}
+
+fn wikilink(token: &Token) -> Node {
+    node(NodeKind::Wikilink {
+        attrs: WikilinkAttrs {
+            target: token.target.clone(),
+            alias: token.alias.clone(),
+        },
+        marks: None,
     })
 }
 
@@ -572,6 +608,7 @@ impl Parser {
             Kind::Code => NodeKind::CodeBlock {
                 attrs: CodeBlockAttrs {
                     language: token.lang.clone().filter(|lang| !lang.is_empty()),
+                    source: token.source,
                 },
                 content: Some(if token.text.is_empty() {
                     Vec::new()
@@ -603,13 +640,7 @@ impl Parser {
                 },
                 marks: None,
             },
-            Kind::Wikilink => NodeKind::Wikilink {
-                attrs: WikilinkAttrs {
-                    target: token.target.clone(),
-                    alias: token.alias.clone(),
-                },
-                marks: None,
-            },
+            Kind::Wikilink => return Some(vec![wikilink(token)]),
             // Marks at block level keep their content and lose the mark, as in JS.
             Kind::Strong
             | Kind::Em
@@ -645,9 +676,7 @@ impl Parser {
                     &token.text
                 },
                 token.block,
-            )
-            .into_iter()
-            .collect(),
+            ),
             Kind::Escape => vec![text(token.text.clone())],
             Kind::Space => Vec::new(),
             _ => self.parse_tokens(&tokens, implicit_paragraphs),
@@ -803,7 +832,7 @@ impl Parser {
                     let children = token.tokens.borrow();
                     if let Some(mark) = mark_for(token) {
                         let content = if token.kind == Kind::Codespan {
-                            vec![text(token.text.clone())]
+                            code_span(token)
                         } else {
                             self.parse_inline(&children)
                         };

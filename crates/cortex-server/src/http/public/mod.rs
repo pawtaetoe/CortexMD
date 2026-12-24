@@ -31,6 +31,7 @@ use crate::domain::links::{LinkScope, PublicLinks, SESSION_COOKIE_PREFIX, SESSIO
 use crate::domain::passwords::PasswordError;
 use crate::domain::shares::{self, Grant, ShareView};
 use crate::domain::vault_host::HostedVault;
+use crate::http::share_root::with_checked_view;
 use crate::http::{ApiError, AppState, blocking, log_request};
 
 // `wasm-unsafe-eval` lets the page compile md-codec's WASM module from its own origin, which
@@ -252,6 +253,19 @@ impl Linked {
             Ok(None) => Err(gone()),
             Err(error) => Err(ApiError::from(error).into_response()),
         }
+    }
+
+    // `run` for work that stores text the link's holder wrote to their note `guest`.
+    async fn run_checked<T: Send + 'static>(
+        &self,
+        state: &AppState,
+        guest: &str,
+        work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
+    ) -> Result<T, Response> {
+        with_checked_view(state, &self.hosted, &self.grant, guest, work)
+            .await
+            .map_err(IntoResponse::into_response)?
+            .ok_or_else(gone)
     }
 }
 

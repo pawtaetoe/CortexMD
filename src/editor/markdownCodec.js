@@ -19,6 +19,9 @@ const MAX_NESTING = 100
 
 const noMatch = () => undefined
 
+// A comment block's marker starting a line, which makes the text after it the page's comments.
+const REVIEW_START_LINE = /(^|\n)(?=<!-- cortex-review:start -->)/g
+
 // Past `MAX_NESTING`, `src` and any lazy lines as a code block, if it starts with a container.
 function sourceBlock(src) {
   if (!startsContainer(src, this.rules.block)) return undefined
@@ -465,6 +468,9 @@ class CanonicalMarkdownManager extends MarkdownManager {
       return inItem && index === 0
         ? markdown
         : escapeLetters(markdown, parentNode, index, (at) => at === 0 || inItem)
+    }
+    if (node.type === 'codeBlock' && node.attrs?.source && parentNode?.type === 'doc') {
+      return markdown.replace(REVIEW_START_LINE, '$1 ')
     }
     return node.type === 'heading' ? markdown.replace(CLOSING_HASHES, '$1\\$2') : markdown
   }

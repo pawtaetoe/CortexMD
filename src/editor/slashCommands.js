@@ -1,5 +1,5 @@
-import { setBlockType } from '@tiptap/pm/commands'
 import { todayIso } from '../calendar/calendarDates.js'
+import { setBlock as setBlockAs } from './codeText.js'
 import { insertDueDate } from './dueDate.js'
 
 // Changes only the caret's block; already being that block counts as done. Tiptap's
@@ -8,10 +8,11 @@ import { insertDueDate } from './dueDate.js'
 const setBlock =
   (typeName, attrs = {}) =>
   (chain) =>
-    chain.command(({ state, dispatch }) => {
-      const type = state.schema.nodes[typeName]
-      if (state.selection.$from.parent.hasMarkup(type, attrs)) return true
-      return setBlockType(type, attrs)(state, dispatch)
+    chain.command((props) => {
+      const { schema, selection } = props.state
+      const type = schema.nodes[typeName]
+      if (selection.$from.parent.hasMarkup(type, attrs)) return true
+      return setBlockAs(type, attrs)(props)
     })
 
 // Blocks the `/` menu inserts, and a to-do's due date (docs/03 §3); `run` replaces the typed

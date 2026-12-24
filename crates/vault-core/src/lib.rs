@@ -46,6 +46,7 @@ pub use notes::review::{
     block_last, is_derived_comment_id, link_guest_text, note_text, review_entries, review_threads,
     with_review_of,
 };
+pub use notes::rewrite::LinkCheck;
 pub use notes::schema::check_frontmatter;
 pub use notes::section::{Heading, SectionMode};
 pub use notes::tasks::{Priority, Task};

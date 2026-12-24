@@ -9,6 +9,8 @@
 
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::lexer::Lexer;
+
 type Nodes = Option<Vec<Node>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -24,6 +26,56 @@ pub struct Node {
     pub id: Option<String>,
     #[serde(flatten)]
     pub kind: NodeKind,
+}
+
+impl Document {
+    // The inside of each `[[link]]` and `![[file]]` the document keeps as one, in no particular
+    // order: links and files, and those in a callout's title or a source block, which are held
+    // as written.
+    pub fn links(&self) -> Vec<String> {
+        let mut links = Vec::new();
+        let mut left: Vec<&Node> = self.content.iter().collect();
+        while let Some(node) = left.pop() {
+            let written = match &node.kind {
+                NodeKind::Wikilink { attrs, .. } => {
+                    links.push(link_source(&attrs.target, attrs.alias.as_deref()));
+                    ""
+                }
+                NodeKind::FileEmbed { attrs } => {
+                    links.push(link_source(&attrs.src, attrs.name.as_deref()));
+                    ""
+                }
+                NodeKind::Callout { attrs, .. } => &attrs.title,
+                _ => "",
+            };
+            links.extend(links_in(written));
+            match &node.kind {
+                NodeKind::CodeBlock { attrs, content } if attrs.source => {
+                    for node in content.iter().flatten() {
+                        if let NodeKind::Text { text, .. } = &node.kind {
+                            links.extend(links_in(text));
+                        }
+                    }
+                }
+                kind => left.extend(kind.content().into_iter().flatten()),
+            }
+        }
+        links
+    }
+}
+
+fn links_in(markdown: &str) -> impl Iterator<Item = String> {
+    Lexer::wikilinks(markdown)
+        .into_iter()
+        .map(|(_, link)| link_source(&link.target, link.alias.as_deref()))
+}
+
+// What is between a link's brackets.
+pub(crate) fn link_source(target: &str, name: Option<&str>) -> String {
+    match name.filter(|name| !name.is_empty()) {
+        Some(name) => format!("{target}|{name}"),
+        None => target.to_string(),
+    }
 }
 
 impl From<NodeKind> for Node {

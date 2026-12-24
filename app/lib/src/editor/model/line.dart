@@ -147,7 +147,7 @@ class Line {
   int get itemDepth => path.lastIndexWhere((frame) => frame.isItem);
 
   // This line with new text, type or attributes, as a changed line; a new type takes only
-  // the attributes given, and code keeps no marks.
+  // the attributes given, and code holds links and equations as their Markdown.
   Line copyWith({LineKind? kind, Map<String, Object?>? attrs, Inline? inline}) {
     final to = kind ?? this.kind;
     final text = inline ?? this.inline;
@@ -156,7 +156,7 @@ class Line {
       kind: to,
       path: path,
       attrs: to == this.kind ? attrs ?? this.attrs : attrs,
-      inline: to == LineKind.code ? Inline.plain(text.text) : text,
+      inline: to == LineKind.code ? Inline.plain(text.asCode) : text,
       node: node,
     );
   }

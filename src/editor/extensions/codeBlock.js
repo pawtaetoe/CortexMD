@@ -1,6 +1,9 @@
+import { InputRule, isNodeActive } from '@tiptap/core'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
-import { Plugin } from '@tiptap/pm/state'
+import { joinBackward, joinForward } from '@tiptap/pm/commands'
+import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { common, createLowlight } from 'lowlight'
+import { setBlock, writeAsText } from '../codeText.js'
 import { withoutMissingImages } from '../diagramImages.js'
 import { REPLACED_DOCUMENT } from '../replaceDocument.js'
 
@@ -229,6 +232,36 @@ function losesSource(tr, doc) {
   return loses
 }
 
+// Marks a source block on the clipboard: made anew for each page load, so no website's HTML can
+// hold it and have its text saved as Markdown.
+const SOURCE_KEY = crypto.getRandomValues(new Uint32Array(4)).join('-')
+
+// `join`, a deletion at the caret with the block boundary at `cutAt($from)`, keeping the links
+// of a text block joined to the code block before it, as their Markdown.
+const joiningCode =
+  (join, cutAt) =>
+  ({ state, tr, dispatch }) => {
+    const { empty, $from } = state.selection
+    const cut = empty && $from.parent.isTextblock ? cutAt($from) : null
+    const { nodeBefore, nodeAfter } = cut === null ? {} : tr.doc.resolve(cut)
+    const takesText = nodeBefore?.type.spec.code && nodeAfter?.isTextblock
+    if (!takesText || !writeAsText(tr, cut + 1)) return join(state, dispatch)
+    tr.clearIncompatible(cut, nodeBefore.type).join(cut)
+    tr.setSelection(TextSelection.create(tr.doc, cut - 1)).scrollIntoView()
+    return true
+  }
+
+// Upstream's input rule for a typed fence, keeping the links after it as their Markdown.
+const keepingLinks = (rule) =>
+  new InputRule({
+    find: rule.find,
+    undoable: rule.undoable,
+    handler: (props) => {
+      writeAsText(props.state.tr, props.range.from)
+      return rule.handler(props)
+    },
+  })
+
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
   // `source`: Markdown too much to show, saved as it is rather than in a fence.
@@ -237,10 +270,40 @@ export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).ex
       ...this.parent?.(),
       source: {
         default: false,
-        parseHTML: (element) => element.hasAttribute('data-source'),
-        renderHTML: ({ source }) => (source ? { 'data-source': '' } : {}),
+        parseHTML: (element) => element.getAttribute('data-source') === SOURCE_KEY,
+        renderHTML: ({ source }) => (source ? { 'data-source': SOURCE_KEY } : {}),
       },
     }
+  },
+
+  // Every key that joins blocks runs the core's `joinBackward` or `joinForward`.
+  addCommands() {
+    const { name, parent } = this
+    const upstream = parent()
+    return {
+      ...upstream,
+      setCodeBlock:
+        (attributes) =>
+        ({ state, chain }) => {
+          const set = setBlock(state.schema.nodes[name], attributes)
+          return chain()
+            .command((props) => set({ state: props.state }) || props.commands.clearNodes())
+            .command(set)
+            .run()
+        },
+      toggleCodeBlock: (attributes) => (props) =>
+        isNodeActive(props.state, name, attributes)
+          ? upstream.toggleCodeBlock(attributes)(props)
+          : props.commands.setCodeBlock(attributes),
+      joinBackward: () =>
+        joiningCode(joinBackward, ($from) => ($from.parentOffset ? null : $from.before())),
+      joinForward: () =>
+        joiningCode(joinForward, ($from) => ($from.pos < $from.end() ? null : $from.after())),
+    }
+  },
+
+  addInputRules() {
+    return this.parent().map(keepingLinks)
   },
 
   addProseMirrorPlugins() {

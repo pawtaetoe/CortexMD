@@ -361,6 +361,11 @@ describe('LinkView', () => {
         'would hide its comments',
       ],
       [
+        'a hidden link lost',
+        () => refused("a link to a page its owner hasn't shared would stop being a link there"),
+        'would stop working where you put it. Leave a space',
+      ],
+      [
         'too large',
         () => new Response('length limit exceeded', { status: 413 }),
         'too large to save here',
@@ -406,9 +411,15 @@ describe('LinkView', () => {
       expect(button('Retry')).toBeDefined()
     })
 
-    it('keeps a comment refused inside a link for another passage', async () => {
+    it.each([
+      ['a comment there would break a link', 'That passage cuts a link in two'],
+      [
+        'a link to a page its owner hasn’t shared would stop being a link there'.replace('’', "'"),
+        'a link next to that passage would then stop working',
+      ],
+    ])('keeps a comment refused for another passage: %s', async (reason, message) => {
       serve({ level: 'comment' })
-      const answers = [refused('a comment there would break a link'), json(200, null)]
+      const answers = [refused(reason), json(200, null)]
       routes['POST api/comments'] = () => answers.shift()
       Range.prototype.getBoundingClientRect = () => new DOMRect()
       const select = (words) =>
@@ -428,7 +439,7 @@ describe('LinkView', () => {
       await act(async () => type(field(), 'Which one?'))
       await act(async () => field().form.requestSubmit())
       await settle()
-      expect(alerts()[0].textContent).toContain('That passage cuts a link in two')
+      expect(alerts()[0].textContent).toContain(message)
       expect(field().value).toBe('Which one?')
 
       await select('See')

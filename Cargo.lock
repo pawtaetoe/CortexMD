@@ -5744,6 +5744,7 @@ dependencies = [
  "hmac",
  "imagesize 0.15.0",
  "libc",
+ "md-codec",
  "pdf-extract",
  "proptest",
  "quick-xml",

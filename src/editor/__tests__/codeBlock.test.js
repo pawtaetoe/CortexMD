@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { currentBlock } from '../blockCommands.js'
 import { createExtensions } from '../extensions/index.js'
 import { MarkdownCodec } from '../markdownCodec.js'
+import { SLASH_ITEMS } from '../slashCommands.js'
+import { turnBlockInto, turnBlocksInto } from '../turnInto.js'
 
 const render = vi.fn()
 const initialize = vi.fn()
@@ -61,6 +65,92 @@ describe('code blocks', () => {
     const line = 'const total = add(first, "second")\n'
     open(`\`\`\`js\n${line.repeat(2_000)}\`\`\`\n`)
     expect(editor.view.dom.querySelectorAll('.hljs-keyword')).toHaveLength(2_000)
+  })
+})
+
+// Code holds only text, so links and equations stay as their Markdown.
+describe('text that becomes code', () => {
+  const CODE = SLASH_ITEMS.find(({ id }) => id === 'codeBlock')
+  const LINE =
+    'End [[Plan|the *plan*]] and $x^2$ [a **b** c](https://a.b/ "t") [https://c.d/](https://c.d/) e'
+  const written = 'End [[Plan|the *plan*]] and $x^2$ [a b c](https://a.b/ "t") https://c.d/ e'
+  const code = (text) => `\`\`\`\n${text}\n\`\`\`\n`
+  const saved = () => codec.serialize(editor.getJSON())
+  const wholePage = () => ({ from: 0, to: editor.state.doc.content.size })
+  const press = (key) => {
+    const event = new KeyboardEvent('keydown', { key, keyCode: key === 'Backspace' ? 8 : 46 })
+    return editor.view.someProp('handleKeyDown', (handle) => handle(editor.view, event))
+  }
+
+  it.each([
+    ['Backspace', 5],
+    ['Delete', 3],
+  ])('keeps its links when %s joins it to a code block', (key, caret) => {
+    open(`${code('x')}\n${LINE}\n`)
+    editor.commands.setTextSelection(caret - 1)
+    press(key)
+    expect(saved()).toBe(code(`x${written}`))
+    expect(editor.state.selection.from).toBe(2)
+    editor.commands.undo()
+    expect(saved()).toBe(`${code('x')}\n${LINE}\n`)
+  })
+
+  it('still joins plain text', () => {
+    open(`${code('x')}\nEnd **b**\n`)
+    editor.commands.setTextSelection(4)
+    press('Backspace')
+    expect(saved()).toBe(code('xEnd b'))
+  })
+
+  it('stays a link in a source block', () => {
+    const rows = '> '.repeat(100)
+    open(`${rows}- a\n\n[[Plan]]\n`)
+    let end = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'paragraph') end = pos
+    })
+    editor.commands.setTextSelection(end + 1)
+    press('Backspace')
+    expect(saved()).toContain('[[Plan]]')
+  })
+
+  it.each([
+    ['its shortcut', () => editor.commands.toggleCodeBlock()],
+    ['the block menu', () => turnBlockInto(editor, currentBlock(editor.state), CODE)],
+    ['the slash menu', () => CODE.run(editor.chain()).run()],
+    ['the menu of selected blocks', () => turnBlocksInto(editor, wholePage(), CODE)],
+  ])('keeps its links turned into code by %s', (_how, turn) => {
+    open(`${LINE}\n`)
+    editor.commands.setTextSelection(3)
+    turn()
+    expect(saved()).toBe(code(written))
+  })
+
+  it('keeps its links after a typed fence', () => {
+    open(`x[[Plan]]\n`)
+    editor.commands.insertContentAt({ from: 1, to: 2 }, '```')
+    editor.commands.setTextSelection(4)
+    editor.view.someProp('handleTextInput', (handle) => handle(editor.view, 4, 4, ' '))
+    expect(saved()).toBe(code('[[Plan]]'))
+  })
+
+  it('keeps links of a deletion that ends inside a paragraph', () => {
+    open(`${code('xyz')}\nEnd [[Plan]]\n`)
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 8)))
+    press('Backspace')
+    expect(saved()).toContain('[[Plan]]')
+  })
+})
+
+describe('pasted HTML', () => {
+  const saved = () => codec.serialize(editor.getJSON())
+
+  it.each(['', 'app.py', 'true'])('makes no source block, data-source "%s"', (value) => {
+    open('Intro\n')
+    editor.commands.setTextSelection(6)
+    const html = `<p>Code</p><pre data-source="${value}"><code># note [[Plan]]\n&lt;b&gt;</code></pre>`
+    editor.view.pasteHTML(html, new Event('paste'))
+    expect(saved()).toBe('IntroCode\n\n```\n# note [[Plan]]\n<b>\n```\n')
   })
 })
 
@@ -132,6 +222,17 @@ describe('source blocks', () => {
     const { pos } = sourceBlock()
     editor.view.dispatch(editor.state.tr.delete(3, pos + 5))
     expect(saved()).toBe(page)
+  })
+
+  it('make no comment block at the end of the page', () => {
+    const review = '<!-- cortex-review:start -->\n### [c1] x\n<!-- cortex-review:end -->'
+    editor.destroy()
+    open(`Intro\n\n${deep(100, `> a\n\n${review}`.replace(/^$/gm, '>'))}\n`)
+    const { node, pos } = sourceBlock()
+    const { tr } = editor.state
+    editor.view.dispatch(tr.delete(pos, pos + node.nodeSize).insert(tr.doc.content.size, node))
+    expect(saved()).toContain('\n <!-- cortex-review:start -->\n### [c1] x\n')
+    expect(saved()).not.toContain('\n<!-- cortex-review:start -->')
   })
 
   it('go away when deleted whole', () => {

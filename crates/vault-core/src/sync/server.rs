@@ -89,6 +89,28 @@ impl Vault {
         base: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, true)
+    }
+
+    // As `sync_push`, but CONFLICT instead of a merge, for text checked as it is to be stored.
+    pub fn sync_push_checked(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, false)
+    }
+
+    fn push(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+        merges: bool,
+    ) -> Result<Pushed> {
         self.serving()?;
         self.flag_pushed_copy(path)?;
         let pushed = if path.is_note() {
@@ -113,7 +135,7 @@ impl Vault {
                 write(locked, path, &pushed, Some(current_hash), actor)?;
                 return Ok(pushed);
             }
-            let merged = match base.filter(|_| path.is_note()) {
+            let merged = match base.filter(|_| merges && path.is_note()) {
                 Some(base) => merged(locked, base, &current, &pushed)?,
                 None => None,
             };

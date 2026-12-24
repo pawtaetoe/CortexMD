@@ -146,7 +146,8 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   } else {
     edit.set(index, changed);
   }
-  return DocPosition(line.id, offset.clamp(0, changed.length));
+  final caret = to == BlockType.code ? line.inline.slice(0, offset).asCode.length : offset;
+  return DocPosition(line.id, caret.clamp(0, changed.length));
 }
 
 // Puts block `node` in at line `index`: in place of an empty paragraph, which then follows

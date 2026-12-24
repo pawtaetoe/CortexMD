@@ -1702,6 +1702,11 @@ async fn a_write_links_save_never_makes_comments() {
                 .find_map(|(each, sent)| (each == name).then_some(sent))
                 .unwrap();
             let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+            if name == "fence in frontmatter" {
+                // The fence stays open, so the link would be code.
+                assert_link_kept(status, &saved);
+                continue;
+            }
             assert_eq!(status, StatusCode::OK, "{name}: {saved}");
             assert!(!owner_text(&s, ACME).contains(START), "{name}");
         }
@@ -1919,14 +1924,13 @@ async fn an_open_code_fence_never_exposes_or_breaks_comment_links() {
     let start = json!({ "op": "start", "anchor": "", "text": "See [[work/hr/salary]]" });
     member_comments(&s, ACME, start).await;
     let (_, served) = get_json(&s, &uri, None).await;
+    // Above the page's own hidden link the fence would take it in.
     let text = served["text"].as_str().unwrap();
-    let (status, saved) = put_page(
-        &s,
-        &uri,
-        &text.replace("The plan", "```\nThe plan"),
-        &served,
-    )
-    .await;
+    let above = text.replace("The plan", "```\nThe plan");
+    let (status, answer) = put_page(&s, &uri, &above, &served).await;
+    assert_link_kept(status, &answer);
+    let below = text.replace("Notes:", "```\nNotes:");
+    let (status, saved) = put_page(&s, &uri, &below, &served).await;
     assert_eq!(status, StatusCode::OK);
     assert!(block_of(&owner_text(&s, ACME)).contains("See [[work/hr/salary]]"));
     let shown = saved["text"].as_str().unwrap();
@@ -2113,6 +2117,16 @@ fn assert_reason(answer: &Value, reason: &str) {
     assert!(message.ends_with(reason), "{message}");
 }
 
+// A save refused as it would lose one of the owner's hidden links.
+fn assert_link_kept(status: StatusCode, answer: &Value) {
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_reason(
+        answer,
+        "a link to a page its owner hasn't shared would stop being a link there",
+    );
+    assert!(!answer.to_string().contains("salary"), "{answer}");
+}
+
 #[tokio::test]
 async fn a_comment_ending_inside_a_link_is_refused() {
     let s = setup().await;
@@ -2175,7 +2189,11 @@ async fn resolving_a_planted_mark_never_shows_a_hidden_link() {
             let text = served["text"].as_str().unwrap();
             let sent = format!("{front}{}", text.replace("[[?", &format!("\n{before}[[?")));
             let (status, saved) = put_page(&s, &uri, &sent, &served).await;
-            assert_eq!(status, StatusCode::OK, "{name}: {saved}");
+            // The frontmatter's fence is open still, which puts the link in code at once.
+            match name {
+                "fence in frontmatter" => assert_link_kept(status, &saved),
+                _ => assert_eq!(status, StatusCode::OK, "{name}: {saved}"),
+            }
             assert!(!saved.to_string().contains("salary"), "{name}: {saved}");
             let resolve = json!({ "op": "resolve", "thread": thread["id"] });
             match own {
@@ -2244,10 +2262,10 @@ async fn a_pasted_link_never_puts_the_next_one_in_code() {
     let line = text.lines().find(|line| line.starts_with("Pay:")).unwrap();
     let (_, saved) = put_page(&s, &uri, &text.replace(line, "Gone."), &served).await;
     let pasted = text.replace(line, &format!("{line} {line}"));
-    let (status, _) = put_page(&s, &uri, &pasted, &saved).await;
-    assert_eq!(status, StatusCode::OK);
+    let (status, answer) = put_page(&s, &uri, &pasted, &saved).await;
+    assert_link_kept(status, &answer);
     let (_, seen) = get_json(&s, &uri, None).await;
-    assert_eq!(seen["text"], json!(pasted));
+    assert_eq!(seen["text"], saved["text"]);
 }
 
 #[tokio::test]
@@ -2264,11 +2282,14 @@ async fn a_pasted_token_never_opens_a_file_again() {
     let resolve = json!({ "op": "resolve", "thread": thread["id"] });
     member_comments(&s, ACME, resolve).await;
     let (_, served) = get_json(&s, &uri, None).await;
-    let sent = format!("{}\n{tokens}\n", served["text"].as_str().unwrap());
-    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    let (file, link) = tokens.split_once(' ').unwrap();
+    let sent = |line| format!("{}\n{line}\n", served["text"].as_str().unwrap());
+    let (status, answer) = put_page(&s, &uri, &sent(file), &served).await;
+    assert_link_kept(status, &answer);
+    let (status, answer) = put_page(&s, &uri, &sent(link), &served).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let now = owner_text(&s, ACME);
-    assert!(now.contains("![[?") && !now.contains("pay.pdf"), "{now}");
+    assert!(!now.contains("[[?") && !now.contains("pay.pdf"), "{now}");
     assert!(now.contains("[[work/hr/bonus]]"), "{now}");
 }
 
@@ -2374,7 +2395,6 @@ async fn a_token_copied_from_a_comment_never_opens_its_file() {
     // Seeing the comment opens nothing, nor does its token anywhere on a page.
     let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let comments = on_page(&segment, "comments", "acme.md");
     for (way, sent) in [
         ("own line", own_line),
         ("cover", cover),
@@ -2389,16 +2409,11 @@ async fn a_token_copied_from_a_comment_never_opens_its_file() {
             _ => (&uri, served),
         };
         let (status, saved) = put_page(&s, uri, &sent, &served).await;
-        assert_eq!(status, StatusCode::OK, "{way}: {saved}");
-        for thread in ["c8", "c9"] {
-            let resolve = json!({ "op": "resolve", "thread": thread });
-            send_json(&s, Method::POST, &comments, resolve).await;
-        }
+        assert_link_kept(status, &saved);
         let (_, seen) = get_json(&s, uri, None).await;
+        assert_eq!(seen["text"], served["text"], "{way}");
         let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{way}");
-        assert!(!seen.to_string().contains("pay.png"), "{way}: {seen}");
-        assert!(seen.to_string().contains(name), "{way}: {seen}");
     }
     assert!(owner_text(&s, ACME).contains("See ![[pay.png|Pay.png]]"));
 }
@@ -2421,8 +2436,8 @@ async fn an_embed_inside_a_line_stays_the_owners_but_never_opens_alone() {
     );
     let alone = with_line(&saved, &token_in(&text, "![[?"));
     let (status, answer) = put_page(&s, &uri, &alone, &saved).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(answer["text"], json!(alone));
+    assert_link_kept(status, &answer);
+    assert_eq!(owner_text(&s, ACME), stored);
     let open = on_page(&segment, "file", file);
     let (status, _, _) = public(&s, Method::GET, &open, None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -2876,6 +2891,7 @@ async fn putting_the_id_back_never_shows_a_hidden_page() {
     let uri = on_page(&segment, "page", "acme.md");
     let (_, served) = get_json(&s, &uri, None).await;
     let token = token_in(served["text"].as_str().unwrap(), "[[?");
+    // Backticks and fences in the frontmatter make a token there code.
     for front in [
         format!("{{id: a, title: \"\\x60 {token} \\x60\"}}"),
         format!("a: |\n  ```\nid: |\n  ```\ntitle: \"{token}\""),
@@ -2883,12 +2899,11 @@ async fn putting_the_id_back_never_shows_a_hidden_page() {
         let (_, served) = get_json(&s, &uri, None).await;
         let sent = format!("---\n{front}\n---\n# Acme\n\n{token}\n");
         let (status, saved) = put_page(&s, &uri, &sent, &served).await;
-        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_link_kept(status, &saved);
         let (status, seen) = get_json(&s, &uri, None).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(!saved.to_string().contains("salary"), "{saved}");
         assert!(!seen.to_string().contains("salary"), "{seen}");
-        assert!(owner_text(&s, ACME).ends_with("[[work/hr/salary|see pay]]\n"));
+        assert!(owner_text(&s, ACME).contains("[[work/hr/salary|see pay]]\n"));
     }
 }
 
@@ -3029,13 +3044,11 @@ async fn a_token_typed_in_code_never_shows_a_hidden_page() {
         let text = served["text"].as_str().unwrap();
         token_in(&text[text.find("` [[?").unwrap()..], "[[?")
     };
-    let sent = with_line(&served, &format!("See `{token}`."));
-    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(saved["text"], json!(sent));
     let stored = owner_text(&s, ACME);
-    assert!(stored.contains(&format!("See `{token}`.")), "{stored}");
-    assert!(stored.contains(line), "{stored}");
+    let sent = with_line(&served, &format!("See `{token}`."));
+    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    assert_link_kept(status, &answer);
+    assert_eq!(owner_text(&s, ACME), stored);
 }
 
 // Text the editor shows as links, though its backticks or tildes look like code.
@@ -3310,4 +3323,104 @@ async fn resolving_a_planted_mark_never_sets_an_id_or_write_policy() {
             assert_eq!(member_keys(&s, SUB_PAGE), kept, "{name}: {stored}");
         }
     }
+}
+
+// Places where the page still reads as a link, until the owner's editor writes it anew.
+fn text_once_edited(token: &str) -> [String; 3] {
+    [
+        format!("See https://example.com/{token} for it."),
+        format!("1. ````\n  {token}"),
+        format!("a\n\n    ```\n    {token}"),
+    ]
+}
+
+#[tokio::test]
+async fn a_guest_never_puts_a_hidden_link_where_an_owners_edit_spells_it_out() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let token = token_in(text, "[[?");
+    let stored = owner_text(&s, ACME);
+    for shape in text_once_edited(&token) {
+        let sent = text.replace(&format!("Pay: {token}"), &shape);
+        let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+        assert_link_kept(status, &answer);
+        assert_eq!(owner_text(&s, ACME), stored);
+    }
+    // The same link anywhere it stays one, in the same save as other words.
+    let moved = text
+        .replace("is ready", "is done")
+        .replace("# Acme\n", &format!("# Acme {token}\n\n- {token}\n"));
+    let (status, saved) = put_page(&s, &uri, &moved, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        owner_text(&s, ACME)
+            .matches("[[work/hr/salary|see pay]]")
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn a_guest_may_edit_a_page_whose_own_link_is_in_such_a_place() {
+    let s = setup().await;
+    owner_edits(&s, ACME, "Pay: ", "https://example.com/").await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let sent = served["text"]
+        .as_str()
+        .unwrap()
+        .replace("is ready", "is done");
+    let (status, saved) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(owner_text(&s, ACME).contains("is done"));
+}
+
+#[tokio::test]
+async fn a_merge_that_would_spell_out_a_hidden_link_is_refused() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    // The guest's text alone keeps the link; only both edits make its lines code.
+    owner_edits(&s, ACME, "Pay: ", "Pay:\n").await;
+    owner_edits(&s, ACME, "Notes:", "```\n\nNotes:").await;
+    let stored = owner_text(&s, ACME);
+    let sent = text.replace("# Acme\n", "# Acme\n\n```\n");
+    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(owner_text(&s, ACME), stored);
+}
+
+#[tokio::test]
+async fn a_new_page_or_planted_mark_keeps_its_links_too() {
+    let s = setup().await;
+    let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let made = json!({ "parent": "acme.md", "title": "New" });
+    let create = format!("/s/{segment}/api/page/create");
+    let (status, _) = send_json(&s, Method::POST, &create, made).await;
+    assert_eq!(status, StatusCode::OK);
+    let uri = on_page(&segment, "page", "acme/new.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    // The owner's folders above the page would show.
+    let sent = "https://a.b/[[acme/notes]]\n";
+    let (status, answer) = put_page(&s, &uri, sent, &served).await;
+    assert_link_kept(status, &answer);
+    let sent = "https://a.b/ [[acme/notes]]\n";
+    let (status, answer) = put_page(&s, &uri, sent, &served).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // Resolving the thread would join the address and the link.
+    let uri = on_page(&segment, "page", "acme.md");
+    let (_, served) = get_json(&s, &uri, None).await;
+    let text = served["text"].as_str().unwrap();
+    let token = token_in(text, "[[?");
+    let sent = text.replace("Pay: ", "<mark data-c=\"c7\">https://a.b/</mark>");
+    let (status, answer) = put_page(&s, &uri, &sent, &served).await;
+    assert_link_kept(status, &answer);
+    assert!(text.contains(&token));
 }

@@ -351,8 +351,9 @@ pub async fn save(
         .map_err(IntoResponse::into_response)?;
         let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
         let actor = actor(&link_writer(save.display_name.as_deref()));
+        let guest = path.as_str().to_owned();
         let outcome = linked
-            .run(&state, move |vault, view| {
+            .run_checked(&state, &guest, move |vault, view| {
                 let owner = owner_note(view, &path)?;
                 if !path.is_note() || vault.read(&owner).is_err() {
                     return Err(hidden());
@@ -908,8 +909,9 @@ async fn apply(
     writer: String,
     needed: Level,
 ) -> Result<Option<Thread>, Response> {
+    let guest = path.as_str().to_owned();
     let commented = linked
-        .run(state, move |vault, view| {
+        .run_checked(state, &guest, move |vault, view| {
             let owner = owner_note(view, &path)?;
             need(view, owner.as_str(), needed)?;
             vault

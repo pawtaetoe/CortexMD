@@ -4,6 +4,7 @@ use std::path::Path;
 use thiserror::Error;
 
 use crate::notes::policy::WritePolicy;
+use crate::notes::rewrite::LinkCheck;
 use crate::store::atomic_fs::{InUse, ReadOnlyFile};
 use crate::store::hash::RevHash;
 
@@ -71,6 +72,10 @@ pub enum VaultError {
     // A Notion export that can't be imported, worded for the user (docs/03 §6).
     #[error("{0}")]
     ImportRefused(String),
+    // A guest's text to be checked away from the vault, then stored by the same call again
+    // (`Vault::links_passed`). No guest sees it.
+    #[error("the links of a guest's text are not checked yet")]
+    LinksUnchecked(Box<LinkCheck>),
     #[error("storage error: {0}")]
     Io(io::Error),
     #[error("state database error: {0}")]
@@ -206,7 +211,7 @@ impl VaultError {
             Self::FormatUnreadable => ErrorCode::FormatUnreadable,
             Self::FileInUse(_) => ErrorCode::FileInUse,
             Self::ReadOnlyFile(_) => ErrorCode::NotWritable,
-            Self::Io(_) | Self::Db(_) => ErrorCode::Internal,
+            Self::LinksUnchecked(_) | Self::Io(_) | Self::Db(_) => ErrorCode::Internal,
         }
     }
 }

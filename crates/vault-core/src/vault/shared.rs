@@ -10,9 +10,13 @@ use crate::notes::envelope::{Envelope, check_member_keys, page_id, with_page_id}
 use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
 use crate::notes::review::{self, CommentDeletion, Thread};
+use crate::notes::rewrite::LinkCheck;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 use crate::sync::protocol::Pushed;
+
+// Passed checks of guests' links kept: more than are ever between a check and its save.
+const MAX_CHECKED: usize = 64;
 
 // Hex digits of a page id.
 const PAGE_ID_LEN: usize = 12;
@@ -170,11 +174,41 @@ impl Vault {
             Some(view) => view.unproject(&changed, &[&text]),
             None => changed.clone(),
         };
-        if view.is_some() {
+        if let Some(view) = view {
             check_member_keys(path, &stored, &text).map_err(|error| error.naming(at))?;
+            self.check_links(view, at, &changed, &stored, &[&text])?;
         }
         self.save(path, stored.as_bytes(), Some(&rev), actor)?;
         Ok(Commented::Thread(review::thread(&changed, &id)))
+    }
+
+    // Whether a guest's text `sent`, mapped back to `stored` through the texts `known` they were
+    // served, may be stored at their path `at`: refuses one whose hidden links the owner's next
+    // edit would turn into text they can read. `LinksUnchecked` holds the check when it was not
+    // run yet. It takes too long for the vault's thread, so the caller runs it elsewhere, tells
+    // `links_passed` and does the whole work again.
+    pub fn check_links(
+        &self,
+        view: &Projection,
+        at: &str,
+        sent: &str,
+        stored: &str,
+        known: &[&str],
+    ) -> Result<()> {
+        match LinkCheck::of(view, at, sent, stored, known)? {
+            Some(check) if !self.checked.contains(&check.id()) => {
+                Err(VaultError::LinksUnchecked(Box::new(check)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    // Lets the text of the check named `id` be stored from now on.
+    pub fn links_passed(&mut self, id: RevHash) {
+        if self.checked.len() == MAX_CHECKED {
+            self.checked.pop_front();
+        }
+        self.checked.push_back(id);
     }
 
     // Thread `id` of note `path` as whoever asked sees it (projected with `view`), if open.
@@ -349,6 +383,7 @@ mod tests {
     use crate::notes::actor::ActorKind;
     use crate::notes::envelope::{keep_member_keys, reopen_frontmatter};
     use crate::notes::policy::WritePolicy;
+    use crate::notes::rewrite::tests::checked;
 
     fn setup() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -872,9 +907,10 @@ mod tests {
             Err(VaultError::AmbiguousQuote { matches: 0, .. })
         ));
         // "review" shows once to the guest, so it is not ambiguous for them.
-        vault
-            .comment(&path, &start("review"), "gina", Some(&view), &human())
-            .unwrap();
+        checked(&mut vault, |vault| {
+            vault.comment(&path, &start("review"), "gina", Some(&view), &human())
+        })
+        .unwrap();
         let stored = text(&vault, "acme.md");
         assert!(
             stored.starts_with("See [[salary review]] and the <mark"),
@@ -1071,7 +1107,9 @@ mod tests {
                         true => ("alice", None),
                         false => ("bob", Some(&view)),
                     };
-                    let _ = vault.comment(&path, &op, writer, view, &human());
+                    let _ = checked(&mut vault, |vault| {
+                        vault.comment(&path, &op, writer, view, &human())
+                    });
                 }
                 let now = text(&vault, path.as_str());
                 prop_assert_eq!(page_id(&now), page_id(&own), "{:?}: {:?}", step, now);

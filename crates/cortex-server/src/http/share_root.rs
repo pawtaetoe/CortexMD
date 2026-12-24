@@ -7,10 +7,12 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use cortex_mcp::links;
 use vault_core::{
-    Actor, ActorKind, CommentOp, Commented, ErrorCode, Manifest, ManifestEntry, Merge, Projection,
-    PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
+    Actor, ActorKind, CommentOp, Commented, ErrorCode, LinkCheck, Manifest, ManifestEntry, Merge,
+    Projection, PushReply, Pushed, RemoteFile, RevHash, Vault, VaultError, VaultPath, block_last,
     check_member_keys, keep_member_keys, link_guest_text, merge, note_text, reopen_frontmatter,
     with_review_of,
 };
@@ -54,6 +56,35 @@ pub async fn open(state: &AppState, user: &UserRow, vault_id: &str) -> Result<Ro
     Ok(Root { hosted, grant })
 }
 
+// `work` on the owner's vault thread with the root of `grant` as its guest sees it now, done
+// again once the links in what it stores are checked, away from that thread; `None` when it is
+// no root now.
+pub(crate) async fn with_checked_view<T: Send + 'static>(
+    state: &AppState,
+    hosted: &HostedVault,
+    grant: &Grant,
+    guest: &str,
+    work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
+) -> Result<Option<T>, ApiError> {
+    for _ in 0..links::MAX_TRIES {
+        let done = shares::with_view(&state.directory, hosted, grant.clone(), work.clone()).await?;
+        let check = match done.transpose() {
+            Err(ApiError::Vault(VaultError::LinksUnchecked(check))) => *check,
+            done => return done,
+        };
+        let Some(passed) = links::passed(check).await else {
+            return Err(ApiError::Vault(LinkCheck::refusal(guest)));
+        };
+        hosted
+            .service
+            .run(|vault| vault.links_passed(passed))
+            .await
+            .map_err(|_| ApiError::not_found("vault"))?;
+    }
+    // The page keeps changing meanwhile.
+    Err(ApiError::RateLimited(Duration::from_secs(1)))
+}
+
 impl Root {
     // The owner's vault folder, where an upload is received.
     pub fn owner_root(&self) -> &std::path::Path {
@@ -69,6 +100,18 @@ impl Root {
         shares::with_view(&state.directory, &self.hosted, self.grant.clone(), work)
             .await?
             .unwrap_or_else(|| Err(ApiError::not_found("vault")))
+    }
+
+    // `run` for work that stores text the caller wrote to their note `guest`.
+    async fn run_checked<T: Send + 'static>(
+        &self,
+        state: &AppState,
+        guest: &str,
+        work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
+    ) -> Result<T, ApiError> {
+        with_checked_view(state, &self.hosted, &self.grant, guest, work)
+            .await?
+            .ok_or_else(|| ApiError::not_found("vault"))
     }
 }
 
@@ -96,9 +139,9 @@ pub(crate) fn guest_error(error: VaultError, guest: &str) -> ApiError {
             ErrorCode::AlreadyExists,
             Some(format!("{guest} already exists")),
         ),
-        error @ (VaultError::FrontmatterInvalid | VaultError::TooLarge { .. }) => {
-            ApiError::Vault(error)
-        }
+        error @ (VaultError::FrontmatterInvalid
+        | VaultError::TooLarge { .. }
+        | VaultError::LinksUnchecked(_)) => ApiError::Vault(error),
         error => ApiError::Internal(error.to_string()),
     }
 }
@@ -281,8 +324,9 @@ pub async fn put_file(
     })
     .await?;
     let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
+    let guest = path.as_str().to_owned();
     let (reply, served) = root
-        .run(state, move |vault, view| {
+        .run_checked(state, &guest, move |vault, view| {
             let owner = owner_note(view, &path)?;
             need(view, owner.as_str(), Level::Edit)?;
             let guest = path.as_str();
@@ -384,6 +428,7 @@ pub(crate) fn save_projected(
         Err(error) => return Err(guest_error(error, guest)),
     };
     let mut left = MAX_EARLIER_BYTES;
+    let mut read_back = Vec::new();
     // A version no longer kept, or unreadable, only leaves a token as it is.
     let earlier = earlier
         .iter()
@@ -391,7 +436,8 @@ pub(crate) fn save_projected(
         .map_while(|bytes| {
             left = left.checked_sub(bytes.len())?;
             Some(text(&bytes))
-        });
+        })
+        .inspect(|text| read_back.push(text.clone()));
     let kept = current.as_ref().map_or("", |(text, _)| text.as_str());
     let seen = projection.project(kept);
     let joined = |text: &str| match keep_comments {
@@ -411,6 +457,7 @@ pub(crate) fn save_projected(
         joined(text)?;
         Ok::<_, ApiError>(keep_member_keys(text, &seen))
     };
+    let mut known: Vec<String> = current.iter().map(|(text, _)| text.clone()).collect();
     let raw = match &current {
         None => {
             let raw = projection.unproject(&with_keys(&incoming(""))?, &[]);
@@ -439,19 +486,29 @@ pub(crate) fn save_projected(
                 let Some(Merge::Clean(merged)) = merged else {
                     return Err(conflict(guest, seen_hash));
                 };
-                let known = [current.as_str(), base_text.as_deref().unwrap_or_default()];
-                let raw = projection.unproject(&with_keys(&merged)?, &known);
-                projection.restore_links(raw, &known, earlier)
+                let texts = [current.as_str(), base_text.as_deref().unwrap_or_default()];
+                let raw = projection.unproject(&with_keys(&merged)?, &texts);
+                let raw = projection.restore_links(raw, &texts, earlier);
+                known.extend(base_text);
+                raw
             }
         }
     };
     let raw = joined(&raw)?;
     // Putting a link back can close a YAML quote around a key.
     check_member_keys(owner, &raw, kept).map_err(|error| guest_error(error, guest))?;
+    known.append(&mut read_back);
+    let known: Vec<&str> = known.iter().map(String::as_str).collect();
+    vault
+        .check_links(&projection, guest, pushed, &raw, &known)
+        .map_err(|error| guest_error(error, guest))?;
     let expected = current.map(|(_, hash)| hash);
     let stored = vault
-        .sync_push(owner, raw.as_bytes(), expected.as_ref(), actor)
-        .map_err(|error| guest_error(error, guest))?;
+        .sync_push_checked(owner, raw.as_bytes(), expected.as_ref(), actor)
+        .map_err(|error| match error {
+            VaultError::Conflict { .. } => conflict(guest, RevHash::of(seen.as_bytes())),
+            error => guest_error(error, guest),
+        })?;
     let (stored, seq) = match stored {
         Pushed::Accepted { seq, .. } => (raw.into_bytes(), seq),
         Pushed::Merged { bytes, seq, .. } => (bytes, seq),
@@ -717,7 +774,8 @@ pub async fn comment(
     let root = open(state, user, vault_id).await?;
     let actor = Actor::new(&user.name, ActorKind::Sync);
     let writer = user.name.clone();
-    root.run(state, move |vault, view| {
+    let guest = path.as_str().to_owned();
+    root.run_checked(state, &guest, move |vault, view| {
         let owner = owner_note(view, &path)?;
         let needed = match op {
             CommentOp::Resolve { .. } => Level::Edit,

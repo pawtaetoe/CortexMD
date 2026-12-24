@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -158,6 +158,8 @@ pub struct Vault {
     non_portable: bool,
     // What `rename_non_portable` renamed or found too long, until `take_renamed` hands it over.
     renamed: Renames,
+    // The last checks of guests' texts that passed, by `LinkCheck::id`.
+    checked: VecDeque<RevHash>,
 }
 
 impl Vault {
@@ -200,6 +202,7 @@ impl Vault {
                 kept: miscased_kept(scanned.miscased),
                 ..Renames::default()
             },
+            checked: VecDeque::new(),
         })
     }
 

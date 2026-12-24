@@ -3,6 +3,7 @@ import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { findWrapping } from '@tiptap/pm/transform'
 import { blockRange, isContainer, isListItem } from './blockCommands.js'
 import { BlockSelection } from './blockSelection.js'
+import { writeAsText } from './codeText.js'
 import { HEADING_FOLDS_KEY } from './extensions/headingFolds.js'
 import { toggleTitle } from './extensions/toggle.js'
 import { MarkdownCodec } from './markdownCodec.js'
@@ -408,8 +409,9 @@ function rebuild(schema, parts, id, attrs = null) {
       map: (at) => offset(at, (inLead) => 1 + inLead, lead.nodeSize),
       finish: (tr, start) => {
         const { type, attrs } = text ?? { type: nodes.paragraph }
+        if (type.spec.code) writeAsText(tr, start + 1)
         if (lead.type !== type || (attrs && lead.attrs.level !== attrs.level)) {
-          tr.setBlockType(start, start + lead.nodeSize, type, attrs)
+          tr.setBlockType(start, start + tr.doc.nodeAt(start).nodeSize, type, attrs)
         }
         if (!LIST_ITEMS[id]) return
         const $start = tr.doc.resolve(start)

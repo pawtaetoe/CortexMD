@@ -19,7 +19,7 @@ use crate::lexer::{HEADING_LINE, ListMarkers, MarkerLine, marker_at, marker_line
 use crate::links::{
     definition_labels, joins_reference, reads_as_definitions, reads_as_plain_links,
 };
-use crate::model::{CellAttrs, Document, Mark, Node, NodeKind};
+use crate::model::{CellAttrs, Document, Mark, Node, NodeKind, link_source};
 
 static LEADING_WS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[{WS}]+")));
 static INDENTED_CODE_START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?: {4}| {0,3}\t)"));
@@ -32,6 +32,8 @@ static ENDS_TEXT: LazyLock<Regex> =
 
 const INDENT: &str = "  ";
 const EMPTY_PARAGRAPH: &str = "&nbsp;";
+// Starts the block of comments that closes a note, as in vault-core.
+const REVIEW_START: &str = "<!-- cortex-review:start -->";
 // Past this many spaces, a table is saved without lining up its columns.
 const MAX_TABLE_PADDING: usize = 1_000_000;
 
@@ -944,27 +946,26 @@ fn render_node(node: &Node, parent: Parent<'_>, index: usize, context: Context<'
                 .as_ref()
                 .map_or_else(String::new, |content| children(content, "", context));
             if attrs.source {
-                return code;
+                return match parent {
+                    Parent::Doc(_) => without_review_start(code),
+                    Parent::Node(_) => code,
+                };
             }
             let fence = code_block_fence(&code, language);
             format!("{fence}{language}\n{code}\n{fence}")
         }
         NodeKind::BlockMath { attrs } => format!("$$\n{}\n$$", attrs.latex),
         NodeKind::HorizontalRule {} => "---".to_string(),
-        NodeKind::FileEmbed { attrs } => match attrs.name.as_deref().filter(|n| !n.is_empty()) {
-            Some(name) => format!("![[{}|{name}]]", attrs.src),
-            None => format!("![[{}]]", attrs.src),
-        },
+        NodeKind::FileEmbed { attrs } => {
+            format!("![[{}]]", link_source(&attrs.src, attrs.name.as_deref()))
+        }
         NodeKind::Table { content } => {
             render_table(content.as_deref().unwrap_or(&[]), me, index, context)
         }
         NodeKind::HardBreak { .. } => hard_break(parent, previous).to_string(),
         NodeKind::InlineMath { attrs, .. } => format!("${}$", attrs.latex),
         NodeKind::Wikilink { attrs, .. } => {
-            match attrs.alias.as_deref().filter(|a| !a.is_empty()) {
-                Some(alias) => format!("[[{}|{alias}]]", attrs.target),
-                None => format!("[[{}]]", attrs.target),
-            }
+            format!("[[{}]]", link_source(&attrs.target, attrs.alias.as_deref()))
         }
         NodeKind::DetailsSummary { .. }
         | NodeKind::DetailsContent { .. }
@@ -1124,6 +1125,17 @@ fn is_whole_block(kind: &NodeKind) -> bool {
         NodeKind::CodeBlock { .. } => !is_source(kind),
         _ => false,
     }
+}
+
+// `code` with a space before a comment block's marker that starts a line, which would make the
+// text after it the page's comments.
+fn without_review_start(code: String) -> String {
+    if !code.contains(REVIEW_START) {
+        return code;
+    }
+    format!("\n{code}")
+        .replace(&format!("\n{REVIEW_START}"), &format!("\n {REVIEW_START}"))
+        .split_off(1)
 }
 
 // Whether this is Markdown shown as code, as it is too much to show.

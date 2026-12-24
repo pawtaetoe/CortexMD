@@ -1556,19 +1556,25 @@ async fn an_invitee_never_opens_a_file_or_page_from_a_comment() {
     let line = text.lines().find(|line| line.contains("![[?")).unwrap();
     let tokens = &line[line.find("![[?").unwrap()..];
     let (embed, link) = tokens.split_once(" and ").unwrap();
-    let sent = text
-        .replace("<!-- cortex-review:start -->", "")
-        .replace("<!-- cortex-review:end -->", "")
-        .replace(line, &format!("{embed}\n\n{link} {link}"));
-    let (status, body) = push(
-        &s.server,
-        &s.bob,
-        &vault_id,
-        "acme.md",
-        sent.as_bytes(),
-        Some(&base),
-    )
-    .await;
+    let apart = |words: &str| {
+        text.replace("<!-- cortex-review:start -->", "")
+            .replace("<!-- cortex-review:end -->", "")
+            .replace(line, words)
+    };
+    let stored = owner_text(&s.server, ACME);
+    let push = |sent: String| {
+        let (s, vault_id, base) = (&s, &vault_id, &base);
+        async move {
+            let sent = sent.as_bytes();
+            push(&s.server, &s.bob, vault_id, "acme.md", sent, Some(base)).await
+        }
+    };
+    // Alone on its line the embed would open its file, so it can't be put back there.
+    let (status, body) = push(apart(&format!("{embed}\n\n{link} {link}"))).await;
+    assert_link_kept(status, &body);
+    assert_eq!(owner_text(&s.server, ACME), stored);
+    let sent = apart(&format!("{link} {link}"));
+    let (status, body) = push(sent.clone()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
     assert_eq!(seen, sent);
@@ -1576,6 +1582,94 @@ async fn an_invitee_never_opens_a_file_or_page_from_a_comment() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let stored = owner_text(&s.server, ACME);
     assert_eq!(stored.matches("[[work/hr/bonus|").count(), 2, "{stored}");
+}
+
+// A save refused as it would lose one of the owner's hidden links.
+fn assert_link_kept(status: StatusCode, answer: &Value) {
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], "PATH_INVALID", "{answer}");
+    let reason = "a link to a page its owner hasn't shared would stop being a link there";
+    assert!(
+        answer["message"].as_str().unwrap().ends_with(reason),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn an_invitee_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let stored = owner_text(&s.server, ACME);
+    let sent = text.replace("Pay: ", "https://example.com/");
+    let sent = sent.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &vault_id, "acme.md", sent, Some(&base)).await;
+    assert_link_kept(status, &body);
+    assert_eq!(owner_text(&s.server, ACME), stored);
+    // A new page, and the copy a conflict leaves, show the owner's folders in the same way.
+    let sent = b"https://example.com/[[acme/notes]]\n";
+    for path in ["acme/fresh.md", "acme/notes.conflict-d1.md"] {
+        let (status, body) = push(&s.server, &s.bob, &vault_id, path, sent, None).await;
+        assert_link_kept(status, &body);
+    }
+}
+
+#[tokio::test]
+async fn a_guests_comment_never_spells_out_a_link_it_names() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "comment").await;
+    let uri = format!("{VAULTS}/{vault_id}/comments?path=acme.md");
+    for text in ["See [[acme/notes]].", "Hm https://a.b/[[acme/notes]]"] {
+        let start = json!({ "op": "start", "anchor": "", "text": text });
+        let (status, body) = call(&s.server, Method::POST, &uri, &s.bob, Some(start)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert!(!seen.contains("work/"), "{seen}");
+}
+
+#[tokio::test]
+async fn an_invitees_agent_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
+    let s = setup().await;
+    share_acme(&s, "edit").await;
+    const PLAN: &str = "work/clients/acme/plan.md";
+    let plan = "---\nwrite_policy: hybrid\n---\n# Plan\n\nAsk [[work/hr/salary|pay]].\n";
+    s.server
+        .write(PLAN, plan.as_bytes(), ActorKind::Human)
+        .await;
+    let directory = &s.server.directory;
+    let token = directory.create_agent_token("bob", "claude").unwrap();
+    let mut agent = McpClient::connect(&s.server, token.token).await;
+    let page = json!({ "path": "@shared/acme/acme/plan" });
+    let (_, read) = agent.call("kb_read", page).await;
+    let text = read["text"].as_str().unwrap();
+    let at = text.find("[[?").unwrap();
+    let token = &text[at..at + text[at..].find("]]").unwrap() + 2];
+    let patch = |content: String| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Plan",
+            "content": content,
+            "mode": "replace",
+            "rev_hash": read["rev_hash"],
+        })
+    };
+    let stored = owner_text(&s.server, PLAN);
+    let broken = patch(format!("https://example.com/{token}"));
+    let (failed, body) = agent.call("kb_patch_section", broken).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+    assert!(!body.to_string().contains("salary"), "{body}");
+    let body_text = "https://example.com/[[acme/notes]]";
+    let note = json!({ "path": "@shared/acme/acme/fresh", "title": "Fresh", "body": body_text });
+    let (failed, body) = agent.call("kb_create_note", note).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+    assert!(!body.to_string().contains("work/"), "{body}");
+    assert_eq!(owner_text(&s.server, PLAN), stored);
+    let (failed, body) = agent
+        .call("kb_patch_section", patch(format!("Now {token}.")))
+        .await;
+    assert!(!failed, "{body}");
+    assert!(owner_text(&s.server, PLAN).contains("Now [[work/hr/salary|pay]]."));
 }
 
 #[tokio::test]

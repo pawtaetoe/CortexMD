@@ -2,7 +2,7 @@
 // review block closing the file with an entry per open comment. Each operation takes the whole
 // file and returns it changed, so the vault commits it as one compare-and-swap write.
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use uuid::Uuid;
@@ -682,6 +682,35 @@ pub fn accept_suggestion(path: &str, text: &str, id: &str) -> Result<String> {
     ))
 }
 
+// `text` once every comment on it is settled, by dismissing them and, when one suggests a
+// change, by accepting those; nothing when no passage is marked.
+pub(crate) fn settled(text: &str) -> Vec<String> {
+    let envelope = Envelope::split(text);
+    let marks = marks(envelope.body);
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let suggested: HashMap<String, String> = review_entries(envelope.review.unwrap_or_default())
+        .into_iter()
+        .filter_map(|entry| Some((entry.id, entry.suggestion?.new)))
+        .collect();
+    let settle = |accept: bool| {
+        let replacement = |mark: &Mark| suggested.get(&mark.id).filter(|_| accept);
+        let (body, _) = unmarked(
+            envelope.body,
+            &marks,
+            |mark| replacement(mark).map(String::as_str),
+            Gap::Nothing,
+        );
+        [envelope.frontmatter.unwrap_or_default(), &body].concat()
+    };
+    let mut texts = vec![settle(false)];
+    if marks.iter().any(|mark| suggested.contains_key(&mark.id)) {
+        texts.push(settle(true));
+    }
+    texts
+}
+
 // Dismiss: the passage marked `id` stays as plain text, and the entry goes. Either may be
 // missing already (a human deleted the passage, or edited the block).
 pub fn dismiss_comment(path: &str, text: &str, id: &str) -> Result<String> {
@@ -908,7 +937,7 @@ fn replace_marks(
     let before = envelope.assemble();
     let replaced = [Gap::Nothing, Gap::Joins, Gap::Unseen]
         .into_iter()
-        .map(|gap| unmarked(body, &marks, replacement, gap))
+        .map(|gap| unmarked(body, &marks, |_| replacement, gap))
         .find(|(replaced, kept)| {
             // The body's first lines can become frontmatter too, closed as late as the block.
             let text = [frontmatter, replaced, envelope.review.unwrap_or_default()].concat();
@@ -946,10 +975,10 @@ enum Gap {
 }
 
 // `body` with `marks` replaced, and what it kept.
-fn unmarked(
-    body: &str,
+fn unmarked<'t>(
+    body: &'t str,
     marks: &[Mark],
-    replacement: Option<&str>,
+    replacement: impl Fn(&Mark) -> Option<&'t str>,
     gap: Gap,
 ) -> (String, Vec<Kept>) {
     // Each part, with where one that stays starts.
@@ -957,7 +986,7 @@ fn unmarked(
     let mut last = 0;
     for mark in marks {
         parts.push((&body[last..mark.span.start], Some(last)));
-        parts.push(match replacement {
+        parts.push(match replacement(mark) {
             Some(text) => (text, None),
             None => (&body[mark.inner.clone()], Some(mark.inner.start)),
         });

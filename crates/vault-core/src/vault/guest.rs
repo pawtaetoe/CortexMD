@@ -374,6 +374,7 @@ impl Vault {
         };
         let stored = view.unproject(&edited, &[&text]);
         check_member_keys(owner, &stored, &text).map_err(|error| error.naming(&shown))?;
+        self.check_links(view, &shown, &edited, &stored, &[&text])?;
         let change = Change::Write {
             path: owner.clone(),
             bytes: stored.into_bytes(),
@@ -460,6 +461,7 @@ mod tests {
     use crate::index::index_db::{DueFilter, TaskStatus};
     use crate::notes::actor::ActorKind;
     use crate::notes::projection::ShareScope;
+    use crate::notes::rewrite::tests::checked;
 
     fn setup() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
@@ -579,9 +581,10 @@ mod tests {
         let stale = vault.guest_edit(&acme, &patch, &raw, &view, &agent);
         assert!(matches!(stale, Err(VaultError::StaleRev { ref path, .. }) if path == "acme.md"));
         let rev = vault.guest_rev(&acme, &view).unwrap();
-        let (after, _) = vault
-            .guest_edit(&acme, &patch, &rev, &view, &agent)
-            .unwrap();
+        let (after, _) = checked(&mut vault, |vault| {
+            vault.guest_edit(&acme, &patch, &rev, &view, &agent)
+        })
+        .unwrap();
         let stored = text(&vault, "work/acme.md");
         assert!(stored.contains("[[work/hr/salary|see pay]]"), "{stored}");
         assert!(stored.contains("see [[work/acme/notes]]."), "{stored}");
@@ -634,7 +637,10 @@ mod tests {
             }],
         };
         let agent = Actor::new("bob", ActorKind::Agent);
-        let (after, ids) = vault.guest_edit(&acme, &edit, &rev, &view, &agent).unwrap();
+        let (after, ids) = checked(&mut vault, |vault| {
+            vault.guest_edit(&acme, &edit, &rev, &view, &agent)
+        })
+        .unwrap();
         assert_eq!(ids, ["c2"]);
         assert_eq!(after, vault.guest_rev(&acme, &view).unwrap());
         let now = text(&vault, "work/acme.md");

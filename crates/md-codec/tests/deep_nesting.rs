@@ -401,3 +401,32 @@ fn a_moved_source_block_keeps_its_text() {
         assert_eq!(serialize(&parse(&markdown)), markdown);
     }
 }
+
+// Out of the containers that kept it from starting a line, a comment block's marker would make
+// the text after it the page's comments.
+#[test]
+fn a_moved_source_block_makes_no_comment_block() {
+    let review = "<!-- cortex-review:start -->\n### [c1] x\n<!-- cortex-review:end -->";
+    let source = |text: String| {
+        json!({
+            "type": "codeBlock",
+            "attrs": { "language": null, "source": true },
+            "content": [{ "type": "text", "text": text }],
+        })
+    };
+    let quoted = json!({ "type": "blockquote", "content": [source(format!("> a\n\n{review}"))] });
+    for (block, saved) in [
+        (source(review.to_owned()), format!(" {review}\n")),
+        (
+            source(format!("> a\n\n{review}")),
+            format!("> a\n\n {review}\n"),
+        ),
+        (
+            quoted,
+            format!("> > a\n>\n> {}\n", review.replace('\n', "\n> ")),
+        ),
+    ] {
+        let doc = json!({ "type": "doc", "content": [block] });
+        assert_eq!(serialize_json(&doc.to_string()).unwrap(), saved);
+    }
+}

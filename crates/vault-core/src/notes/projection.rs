@@ -159,6 +159,28 @@ impl Projection<'_> {
         splice(text, targets).0
     }
 
+    // The links in the note of `text` the guest doesn't see as they are, by `link_key`.
+    pub(crate) fn hidden_links(&self, text: &str) -> HashSet<String> {
+        in_note(text)
+            .filter(|link| {
+                self.project_inner(&text[link.inner.clone()], link.embed)
+                    .is_some()
+            })
+            .map(|link| link_key(&text[link.inner]))
+            .collect()
+    }
+
+    // The tokens that stand for links of `text`.
+    pub(crate) fn tokens_of(&self, text: &str) -> HashSet<String> {
+        spans(text)
+            .into_iter()
+            .filter_map(|link| {
+                let seen = self.project_inner(&text[link.inner], link.embed)?;
+                is_token(&seen).then_some(seen)
+            })
+            .collect()
+    }
+
     // A guest's `pushed` text as the owner's: tokens and guest paths mapped back through
     // `known` (the owner's current text, then the base), each to the link it stood for there
     // (`Originals`); an embed of an attachment the guest can't see becomes a token. Nothing
@@ -176,7 +198,7 @@ impl Projection<'_> {
         let targets = links.into_iter().enumerate().filter_map(|(index, link)| {
             let inner = &pushed[link.inner.clone()];
             if let Some(raw) = raws[index].take() {
-                return (raw != inner).then(|| (link, raw.to_owned()));
+                return (raw != inner).then(|| (link, raw.into_owned()));
             }
             let mapped = match (link.in_code, link.embed) {
                 (true, _) => None,
@@ -450,7 +472,7 @@ impl Projection<'_> {
     }
 
     // `?` and TOKEN_LEN hex digits of the guest's key over the lowercased target.
-    fn token(&self, target: &str, embed: bool) -> String {
+    pub(crate) fn token(&self, target: &str, embed: bool) -> String {
         let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(self.key)
             .expect("HMAC takes a key of any length");
         mac.update(if embed { b"embed:" } else { b"link:" });
@@ -459,6 +481,47 @@ impl Projection<'_> {
         let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         format!("{TOKEN_MARK}{}", &hex[..TOKEN_LEN])
     }
+}
+
+// What is in a link's brackets however it is written: a table's cell escapes the `|`, and the
+// editor trims both parts and leaves out an empty name.
+pub(crate) fn link_key(raw: &str) -> String {
+    let raw = raw.replace("\\|", "|");
+    let (target, name) = raw.split_once('|').unwrap_or((&raw, ""));
+    match (target.trim(), name.trim()) {
+        (target, "") => target.to_owned(),
+        (target, name) => format!("{target}|{name}"),
+    }
+}
+
+// The `spans` of `text` in its note, its frontmatter and comments apart.
+fn in_note(text: &str) -> impl Iterator<Item = Wikilink> {
+    let envelope = Envelope::split(text);
+    let start = envelope.frontmatter.map_or(0, str::len);
+    let body = start..start + envelope.body.len();
+    spans(text)
+        .into_iter()
+        .filter(move |link| body.contains(&link.inner.start))
+}
+
+// How often the note of `text` holds each link, by `link_key`.
+pub(crate) fn note_links(text: &str) -> HashMap<String, usize> {
+    let mut links = HashMap::new();
+    for link in in_note(text) {
+        *links.entry(link_key(&text[link.inner])).or_default() += 1;
+    }
+    links
+}
+
+// How often `text` holds each token, in a link or not.
+pub(crate) fn token_counts(text: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for (at, _) in text.match_indices(TOKEN_MARK) {
+        if let Some(token) = text.get(at..=at + TOKEN_LEN).filter(|name| is_token(name)) {
+            *counts.entry(token).or_default() += 1;
+        }
+    }
+    counts
 }
 
 // Whether `name` is a token as projection writes them.
@@ -551,11 +614,12 @@ fn add_misread(pushed: &str, links: &mut Vec<Wikilink>, known: &[Originals]) {
 // - The one in the same line, wherever that line is now.
 // - The one between the same words, in an edited line.
 // - The next one not taken yet, or the last one when all are, as after a copy.
+// One that isn't in its own line any more is written as its new place needs (`Tables::fitted`).
 fn kept_originals<'t>(
     pushed: &str,
     links: &[Wikilink],
     known: Vec<Originals<'t>>,
-) -> Vec<Option<&'t str>> {
+) -> Vec<Option<Cow<'t, str>>> {
     let mut raws = vec![None; links.len()];
     let mut taken: Vec<Vec<bool>> = known
         .iter()
@@ -583,6 +647,7 @@ fn kept_originals<'t>(
             }
         }
     }
+    let in_place: Vec<bool> = raws.iter().map(Option::is_some).collect();
     for (known, taken) in known.iter().zip(&mut taken) {
         let left: Vec<usize> = (0..taken.len()).filter(|at| !taken[*at]).collect();
         let lost: Vec<usize> = (0..raws.len()).filter(|at| raws[*at].is_none()).collect();
@@ -622,7 +687,98 @@ fn kept_originals<'t>(
             .and_then(VecDeque::pop_front)
             .or_else(|| last.get(&key).copied());
     }
-    raws
+    let tables = Tables::of(pushed);
+    raws.into_iter()
+        .zip(links)
+        .zip(in_place)
+        .map(|((raw, link), in_place)| {
+            raw.map(|raw| match in_place {
+                true => Cow::Borrowed(raw),
+                false => tables.fitted(raw, link.inner.start),
+            })
+        })
+        .collect()
+}
+
+// Where the lines of a text start, and which of them are rows of a table.
+struct Tables<'t> {
+    text: &'t str,
+    starts: Vec<usize>,
+    rows: Vec<bool>,
+}
+
+impl<'t> Tables<'t> {
+    // The rows as the editor writes them, each with a `|` before its first cell.
+    fn of(text: &'t str) -> Self {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let starts = lines
+            .iter()
+            .scan(0, |at, line| {
+                let start = *at;
+                *at += line.len();
+                Some(start)
+            })
+            .collect();
+        let cells: Vec<Option<Vec<&str>>> = lines.iter().map(|line| cells(line)).collect();
+        let mut rows = vec![false; lines.len()];
+        for at in 1..lines.len() {
+            let (Some(above), Some(row)) = (&cells[at - 1], &cells[at]) else {
+                continue;
+            };
+            if rows[at - 1] {
+                rows[at] = true;
+            } else if above.len() == row.len() && row.iter().all(|cell| is_delimiter(cell)) {
+                rows[at - 1] = true;
+                rows[at] = true;
+            }
+        }
+        Self { text, starts, rows }
+    }
+
+    // The owner's `raw` for a link now at `at`. In a table the `|` before an alias is escaped, or
+    // it ends the cell; anywhere else the escape would be part of the link's target.
+    fn fitted<'r>(&self, raw: &'r str, at: usize) -> Cow<'r, str> {
+        if !raw.contains('|') {
+            return Cow::Borrowed(raw);
+        }
+        let bare = raw.replace("\\|", "|");
+        let row = self.starts.partition_point(|start| *start <= at) - 1;
+        if self.rows[row] {
+            return Cow::Owned(bare.replace('|', "\\|"));
+        }
+        let line = self.text[self.starts[row]..].lines().next();
+        // Perhaps a table's row written another way.
+        match line.is_some_and(|line| line.contains('|')) {
+            true => Cow::Borrowed(raw),
+            false => Cow::Owned(bare),
+        }
+    }
+}
+
+// The cells of a table's row, which may be in a quote or a list; `None` for another line.
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let line = line.trim().trim_start_matches(['>', ' ', '\t', '-']);
+    let row = line.strip_prefix('|')?;
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (at, _) in row.match_indices('|') {
+        if !row[..at].ends_with('\\') {
+            cells.push(&row[start..at]);
+            start = at + 1;
+        }
+    }
+    if start < row.len() {
+        cells.push(&row[start..]);
+    }
+    Some(cells)
+}
+
+// Whether `cell` is of the row under a table's head, such as `:---`.
+fn is_delimiter(cell: &str) -> bool {
+    let dashes = cell.trim();
+    let dashes = dashes.strip_prefix(':').unwrap_or(dashes);
+    let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+    !dashes.is_empty() && dashes.bytes().all(|byte| byte == b'-')
 }
 
 struct Wikilink {

@@ -51,6 +51,21 @@ class Mark {
 
 List<Mark> _sorted(Iterable<Mark> marks) => marks.toList()..sort((a, b) => a.rank - b.rank);
 
+// What follows the text of the link `mark`. Mirrors md-codec's `link_destination`.
+String _linkEnd(Mark mark) {
+  final href = mark.attrs?['href'] as String? ?? '';
+  final title = mark.attrs?['title'] as String? ?? '';
+  final bare = !RegExp(r'^<|[\s\x00-\x1f()]').hasMatch(href);
+  final address = bare ? _escaped(href, '') : '<${_escaped(href, '<>')}>';
+  return title.isEmpty ? ']($address)' : ']($address "${_escaped(title, '"')}")';
+}
+
+// `text` with `delimiters`, and each `\` the parser would drop, escaped.
+String _escaped(String text, String delimiters) => text.replaceAllMapped(
+  RegExp(r'''[<>"]|\\(?=[!-/:-@\[-`{-~]|$)'''),
+  (match) => match[0] == r'\' || delimiters.contains(match[0]!) ? '\\${match[0]}' : match[0]!,
+);
+
 // A run of text sharing marks, or one atom (`atom` is its node without marks).
 @immutable
 class InlineRun {
@@ -59,6 +74,25 @@ class InlineRun {
   final String text;
   final List<Mark> marks;
   final Map<String, Object?>? atom;
+
+  // The link this is part of, if its address is not its text.
+  Mark? get link => marks
+      .where((mark) => mark.type == 'link')
+      .where((mark) => mark.attrs?['title'] != null || mark.attrs?['href'] != text)
+      .firstOrNull;
+
+  // An atom as its Markdown; text as it is.
+  String get markdown {
+    final attrs = atom?['attrs'] as Map? ?? const {};
+    return switch (atom?['type']) {
+      'wikilink' => switch (attrs['alias']) {
+        final String alias when alias.isNotEmpty => '[[${attrs['target']}|$alias]]',
+        _ => '[[${attrs['target']}]]',
+      },
+      'inlineMath' => '\$${attrs['latex']}\$',
+      _ => text,
+    };
+  }
 
   bool _joins(InlineRun next) => atom == null && next.atom == null && listEquals(marks, next.marks);
 
@@ -107,6 +141,26 @@ class Inline {
   late final String text = runs.map((run) => run.text).join();
 
   int get length => text.length;
+
+  // The text as code holds it: with page links, web links and equations as their Markdown,
+  // which plain text would drop.
+  late final String asCode = _asCode();
+
+  String _asCode() {
+    final out = StringBuffer();
+    Mark? open;
+    for (final run in runs) {
+      final link = run.link;
+      if (link != open) {
+        if (open != null) out.write(_linkEnd(open));
+        if (link != null) out.write('[');
+        open = link;
+      }
+      out.write(run.markdown);
+    }
+    if (open != null) out.write(_linkEnd(open));
+    return out.toString();
+  }
 
   bool get isEmpty => runs.isEmpty;
 

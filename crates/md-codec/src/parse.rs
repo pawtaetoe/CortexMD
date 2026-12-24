@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex;
 
 use crate::js::{self, WS, captures, group, re, test};
-use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_tags};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, TASK_START, Token, closing_tags};
 use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
@@ -20,8 +20,6 @@ static TRAILING_BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| {
     let space = WS.replace(r"\n", "");
     re(&format!(r"\n[{space}]*(?:\n[{space}]*)+$"))
 });
-static TASK_ITEM_START: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^([{WS}]*)[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static TASK_ITEM_LINE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+([^\n]*)$")));
 static ENTITY: LazyLock<Regex> =
@@ -199,6 +197,7 @@ fn split_empty_text(mut tokens: Vec<Token>) -> Vec<Token> {
 
 // Lexed text in a list item becomes a paragraph: as a bare text node,
 // text after a block in a tight item kept its escapes literally.
+#[inline(never)]
 fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
     split_empty_text(definitions_as_paragraphs(tokens).into_owned())
         .into_iter()
@@ -212,6 +211,7 @@ fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
 }
 
 // Splits trailing blank lines off tokens into their own space token.
+#[inline(never)]
 fn extract_absorbed_blank_lines(tokens: &[Token]) -> Vec<Cow<'_, Token>> {
     let mut out = Vec::with_capacity(tokens.len());
     for (index, token) in tokens.iter().enumerate() {
@@ -363,47 +363,48 @@ impl Parser {
     }
 
     fn parse_list_token(&mut self, token: &Token) -> Vec<Node> {
-        let is_task = |item: &Token| {
-            test(
-                &TASK_ITEM_START,
-                if item.raw.is_empty() {
-                    &item.text
-                } else {
-                    &item.raw
-                },
-            )
-        };
-        let has_task = token.items.iter().any(is_task);
-        let has_other = token.items.iter().any(|item| !is_task(item));
-        if token.items.is_empty() || !has_task || !has_other {
+        if !token.is_mixed() {
             return self.parse_with_handlers(token);
         }
 
-        let mut groups: Vec<(bool, Vec<Token>)> = Vec::new();
+        self.task_and_other_lists(token)
+            .iter()
+            .flat_map(|list| self.parse_token(list, false))
+            .collect()
+    }
+
+    // Each run of tasks and each of other items as a list of its own.
+    #[inline(never)]
+    fn task_and_other_lists(&mut self, token: &Token) -> Vec<Token> {
+        // Never the whole token per run, as many short runs would copy every item each time.
+        let list_of = |task: bool| Token {
+            depth: token.depth,
+            ordered: token.ordered,
+            start: token.start,
+            loose: token.loose,
+            type_marker: token.type_marker.clone(),
+            ..Token::new(if task { Kind::TaskList } else { Kind::List }, "")
+        };
+        let mut lists: Vec<(bool, Token)> = Vec::new();
         for item in &token.items {
-            let task = is_task(item);
+            let task = item.is_task_item();
             let processed = if task {
-                self.rebuild_task_item(item)
+                self.rebuild_task_item(item, token.depth)
             } else {
                 item.clone()
             };
-            match groups.last_mut() {
-                Some((kind, items)) if *kind == task => items.push(processed),
-                _ => groups.push((task, vec![processed])),
+            if lists.last().is_none_or(|(kind, _)| *kind != task) {
+                lists.push((task, list_of(task)));
+            }
+            if let Some((_, list)) = lists.last_mut() {
+                list.items.push(processed);
             }
         }
-        let mut out = Vec::new();
-        for (task, items) in groups {
-            let mut sub = token.clone();
-            sub.kind = if task { Kind::TaskList } else { Kind::List };
-            sub.items = items;
-            out.extend(self.parse_token(&sub, false));
-        }
-        out
+        lists.into_iter().map(|(_, list)| list).collect()
     }
 
-    // A task line inside a marked list, rebuilt from its raw text.
-    fn rebuild_task_item(&mut self, item: &Token) -> Token {
+    // A task line inside a marked list in `depth` containers, rebuilt from its raw text.
+    fn rebuild_task_item(&mut self, item: &Token, depth: usize) -> Token {
         let source = if item.raw.is_empty() {
             &item.text
         } else {
@@ -424,8 +425,8 @@ impl Parser {
             .into_iter()
             .chain(lines[1..].iter().copied())
             .collect();
-        let checked = captures(&TASK_ITEM_START, source)
-            .is_some_and(|c| group(&c, 2) == Some("x") || group(&c, 2) == Some("X"));
+        let checked = captures(&TASK_START, source)
+            .is_some_and(|c| group(&c, 1) == Some("x") || group(&c, 1) == Some("X"));
         let mut nested_tokens = Vec::new();
         if !js::is_blank(&nested.join("\n")) {
             let min_indent = nested
@@ -447,7 +448,7 @@ impl Parser {
                 .join("\n");
             let content = js::trim(&content);
             if !content.is_empty() {
-                nested_tokens = self.lexer.lex(&format!("{content}\n"));
+                nested_tokens = self.lexer.reread(&format!("{content}\n"), depth);
             }
         }
         let mut token = Token::new(Kind::TaskItem, "");

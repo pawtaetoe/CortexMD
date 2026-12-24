@@ -13,14 +13,17 @@ mod table_header;
 
 pub(crate) use ahead::NextMatch;
 pub(crate) use block::opens_table;
-pub(crate) use extensions::{FENCE_LINE, HEADING_LINE};
+pub(crate) use extensions::{FENCE_LINE, HEADING_LINE, TASK_START};
 pub(crate) use inline::{autolink_address, closing_tags, starts_inline_link};
 pub(crate) use link::Labels;
+use link::bare_label;
 pub(crate) use markers::{ListMarkers, MarkerLine, marker_at, marker_line, starts_item};
 
 use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+
+use crate::js::{self, test};
 
 // A token list shared by reference, as JS arrays are: inline tokens fill in later.
 pub(crate) type Shared = Rc<RefCell<Vec<Token>>>;
@@ -92,7 +95,7 @@ pub(crate) struct Token {
     pub task: bool,
     pub checked: Option<bool>,
     pub type_marker: Option<String>,
-    // Headings.
+    // Of a heading, or how many containers a list is in.
     pub depth: usize,
     // Code.
     pub lang: Option<String>,
@@ -128,6 +131,23 @@ impl Token {
             ..Self::default()
         }
     }
+
+    // Whether this list item is a task's, by its source.
+    pub(crate) fn is_task_item(&self) -> bool {
+        let source = if self.raw.is_empty() {
+            &self.text
+        } else {
+            &self.raw
+        };
+        test(&TASK_START, source)
+    }
+
+    // Whether this list has both tasks and other items.
+    pub(crate) fn is_mixed(&self) -> bool {
+        let mut tasks = self.items.iter().map(Self::is_task_item);
+        let first = tasks.next();
+        tasks.any(|is_task| Some(is_task) != first)
+    }
 }
 
 // How references to a definition are saved, known once all inline text is read.
@@ -137,6 +157,8 @@ pub(crate) struct Uses {
     pub as_inline_link: bool,
     // As a reference, which needs the definition.
     pub as_written: bool,
+    // Never with the address in place, which would write too much of it.
+    pub too_long: bool,
 }
 
 pub(crate) type SharedUses = Rc<Slot<Uses>>;
@@ -148,6 +170,17 @@ pub(crate) struct LinkDef {
     pub uses: SharedUses,
 }
 
+impl LinkDef {
+    // The text a link holds in place of a reference.
+    fn length(&self) -> usize {
+        js::utf16_len(&self.href) + self.title.as_deref().map_or(0, js::utf16_len)
+    }
+}
+
+// Most text references to one definition may take up when saved as inline links.
+// Past it they stay references, or a small hostile note would grow without bound.
+const MAX_LINKED_TEXT: usize = 100_000;
+
 // Nesting levels lexed as containers; deeper content stays plain text.
 // Bounds recursion so hostile files cannot overflow the stack.
 pub(crate) const MAX_NESTING: usize = 100;
@@ -158,6 +191,10 @@ pub(crate) struct Lexer {
     // Container levels currently open (block passes and nested lists).
     depth: usize,
     in_link: bool,
+    // Whether the source is a list item's lexed before, whose definitions are known.
+    rereads: bool,
+    // Whether the next block pass stops after one token.
+    only_first: bool,
     use_extensions: bool,
     queue: Vec<(String, Shared)>,
     links: HashMap<String, LinkDef>,
@@ -173,6 +210,8 @@ impl Lexer {
             top: true,
             depth: 0,
             in_link: false,
+            rereads: false,
+            only_first: false,
             use_extensions,
             queue: Vec::new(),
             links: HashMap::new(),
@@ -184,6 +223,10 @@ impl Lexer {
         let src = src.replace("\r\n", "\n").replace('\r', "\n");
         let mut tokens = Vec::new();
         self.block_tokens(&src, &mut tokens, false);
+        self.depth = 0;
+        if !self.rereads {
+            self.note_long_definitions(&src);
+        }
         let mut index = 0;
         while index < self.queue.len() {
             let (text, target) = self.queue[index].clone();
@@ -197,6 +240,33 @@ impl Lexer {
         }
         self.queue.clear();
         tokens
+    }
+
+    // `lex` for the source of an item of a list in `depth` containers.
+    pub(crate) fn reread(&mut self, src: &str, depth: usize) -> Vec<Token> {
+        self.depth = depth;
+        self.rereads = true;
+        let tokens = self.lex(src);
+        self.rereads = false;
+        tokens
+    }
+
+    // Counts references in the text itself, so that saving changes no count.
+    fn note_long_definitions(&self, src: &str) {
+        let longest = self.links.values().map(LinkDef::length).max();
+        if longest.unwrap_or(0) * src.matches('[').count() <= MAX_LINKED_TEXT {
+            return;
+        }
+        let counts = Labels::new(src).counts();
+        for (label, link) in &self.links {
+            let count = counts.get(&bare_label(label)).copied().unwrap_or(0);
+            if link.length() * count > MAX_LINKED_TEXT {
+                link.uses.set(Uses {
+                    too_long: true,
+                    ..link.uses.get()
+                });
+            }
+        }
     }
 
     // The labels of the definitions in `src`.

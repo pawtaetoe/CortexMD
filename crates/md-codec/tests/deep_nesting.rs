@@ -9,10 +9,17 @@ use serde_json::Value;
 // Nesting levels the lexer opens before keeping the rest as plain text.
 const CAP: usize = 100;
 
-// Runs `f` on a thread with a 2 MiB stack, like a default spawned thread.
+// The smallest stack a caller has: a secondary thread on macOS and iOS. Unoptimised code takes
+// about four times as much as the app's.
+const STACK: usize = match cfg!(debug_assertions) {
+    true => 2 * 1024 * 1024,
+    false => 512 * 1024,
+};
+
+// Runs `f` on a thread with a small stack.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
     thread::Builder::new()
-        .stack_size(2 * 1024 * 1024)
+        .stack_size(STACK)
         .spawn(f)
         .unwrap()
         .join()
@@ -228,4 +235,100 @@ fn brackets_inside_strings_do_not_count_as_depth() {
     );
     let saved = serialize_json(&json).unwrap();
     assert_eq!(texts(&doc_json(&saved)).concat(), r#"[{"["#.repeat(1000));
+}
+
+// One line per level, from `levels` markers down to one.
+fn stair(levels: usize, marker: &str) -> String {
+    (1..=levels)
+        .rev()
+        .map(|i| format!("{}x{i}\n", marker.repeat(i)))
+        .collect()
+}
+
+// Many levels of each container, alone and in each other, ending in unquoted lines where a
+// reader looks for more of every level.
+fn deep_texts(levels: usize) -> Vec<(&'static str, String)> {
+    let lazy = |marker: &str| format!("{}x\ny\n", marker.repeat(levels));
+    let quoted = |start: &str, line: &str| -> String {
+        (0..levels)
+            .map(|i| format!("{}{start}{line}\n", "> ".repeat(i)))
+            .collect()
+    };
+    let details = |start: &str| {
+        let open = format!("{start}<details>\n<summary>s</summary>\n\n");
+        format!(
+            "{}x{}\n",
+            open.repeat(levels),
+            "\n\n</details>".repeat(levels)
+        )
+    };
+    let mixed_items: String = (0..levels)
+        .map(|i| {
+            let marker = ["- [ ]", "-", "1.", "- [x]"][i % 4];
+            format!("{}{marker} x{i}\n", " ".repeat(3 * i))
+        })
+        .collect();
+    vec![
+        ("quotes", lazy("> ")),
+        ("quotes, a line on each level", stair(levels, "> ")),
+        ("lists in quotes", lazy("> - ")),
+        ("numbers in quotes", lazy("> 1. ")),
+        ("letters in quotes", lazy("> a. ")),
+        ("tasks in quotes", lazy("> - [ ] ")),
+        ("quotes in lists", lazy("- > ")),
+        ("lists on one line", lazy("- ")),
+        ("lists", nested_list(levels, 2, "-")),
+        ("tasks", nested_list(levels, 2, "- [ ]")),
+        ("letters", nested_list(levels, 3, "a.")),
+        ("mixed items", mixed_items),
+        ("toggles", details("")),
+        ("callouts", quoted("> ", "[!note] x")),
+        (
+            "widths in quotes",
+            quoted("", "<!-- column-widths: 1 -->\n|x|"),
+        ),
+    ]
+}
+
+// Letters and digits, less the entities that marks and empty lines are saved as.
+fn letters(text: &str) -> usize {
+    let text = ["&gt;", "&lt;", "&nbsp;"]
+        .iter()
+        .fold(text.to_string(), |text, entity| text.replace(entity, ""));
+    text.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+#[test]
+fn no_nesting_overflows_or_loses_text() {
+    on_small_stack(|| {
+        for levels in [CAP, CAP + 1, 130] {
+            for (name, markdown) in deep_texts(levels) {
+                let saved = serialize_json(&parse_to_json(&markdown)).unwrap();
+                assert_eq!(saved, serialize(&parse(&markdown)), "{name} {levels}");
+                assert_eq!(letters(&saved), letters(&markdown), "{name} {levels}");
+                assert_eq!(serialize(&parse(&saved)), saved, "{name} {levels}");
+            }
+        }
+    });
+}
+
+// Each level was once read again for every level around it.
+#[test]
+fn a_line_on_each_quote_level_is_read_once() {
+    let markdown = stair(CAP, "> ");
+    let doc = doc_json(&markdown);
+    assert_eq!(depth_of(&doc, "blockquote"), CAP);
+    let lines: Vec<String> = (1..=CAP).rev().map(|i| format!("x{i}")).collect();
+    assert_eq!(texts(&doc), [lines.join("\n")]);
+}
+
+#[test]
+fn nesting_past_the_cap_is_a_source_block() {
+    let markdown = format!("{}> x\n{}> y\n", "> ".repeat(CAP), "> ".repeat(CAP));
+    let doc = doc_json(&markdown);
+    assert_eq!(depth_of(&doc, "codeBlock"), 1);
+    assert_eq!(texts(&doc), ["> x\n> y"]);
+    let saved = serialize(&parse(&markdown));
+    assert_eq!(texts(&doc_json(&saved)), ["> x\n> y"]);
+    assert_eq!(serialize(&parse(&saved)), saved);
 }

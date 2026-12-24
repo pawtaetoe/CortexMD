@@ -48,6 +48,20 @@ describe('code blocks', () => {
     expect(editor.view.dom.querySelector('pre .hljs-keyword')?.textContent).toBe('const')
     expect(block()).toBeNull()
   })
+
+  // Words alone take highlight.js minutes at this length.
+  it.each(['', 'cpp'])('show long plain text without colours, language "%s"', (language) => {
+    const words = 'if else '.repeat(12_000)
+    open(`\`\`\`${language}\n${words}\n\`\`\`\n`)
+    expect(editor.view.dom.querySelector('pre').textContent).toBe(words)
+    expect(editor.view.dom.querySelector('.hljs-keyword')).toBeNull()
+  })
+
+  it('colour long code', () => {
+    const line = 'const total = add(first, "second")\n'
+    open(`\`\`\`js\n${line.repeat(2_000)}\`\`\`\n`)
+    expect(editor.view.dom.querySelectorAll('.hljs-keyword')).toHaveLength(2_000)
+  })
 })
 
 describe('Mermaid blocks', () => {

@@ -3,8 +3,9 @@ use std::cmp::Ordering;
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
-use diffy::{DiffOptions, Line};
+use diffy::Line;
 
+use crate::notes::diff::patch;
 use crate::notes::envelope::Envelope;
 use crate::notes::review::{note_text, with_block};
 
@@ -36,6 +37,7 @@ type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
 // - `incoming`: version being saved or pushed.
 // - Texts must use LF line endings; a missing final newline is added.
 // - A review block that ended a side still ends the result.
+// - Sides with too many changes to look for conflict.
 pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
     let merged = merge_lines(base, current, incoming);
     let Merge::Clean(text) = &merged else {
@@ -76,9 +78,19 @@ fn merge_lines(base: &str, current: &str, incoming: &str) -> Merge {
 
     // An unterminated last line would read as changed once a side appends.
     let (base, current, incoming) = (terminated(base), terminated(current), terminated(incoming));
+    // Only one side changed, however much.
+    if current == base {
+        return Merge::Clean(incoming.into_owned());
+    }
+    if incoming == base {
+        return Merge::Clean(current.into_owned());
+    }
     let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
-    let mut ours = edits(&base, &current).into_iter().peekable();
-    let mut theirs = edits(&base, &incoming).into_iter().peekable();
+    let (Some(ours), Some(theirs)) = (edits(&base, &current), edits(&base, &incoming)) else {
+        return Merge::Conflict;
+    };
+    let mut ours = ours.into_iter().peekable();
+    let mut theirs = theirs.into_iter().peekable();
     let mut out = String::with_capacity(current.len().max(incoming.len()));
     let mut at = 0;
 
@@ -188,12 +200,10 @@ fn render<'a>(base: &[&'a str], lo: usize, hi: usize, group: &[Edit<'a>]) -> Vec
     lines
 }
 
-// The edits turning `base` into `side`, in base order.
-fn edits<'a>(base: &'a str, side: &'a str) -> Vec<Edit<'a>> {
+// The edits turning `base` into `side`, in base order; `None` when they are too many to find.
+fn edits<'a>(base: &'a str, side: &'a str) -> Option<Vec<Edit<'a>>> {
     // Context longer than both texts yields one whole-file hunk.
-    let patch = DiffOptions::new()
-        .set_context_len(base.len() + side.len() + 1)
-        .create_patch(base, side);
+    let patch = patch(base, side, base.len() + side.len() + 1)?;
     // Hunk lines borrow the patch, so inserted text comes from `side`.
     let side_lines: Vec<&str> = side.split_inclusive('\n').collect();
     let mut edits = Vec::new();
@@ -221,7 +231,7 @@ fn edits<'a>(base: &'a str, side: &'a str) -> Vec<Edit<'a>> {
         }
         edits.extend(open);
     }
-    edits
+    Some(edits)
 }
 
 fn empty_edit<'a>(at: usize) -> Edit<'a> {
@@ -307,6 +317,22 @@ mod tests {
         assert_eq!(
             clean(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"),
             "A\nb\nc\nd\nE\n"
+        );
+    }
+
+    // They would take minutes to look for, with the vault waiting.
+    #[test]
+    fn a_side_with_too_many_changes_conflicts() {
+        let lines =
+            |mark: &str| -> String { (0..8_000).map(|n| format!("{mark}{n}\n=\n")).collect() };
+        let (base, rewritten) = (lines("a"), lines("b"));
+        let edited = format!("{base}end\n");
+        assert_eq!(merge(&base, &edited, &rewritten), Merge::Conflict);
+        assert_eq!(clean(&base, &base, &rewritten), rewritten);
+        assert_eq!(clean(&base, &rewritten, &base), rewritten);
+        assert_eq!(
+            clean(&base, &edited, &format!("start\n{base}")),
+            format!("start\n{edited}")
         );
     }
 

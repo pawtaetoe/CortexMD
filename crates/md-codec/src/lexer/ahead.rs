@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::link::{Links, backtick_runs};
+use super::rules::MAIL_ADDRESS_END;
 use crate::js;
 
 // The next match of a search at or after a position in one inline source.
@@ -106,6 +107,8 @@ struct UrlSearches {
     end: NextMatch,
     open: NextMatch,
     name_end: NextMatch,
+    // Where a name before an `@` last ended, and whether an address went on there.
+    name_ends_address: Option<(usize, bool)>,
     last_close: LastClose,
 }
 
@@ -128,14 +131,17 @@ pub(super) struct Ahead<'s> {
     code_runs: Option<CodeRuns>,
     delimiter_ends: [NextMatch; 3],
     tag_ends: [NextMatch; 4],
+    trimmed_end: Option<usize>,
     links: Option<Links<'s>>,
     url: UrlSearches,
     text: TextSearches,
 }
 
 impl<'s> Ahead<'s> {
-    pub(super) fn new(src: &'s str) -> Self {
-        Self {
+    // Boxed, so that nested text takes little stack.
+    #[inline(never)]
+    pub(super) fn boxed(src: &'s str) -> Box<Self> {
+        Box::new(Self {
             src,
             extension_starts: Default::default(),
             target_stop: NextMatch::default(),
@@ -145,10 +151,11 @@ impl<'s> Ahead<'s> {
             code_runs: None,
             delimiter_ends: Default::default(),
             tag_ends: Default::default(),
+            trimmed_end: None,
             links: None,
             url: UrlSearches::default(),
             text: TextSearches::default(),
-        }
+        })
     }
 
     // Byte offset of `rest`, a suffix of the source.
@@ -179,6 +186,17 @@ impl<'s> Ahead<'s> {
             _ => 2,
         };
         self.delimiter_ends[slot].end_of(self.src, at, |c| c == delimiter)
+    }
+
+    pub(super) fn spaces_end(&mut self, at: usize) -> usize {
+        self.text.space_end.end_of(self.src, at, |c| c == ' ')
+    }
+
+    // Where the whitespace at the end of the source starts.
+    pub(super) fn trimmed_end(&mut self) -> usize {
+        *self
+            .trimmed_end
+            .get_or_insert_with(|| js::trim_end(self.src).len())
     }
 
     pub(super) fn links(&mut self) -> &mut Links<'s> {
@@ -218,7 +236,17 @@ impl<'s> Ahead<'s> {
     pub(super) fn starts_address(&mut self, at: usize) -> bool {
         let is_name = |c: char| c.is_ascii_alphanumeric() || "._+-".contains(c);
         let end = self.url.name_end.end_of(self.src, at, is_name);
-        end > at && self.src[end..].starts_with('@')
+        if end == at || !self.src[end..].starts_with('@') {
+            return false;
+        }
+        match self.url.name_ends_address {
+            Some((known, is_address)) if known == end => is_address,
+            _ => {
+                let is_address = js::test(&MAIL_ADDRESS_END, &self.src[end..]);
+                self.url.name_ends_address = Some((end, is_address));
+                is_address
+            }
+        }
     }
 
     // Whether the text before an `@` starts at `at`.
@@ -263,7 +291,7 @@ impl<'s> Ahead<'s> {
         if !self.src[at..limit].starts_with("  ") {
             return false;
         }
-        let end = self.text.space_end.end_of(self.src, at, |c| c == ' ');
+        let end = self.spaces_end(at);
         end < limit && self.src[end..].starts_with('\n')
     }
 }

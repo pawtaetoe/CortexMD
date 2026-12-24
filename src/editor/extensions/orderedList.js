@@ -155,6 +155,8 @@ export const CanonicalOrderedList = OrderedList.extend({
     tokenize(src, _tokens, lexer) {
       const { items, markers, raw } = itemsOf(src)
       if (!items.length) return undefined
+      const longer = lexer.lazyList(src, raw)
+      if (longer) return longer
       return {
         type: 'list',
         ordered: true,

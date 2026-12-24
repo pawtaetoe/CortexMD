@@ -97,6 +97,9 @@ impl Vault {
         };
         let stored = self.writer_mut()?.locked(|locked| {
             let Some(current) = locked.read(path)? else {
+                if let Some(base) = base {
+                    locked.state().flag_as_before(path, base)?;
+                }
                 write(locked, path, &pushed, None, actor)?;
                 return Ok(pushed);
             };
@@ -195,6 +198,9 @@ impl Vault {
         let mut refreshed = vec![from.clone(), to.clone()];
         refreshed.extend(extra.iter().map(|change| change.path().clone()));
         let copied_id = self.has_copied_id(from, to)?;
+        if copied_id {
+            self.flag_by_path(from)?;
+        }
         let hash = self.writer_mut()?.locked(|locked| {
             let mut bytes = locked
                 .read(from)?

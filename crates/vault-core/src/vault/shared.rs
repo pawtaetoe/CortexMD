@@ -209,6 +209,14 @@ impl Vault {
         self.writer_mut()?.mark_external(&id)
     }
 
+    // Flags note `path` by its path if it is flagged, ahead of a move that drops its page id.
+    pub(crate) fn flag_by_path(&mut self, path: &VaultPath) -> Result<()> {
+        match self.is_external(path)? {
+            true => self.writer_mut()?.mark_external(path.as_str()),
+            false => Ok(()),
+        }
+    }
+
     // Whether note `path` has versions saved through a public link; never for an
     // attachment, or in a read-only vault, which has no record of them.
     pub fn is_external(&self, path: &VaultPath) -> Result<bool> {
@@ -309,6 +317,147 @@ mod tests {
 
     fn text(vault: &Vault, path: &str) -> String {
         String::from_utf8(vault.read(&VaultPath::parse(path).unwrap()).unwrap().0).unwrap()
+    }
+
+    // A page left open, so flagged by its path, linking to page `to`.
+    fn left_open(to: &str) -> String {
+        format!("---\ntitle: T\n\nSee [[{to}]].\n")
+    }
+
+    // Puts a left-open page at each path and flags it as outside text.
+    fn put_flagged(vault: &mut Vault, paths: &[&str]) {
+        for path in paths {
+            put(vault, path, &left_open("a"));
+            vault.mark_external(&at(path), &human()).unwrap();
+            assert_eq!(text(vault, path), left_open("a"));
+        }
+    }
+
+    fn at(path: &str) -> VaultPath {
+        VaultPath::parse(path).unwrap()
+    }
+
+    fn rev(vault: &Vault, path: &str) -> RevHash {
+        vault.read(&at(path)).unwrap().1
+    }
+
+    fn flagged(vault: &Vault, path: &str) -> bool {
+        vault.is_external(&at(path)).unwrap()
+    }
+
+    #[test]
+    fn outside_text_is_still_flagged_once_restored_from_the_bin_under_a_new_name() {
+        let (_dir, mut vault) = setup();
+        put_flagged(&mut vault, &["a.md", "a/kid.md"]);
+        put(&mut vault, "a/own.md", &left_open("a/kid"));
+        let binned = rev(&vault, "a.md");
+        vault.bin_page(&at("a.md"), &binned, &human()).unwrap();
+        // A new page at the old path is the owner's own.
+        put(&mut vault, "a.md", "Mine\n");
+        assert!(!flagged(&vault, "a.md"));
+
+        let batch = vault.writer().unwrap().bin().unwrap()[0].batch;
+        let to = vault.restore_binned(batch, &human()).unwrap();
+        assert_eq!(to.as_str(), "a-2.md");
+        // Its links now name the new place, so the text is not the one binned.
+        assert_eq!(text(&vault, "a-2.md"), left_open("a-2"));
+        assert!(flagged(&vault, "a-2.md"));
+        assert!(flagged(&vault, "a-2/kid.md"));
+        assert!(!flagged(&vault, "a-2/own.md"));
+        assert!(!flagged(&vault, "a.md"));
+    }
+
+    #[test]
+    fn outside_text_is_still_flagged_once_its_deleted_version_is_restored() {
+        let (_dir, mut vault) = setup();
+        put_flagged(&mut vault, &["a.md"]);
+        let version = rev(&vault, "a.md");
+        vault.bin_page(&at("a.md"), &version, &human()).unwrap();
+        vault
+            .restore(&at("a.md"), &version, None, &human())
+            .unwrap();
+        assert!(flagged(&vault, "a.md"));
+    }
+
+    #[test]
+    fn outside_text_is_still_flagged_once_its_folder_is_renamed() {
+        let (_dir, mut vault) = setup();
+        put_flagged(&mut vault, &["a.md", "a/kid.md"]);
+        for (from, to) in [("a", "b"), ("b", "B")] {
+            let (old, new) = (format!("{from}.md"), format!("{to}.md"));
+            let current = rev(&vault, &old);
+            vault
+                .move_note(&at(&old), &at(&new), &current, &human())
+                .unwrap();
+            assert!(flagged(&vault, &new));
+            assert!(flagged(&vault, &format!("{to}/kid.md")));
+        }
+        for path in ["a.md", "a/kid.md"] {
+            put(&mut vault, path, "Mine\n");
+            assert!(!flagged(&vault, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn outside_text_is_still_flagged_after_another_app_moves_it() {
+        for old_seen_first in [true, false] {
+            let (_dir, mut vault) = setup();
+            put_flagged(&mut vault, &["a.md"]);
+            let (from, to) = (vault.file_path(&at("a.md")), vault.file_path(&at("b.md")));
+            std::fs::rename(from, to).unwrap();
+            let mut seen = ["a.md".to_owned(), "b.md".to_owned()];
+            if !old_seen_first {
+                seen.reverse();
+            }
+            for path in seen {
+                vault.adopt_external(&[path], "me").unwrap();
+            }
+            assert!(flagged(&vault, "b.md"), "{old_seen_first}");
+            put(&mut vault, "a.md", "Mine\n");
+            assert!(!flagged(&vault, "a.md"), "{old_seen_first}");
+        }
+    }
+
+    #[test]
+    fn outside_text_is_still_flagged_after_a_synced_move_or_a_push_over_its_delete() {
+        let (_dir, mut vault) = setup();
+        vault.serve_sync().unwrap();
+        put_flagged(&mut vault, &["a.md"]);
+        vault.sync_move(&at("a.md"), &at("b.md"), &human()).unwrap();
+        assert!(flagged(&vault, "b.md"));
+        put(&mut vault, "a.md", "Mine\n");
+        assert!(!flagged(&vault, "a.md"));
+
+        // Deleted here, while edited on a device that had it.
+        let base = rev(&vault, "b.md");
+        vault.sync_delete(&at("b.md"), &base, &human()).unwrap();
+        let edited = text(&vault, "a.md") + &left_open("c");
+        vault
+            .sync_push(&at("b.md"), edited.as_bytes(), Some(&base), &human())
+            .unwrap();
+        assert!(flagged(&vault, "b.md"));
+    }
+
+    #[test]
+    fn a_conflict_copy_of_outside_text_is_still_flagged_once_it_is_a_page_of_its_own() {
+        let (_dir, mut vault) = setup();
+        vault.serve_sync().unwrap();
+        put(&mut vault, "a.md", "Theirs\n");
+        vault.mark_external(&at("a.md"), &human()).unwrap();
+        let copied = text(&vault, "a.md");
+        for (copy, page) in [("a.conflict-d1.md", "b.md"), ("a.conflict-d2.md", "c.md")] {
+            put(&mut vault, copy, &copied);
+            if page == "b.md" {
+                let current = rev(&vault, copy);
+                vault
+                    .move_note(&at(copy), &at(page), &current, &human())
+                    .unwrap();
+            } else {
+                vault.sync_move(&at(copy), &at(page), &human()).unwrap();
+            }
+            assert_eq!(text(&vault, page), "Theirs\n");
+            assert!(flagged(&vault, page), "{page}");
+        }
     }
 
     #[test]

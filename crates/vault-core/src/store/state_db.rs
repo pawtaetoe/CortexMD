@@ -96,6 +96,11 @@ const MIGRATIONS: &[&str] = &[
     // Pages with versions saved through a public link, by page id (docs/06 §10, Outside
     // Text), so the owner's agents are told their text is data.
     "CREATE TABLE external_pages (page_id TEXT PRIMARY KEY) WITHOUT ROWID;",
+    // `external`: the version was of a page flagged by its path, so the flag can follow the
+    // text to where it comes back.
+    "ALTER TABLE history ADD COLUMN external INTEGER NOT NULL DEFAULT 0;
+    UPDATE history SET external = 1 WHERE path IN (SELECT page_id FROM external_pages);
+    CREATE INDEX history_external ON history (hash) WHERE external = 1;",
 ];
 
 // A page in a Bin batch.
@@ -115,8 +120,8 @@ pub enum BinChange {
     None,
     // A new batch of the pages being deleted.
     Add(Vec<Binned>),
-    // A batch restored or removed.
-    Remove(i64),
+    // A batch restored, each page from its old path to where it lands.
+    Restore(i64, Vec<(VaultPath, VaultPath)>),
 }
 
 // One Bin batch, by its top page.
@@ -225,23 +230,31 @@ impl StateDb {
                 params![link.from, link.to, link.exact, op_id],
             )?;
         }
+        // A page flagged by its path keeps the flag at its new one.
+        for (from, to) in &op.sync.moves {
+            tx.execute(
+                "INSERT OR IGNORE INTO external_pages (page_id)
+                 SELECT ?1 FROM external_pages WHERE page_id = ?2",
+                [to.as_str(), from.as_str()],
+            )?;
+        }
         match op.bin {
             BinChange::None => {}
             BinChange::Add(pages) => add_bin_batch(&tx, pages, op.replaced_at)?,
-            BinChange::Remove(batch) => {
+            BinChange::Restore(batch, landed) => {
+                for (from, to) in landed {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO external_pages (page_id)
+                         SELECT ?1 FROM bin b JOIN history v USING (path, hash)
+                         WHERE b.batch = ?2 AND b.path = ?3 AND v.external = 1",
+                        params![to.as_str(), batch, from.as_str()],
+                    )?;
+                }
                 tx.execute("DELETE FROM bin WHERE batch = ?1", [batch])?;
             }
         }
         record(&tx, op.archived, op.heads, op.replaced_at, actor)?;
         log::append(&tx, op.log, op.replaced_at)?;
-        // A page flagged by its path keeps the flag at its new one.
-        for row in op.log {
-            tx.execute(
-                "INSERT OR IGNORE INTO external_pages (page_id)
-                 SELECT ?1 FROM external_pages WHERE page_id = ?2",
-                params![row.path, row.renamed_from],
-            )?;
-        }
         client_state::record(&tx, op.sync)?;
         tx.commit()?;
         Ok(op_id)
@@ -384,6 +397,7 @@ impl StateDb {
         tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
         tx.execute("DELETE FROM link_renames WHERE op = ?1", [op_id])?;
         record_heads(&tx, heads)?;
+        settle_flags(&tx, &[], heads)?;
         tx.commit()?;
         Ok(())
     }
@@ -535,6 +549,16 @@ impl StateDb {
         )?)
     }
 
+    // Flags `path` again if its past version `hash` was flagged by path.
+    pub fn flag_as_before(&self, path: &VaultPath, hash: &RevHash) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO external_pages (page_id)
+             SELECT path FROM history WHERE path = ?1 AND hash = ?2 AND external = 1",
+            [path.as_str(), hash.as_str()],
+        )?;
+        Ok(())
+    }
+
     // Removes a batch without touching any file; false if there was none.
     pub fn forget_binned(&self, batch: i64) -> Result<bool> {
         let removed = self
@@ -609,8 +633,10 @@ fn record(
             None => (replaced_at, actor.kind, actor.restore),
         };
         tx.execute(
-            "INSERT INTO history (path, hash, replaced_at, user, actor, restore, replaced_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO history
+             (path, hash, replaced_at, user, actor, restore, replaced_by, external)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+             EXISTS (SELECT 1 FROM external_pages WHERE page_id = ?1))",
             params![
                 entry.path.as_str(),
                 entry.hash.as_str(),
@@ -622,7 +648,35 @@ fn record(
             ],
         )?;
     }
-    record_heads(tx, heads)
+    record_heads(tx, heads)?;
+    settle_flags(tx, archived, heads)
+}
+
+// Flags by path follow their text:
+// - A path left empty loses its flag, so a new page there starts without one.
+// - A note with the text a flagged one had when it went is flagged, wherever it is.
+// - So is one back at a flagged version of its own.
+fn settle_flags(tx: &Transaction, archived: &[Archived], heads: &[Head]) -> Result<()> {
+    for (path, _) in heads.iter().filter(|(_, hash)| hash.is_none()) {
+        tx.execute(
+            "DELETE FROM external_pages WHERE page_id = ?1",
+            [path.as_str()],
+        )?;
+    }
+    let gone = archived
+        .iter()
+        .filter(|entry| entry.replaced_by.is_none())
+        .map(|entry| &entry.hash);
+    for hash in gone.chain(heads.iter().filter_map(|(_, hash)| hash.as_ref())) {
+        tx.execute(
+            "INSERT OR IGNORE INTO external_pages (page_id)
+             SELECT n.path FROM history v JOIN note_heads n USING (hash)
+             WHERE v.hash = ?1 AND v.external = 1
+             AND (v.replaced_by IS NULL OR v.path = n.path)",
+            [hash.as_str()],
+        )?;
+    }
+    Ok(())
 }
 
 fn record_heads(tx: &Transaction, heads: &[Head]) -> Result<()> {

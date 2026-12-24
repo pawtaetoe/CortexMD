@@ -4,6 +4,7 @@
 // - links whose address, or one inside them, no text would carry, `[$x$](address)`;
 // - images, which the apps load only when the reader asks: that tells their server the note
 //   was opened;
+// - references to a definition so long and so often used that inline links would fill the note;
 // - definitions, unless every reference to them is written as an inline link.
 
 use std::borrow::Cow;
@@ -40,7 +41,10 @@ pub(crate) fn is_plain_link(token: &Token) -> bool {
     match token.kind {
         Kind::Image | Kind::Def => true,
         Kind::Link => {
-            js::is_blank(&token.text) || !is_safe_href(&token.href) || loses_address(token)
+            token.uses.get().too_long
+                || js::is_blank(&token.text)
+                || !is_safe_href(&token.href)
+                || loses_address(token)
         }
         // An address without slashes, like `<tel:1>`, also reads as a tag.
         Kind::Html => {

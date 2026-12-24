@@ -28,6 +28,8 @@ static CELL_LINE_BREAK: LazyLock<Regex> = LazyLock::new(|| re(r"[ \t]*\r?\n[ \t]
 
 const INDENT: &str = "  ";
 const EMPTY_PARAGRAPH: &str = "&nbsp;";
+// Past this many spaces, a table is saved without lining up its columns.
+const MAX_TABLE_PADDING: usize = 1_000_000;
 
 // Registration order of the mark extensions; lower ranks open outermost.
 fn mark_rank(mark: &Mark) -> usize {
@@ -1236,6 +1238,15 @@ fn render_table(rows_in: &[Node], me: Parent<'_>, index: usize, context: Context
             let len = row.get(i).map_or(0, |c| js::utf16_len(&c.text));
             *width = (*width).max(len).max(3);
         }
+    }
+    // One long cell would pad each row to its length.
+    let written: usize = rows
+        .iter()
+        .flatten()
+        .map(|cell| js::utf16_len(&cell.text))
+        .sum();
+    if widths.iter().sum::<usize>() * rows.len() - written > MAX_TABLE_PADDING {
+        widths.fill(0);
     }
     let pad = |text: &str, width: usize| {
         format!(

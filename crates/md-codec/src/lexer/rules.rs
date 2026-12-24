@@ -73,8 +73,10 @@ fn lheading_interrupts() -> &'static str {
 pub(crate) static NEWLINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[ \t]*(?:\n|$))+"));
 pub(crate) static BLOCK_CODE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+"));
+// Unlimited, as is each pattern of a block of many lines: every line counts as backtracks.
+// The default limit gave up near 70,000 lines, splitting the block slowly.
 pub(crate) static FENCES: LazyLock<Regex> = LazyLock::new(|| {
-    re(
+    re_unlimited(
         r"^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}\1[~`]* *(?=\n|$)|$)",
     )
 });
@@ -84,8 +86,6 @@ pub(crate) static HEADING: LazyLock<Regex> = LazyLock::new(|| {
         r"^ {{0,3}}(#{{1,6}})(?=[{WS}]|$)({DOT}*)(?:\n+|$)"
     ))
 });
-// Unlimited, as are PARAGRAPH and TABLE: each line's lookahead counts as backtracks.
-// The default limit gave up near 70,000 lines, splitting the block slowly.
 pub(crate) static LHEADING: LazyLock<Regex> = LazyLock::new(|| {
     let interrupts = lheading_interrupts();
     re_unlimited(&format!(
@@ -102,7 +102,7 @@ pub(crate) static LHEADING_STOP: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) static PARAGRAPH: LazyLock<Regex> =
     LazyLock::new(|| re_unlimited(&format!("^{}", paragraph_body(true))));
 pub(crate) static BLOCKQUOTE: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
+    re_unlimited(&format!(
         r"^( {{0,3}}> ?({}|[^\n]*)(?:\n|$))+",
         paragraph_body(false)
     ))
@@ -113,8 +113,8 @@ pub(crate) static HTML: LazyLock<Regex> = LazyLock::new(|| {
     let attribute = format!(
         r#" +[a-zA-Z:_][A-Za-z0-9_.:-]*(?: *= *"[^"\n]*"| *= *'[^'\n]*'| *= *[^{WS}"'=<>`]+)?"#
     );
-    re(&format!(
-        r"(?i)^ {{0,3}}(?:<(script|pre|style|textarea)[{WS}>][\s\S]*?(?:</\1>[^\n]*\n+|$)|<!--(?:-?>|[\s\S]*?(?:-->|$))[^\n]*(\n+|$)|<\?[\s\S]*?(?:\?>\n*|$)|<![A-Z][\s\S]*?(?:>\n*|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>\n*|$)|</?({TAG})(?: +|\n|/?>)[\s\S]*?(?:(?:\n[ \t]*)+\n|$)|<(?!script|pre|style|textarea)([a-z][A-Za-z0-9_-]*)(?:{attribute})*? */?>(?=[ \t]*(?:\n|$))[\s\S]*?(?:(?:\n[ \t]*)+\n|$)|</(?!script|pre|style|textarea)[a-z][A-Za-z0-9_-]*[{WS}]*>(?=[ \t]*(?:\n|$))[\s\S]*?(?:(?:\n[ \t]*)+\n|$))"
+    re_unlimited(&format!(
+        r"(?i)^ {{0,3}}(?:<(script|pre|style|textarea)[{WS}>][\s\S]*?(?:</\1>[^\n]*(?:\n+|$)|$)|<!--(?:-?>|[\s\S]*?(?:-->|$))[^\n]*(\n+|$)|<\?[\s\S]*?(?:\?>\n*|$)|<![A-Z][\s\S]*?(?:>\n*|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>\n*|$)|</?({TAG})(?: +|\n|/?>)[\s\S]*?(?:(?:\n[ \t]*)+\n|$)|<(?!script|pre|style|textarea)([a-z][A-Za-z0-9_-]*)(?:{attribute})*? */?>(?=[ \t]*(?:\n|$))[\s\S]*?(?:(?:\n[ \t]*)+\n|$)|</(?!script|pre|style|textarea)[a-z][A-Za-z0-9_-]*[{WS}]*>(?=[ \t]*(?:\n|$))[\s\S]*?(?:(?:\n[ \t]*)+\n|$))"
     ))
 });
 
@@ -123,7 +123,7 @@ fn block_label() -> String {
 }
 
 pub(crate) static DEF: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
+    re_unlimited(&format!(
         r#"^ {{0,3}}\[({label})\]: *(?:\n[ \t]*)?([^<{WS}][^{WS}]*|<{DOT}*?>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)((?:"(?:\\"?|[^"\\])*"|'[^'\n]*(?:\n[^'\n]+)*\n?'|\([^()]*\))))? *(?:\n+|$)"#,
         label = block_label(),
     ))
@@ -171,9 +171,11 @@ pub(crate) static AUTOLINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 pub(crate) static URL: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|[A-Za-z0-9._+\-]+(@)[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_]))"
+        r"^(?:((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^{WS}<]*|[A-Za-z0-9._+\-]+(@){MAIL_HOST})"
     ))
 });
-pub(crate) static BR: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^( {{2,}}|\\)\n(?![{WS}]*$)")));
+const MAIL_HOST: &str = r"[a-zA-Z0-9_\-]+(?:\.[a-zA-Z0-9_\-]*[a-zA-Z0-9])+(?![\-_])";
+// What follows the name in a mail address `URL` reads.
+pub(crate) static MAIL_ADDRESS_END: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!("^@{MAIL_HOST}")));
 pub(crate) static ANY_LINE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\n{DOT}*\n")));

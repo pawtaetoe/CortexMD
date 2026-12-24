@@ -4,13 +4,13 @@
 //   count more, never less.
 // - Its line breaks include U+0085, U+2028 and U+2029.
 
-// How many open brackets the parser looks at over the whole of `text`: for each token, all that
-// are open then.
-pub(super) fn bracket_looks(text: &str) -> usize {
+// How many open brackets and `%` lines the parser looks at over the whole of `text`, at most:
+// for each token, all that are open and above it then.
+pub(super) fn parser_looks(text: &str) -> usize {
     let mut scanner = Scanner::new(text);
     let mut looks = 0_usize;
     while scanner.next_token() {
-        looks = looks.saturating_add(scanner.depth);
+        looks = looks.saturating_add(scanner.depth + scanner.directives);
     }
     looks
 }
@@ -25,6 +25,7 @@ struct Scanner<'a> {
     rest: &'a str,
     mark: Mark,
     depth: usize,
+    directives: usize,
     // The columns of the block collections open, outermost first.
     indents: Vec<usize>,
     // What a `:` outside brackets would make a key, and whether such a key may start.
@@ -35,9 +36,10 @@ struct Scanner<'a> {
 impl<'a> Scanner<'a> {
     fn new(text: &'a str) -> Self {
         Self {
-            rest: text.strip_prefix('\u{feff}').unwrap_or(text),
+            rest: text,
             mark: Mark { line: 0, column: 0 },
             depth: 0,
+            directives: 0,
             indents: Vec::new(),
             key: None,
             key_allowed: true,
@@ -59,7 +61,10 @@ impl<'a> Scanner<'a> {
             self.key = None;
             self.key_allowed = false;
             match first {
-                '%' => self.skip_while(|c| !is_break(c)),
+                '%' => {
+                    self.directives += 1;
+                    self.skip_while(|c| !is_break(c));
+                }
                 _ => (0..3).for_each(|_| self.skip()),
             }
             return true;
@@ -333,7 +338,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_token_counts_the_brackets_open_after_it() {
+    fn each_token_counts_what_the_parser_looks_at() {
         for (text, looks) in [
             ("a: b\n- c\n", 0),
             // [ a , b ]
@@ -343,8 +348,10 @@ mod tests {
             // [ [ a#b ] ] and what follows on its own.
             ("- [[a#b]]\n- c\n", 6),
             ("[[", 3),
+            // Each `%` line counts from its own on, brackets in it never.
+            ("%TAG ! [[\n%b\n---\na", 1 + 2 + 2 + 2),
         ] {
-            assert_eq!(bracket_looks(text), looks, "{text:?}");
+            assert_eq!(parser_looks(text), looks, "{text:?}");
         }
     }
 
@@ -355,13 +362,14 @@ mod tests {
             "'[[''[['",
             "a [[b\n  [[c",
             "a # [[",
-            "%[[\n",
             "!<[[>",
             "|\n [[\n\n  [[\n",
             "a:\n  - >2-\n      [[\n",
             "\"a\u{2028}[[\"",
+            // A byte-order mark is one column wide.
+            "\u{feff}--- '[['",
         ] {
-            assert_eq!(bracket_looks(text), 0, "{text:?}");
+            assert_eq!(parser_looks(text), 0, "{text:?}");
         }
     }
 
@@ -379,8 +387,12 @@ mod tests {
             "!<a> [",
             "&a [",
             "a: [",
+            // One mark is skipped, and what follows it is not at the line's start.
+            "\u{feff}--- '\nb: [",
+            "a: b\n\u{feff}--- '\n[",
+            "\u{feff}\u{feff}|: [",
         ] {
-            assert_eq!(bracket_looks(text), 1, "{text:?}");
+            assert_eq!(parser_looks(text), 1, "{text:?}");
         }
     }
 }

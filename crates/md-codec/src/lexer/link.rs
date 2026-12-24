@@ -2,6 +2,7 @@
 // `nolink` rules read them. Those rules read far ahead at every `[`, so the brackets and
 // parentheses of a source are paired once.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -185,11 +186,35 @@ impl<'s> Labels<'s> {
         })
     }
 
+    // How often each label without brackets stands in brackets.
+    pub(super) fn counts(&self) -> HashMap<String, usize> {
+        let mut counts = HashMap::new();
+        for stop in &self.stops {
+            let start = stop.at + 1;
+            if self.src[stop.at..].starts_with('[')
+                && let Some(end) = self.definition_end(start)
+            {
+                *counts.entry(bare_label(&self.src[start..end])).or_default() += 1;
+            }
+        }
+        counts
+    }
+
     // The definition `reference` names.
     pub(crate) fn key(&self, reference: &Reference) -> String {
         let name = reference.name.as_ref().unwrap_or(&reference.label);
         collapse_ws(&self.src[name.clone()]).to_lowercase()
     }
+}
+
+// `label` without space or the quote markers between its lines.
+pub(super) fn bare_label(label: &str) -> String {
+    let is_kept = |c: &char| !js::is_ws(*c) && *c != '>';
+    label
+        .chars()
+        .filter(is_kept)
+        .collect::<String>()
+        .to_lowercase()
 }
 
 // Where the label of the link or image at `at` starts.

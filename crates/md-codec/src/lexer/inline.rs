@@ -12,7 +12,7 @@ use super::block::{advance, remove_escapes};
 use super::delimiters::{CharClass, Delimiter, Delimiters};
 use super::link::{Labels, Links, Reference};
 use super::rules::{
-    ANY_PUNCTUATION, AUTOLINK, BEFORE_PUNCTUATED, BLOCK_SKIP, BR, ESCAPE, TAG_RULE, URL,
+    ANY_PUNCTUATION, AUTOLINK, BEFORE_PUNCTUATED, BLOCK_SKIP, ESCAPE, TAG_RULE, URL,
 };
 use super::{Kind, Lexer, LinkDef, MAX_NESTING, Token, Uses, shared};
 use crate::escape::INLINE_MATH;
@@ -107,7 +107,7 @@ fn link_parts(links: &mut Links, src: &str, at: usize) -> Option<LinkParts> {
 
 impl Lexer {
     pub(crate) fn inline_tokens(&mut self, src: &str) -> Vec<Token> {
-        let mut ahead = Ahead::new(src);
+        let mut ahead = Ahead::boxed(src);
         let mut delimiters = None;
         let mut tokens: Vec<Token> = Vec::new();
         let mut rest = src;
@@ -121,28 +121,13 @@ impl Lexer {
             keep_prev = false;
             let at = ahead.offset_of(rest);
 
-            let token = match self.extension_token(first, rest, &mut ahead) {
-                Some(token) => Some(token),
-                None => match first {
-                    '\\' => Self::escape(rest).or_else(|| Self::line_break(rest)),
-                    ' ' => Self::line_break(rest),
-                    '`' => Self::codespan(&mut ahead, at),
-                    '<' => self.tag(&mut ahead, at).or_else(|| Self::autolink(rest)),
-                    '[' | '!' => self
-                        .link(&mut ahead, at)
-                        .or_else(|| self.reflink(&mut ahead, at)),
-                    '*' | '_' | '~' => {
-                        let delimiters = delimiters.get_or_insert_with(|| {
-                            Delimiters::new(src, self.mask(src, &mut ahead))
-                        });
-                        self.delimited(&mut ahead, delimiters, at, prev)
-                    }
-                    _ => None,
-                },
-            };
-            let token =
-                token.or_else(|| (!self.in_link).then(|| Self::url(&mut ahead, at)).flatten());
-            if let Some(token) = token {
+            if matches!(first, '*' | '_' | '~') && delimiters.is_none() {
+                delimiters = Some(Delimiters::new(src, self.mask(src, &mut ahead)));
+            }
+            if let Some(token) = self
+                .nesting_token(&mut ahead, delimiters.as_ref(), at, prev)
+                .or_else(|| self.leaf_token(&mut ahead, at))
+            {
                 rest = advance(rest, token.raw.len());
                 push_token(&mut tokens, token);
                 continue;
@@ -161,7 +146,7 @@ impl Lexer {
                 prev = Prev::of(raw);
             }
             keep_prev = true;
-            push_token(&mut tokens, link_text(Kind::Text, raw, raw));
+            push_token(&mut tokens, Box::new(link_text(Kind::Text, raw, raw)));
         }
         if !self.links.is_empty() {
             note_html_pairs(&tokens);
@@ -222,7 +207,7 @@ impl Lexer {
             return src.to_string();
         }
         let mut hidden = String::with_capacity(src.len());
-        let mut ahead = Ahead::new(src);
+        let mut ahead = Ahead::boxed(src);
         let mut rest = src;
         while let Some(at) = rest.find(['\\', '`', '<', '[', '$']) {
             hidden.push_str(&rest[..at]);
@@ -266,14 +251,63 @@ impl Lexer {
         Some(link_text(Kind::Escape, group(&caps, 0)?, group(&caps, 1)?))
     }
 
-    fn extension_token(&mut self, first: char, rest: &str, ahead: &mut Ahead) -> Option<Token> {
+    // What may hold more inline text, apart from the rest, whose frames are big.
+    #[inline(never)]
+    fn nesting_token(
+        &mut self,
+        ahead: &mut Ahead,
+        delimiters: Option<&Delimiters>,
+        at: usize,
+        prev: Prev,
+    ) -> Option<Box<Token>> {
+        let rest = &ahead.src[at..];
+        let first = rest.chars().next()?;
+        if let Some(token) = self.extension_token(first, rest, ahead) {
+            return Some(token);
+        }
+        match first {
+            '[' | '!' => self.link(ahead, at).or_else(|| self.reflink(ahead, at)),
+            '*' | '_' | '~' => self.delimited(ahead, delimiters?, at, prev),
+            _ => None,
+        }
+    }
+
+    #[inline(never)]
+    fn leaf_token(&mut self, ahead: &mut Ahead, at: usize) -> Option<Box<Token>> {
+        let rest = &ahead.src[at..];
+        let token = match rest.chars().next()? {
+            '\\' => Self::escape(rest).or_else(|| Self::line_break(ahead, at)),
+            ' ' => Self::line_break(ahead, at),
+            '`' => Self::codespan(ahead, at),
+            '<' => self.tag(ahead, at).or_else(|| Self::autolink(rest)),
+            _ => None,
+        };
+        token
+            .or_else(|| (!self.in_link).then(|| Self::url(ahead, at)).flatten())
+            .map(Box::new)
+    }
+
+    fn extension_token(
+        &mut self,
+        first: char,
+        rest: &str,
+        ahead: &mut Ahead,
+    ) -> Option<Box<Token>> {
         (self.use_extensions && matches!(first, '<' | '[' | '$'))
             .then(|| self.inline_extension(rest, ahead))?
     }
 
-    fn line_break(src: &str) -> Option<Token> {
-        let caps = captures(&BR, src)?;
-        Some(Token::new(Kind::Br, group(&caps, 0)?))
+    // marked's `br` rule: ` {2,}` or a backslash before a line end that more text follows.
+    fn line_break(ahead: &mut Ahead, at: usize) -> Option<Token> {
+        let rest = &ahead.src[at..];
+        let marks = match ahead.spaces_end(at) - at {
+            0 => usize::from(rest.starts_with('\\')),
+            1 => 0,
+            spaces => spaces,
+        };
+        let end = marks + 1;
+        (marks > 0 && rest[marks..].starts_with('\n') && at + end < ahead.trimmed_end())
+            .then(|| Token::new(Kind::Br, &rest[..end]))
     }
 
     fn tag(&mut self, ahead: &mut Ahead, at: usize) -> Option<Token> {
@@ -292,7 +326,7 @@ impl Lexer {
         Some(link_text(Kind::Html, raw, raw))
     }
 
-    fn link(&mut self, ahead: &mut Ahead, at: usize) -> Option<Token> {
+    fn link(&mut self, ahead: &mut Ahead, at: usize) -> Option<Box<Token>> {
         let src = ahead.src;
         let link = link_parts(ahead.links(), src, at)?;
         let target = LinkDef {
@@ -303,13 +337,13 @@ impl Lexer {
         Some(self.output_link(&link.raw, &link.label, &target))
     }
 
-    fn output_link(&mut self, raw: &str, label: &str, link: &LinkDef) -> Token {
+    fn output_link(&mut self, raw: &str, label: &str, link: &LinkDef) -> Box<Token> {
         let kind = if raw.starts_with('!') {
             Kind::Image
         } else {
             Kind::Link
         };
-        let mut token = link_text(kind, raw, label);
+        let mut token = Box::new(link_text(kind, raw, label));
         token.href = link.href.clone();
         token.title = link.title.clone().filter(|t| !t.is_empty());
 
@@ -329,13 +363,20 @@ impl Lexer {
         token
     }
 
-    fn reflink(&mut self, ahead: &mut Ahead, at: usize) -> Option<Token> {
+    fn reflink(&mut self, ahead: &mut Ahead, at: usize) -> Option<Box<Token>> {
         let src = ahead.src;
         let labels = &ahead.links().labels;
         let reference = labels.reference(at)?;
-        let Some(link) = self.links.get(&labels.key(&reference)).cloned() else {
-            let first = &src[at..at + 1];
-            return Some(link_text(Kind::Text, first, first));
+        let link = match self.links.get(&labels.key(&reference)) {
+            Some(link) if link.uses.get().too_long => LinkDef {
+                uses: link.uses.clone(),
+                ..LinkDef::default()
+            },
+            Some(link) => link.clone(),
+            None => {
+                let first = &src[at..at + 1];
+                return Some(Box::new(link_text(Kind::Text, first, first)));
+            }
         };
         let Reference { label, end, .. } = reference;
         Some(self.output_link(&src[at..end], &src[label], &link))
@@ -363,7 +404,7 @@ impl Lexer {
         delimiters: &Delimiters,
         at: usize,
         prev: Prev,
-    ) -> Option<Token> {
+    ) -> Option<Box<Token>> {
         // Past it, the text stays plain, as each level is lexed anew.
         if self.depth >= MAX_NESTING {
             return None;
@@ -399,7 +440,7 @@ impl Lexer {
         self.depth += 1;
         let children = self.inline_tokens(inner);
         self.depth -= 1;
-        let mut token = link_text(kind, raw, inner);
+        let mut token = Box::new(link_text(kind, raw, inner));
         token.tokens = shared(children);
         Some(token)
     }
@@ -454,13 +495,13 @@ impl Lexer {
 }
 
 // Adds `token`, or joins its text to the text before it.
-fn push_token(tokens: &mut Vec<Token>, token: Token) {
+fn push_token(tokens: &mut Vec<Token>, token: Box<Token>) {
     match tokens.last_mut() {
         Some(last) if token.kind == Kind::Text && last.kind == Kind::Text => {
             last.raw.push_str(&token.raw);
             last.text.push_str(&token.text);
         }
-        _ => tokens.push(token),
+        _ => tokens.push(*token),
     }
 }
 

@@ -661,7 +661,7 @@ describe('a rule never opens a note as a fence', () => {
   })
 })
 
-// md-codec opens 100 containers inside each other and keeps deeper ones as text; the JS
+// md-codec opens 100 containers inside each other and keeps deeper ones as source; the JS
 // codec must read such files the same, or the editor and the vault disagree on save.
 describe('both codecs stop nesting at 100 levels', () => {
   const js = new MarkdownCodec()
@@ -676,7 +676,7 @@ describe('both codecs stop nesting at 100 levels', () => {
     ['100 quotes', quotes(100), 'blockquote', 100, 'x'],
     ['101 quotes', quotes(101), 'blockquote', 100, '> x'],
     ['100 bullet items', list(100, '-', 2), 'bulletList', 100, 'x99'],
-    ['101 bullet items', list(101, '-', 2), 'bulletList', 100, 'x99\n- x100'],
+    ['101 bullet items', list(101, '-', 2), 'bulletList', 100, '- x100'],
   ])('%s', (_name, markdown, type, depth, text) => {
     const doc = wasmCodec.parse(markdown)
     expect(depthOf(doc, type)).toBe(depth)
@@ -716,6 +716,68 @@ describe('both codecs stop nesting at 100 levels', () => {
     expect(js.parse(nest(103))).toEqual(doc)
   })
 
+  // The unquoted lines after a quote go on in its innermost text.
+  it.each([
+    ['quotes', '> ', 130],
+    ['lists in quotes', '> - ', 70],
+    ['quotes in lists', '- > ', 70],
+    ['tasks in quotes', '> - [ ] ', 70],
+  ])('%s with lines on each level', (_name, marker, levels) => {
+    const line = (_, i) => `${marker.repeat(levels - i)}x${i}\n`
+    const markdown = `${marker.repeat(levels)}a\nb\n\n${Array.from({ length: 12 }, line).join('')}`
+    const doc = wasmCodec.parse(markdown)
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = wasmCodec.serialize(doc)
+    expect(js.serialize(doc)).toBe(saved)
+    expect(js.serialize(js.parse(saved))).toBe(saved)
+    expect(saved.replace(/&\w+;|[^a-z0-9]/g, '')).toBe(markdown.replace(/[^a-z0-9]/g, ''))
+  })
+
+  it('keeps what is deeper as a source block', () => {
+    const quote = '> '.repeat(100)
+    const markdown = `${quote}> x\n${quote}> y\n`
+    const doc = wasmCodec.parse(markdown)
+    expect(depthOf(doc, 'codeBlock')).toBe(1)
+    expect(lastText(doc)).toBe('> x\n> y')
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = js.serialize(doc)
+    expect(wasmCodec.serialize(doc)).toBe(saved)
+    expect(js.parse(saved)).toEqual(doc)
+  })
+
   // Upstream's ordered and task list tokenizers nest items themselves, not through the lexer.
   it.todo('101 ordered or task list items: the JS codec still opens the 101st list')
+})
+
+// md-codec's bounds, so that no small note takes minutes to read or grows without bound.
+describe('both codecs bound what a note can cost', () => {
+  const js = new MarkdownCodec()
+  const widths = '<!-- column-widths: 60 -->\n'
+  const address = `https://example.com/${'a'.repeat(9_980)}`
+  const rows = (count) => `${'|b|\n'.repeat(count)}|${'c'.repeat(count)}|\n`
+
+  // Each widths line once doubled the time.
+  it.each([
+    ['widths lines', widths.repeat(300)],
+    ['widths lines above a table', `${widths.repeat(300)}| a |\n| --- |\n| b |\n`],
+    ['widths lines between text', `${widths}a\n`.repeat(300)],
+    ['a table of little padding', `|a|\n|-|\n${rows(20)}`],
+    ['a table of much padding', `|a|\n|-|\n${rows(1_100)}`],
+    ['a table short of many cells', `|${'a|'.repeat(400)}\n|${'-|'.repeat(400)}\n${rows(400)}`],
+    ['references to a long definition', `${'[b] '.repeat(10)}\n\n[b]: ${address}\n`],
+    ['few references to one', `${'[b] '.repeat(9)}\n\n[b]: ${address}\n`],
+  ])('%s', (_name, markdown) => {
+    const doc = wasmCodec.parse(markdown)
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = wasmCodec.serialize(doc)
+    expect(js.serialize(doc)).toBe(saved)
+    expect(js.serialize(js.parse(saved))).toBe(saved)
+    expect(saved.length).toBeLessThan(200_000)
+  })
+
+  it('a long definition stays with its references', () => {
+    const note = (uses) => `${'[b] '.repeat(uses).trim()}\n\n[b]: ${address}\n`
+    expect(js.serialize(js.parse(note(10)))).toBe(note(10))
+    expect(js.serialize(js.parse(note(9)))).not.toContain('[b]:')
+  })
 })

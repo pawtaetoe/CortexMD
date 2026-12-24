@@ -887,6 +887,7 @@ impl Vault {
             }
             let mut text = rewrite_body(&text, rename).unwrap_or(text);
             if copied_id {
+                self.flag_by_path(&page.from)?;
                 text = without_page_id(&text);
             }
             changes.push(Change::Write {
@@ -1252,6 +1253,7 @@ impl Vault {
         let to_slug = slug_of(&to).to_owned();
         let rename = |slug: &str| renamed_slug(slug, &from_slug, &to_slug);
         let mut changes = Vec::new();
+        let mut landed = Vec::new();
         for (page, page_slug) in entry.pages.iter().zip(landing(&to_slug)) {
             let bytes = self.writer()?.history_version(&page.hash)?;
             if page.path.is_views() {
@@ -1270,14 +1272,16 @@ impl Vault {
                     .unwrap_or(bytes),
                 _ => bytes,
             };
+            let path = VaultPath::parse(&format!("{page_slug}.md"))?;
+            landed.push((page.path.clone(), path.clone()));
             changes.push(Change::Write {
-                path: VaultPath::parse(&format!("{page_slug}.md"))?,
+                path,
                 bytes,
                 expected: None,
                 op: None,
             });
         }
-        self.commit_with_bin(changes, &BinChange::Remove(batch), actor)?;
+        self.commit_with_bin(changes, &BinChange::Restore(batch, landed), actor)?;
         Ok(to)
     }
 

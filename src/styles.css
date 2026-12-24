@@ -395,6 +395,8 @@ body {
 .note-content pre {
   border-radius: 8px;
   background: var(--color-stone-100);
+  /* Room for a letter, however deep: a tall block that scrolls sideways freezes Chromium. */
+  min-width: 4rem;
   padding: 0.85rem 1rem;
   overflow-x: auto;
 }

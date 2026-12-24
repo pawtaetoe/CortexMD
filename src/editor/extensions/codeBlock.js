@@ -5,7 +5,26 @@ import { withoutMissingImages } from '../diagramImages.js'
 // Pause after the last keystroke before redrawing a diagram.
 const REDRAW_DELAY_MS = 300
 
-const lowlight = createLowlight(common)
+// Text without a bracket, quote or other break, which highlight.js reads in the square of its
+// length.
+const PLAIN_RUN = /[\p{L}\p{N}\s_*&:<>.$-]+/gu
+// Most the squares of a block's runs may add up to, about half a second of colouring.
+const MAX_RUN_SQUARES = 50_000_000
+
+const colours = createLowlight(common)
+
+function isQuickToColour(code) {
+  const squares = [...code.matchAll(PLAIN_RUN)].map(([run]) => run.length ** 2)
+  return squares.reduce((sum, square) => sum + square, 0) <= MAX_RUN_SQUARES
+}
+
+// Blocks that would freeze the page show without colours.
+const lowlight = {
+  ...colours,
+  highlight: (language, code) =>
+    isQuickToColour(code) ? colours.highlight(language, code) : { children: [] },
+  highlightAuto: (code) => (isQuickToColour(code) ? colours.highlightAuto(code) : { children: [] }),
+}
 
 let mermaidReady = null
 let diagramCount = 0

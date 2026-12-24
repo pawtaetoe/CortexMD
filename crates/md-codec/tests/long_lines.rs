@@ -38,19 +38,19 @@ fn time_to_save(markdown: &str) -> Duration {
     start.elapsed()
 }
 
-// Parses and saves `markdown(count)` in at most `GROWTH` times what a quarter of it takes. A
-// busy machine slows both; the quickest of a few rounds count.
+// Parses and saves `markdown(count)` in at most `GROWTH` times what a quarter of it takes. Four
+// short runs last as long as a long one, so a busy machine interrupts both alike; the quickest
+// of some rounds count.
 fn assert_fast(count: usize, markdown: impl Fn(usize) -> String) {
     let (short, long) = (markdown(count / 4), markdown(count));
     let mut quickest = [Duration::MAX; 2];
-    let fast = (0..8).any(|_| {
-        for _ in 0..3 {
-            quickest[0] = quickest[0].min(time_to_save(&short));
-        }
+    let fast = (0..40).any(|_| {
+        let four = (0..4).map(|_| time_to_save(&short)).sum();
+        quickest[0] = quickest[0].min(four);
         quickest[1] = quickest[1].min(time_to_save(&long));
-        quickest[1] < quickest[0] * GROWTH
+        quickest[1] * 4 < quickest[0] * GROWTH
     });
-    assert!(fast, "a quarter and the whole took {quickest:?}");
+    assert!(fast, "four quarters and the whole took {quickest:?}");
 }
 
 // As `assert_fast`, and the saved form is stable.
@@ -272,4 +272,113 @@ fn table_of_many_rows() {
     assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
     let rows = doc["content"][0]["content"].as_array().map(Vec::len);
     assert_eq!(rows, Some(100_001));
+}
+
+// Each widths line once doubled the time.
+#[test]
+fn many_widths_lines() {
+    let widths = "<!-- column-widths: 1 -->\n";
+    for end in ["", "a\n", "| a |\n| --- |\n| b |\n"] {
+        for count in [16, 2_000] {
+            assert_fast_and_stable(count, |count| format!("{}{end}", widths.repeat(count)));
+        }
+        assert_fast(2_000, |count| {
+            format!("{}{end}", "a\n".repeat(count) + widths)
+        });
+    }
+    assert_fast_and_stable(2_000, |count| format!("{widths}a\n").repeat(count));
+}
+
+// Each of the short rows is padded to the long line on save.
+#[test]
+fn many_short_rows_and_a_long_one() {
+    let long = |count| format!("|{}|\n", "a".repeat(count));
+    assert_fast_and_stable(8_000, |count| "|-|\n".repeat(count) + &long(count));
+    assert_fast_and_stable(8_000, |count| {
+        format!("|a|\n|-|\n{}{}", "|a|\n".repeat(count), long(count))
+    });
+    assert_fast_and_stable(2_000, |count| {
+        format!(
+            "|{}\n|{}\n{}",
+            "a|".repeat(count),
+            "-|".repeat(count),
+            "|a|\n".repeat(count)
+        )
+    });
+}
+
+// Past what lined up columns may add, rows stay short.
+#[test]
+fn padding_of_a_table_is_bounded() {
+    let markdown = format!(
+        "|a|\n|-|\n{}|{}|\n",
+        "|b|\n".repeat(2_000),
+        "c".repeat(2_000)
+    );
+    let saved = serialize(&parse(&markdown));
+    assert!(saved.starts_with("| a |\n| --- |\n| b |\n"));
+    assert_eq!(saved.len(), 6 + 8 + 2_000 * 6 + 2_005);
+    assert_eq!(serialize(&parse(&saved)), saved);
+}
+
+// Rows short of so many cells would fill memory, so the table stays as written.
+#[test]
+fn table_short_of_too_many_cells_is_a_source_block() {
+    let markdown = format!(
+        "|{}\n|{}\n{}",
+        "a|".repeat(400),
+        "-|".repeat(400),
+        "|b|\n".repeat(400)
+    );
+    let doc: Value = serde_json::from_str(&parse_to_json(&markdown)).unwrap();
+    assert_eq!(doc["content"].as_array().map(Vec::len), Some(1));
+    assert_eq!(doc["content"][0]["type"], "codeBlock");
+    assert_eq!(text_of(&markdown), markdown.trim_end());
+}
+
+// Whole lines, each of which looked through the ones around it again.
+#[test]
+fn many_lines_of_one_kind() {
+    for unit in [
+        "- [ ]\n-\n",
+        ">```\nb\n",
+        "> > a\nb\n",
+        "\n\n\u{a0}",
+        "\n    \u{a0}",
+        "1      \n\u{2028}",
+        "$$$\u{2028}",
+        "![[\u{2028}",
+        "\u{a0}\n[\n$$",
+        "....@",
+    ] {
+        assert_fast(4_000, |count| unit.repeat(count));
+    }
+}
+
+// Past the regex limits, which once split these blocks.
+#[test]
+fn very_large_blocks_stay_whole() {
+    let lines = "a b\n".repeat(100_000);
+    let quoted = "> a b\n".repeat(100_000);
+    for (markdown, kind) in [
+        (format!("```\n{lines}```\n"), "codeBlock"),
+        (quoted, "blockquote"),
+    ] {
+        let doc: Value = serde_json::from_str(&parse_to_json(&markdown)).unwrap();
+        assert_eq!(doc["content"].as_array().map(Vec::len), Some(1), "{kind}");
+        assert_eq!(doc["content"][0]["type"], kind);
+        assert!(text_of(&markdown) == lines.trim_end(), "{kind}");
+    }
+}
+
+// Saved as inline links, the address would be written out for each reference.
+#[test]
+fn many_references_to_a_long_definition_stay_references() {
+    let address = format!("https://example.com/{}", "a".repeat(9_980));
+    let note = |uses| format!("{}\n\n[b]: {address}\n", "[b] ".repeat(uses).trim_end());
+    let few = serialize(&parse(&note(9)));
+    assert_eq!(few.matches(&address).count(), 9);
+    assert!(!few.contains("[b]:"));
+    assert_eq!(serialize(&parse(&note(10))), note(10));
+    assert_eq!(serialize(&parse(&note(2_000))), note(2_000));
 }

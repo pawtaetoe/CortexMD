@@ -5,13 +5,13 @@ use std::cell::Cell;
 use serde::de::{DeserializeOwned, DeserializeSeed, EnumAccess, IgnoredAny};
 use serde::de::{Deserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 
-use brackets::bracket_looks;
+use brackets::parser_looks;
 
 // YAML a person could write stays far below each limit; a note over one reads as if it wasn't
 // YAML. Without them a small note can keep the parser busy for minutes.
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
-// The parser looks at every open bracket for each token it reads, and gives up on values
-// nested over 128 deep only at the end.
+// The parser looks at every open bracket and `%` line for each token it reads, and gives up on
+// values nested over 128 deep only at the end.
 const MAX_LOOKS: usize = 32 * MAX_BYTES;
 // Work left once parsed, in bytes: many times what `MAX_BYTES` without aliases comes to.
 const MAX_WORK: usize = 16 * MAX_BYTES;
@@ -30,7 +30,7 @@ pub enum YamlError {
 // Reads YAML from a note or another file people write. The only way in: `serde_norway` alone
 // has no limit on the time and memory some small texts take.
 pub fn read_yaml<T: DeserializeOwned>(text: &str) -> Result<T, YamlError> {
-    if text.len() > MAX_BYTES || bracket_looks(text) > MAX_LOOKS {
+    if text.len() > MAX_BYTES || parser_looks(text) > MAX_LOOKS {
         return Err(YamlError::TooMuch);
     }
     let aliases = text.contains('&') && text.contains('*');
@@ -300,6 +300,9 @@ mod tests {
             ),
             floats,
             maps,
+            // Behind a byte-order mark, neither a new document nor open text.
+            format!("\u{feff}--- '\nb: {}", filled("['a', ", 100_000)),
+            (0..17_000).map(|n| format!("%TAG !{n}! x\n")).collect(),
         ] {
             assert!(too_much(&text), "{}", &text[..40]);
         }
@@ -311,9 +314,43 @@ mod tests {
     #[test]
     fn random_yaml_never_takes_long() {
         let pieces = [
-            "[", "]", "{", "}", "[[[", "\"", "'", "\\", ", ", ": ", "? ", "- ", "\n", "\n  ", " #",
-            "a", "x: ", "1.5", "0x1", "&a ", "*a", "*a, ", "!t ", "|\n", ">\n", "<<: ", "---\n",
-            "é", "\t", "\u{2028}",
+            "[",
+            "]",
+            "{",
+            "}",
+            "[[[",
+            "\"",
+            "'",
+            "\\",
+            ", ",
+            ": ",
+            "? ",
+            "- ",
+            "\n",
+            "\n  ",
+            " #",
+            "a",
+            "x: ",
+            "1.5",
+            "0x1",
+            "&a ",
+            "*a",
+            "*a, ",
+            "!t ",
+            "|\n",
+            ">\n",
+            "<<: ",
+            "---\n",
+            "é",
+            "\t",
+            "\u{2028}",
+            "\u{feff}",
+            "\u{85}",
+            "\r",
+            "...\n",
+            "%TAG ! x\n",
+            "!<a>",
+            "|2-\n",
         ];
         let mut seed = 7_u64;
         let mut below = |limit: usize| {

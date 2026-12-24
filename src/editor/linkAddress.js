@@ -20,6 +20,7 @@ export function isSafeHref(href) {
 // Whether marked's inline `token` is a link or image kept as text with the `plainLink` mark,
 // and saved as written:
 // - a link no app opens;
+// - a reference to a definition `noteLongDefinitions` found (markdownCodec.js);
 // - a link with nothing to click, `[](address)`;
 // - a link whose address, or one inside it, no text would carry, `[$x$](address)`;
 // - an image, loaded only when the reader asks (webImageView.js): that tells its server the
@@ -35,7 +36,9 @@ export function isPlainLink(token) {
     case 'image':
       return true
     case 'link':
-      return !text?.trim() || !isSafeHref(href) || losesAddress(token)
+      return Boolean(
+        token.definition?.tooLong || !text?.trim() || !isSafeHref(href) || losesAddress(token),
+      )
     default:
       return false
   }

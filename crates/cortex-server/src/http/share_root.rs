@@ -83,6 +83,8 @@ pub(crate) async fn with_checked_view<T: Send + 'static>(
             Checked::Passed(id) => id,
             Checked::Failed => return Err(ApiError::Vault(LinkCheck::refusal(guest))),
             Checked::TooLarge => return Err(ApiError::Vault(VaultError::PageTooLarge)),
+            Checked::TooSlow => return Err(ApiError::Vault(VaultError::PageTooSlow)),
+            Checked::Faulty => return Err(ApiError::Vault(VaultError::LinksUncheckable)),
             Checked::Busy => break,
         };
         hosted

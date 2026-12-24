@@ -606,6 +606,11 @@ pub(crate) fn note_links(text: &str) -> HashMap<String, usize> {
     count_links(text, spans(text))
 }
 
+// Where the inside of each link in the note of `text` is.
+pub(crate) fn link_places(text: &str) -> Vec<Range<usize>> {
+    in_note(text, spans(text)).map(|link| link.inner).collect()
+}
+
 fn count_links(text: &str, spans: Vec<Wikilink>) -> HashMap<String, usize> {
     let mut links = HashMap::new();
     for link in in_note(text, spans) {
@@ -1051,7 +1056,7 @@ fn is_attachment_name(value: &str) -> bool {
 }
 
 // `text` with each range, in order, replaced, and where each replacement is.
-fn splice(
+pub(crate) fn splice(
     text: &str,
     targets: impl Iterator<Item = (Range<usize>, impl AsRef<str>)>,
 ) -> (String, Vec<Range<usize>>) {

@@ -92,6 +92,10 @@ fn error_body(error: &ToolError) -> Value {
         ToolError::Vault(error) => {
             let code = error.code();
             let message = match code {
+                ErrorCode::Internal if matches!(error, VaultError::LinksUncheckable) => {
+                    "Nothing was changed, because this page's links could not be checked; the server log has the cause."
+                        .to_owned()
+                }
                 // The raw error is logged, never shown.
                 ErrorCode::Internal => {
                     tracing::error!(%error, "vault storage failure during a tool call");

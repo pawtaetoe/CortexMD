@@ -1,20 +1,28 @@
 // Whether the hidden links of a guest's text stay links once the owner edits the page: the
 // editor reads and writes the whole of it, so a link in a shape it reads otherwise, such as
 // one at the end of a web address, becomes text that projection shows as stored.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::iter::repeat;
+use std::mem::take;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use md_codec::{Limits, Stopped};
 
 use crate::error::{Result, VaultError};
-use crate::notes::projection::{Projection, targets_of, token_counts};
+use crate::notes::align::kept_lines;
+use crate::notes::projection::{
+    Projection, link_key, link_places, splice, targets_of, token_counts,
+};
 use crate::notes::review::{note_text, settled};
-use crate::notes::trial::Trial;
+use crate::notes::trial::{Broken, Trial};
 use crate::store::hash::RevHash;
 
 // Longest one check runs.
 const MAX_TIME: Duration = Duration::from_secs(20);
+// How many bytes a word a link is in has on each side of it.
+const MAX_WORD: usize = 1024;
 
 // A guest's text about to be stored, to be tried away from the vault, as a page of megabytes
 // takes seconds.
@@ -22,18 +30,19 @@ const MAX_TIME: Duration = Duration::from_secs(20);
 pub struct LinkCheck {
     // The note to store, as it is and with its comments settled.
     texts: Vec<String>,
-    // The notes the guest was served, whose links may be in such shapes already.
-    known: Vec<String>,
+    // The note as the guest was served it last, whose links may be in such shapes already.
+    served: Vec<String>,
     // The links the guest can't see as they are, by `link_key`, with how often the text they
-    // sent spells each out itself. 0 for a link to a page `known` hides one to: passing with the
-    // name right but not with another would confirm it.
+    // sent spells each out itself. 0 for a link to a page the texts they were served hide one
+    // to: passing with the name right but not with another would confirm it.
     hidden: BTreeMap<String, usize>,
 }
 
 impl LinkCheck {
     // The check that `stored` needs, at the guest's path `at`, made of their text `sent` and the
-    // owner's links in `known`; `None` when it needs none. Refuses a text with a token left where one of
-    // the owner's links was.
+    // owner's links in `known`, the texts they were served, that of the page as it is now or
+    // the last one first; `None` when it needs none. Refuses a text with a token left where one
+    // of the owner's links was.
     pub(crate) fn of(
         view: &Projection,
         at: &str,
@@ -41,7 +50,8 @@ impl LinkCheck {
         stored: &str,
         known: &[&str],
     ) -> Result<Option<Self>> {
-        if known.contains(&stored) {
+        let served = known.first().copied().unwrap_or_default();
+        if served == stored {
             return Ok(None);
         }
         if leaves_token(view, stored, known) {
@@ -64,7 +74,7 @@ impl LinkCheck {
             .collect();
         Ok((!hidden.is_empty()).then(|| Self {
             texts,
-            known: known.iter().map(|&text| text.to_owned()).collect(),
+            served: forms(served),
             hidden,
         }))
     }
@@ -77,7 +87,7 @@ impl LinkCheck {
             parts.extend(text.len().to_le_bytes());
             parts.extend(text.as_bytes());
         };
-        for texts in [&self.texts, &self.known] {
+        for texts in [&self.texts, &self.served] {
             texts.iter().for_each(|text| add(text));
             add("");
         }
@@ -96,9 +106,9 @@ impl LinkCheck {
         }
     }
 
-    // Whether the owner's next edit leaves every hidden link one, but for those it would break
-    // in a text the guest was served too. Stops where that takes more than about `memory` bytes
-    // or too long, and soon after `goes_on` says nobody waits.
+    // Whether the owner's next edit leaves every hidden link one, but for those the guest was
+    // served where they are now and that it would break there too. Stops where that takes more
+    // than about `memory` bytes or too long, and soon after `goes_on` says nobody waits.
     pub fn passes(
         &self,
         memory: usize,
@@ -109,21 +119,114 @@ impl LinkCheck {
             memory,
             goes_on: Rc::new(move || Instant::now() < until && goes_on()),
         };
-        let trial = Trial::new(self.hidden.keys(), limits);
-        let broken = trial.broken(&self.texts)?;
-        let typed = self.hidden.values();
-        let mut stays: Vec<bool> = broken.iter().zip(typed).map(|(a, b)| a <= b).collect();
-        for known in &self.known {
-            if stays.iter().all(|stays| *stays) {
-                break;
-            }
-            let before = trial.broken(&forms(known))?;
-            for (stays, (count, before)) in stays.iter_mut().zip(broken.iter().zip(before)) {
-                *stays |= *count <= before;
+        let broken = Trial::new(self.hidden.keys(), &limits).broken(&self.texts)?;
+        let mut lost = self.hidden.clone();
+        let mut broken = broken.into_iter();
+        lost.retain(|_, typed| broken.next().is_some_and(|ways| !fits(&ways, &[*typed; _])));
+        if lost.is_empty() {
+            return Ok(true);
+        }
+        let mut kept = Vec::new();
+        let (texts, served): (Vec<String>, Vec<String>) = self
+            .texts
+            .iter()
+            .zip(self.served.iter().chain(repeat(&self.served[0])))
+            .map(|(text, served)| told_apart(text, served, &lost, &mut kept))
+            .unzip();
+        if kept.is_empty() {
+            return Ok(false);
+        }
+        let mut most: Vec<Broken> = lost.values().map(|typed| [*typed; 8]).collect();
+        most.extend(Trial::new(kept.iter(), &limits).broken(&served)?);
+        let broken = Trial::new(lost.keys().chain(&kept), &limits).broken(&texts)?;
+        Ok(broken
+            .iter()
+            .zip(&most)
+            .all(|(ways, most)| fits(ways, most)))
+    }
+}
+
+fn fits(broken: &Broken, most: &Broken) -> bool {
+    broken.iter().zip(most).all(|(broken, most)| broken <= most)
+}
+
+// `text` and the `served` one with each of `links` that is in both in the same place, on its
+// line or at least in its word, given a name of its own there, added to `names`.
+fn told_apart(
+    text: &str,
+    served: &str,
+    links: &BTreeMap<String, usize>,
+    names: &mut Vec<String>,
+) -> (String, String) {
+    let places = |text: &str| -> Vec<Range<usize>> {
+        let mut places = link_places(text);
+        places.retain(|place| links.contains_key(&link_key(&text[place.clone()])));
+        places
+    };
+    let (new, old) = (places(text), places(served));
+    let mut pairs: Vec<Option<usize>> = vec![None; new.len()];
+    let mut left = vec![true; old.len()];
+    for (line, start) in kept_lines(served, text) {
+        let first = old.partition_point(|place| place.start < line.start);
+        for at in (first..old.len()).take_while(|at| old[*at].start < line.end) {
+            let place = start + old[at].start - line.start;
+            if let Ok(to) = new.binary_search_by_key(&place, |place| place.start)
+                && pairs[to].is_none()
+                && take(&mut left[at])
+            {
+                pairs[to] = Some(at);
             }
         }
-        Ok(stays.iter().all(|stays| *stays))
     }
+    let mut words: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for at in (0..old.len()).filter(|at| left[*at]) {
+        if let Some(word) = word(served, &old[at]) {
+            words.entry(word).or_default().push_back(at);
+        }
+    }
+    for (pair, place) in pairs
+        .iter_mut()
+        .zip(&new)
+        .filter(|(pair, _)| pair.is_none())
+    {
+        *pair = word(text, place)
+            .and_then(|word| words.get_mut(&word))
+            .and_then(VecDeque::pop_front);
+    }
+    let (mut in_new, mut in_old) = (Vec::new(), Vec::new());
+    for (place, at) in new.into_iter().zip(pairs) {
+        let Some(at) = at else { continue };
+        let named = |place: &Range<usize>, text: &str| {
+            (
+                place.clone(),
+                format!("k{}k{}", names.len(), &text[place.clone()]),
+            )
+        };
+        let (new, old) = (named(&place, text), named(&old[at], served));
+        names.push(link_key(&new.1));
+        in_new.push(new);
+        in_old.push(old);
+    }
+    in_old.sort_by_key(|(place, _)| place.start);
+    (
+        splice(text, in_new.into_iter()).0,
+        splice(served, in_old.into_iter()).0,
+    )
+}
+
+// What the link at `place` is written in, up to spaces and tags, and where in it the link is;
+// `None` when that is far longer than any word, as looking at each such link would take long.
+fn word<'a>(text: &'a str, place: &Range<usize>) -> Option<(&'a str, usize)> {
+    let ends = |byte: &u8| byte.is_ascii_whitespace() || matches!(byte, b'<' | b'>');
+    let (before, after) = (
+        &text.as_bytes()[..place.start],
+        &text.as_bytes()[place.end..],
+    );
+    let start = before.iter().rev().take(MAX_WORD).position(ends);
+    let end = after.iter().take(MAX_WORD).position(ends);
+    let start = start.or((before.len() < MAX_WORD).then_some(before.len()))?;
+    let end = end.or((after.len() < MAX_WORD).then_some(after.len()))?;
+    Some((&text[place.start - start..place.end + end], start))
 }
 
 // The note of `text` as it is, then once its comments are settled.
@@ -204,6 +307,8 @@ pub(crate) mod tests {
             // Read as code here, so its token would stay for good.
             "`LINK`\n",
             "<mark data-c=\"c1\">https://a.b/</mark>LINK\n",
+            "[](http://x.y)LINK\n",
+            "\\[a](http://x.y)LINK\n",
         ] {
             assert!(!may_store(PAGE, sent), "{sent}");
         }
@@ -239,6 +344,7 @@ pub(crate) mod tests {
             "# LINK\n\n- [ ] LINK\n\n| a | b |\n| --- | --- |\n| x | y |\n\nLINK\n",
             "> [!note] LINK\n> LINK\n\n```\n[[Page]]\n```\n\nLINK `[[Page]]`\n",
             "[https://example.com/](https://example.com/) LINK\n",
+            "[site](https://example.com/)LINK\n",
         ] {
             assert!(may_store(PAGE, sent), "{sent}");
         }
@@ -282,6 +388,51 @@ pub(crate) mod tests {
             served,
             "https://example.com/LINK https://example.com/LINK\n"
         ));
+    }
+
+    // Else a guest makes such a place first, or finds one of the owner's, and puts another way to
+    // break the link in it.
+    #[test]
+    fn a_broken_link_of_the_page_excuses_no_other() {
+        for (served, sent) in [
+            ("See $HOME/[[hr/pay]]/$PATH now.\n", "https://a.b/LINK\n"),
+            ("Pay $[[hr/pay]]$ now.\n", "Pay https://a.b/LINK now.\n"),
+            ("$$\n[[hr/pay]]\n$$\n", "https://a.b/LINK\n"),
+            ("Pay $[[hr/pay]]$ now.\n", "[^1]: $LINK$\n"),
+            ("Pay $[[hr/pay]]$ now.\n", "```\nLINK\n```\n\n$LINK$\n"),
+            // What the owner's editor makes of the first step below.
+            (
+                "&lt;!--\n\n\thttps://a.b/[[hr/pay]]\n",
+                "https://a.b/LINK\n",
+            ),
+            (PAGE, "<!--\n\n\thttps://a.b/LINK\n"),
+            // A word typed before the marks, or a list made of the line before, does it here.
+            (PAGE, "</a>**<b>https://a.b/LINK<b>***\n"),
+            (PAGE, "a\n\n      ~~~LINK\n"),
+            (PAGE, "a\n\n    - ```\n    \t    LINK\n"),
+            (PAGE, "a\n\n     ```\n    LINK\n"),
+            (PAGE, "a\n\n    \u{2028}```LINK\n"),
+        ] {
+            assert!(!may_store(served, sent), "{served} {sent}");
+        }
+    }
+
+    #[test]
+    fn a_page_with_broken_links_takes_other_edits() {
+        for (served, sent) in [
+            (
+                "a $HOME/[[hr/pay]]/$PATH b\n",
+                "New.\n\nx $HOME/LINK/$PATH y\n",
+            ),
+            ("Pay $[[hr/pay]]$ now.\n", "LINK\n\nPay $LINK$ today.\n"),
+            ("a\n\n$$\n[[hr/pay]]\n$$\n", "$$\nLINK\n$$\n\nb\n"),
+            (
+                "- https://a.b/[[hr/pay]]\n- b\n",
+                "- b\n- <mark data-c=\"c1\">https://a.b/LINK</mark>\n",
+            ),
+        ] {
+            assert!(may_store(served, sent), "{served} {sent}");
+        }
     }
 
     #[test]

@@ -44,6 +44,11 @@ pub enum VaultError {
     // A guest's text of a page (`Projection::check_size`).
     #[error("this page is too large for a guest to save; its owner can")]
     PageTooLarge,
+    #[error("this page took too long to check for a guest to save; its owner can")]
+    PageTooSlow,
+    // The check of a guest's links failed by a fault of its own.
+    #[error("the links of a guest's text could not be checked")]
+    LinksUncheckable,
     #[error("{0} isn't a PNG, JPEG, GIF, WebP or SVG image, so it can't be a cover")]
     NotAnImage(String),
     #[error(
@@ -202,7 +207,7 @@ impl VaultError {
             Self::AmbiguousQuote { .. } => ErrorCode::AmbiguousQuote,
             Self::Conflict { .. } => ErrorCode::Conflict,
             Self::ResyncRequired => ErrorCode::ResyncRequired,
-            Self::TooLarge { .. } | Self::PageTooLarge => ErrorCode::TooLarge,
+            Self::TooLarge { .. } | Self::PageTooLarge | Self::PageTooSlow => ErrorCode::TooLarge,
             Self::NotAnImage(_) => ErrorCode::NotAnImage,
             Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => {
                 ErrorCode::FrontmatterInvalid
@@ -214,7 +219,9 @@ impl VaultError {
             Self::FormatUnreadable => ErrorCode::FormatUnreadable,
             Self::FileInUse(_) => ErrorCode::FileInUse,
             Self::ReadOnlyFile(_) => ErrorCode::NotWritable,
-            Self::LinksUnchecked(_) | Self::Io(_) | Self::Db(_) => ErrorCode::Internal,
+            Self::LinksUnchecked(_) | Self::LinksUncheckable | Self::Io(_) | Self::Db(_) => {
+                ErrorCode::Internal
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ function mergedText(base, theirs, mine) {
 function saverFor(savePage, loaded = LOADED) {
   const editor = { body: 'One.\n' }
   const events = { states: [], merged: [], replaced: [], lost: [] }
+  vi.stubGlobal('window', new EventTarget())
   const saver = new PageSaver({
     api: { savePage },
     path: 'plan.md',
@@ -207,6 +208,47 @@ describe('PageSaver', () => {
     expect(savePage).toHaveBeenLastCalledWith('plan.md', 'Two, longer.\n', 'r1', 'Bob')
     expect(events.states.at(-1)).toBe('saved')
     expect(saver.hasUnsaved).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it('waits as long when typing goes on while the busy server answers', async () => {
+    vi.useFakeTimers()
+    let refuse
+    const savePage = vi.fn(() => new Promise((_resolve, reject) => (refuse = reject)))
+    const { saver, editor } = saverFor(savePage)
+    editor.body = 'Two.\n'
+    saver.flush()
+    editor.body = 'Two, longer.\n'
+    saver.schedule()
+    refuse(new LinkError(429))
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(savePage).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(savePage).toHaveBeenCalledTimes(2)
+    refuse(new LinkError(429))
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(savePage).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(savePage).toHaveBeenCalledTimes(3)
+    vi.useRealTimers()
+  })
+
+  it('asks before leaving while text waits to be saved, its page closed or not', async () => {
+    vi.useFakeTimers()
+    const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    const savePage = vi.fn().mockRejectedValue(new LinkError(429))
+    const { saver, editor } = saverFor(savePage)
+    expect(asks()).toBe(false)
+    editor.body = 'Two.\n'
+    expect(asks()).toBe(true)
+    await saver.close()
+    expect(asks()).toBe(true)
+    savePage.mockImplementation(async (_path, text) => ({ text, rev: 'r2' }))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(asks()).toBe(false)
+    // Nothing of a closed page asks any more.
+    editor.body = 'Three.\n'
+    expect(asks()).toBe(false)
     vi.useRealTimers()
   })
 

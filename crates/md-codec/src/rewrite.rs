@@ -11,6 +11,8 @@ use crate::serialize::{Writer, serialize};
 pub struct Rewrite<const N: usize> {
     // `Document::links` of what was read.
     pub links: Vec<String>,
+    // `Document::spelled_links` of it.
+    pub spelled: Vec<String>,
     // `serialize` of what was read, as each document `edit` made of it.
     pub written: [String; N],
 }
@@ -32,11 +34,15 @@ pub fn rewrite<const N: usize>(
         }
         meter::hold_only(markdown.len());
         let document = Parser::parse(markdown);
-        let links = document.links();
+        let (links, spelled) = (document.links(), document.spelled_links());
         // `edit` makes copies.
         meter::charge(N.saturating_sub(1) * meter::held());
         let written = edit(document).map(serialize);
-        Rewrite { links, written }
+        Rewrite {
+            links,
+            spelled,
+            written,
+        }
     })
 }
 
@@ -45,13 +51,19 @@ fn in_parts<const N: usize>(
     markdown: &str,
     edit: impl Fn(Document) -> [Document; N],
 ) -> Option<Rewrite<N>> {
-    let mut links = Vec::new();
+    let (mut links, mut spelled) = (Vec::new(), Vec::new());
     let mut kept = 2 * markdown.len();
     let mut writers = [(); N].map(|()| Writer::default());
     let apart = Parser::parse_apart(markdown, |part, size| {
-        for link in part.links() {
-            kept += size_of::<String>() + link.len();
-            links.push(link);
+        for (held, found) in [
+            (&mut links, part.links()),
+            (&mut spelled, part.spelled_links()),
+        ] {
+            kept += found
+                .iter()
+                .map(|link| size_of::<String>() + link.len())
+                .sum::<usize>();
+            held.extend(found);
         }
         let blocks = part.content.len();
         let mut settled = true;
@@ -73,6 +85,7 @@ fn in_parts<const N: usize>(
     }
     Some(Rewrite {
         links,
+        spelled,
         written: written.map(Option::unwrap_or_default),
     })
 }

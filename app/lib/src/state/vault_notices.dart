@@ -168,6 +168,8 @@ const saveRefusals = {
   "a link to a page its owner hasn't shared would stop being a link there": 'A link on this page would stop working where you put it. Leave a space between it and any web address, and keep it out of code, formulas and footnotes. If it still can’t be saved, undo your last change near the link.',
   'this page is too large for a guest to save; its owner can':
       'This page is too large to save here. Shorten it.',
+  'this page took too long to check for a guest to save; its owner can':
+      'The server took too long to check this page. Shorten it, or undo your last change.',
 };
 
 // Why the page `name` stays unsynced and what to do. The owner's version is on the page

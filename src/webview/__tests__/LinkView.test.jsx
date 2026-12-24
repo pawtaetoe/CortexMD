@@ -370,6 +370,14 @@ describe('LinkView', () => {
         () => new Response('length limit exceeded', { status: 413 }),
         'too large to save here',
       ],
+      [
+        'too slow to check',
+        () => {
+          const message = 'this page took too long to check for a guest to save; its owner can'
+          return json(413, { code: 'TOO_LARGE', message })
+        },
+        'took too long to check this page',
+      ],
     ])('says why a save can’t go through: %s', async (_name, refusal, words) => {
       serve({ level: 'write' })
       let answer = refusal

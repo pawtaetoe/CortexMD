@@ -62,6 +62,20 @@ impl Document {
         }
         links
     }
+
+    // The inside of each `[[link]]` that is only text here, which an edit there may escape.
+    pub fn spelled_links(&self) -> Vec<String> {
+        let mut links = Vec::new();
+        let mut left: Vec<&Node> = self.content.iter().collect();
+        while let Some(node) = left.pop() {
+            match &node.kind {
+                NodeKind::Text { text, .. } if text.contains("[[") => links.extend(links_in(text)),
+                NodeKind::CodeBlock { attrs, .. } if attrs.source => {}
+                kind => left.extend(kind.content().into_iter().flatten()),
+            }
+        }
+        links
+    }
 }
 
 fn links_in(markdown: &str) -> impl Iterator<Item = String> {

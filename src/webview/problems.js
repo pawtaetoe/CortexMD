@@ -41,10 +41,17 @@ function refusalIn(words, error) {
 const TOO_LARGE_TO_SAVE =
   'This page is too large to save here. Shorten it, and copy any text you want to keep before you leave the page.'
 
+// The end of the server's message when the page is not too large, but took it too long.
+const TOO_SLOW = 'took too long to check for a guest to save; its owner can'
+const TOO_SLOW_TO_SAVE =
+  'The server took too long to check this page. Shorten it, or undo your last change, and copy any text you want to keep before you leave the page.'
+
 // Why the server won't store the page as typed and what to change, when a retry can't work.
 // The size limit answers with its status alone, before the server reads the page.
-export const saveRefusal = (error) =>
-  error?.status === 413 ? TOO_LARGE_TO_SAVE : refusalIn(SAVE_REFUSALS, error)
+export function saveRefusal(error) {
+  if (error?.status !== 413) return refusalIn(SAVE_REFUSALS, error)
+  return error.serverMessage?.endsWith(TOO_SLOW) ? TOO_SLOW_TO_SAVE : TOO_LARGE_TO_SAVE
+}
 
 export function problemText(error) {
   if (error instanceof TypeError) {

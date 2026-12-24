@@ -25,6 +25,11 @@ export class PageSaver {
   #running = null
   #again = false
   #waitMs = FIRST_WAIT_MS
+  #closed = false
+  // Leaving with edits not yet saved asks first.
+  #ask = (event) => {
+    if (this.hasUnsaved) event.preventDefault()
+  }
 
   constructor({
     api,
@@ -50,6 +55,7 @@ export class PageSaver {
     this.#take(loaded)
     // The body as the codec writes it, so loading alone never saves.
     this.savedBody = currentBody()
+    window.addEventListener('beforeunload', this.#ask)
   }
 
   // A file from the server becomes the base the next save merges from.
@@ -89,6 +95,7 @@ export class PageSaver {
     }
     this.#running = this.#saveLoop().finally(() => {
       this.#running = null
+      this.#letGo()
     })
     return this.#running
   }
@@ -147,6 +154,8 @@ export class PageSaver {
 
   #failed(error) {
     if (error?.status === 429) {
+      // Typing during this save has set it.
+      clearTimeout(this.#timer)
       this.#report({ kind: 'waiting' })
       this.#timer = setTimeout(() => this.flush(), this.#waitMs)
       this.#waitMs = Math.min(2 * this.#waitMs, LONGEST_WAIT_MS)
@@ -186,7 +195,15 @@ export class PageSaver {
     this.onChange(state)
   }
 
-  stop() {
-    clearTimeout(this.#timer)
+  // Its page closes: what is left is saved, and asked about until then.
+  close() {
+    this.#closed = true
+    return this.flush()
+  }
+
+  #letGo() {
+    if (this.#closed && this.state?.kind !== 'waiting') {
+      window.removeEventListener('beforeunload', this.#ask)
+    }
   }
 }

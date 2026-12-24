@@ -147,8 +147,7 @@ export function PageContent({
     return () => {
       editor.off('update', edited)
       currentDoc()
-      pageSaver.flush()
-      pageSaver.stop()
+      pageSaver.close()
       if (saver.current === pageSaver) saver.current = null
     }
   }, [editor, writable, api, path, loaded, show, onLost, identity])
@@ -197,16 +196,6 @@ export function PageContent({
       heading.current.focus({ preventScroll: true })
     }
   }, [focusTitle])
-
-  // Leaving with edits not yet saved asks first.
-  useEffect(() => {
-    if (!writable) return undefined
-    const guard = (event) => {
-      if (saver.current?.hasUnsaved) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [writable])
 
   // Someone else changed this page: shown at once, unless this browser has edits pending,
   // which the next save merges with theirs.

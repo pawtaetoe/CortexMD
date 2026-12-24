@@ -861,6 +861,8 @@ impl CortexMcp {
                 Checked::Passed(id) => id,
                 Checked::Failed => return Err(LinkCheck::refusal(&side.name(path)).into()),
                 Checked::TooLarge => return Err(VaultError::PageTooLarge.into()),
+                Checked::TooSlow => return Err(VaultError::PageTooSlow.into()),
+                Checked::Faulty => return Err(VaultError::LinksUncheckable.into()),
                 Checked::Busy => break,
             };
             self.on_side(side.clone(), access, move |vault, _, _| {

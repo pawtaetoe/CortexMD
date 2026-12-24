@@ -33,8 +33,11 @@ pub enum Checked {
     // The id to let its text be stored with.
     Passed(RevHash),
     Failed,
-    // It takes more memory or time than there is for one.
+    // It takes more memory than there is for one.
     TooLarge,
+    TooSlow,
+    // A fault of the server's own, logged.
+    Faulty,
     // The guest has too many waiting already.
     Busy,
 }
@@ -86,29 +89,39 @@ impl Drop for Asker {
 // Runs `check` for `guest`, whose name no other guest has. What it holds is let go once the
 // work ends, not when the caller stops waiting.
 pub async fn passed(check: LinkCheck, guest: &str) -> Checked {
+    let check = move |memory: usize, gone: Arc<AtomicBool>| {
+        let passes = check.passes(memory, move || !gone.load(Ordering::Relaxed))?;
+        Ok(passes.then(|| check.id()))
+    };
+    in_turn(check, guest).await
+}
+
+// `check` gets its memory and whether whoever waited has gone.
+async fn in_turn<C>(check: C, guest: &str) -> Checked
+where
+    C: Fn(usize, Arc<AtomicBool>) -> Result<Option<RevHash>, Stopped> + Send + 'static,
+{
     let Some((turn, one)) = Turn::take(guest) else {
         return Checked::Busy;
     };
-    run(check, turn, one).await.unwrap_or(Checked::Failed)
+    run(check, turn, one).await.unwrap_or(Checked::Faulty)
 }
 
-async fn run(check: LinkCheck, turn: Turn, one: Arc<Semaphore>) -> Option<Checked> {
+async fn run<C>(check: C, turn: Turn, one: Arc<Semaphore>) -> Option<Checked>
+where
+    C: Fn(usize, Arc<AtomicBool>) -> Result<Option<RevHash>, Stopped> + Send + 'static,
+{
     let gone = Arc::new(AtomicBool::new(false));
     let _asker = Asker(Arc::clone(&gone));
     let one = one.acquire_owned().await.ok()?;
     let mut held = (check, turn, one);
     for (lane, memory) in [(&LIGHT_CHECKS, LIGHT_MEMORY), (&HEAVY_CHECKS, HEAVY_MEMORY)] {
         let gone = Arc::clone(&gone);
-        let (passed, back) = work(lane, move || {
-            let check = &held.0;
-            let passes = check.passes(memory, move || !gone.load(Ordering::Relaxed));
-            (passes.map(|passes| passes.then(|| check.id())), held)
-        })
-        .await?;
+        let (passed, back) = work(lane, move || (held.0(memory, gone), held)).await?;
         match passed {
             Ok(passed) => return Some(passed.map_or(Checked::Failed, Checked::Passed)),
             Err(Stopped::TooLarge) => held = back,
-            Err(Stopped::Ended) => break,
+            Err(Stopped::Ended) => return Some(Checked::TooSlow),
         }
     }
     Some(Checked::TooLarge)
@@ -204,6 +217,17 @@ mod tests {
             passed(check(&deep), "dan").await,
             Checked::TooLarge
         ));
+    }
+
+    #[tokio::test]
+    async fn a_check_out_of_time_or_that_panics_is_no_broken_link() {
+        let slow = in_turn(|_, _| Err(Stopped::Ended), "eve").await;
+        assert!(matches!(slow, Checked::TooSlow));
+        let faulty = in_turn(|_, _| panic!("a fault"), "eve").await;
+        assert!(matches!(faulty, Checked::Faulty));
+        // Neither holds up the guest's next save.
+        let next = passed(check("LINK"), "eve").await;
+        assert!(matches!(next, Checked::Passed(_)));
     }
 
     #[tokio::test]

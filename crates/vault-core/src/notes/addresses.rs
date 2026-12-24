@@ -2,8 +2,10 @@
 // with the hidden link's token in the text as text: `[a/\[\[?…\]\]](a/[[?…]])`. Put back as it
 // was served, as nothing would tell the owner's link from that text.
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::iter;
+
+use crate::notes::projection::{link_key, link_places};
 
 const SCHEMES: [&str; 3] = ["https://", "http://", "www."];
 // What the editor puts before the address of one that starts with `www.`.
@@ -72,6 +74,36 @@ fn addresses(text: &str) -> impl Iterator<Item = &str> {
                 .map(|at| &run[..=ended.len() + at]);
             iter::once(ended).chain(closed)
         })
+}
+
+// How often the note of `text` holds each link, by `link_key`, with an address right before it:
+// a mark or letter that comes or goes between them makes the link part of the address. One in a
+// written link `[label](address)` ends there, but one with an empty label is none to the editor.
+pub(crate) fn joined_links(text: &str) -> HashMap<String, usize> {
+    let mut joined = HashMap::new();
+    let (mut from, mut in_address) = (0, false);
+    for place in link_places(text) {
+        let before = &text[from..place.start];
+        let word = before
+            .rsplit(|c: char| c.is_whitespace() || c == '<')
+            .next()
+            .unwrap_or(before);
+        let written = word.rfind("](").and_then(|at| {
+            let end = word[at..].find(')')?;
+            let (label, _) = before.rsplit_once("](")?;
+            let open = label.rfind('[')?;
+            let is_label = !label.ends_with(['[', '\\']) && !label[..open].ends_with('\\');
+            is_label.then_some(&word[at + end..])
+        });
+        in_address &= word.len() == before.len() && written.is_none();
+        let word = written.unwrap_or(word);
+        in_address |= SCHEMES.iter().any(|scheme| word.contains(scheme));
+        from = place.start;
+        if in_address {
+            *joined.entry(link_key(&text[place])).or_default() += 1;
+        }
+    }
+    joined
 }
 
 // The words of a link written `[label](target)…` without its escapes, and how long the target

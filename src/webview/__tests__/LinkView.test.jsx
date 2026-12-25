@@ -138,6 +138,15 @@ const treeLink = (name) =>
 const press = (target, key, options = {}) =>
   target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }))
 
+// Types `password` into the locked form and submits it.
+async function submitPassword(password) {
+  const field = container.querySelector('input[type="password"]')
+  await act(async () => type(field, password))
+  await act(async () => field.form.requestSubmit())
+  await settle()
+  return field
+}
+
 describe('LinkView', () => {
   it('says only that a link no longer works', async () => {
     routes = {}
@@ -164,15 +173,6 @@ describe('LinkView', () => {
     expect(text()).toContain('Shared by Alice Moreau from CortexMD')
     expect(text()).toContain('Read only')
   })
-
-  // Types `password` into the locked form and submits it.
-  async function submitPassword(password) {
-    const field = container.querySelector('input[type="password"]')
-    await act(async () => type(field, password))
-    await act(async () => field.form.requestSubmit())
-    await settle()
-    return field
-  }
 
   it('a right password that doesn’t open the page says why and can be tried again', async () => {
     serve({ locked: true })
@@ -433,6 +433,113 @@ describe('LinkView', () => {
       await act(async () => button('Dismiss').click())
       expect(text()).not.toContain('weren’t saved')
       expect(asks()).toBe(false)
+    })
+
+    describe('text no save stored', () => {
+      const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      const notices = () => [...container.querySelectorAll('main section h2')]
+      const follow = async (name) => {
+        await act(async () => treeLink(name).click())
+        await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+        await settle()
+      }
+      const type = (words) => act(async () => editorOf().commands.insertContentAt(1, words))
+      // Saves as the server does without other changes.
+      const store = (_url, init) => json(200, { text: JSON.parse(init.body).text, rev: 'r2' })
+
+      it('stays through other saves until its page is saved with it', async () => {
+        serve({ level: 'write' })
+        routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+        await render()
+        await type('Typed. ')
+        await follow('Budget')
+        await untilSaves(1)
+        expect(notices()).toHaveLength(1)
+
+        // The same page saved without it, and another page with it.
+        routes['PUT api/page'] = store
+        await type('Typed. ')
+        await untilSaves(2)
+        await follow('Q4 plan')
+        await type('Other. ')
+        await untilSaves(3)
+        expect(notices()).toHaveLength(1)
+        expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+
+        await act(async () => editorOf().commands.deleteRange({ from: 1, to: 8 }))
+        await type('Typed. ')
+        await untilSaves(4)
+        expect(notices()).toHaveLength(0)
+        expect(asks()).toBe(false)
+      })
+
+      it('shows once after the link locks and opens again, until it is dismissed', async () => {
+        serve({ level: 'write', locked: true })
+        await render()
+        await submitPassword('correct horse battery')
+        routes['PUT api/page'] = () => json(401)
+        await type('Typed. ')
+        await untilSaves(1)
+        expect(text()).toContain('Enter the password')
+        expect(text()).not.toContain('Typed. ')
+
+        await submitPassword('correct horse battery')
+        expect(notices()).toHaveLength(1)
+        await act(async () => button('Dismiss').click())
+        await type('More. ')
+        // Closing the page tried its save once more.
+        await untilSaves(3)
+        await submitPassword('correct horse battery')
+        // Only the new text is back.
+        expect(notices()).toHaveLength(1)
+        expect(container.querySelector('pre').textContent).toContain('More. This is')
+      })
+
+      it('keeps the text of a conflict when another page is opened', async () => {
+        serve({ level: 'write' })
+        routes['PUT api/page'] = () => json(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r2' })
+        await render()
+        await type('Typed. ')
+        await untilSaves(1)
+        expect(notices()[0].textContent).toContain('Someone else changed this page')
+        expect(editorOf().getText()).toBe('Theirs.')
+
+        await follow('Budget')
+        expect(notices()[0].textContent).toContain('Someone else changed “Q4 plan”')
+        expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+        expect(asks()).toBe(true)
+        await act(async () => button('Dismiss').click())
+        expect(notices()).toHaveLength(0)
+        expect(asks()).toBe(false)
+      })
+    })
+
+    it('sends which of the places showing its words a comment is on', async () => {
+      serve({ level: 'write' })
+      const page = 'The plan is in [the plan](https://x.y).\n'
+      routes['GET api/page'] = () => json(200, { path: 'plan.md', text: page, rev: 'r1' })
+      routes['PUT api/page'] = (_url, init) =>
+        json(200, { text: JSON.parse(init.body).text, rev: 'r2' })
+      Range.prototype.getBoundingClientRect = () => new DOMRect()
+      await render()
+      await act(async () => {
+        const linked = container.querySelector('.note-content a').firstChild
+        document.getSelection().setBaseAndExtent(linked, 4, linked, 8)
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      await act(async () => button('Comment').click())
+      const field = container.querySelector('textarea[aria-label="New comment"]')
+      await act(async () => type(field, 'This one'))
+      // Typed before it is sent, so the place counts from the page as it is then.
+      await act(async () => editorOf().commands.insertContentAt(1, 'A plan. '))
+      await act(async () => field.form.requestSubmit())
+      await settle()
+      const sent = calls.filter((call) => call.path.endsWith('/api/comments')).at(-1)
+      expect(JSON.parse(sent.init.body)).toMatchObject({
+        anchor: 'plan',
+        place: { nth: 2, of: 3 },
+      })
+      delete Range.prototype.getBoundingClientRect
     })
 
     it.each([

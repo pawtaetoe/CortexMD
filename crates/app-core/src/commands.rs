@@ -8,8 +8,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
     ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
-    YamlMapping, YamlValue, calendar_of, check_frontmatter, edit_frontmatter, is_conflict_copy,
-    is_date, media_size, review_entries, review_threads, with_frontmatter,
+    YamlMapping, YamlValue, block_last, calendar_of, check_frontmatter, edit_frontmatter,
+    is_conflict_copy, is_date, media_size, review_entries, review_threads, with_frontmatter,
 };
 
 use crate::comment_queue::{CommentOp, Sent};
@@ -225,6 +225,7 @@ impl NoteParts {
                 ),
             )
         })?;
+        let text = block_last(&text);
         let envelope = Envelope::split(&text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
         let review = envelope.review.unwrap_or_default();
@@ -1088,7 +1089,7 @@ impl App {
         copy_base: NoteParts,
     ) -> CommandResult<NoteParts> {
         let (side, path, copy) = same_side(&path, &copy)?;
-        let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+        let expected = version_hash(&base.rev)?;
         let copy_expected = RevHash::of(
             copy_base
                 .assemble(&copy_base.frontmatter, &copy_base.body)
@@ -1686,6 +1687,33 @@ mod tests {
             }]),
         );
         assert_eq!(json!(parts("Plain.\n"))["reviews"], json!([]));
+    }
+
+    // Another program added a line below the comments; the lone backtick would pair up with
+    // that line if the two joined.
+    #[test]
+    fn comments_above_note_text_are_listed_and_kept_by_a_save() {
+        const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “Page” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+        let heading = "# <mark data-c=\"c1\">Page</mark>\n";
+        let page = format!("{heading}\nDon't use the ` key.\n\n{BLOCK}Uses `[[wiki]]`.\n");
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), &page).unwrap();
+        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
+        let path = VaultPath::parse("a.md").unwrap();
+        let hits = vault.search("wiki", 5).unwrap();
+        assert_eq!(hits[0].open_reviews, 1);
+
+        let note = NoteParts::from_bytes(&path, vault.read(&path).unwrap().0).unwrap();
+        assert_eq!(json!(note)["reviews"][0]["comments"][0]["text"], "Hi.");
+        assert!(!note.body.contains("cortex-review"));
+        let base = note.assemble(&note.frontmatter, &note.body);
+        let edited = note.edited("", &note.body.replace("Uses", "Has"));
+        let saved = save(&mut vault, &path, &base, &edited, "laptop").unwrap();
+        assert!(matches!(saved, EditorSave::Saved { merged: false, .. }));
+        let below = "Don't use the ` key.\n\nHas `[[wiki]]`.\n\n";
+        let stored = String::from_utf8(vault.read(&path).unwrap().0).unwrap();
+        assert_eq!(stored, format!("{heading}\n{below}{BLOCK}"));
     }
 
     #[test]

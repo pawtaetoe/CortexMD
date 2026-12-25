@@ -884,7 +884,7 @@ fn kept_originals<'t>(
 }
 
 // Where the lines of a text start, which of them are rows of a table and which hold a `|`.
-struct Tables {
+pub(crate) struct Tables {
     starts: Vec<usize>,
     rows: Vec<bool>,
     piped: Vec<bool>,
@@ -892,7 +892,7 @@ struct Tables {
 
 impl Tables {
     // The rows as the editor writes them, each with a `|` before its first cell.
-    fn of(text: &str) -> Self {
+    pub(crate) fn of(text: &str) -> Self {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let starts = lines
             .iter()
@@ -925,7 +925,7 @@ impl Tables {
 
     // The owner's `raw` for a link now at `at`. In a table the `|` before an alias is escaped, or
     // it ends the cell; anywhere else the escape would be part of the link's target.
-    fn fitted<'r>(&self, raw: &'r str, at: usize) -> Cow<'r, str> {
+    pub(crate) fn fitted<'r>(&self, raw: &'r str, at: usize) -> Cow<'r, str> {
         if !raw.contains('|') {
             return Cow::Borrowed(raw);
         }

@@ -5,9 +5,12 @@ use super::{Vault, slug_of};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::Envelope;
-use crate::notes::mentions::{body_mentions, link_every_mention, link_mention};
+use crate::notes::linking::{
+    has_linkable_mention, link_every_mention, link_mention, linkable_mentions,
+};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::AgentOp;
+use crate::notes::review::block_last;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 
@@ -57,7 +60,7 @@ pub struct LinkedPage {
 }
 
 impl Vault {
-    // Pages whose text names the page at `path` by its title without linking it, by title:
+    // Pages whose text names the page at `path` by its title where it could be a link, by title:
     // at most `limit`, starting from `from` (0, or a list's `next`). Templates and the page
     // itself are left out. A `limit` of 0 asks for nothing and gets an empty list.
     pub fn unlinked_mentions(
@@ -73,6 +76,7 @@ impl Vault {
                 next: None,
             });
         }
+        let slug = slug_of(path);
         let mut pages = Vec::new();
         let mut offset = from;
         loop {
@@ -81,10 +85,10 @@ impl Vault {
                     .mention_candidates(&name, path.as_str(), offset, CANDIDATE_BATCH)?;
             let fetched = batch.len();
             for (index, (note, _)) in batch.into_iter().enumerate() {
-                if body_mentions(&note.body, &name).is_empty() {
+                if !has_linkable_mention(&note.body, &name, slug) {
                     continue;
                 }
-                if let Some(page) = self.mentioning_page(&note.path, note.title, &name)? {
+                if let Some(page) = self.mentioning_page(&note.path, note.title, &name, slug)? {
                     pages.push(page);
                 }
                 if pages.len() == limit {
@@ -106,7 +110,7 @@ impl Vault {
 
     // Makes the mention at `start` of the body of `page`, still at `expected`, a link to the
     // page at `target`, keeping its text: STALE_REV if the page changed since, NOT_FOUND if
-    // no unlinked mention of the target's title starts there.
+    // no unlinked mention of the target's title that can be a link starts there.
     pub fn link_mention(
         &mut self,
         page: &VaultPath,
@@ -117,6 +121,7 @@ impl Vault {
     ) -> Result<LinkedPage> {
         let name = self.page_name(target)?;
         let text = self.read_for_edit(page, AgentOp::PatchReplace, expected, actor)?;
+        let text = block_last(&text);
         let envelope = Envelope::split(&text);
         let body = link_mention(envelope.body, &name, start, slug_of(target)).ok_or_else(|| {
             VaultError::NotFound(format!("a mention of {name} in {}", page.as_str()))
@@ -153,6 +158,7 @@ impl Vault {
                     Err(VaultError::NotFound(_)) => continue,
                     result => result?,
                 };
+                let text = block_last(&text);
                 let envelope = Envelope::split(&text);
                 let Some(body) = link_every_mention(envelope.body, &name, &slug) else {
                     continue;
@@ -206,6 +212,7 @@ impl Vault {
     // LINK_ALL_LIMIT.
     fn mentioning_paths(&self, path: &VaultPath) -> Result<Vec<String>> {
         let name = self.page_name(path)?;
+        let slug = slug_of(path);
         let mut paths = Vec::new();
         let mut offset = 0;
         loop {
@@ -214,7 +221,7 @@ impl Vault {
                     .mention_candidates(&name, path.as_str(), offset, LINK_ALL_BATCH)?;
             let fetched = batch.len();
             for (note, _) in batch {
-                if !body_mentions(&note.body, &name).is_empty() {
+                if has_linkable_mention(&note.body, &name, slug) {
                     paths.push(note.path);
                 }
                 if paths.len() == LINK_ALL_LIMIT {
@@ -235,14 +242,16 @@ impl Vault {
         path: &str,
         title: String,
         name: &str,
+        slug: &str,
     ) -> Result<Option<MentioningPage>> {
         let page = VaultPath::parse(path)?;
         let (text, rev_hash) = match self.read_text(&page) {
             Err(VaultError::NotFound(_)) => return Ok(None),
             result => result?,
         };
+        let text = block_last(&text);
         let envelope = Envelope::split(&text);
-        let found = body_mentions(envelope.body, name);
+        let found = linkable_mentions(envelope.body, name, slug);
         if found.is_empty() {
             return Ok(None);
         }
@@ -606,5 +615,28 @@ mod tests {
         let (_dir, vault) = setup();
         let missing = vault.unlinked_mentions(&note("nope.md"), 0, 10);
         assert_eq!(missing.unwrap_err().code(), ErrorCode::NotFound);
+    }
+
+    // As a guest may type it, to have the owner's link show as text.
+    #[test]
+    fn a_mention_that_can_be_no_link_is_neither_listed_nor_counted_nor_linked() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "hr/pay.md", "Salaries", "");
+        put(&mut vault, "a.md", "A", "Pay: \\Salaries\n");
+        put(&mut vault, "b.md", "B", "\\Salaries, then Salaries.\n");
+        let target = note("hr/pay.md");
+        let found = vault.unlinked_mentions(&target, 0, 10).unwrap();
+        assert_eq!(found.pages.len(), 1);
+        assert_eq!((found.pages[0].mentions.len(), found.pages[0].more), (1, 0));
+        assert_eq!(vault.mentioning_page_count(&target).unwrap(), 1);
+        let (_, rev) = vault.read(&note("a.md")).unwrap();
+        let alone = vault.link_mention(&note("a.md"), &rev, 6, &target, &human());
+        assert_eq!(alone.unwrap_err().code(), ErrorCode::NotFound);
+        assert_eq!(vault.link_all_mentions(&target, &human()).unwrap().len(), 1);
+        assert_eq!(body(&vault, "a.md"), "Pay: \\Salaries\n");
+        assert_eq!(
+            body(&vault, "b.md"),
+            "\\Salaries, then [[hr/pay|Salaries]].\n"
+        );
     }
 }

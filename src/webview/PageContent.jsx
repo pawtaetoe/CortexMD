@@ -8,7 +8,6 @@ import { replaceDocument } from '../editor/replaceDocument.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { codec } from './codec.js'
 import { CommentsPanel } from './CommentsPanel.jsx'
-import { ConflictNotice } from './ConflictNotice.jsx'
 import { CopyLinkButton } from './CopyLinkButton.jsx'
 import { LinkDialog } from './LinkDialog.jsx'
 import { LinkedFromList } from './LinkedFromList.jsx'
@@ -21,7 +20,7 @@ import { problemText, saveRefusal } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
 import { useOwnComments } from './useOwnComments.js'
-import { useSelectedPassage } from './useSelectedPassage.js'
+import { placeOf, useSelectedPassage } from './useSelectedPassage.js'
 import { WebImagesBar } from './WebImagesBar.jsx'
 
 // What More holds on a narrow bar; each id names the dialog it opens.
@@ -38,7 +37,8 @@ const SAVE_TEXT = {
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.
 // - `focusTitle`: the page was opened from another, so its title takes the focus.
-// - `onUnsaved({ title, mine })`: the page closed and its last text couldn't be saved.
+// - `onUnsaved({ path, title, mine, reason })`: text of this browser's that no save stored, as
+//   `PageSaver` tells it; `onStored(path, body)`: the server has the page with `body`.
 // - `onOutline(outline)`: the page's headings changed, `{ headings, go(index) }`; null as it
 //   closes.
 export function PageContent({
@@ -53,6 +53,7 @@ export function PageContent({
   onOpen,
   onOutline,
   onUnsaved,
+  onStored,
   reloadTree,
   onLost,
 }) {
@@ -63,10 +64,10 @@ export function PageContent({
   const [shownThread, setShownThread] = useState(null)
   const [panelOpen, setPanelOpen] = useState(false)
   const [draft, setDraft] = useState(null)
+  const draftRange = useRef(null)
   // Half-typed comments by thread id, or `new`, kept while the panel is closed.
   const [drafts] = useState(() => new Map())
   const [saveState, setSaveState] = useState({ kind: 'saved' })
-  const [conflict, setConflict] = useState(null)
   // Why the server won't take the page as typed; stays while the next save runs.
   const [refusal, setRefusal] = useState(null)
   const [problem, setProblem] = useState(null)
@@ -103,7 +104,7 @@ export function PageContent({
   })
 
   const title = tree.titles.get(path) ?? 'Untitled'
-  const keepUnsaved = useStableCallback((mine) => onUnsaved({ title, mine }))
+  const keepUnsaved = useStableCallback((kept) => onUnsaved({ path, title, ...kept }))
 
   // A file from the server in place of the text shown.
   const show = useStableCallback((note) => {
@@ -134,12 +135,12 @@ export function PageContent({
       currentBody: () => codec.serialize(currentDoc().toJSON()),
       onChange: (state) => {
         setSaveState(state)
-        if (state.kind === 'conflict') setConflict(state.mine)
         if (state.kind !== 'saving') setRefusal(saveRefusal(state.error))
       },
       onMerge: merge,
       onReplace: show,
       onUnsaved: keepUnsaved,
+      onStored: (body) => onStored(path, body),
       onLost,
       displayName: () => identity.displayName || undefined,
     })
@@ -156,7 +157,7 @@ export function PageContent({
       pageSaver.close()
       if (saver.current === pageSaver) saver.current = null
     }
-  }, [editor, writable, api, path, loaded, show, keepUnsaved, onLost, identity])
+  }, [editor, writable, api, path, loaded, show, keepUnsaved, onStored, onLost, identity])
 
   // Goes to a heading of the outline: the caret to its start on a write link, else focus on
   // the heading itself, then the heading to the top, below the sticky bars.
@@ -230,12 +231,29 @@ export function PageContent({
     if (editor) showReview(editor, panelOpen ? shownThread : null)
   }, [editor, shownThread, panelOpen])
 
+  // The chosen passage moves as the page changes around it.
+  useEffect(() => {
+    if (!editor) return undefined
+    const follow = ({ transaction: { mapping } }) => {
+      const range = draftRange.current
+      if (range) {
+        draftRange.current = { from: mapping.map(range.from, 1), to: mapping.map(range.to, -1) }
+      }
+    }
+    editor.on('transaction', follow)
+    return () => editor.off('transaction', follow)
+  }, [editor])
+
   const sendComment = async ({ displayName: typed, ...operation }) => {
     if (typed !== undefined) {
       identity.rememberName(typed)
       setAskName(false)
     }
     await saver.current?.flush()
+    // Counted now, as the page may have changed since the passage was chosen.
+    if (operation.op === 'start') {
+      operation.place = placeOf(editor.state.doc, draftRange.current, operation.anchor)
+    }
     let left
     try {
       left = await api.comment(path, {
@@ -257,10 +275,12 @@ export function PageContent({
     await reloadPage().catch(() => {})
   }
 
-  const passage = useSelectedPassage(editor?.view.dom ?? null, canComment && Boolean(editor))
+  const passage = useSelectedPassage(editor, canComment)
   const startThread = () => {
     if (!passage?.text) return
-    setDraft({ anchor: passage.text })
+    const { text: anchor, from, to } = passage
+    draftRange.current = { from, to }
+    setDraft({ anchor, from })
     setPanelOpen(true)
   }
 
@@ -400,9 +420,6 @@ export function PageContent({
             </button>
           </p>
         )}
-        {conflict !== null && (
-          <ConflictNotice mine={conflict} onDismiss={() => setConflict(null)} />
-        )}
         {nameBanner && (
           <NameBanner
             onDone={(name) => {
@@ -430,7 +447,7 @@ export function PageContent({
         {writable && <MathEditor editor={editor} />}
         <LinkedFromList api={api} path={path} change={change} onOpen={onOpen} />
       </article>
-      {passage && passage.text !== draft?.anchor && (
+      {passage && !(passage.text === draft?.anchor && passage.from === draft.from) && (
         <CommentButton passage={passage} onStart={startThread} />
       )}
       {panelOpen && (

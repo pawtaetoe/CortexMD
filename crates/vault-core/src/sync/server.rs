@@ -8,7 +8,7 @@ use crate::error::{Result, VaultError};
 use crate::index::indexer::vault_files;
 use crate::notes::actor::Actor;
 use crate::notes::folder::CORTEX_DIR;
-use crate::notes::merge::{Merge, merge};
+use crate::notes::merge::{Merge, merge, merge_unshared};
 use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
@@ -89,7 +89,19 @@ impl Vault {
         base: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<Pushed> {
-        self.push(path, bytes, base, actor, true)
+        self.push(path, bytes, base, actor, Some(merge))
+    }
+
+    // As `sync_push`, for a page no guest sees: it merges all that a shared page's push leaves
+    // as a CONFLICT for putting a link in code, where a guest would see it.
+    pub fn sync_push_unshared(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, Some(merge_unshared))
     }
 
     // As `sync_push`, but CONFLICT instead of a merge, for text checked as it is to be stored.
@@ -100,7 +112,7 @@ impl Vault {
         base: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<Pushed> {
-        self.push(path, bytes, base, actor, false)
+        self.push(path, bytes, base, actor, None)
     }
 
     fn push(
@@ -109,7 +121,7 @@ impl Vault {
         bytes: &[u8],
         base: Option<&RevHash>,
         actor: &Actor,
-        merges: bool,
+        merge: Option<MergeFn>,
     ) -> Result<Pushed> {
         self.serving()?;
         self.flag_pushed_copy(path)?;
@@ -135,8 +147,8 @@ impl Vault {
                 write(locked, path, &pushed, Some(current_hash), actor)?;
                 return Ok(pushed);
             }
-            let merged = match base.filter(|_| merges && path.is_note()) {
-                Some(base) => merged(locked, base, &current, &pushed)?,
+            let merged = match base.filter(|_| path.is_note()).zip(merge) {
+                Some((base, merge)) => merged(locked, base, &current, &pushed, merge)?,
                 None => None,
             };
             let Some(merged) = merged else {
@@ -285,6 +297,9 @@ impl Vault {
     }
 }
 
+// The merge of a base, the text here and the text pushed.
+type MergeFn = fn(&str, &str, &str) -> Merge;
+
 fn write(
     locked: &mut Locked,
     path: &VaultPath,
@@ -308,6 +323,7 @@ fn merged(
     base: &RevHash,
     current: &[u8],
     pushed: &[u8],
+    merge: MergeFn,
 ) -> Result<Option<Vec<u8>>> {
     let Some(base) = locked.sync_blob(base)? else {
         return Ok(None);

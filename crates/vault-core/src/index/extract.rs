@@ -7,6 +7,7 @@ use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::notes::review::block_last;
 use crate::notes::tasks::{Task, tasks};
 use crate::vault::is_conflict_copy;
 
@@ -87,7 +88,10 @@ impl NoteFacts {
             author: field("author"),
             tags: frontmatter.as_ref().map(tags).unwrap_or_default(),
             write_policy: WritePolicy::from_frontmatter(path, frontmatter.as_ref()),
-            open_reviews: envelope.review.map(count_open_reviews).unwrap_or_default(),
+            open_reviews: Envelope::split(&block_last(text))
+                .review
+                .map(count_open_reviews)
+                .unwrap_or_default(),
             body: envelope.body.to_owned(),
             links: note_links(envelope.body)
                 .into_iter()

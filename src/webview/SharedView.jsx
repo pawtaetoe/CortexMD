@@ -22,7 +22,7 @@ export const LEVEL_LABELS = {
 
 // The unlocked view: the "Shared by" header, the page tree with search, and the open page.
 // On a phone the tree and search sit in a sheet opened from the bar at the bottom.
-// - `unsaved`: what pages closed since couldn't save, `{ id, title, mine }` each.
+// - `unsaved`: text no save stored, `{ id, path, title, mine, reason }` each; see `PageSaver`.
 // - `treeStale`: the last background read of the tree failed; `reloadTree()` tries again.
 export function SharedView({
   api,
@@ -34,6 +34,7 @@ export function SharedView({
   treeStale,
   unsaved,
   onUnsaved,
+  onStored,
   onDismissUnsaved,
   onLost,
 }) {
@@ -149,11 +150,13 @@ export function SharedView({
         <main ref={main} tabIndex={-1} className="min-w-0 flex-1 pb-20 outline-none md:pb-0">
           {unsaved.length > 0 && (
             <div className="mx-auto max-w-(--note-width) px-6 pt-8">
-              {unsaved.map(({ id, title, mine }) => (
+              {unsaved.map(({ id, path, title, mine, reason }) => (
                 <ConflictNotice
                   key={id}
                   mine={mine}
-                  unsaved={title}
+                  reason={reason}
+                  title={title}
+                  here={path === current}
                   onDismiss={() => onDismissUnsaved(id)}
                 />
               ))}
@@ -171,6 +174,7 @@ export function SharedView({
             onOpen={openPage}
             onOutline={setOutline}
             onUnsaved={onUnsaved}
+            onStored={onStored}
             reloadTree={reloadTree}
             onLost={onLost}
           />

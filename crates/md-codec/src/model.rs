@@ -7,6 +7,8 @@
 //   written to Markdown and parsing never sets it.
 // - Unknown node and mark types read as `Unknown` and serialize to nothing.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::lexer::Lexer;
@@ -75,6 +77,81 @@ impl Document {
             }
         }
         links
+    }
+
+    // Makes each `[[link]]` to `target` the text it shows, joined to text like it on both sides,
+    // and takes all emphasis out, as links hold none. Returns how many there were.
+    pub fn unlink(&mut self, target: &str) -> usize {
+        let mut count = 0;
+        let mut left = vec![&mut self.content];
+        while let Some(nodes) = left.pop() {
+            let mut joined: Vec<Node> = Vec::with_capacity(nodes.len());
+            for mut node in std::mem::take(nodes) {
+                if let NodeKind::Wikilink { attrs, marks } = &mut node.kind
+                    && attrs.target == target
+                {
+                    let text = attrs.alias.take().unwrap_or_else(|| target.to_owned());
+                    let marks = marks.take();
+                    node.kind = NodeKind::Text { text, marks };
+                    count += 1;
+                }
+                if let NodeKind::Text { marks, .. } = &mut node.kind {
+                    *marks = marks.take().and_then(|mut marks| {
+                        marks.retain(|mark| !mark.is_emphasis());
+                        (!marks.is_empty()).then_some(marks)
+                    });
+                }
+                if let (
+                    NodeKind::Text { text, marks },
+                    Some(NodeKind::Text {
+                        text: before,
+                        marks: same,
+                    }),
+                ) = (&node.kind, joined.last_mut().map(|node| &mut node.kind))
+                    && marks == same
+                {
+                    before.push_str(text);
+                    continue;
+                }
+                joined.push(node);
+            }
+            *nodes = joined;
+            left.extend(nodes.iter_mut().filter_map(|node| node.kind.content_mut()));
+        }
+        count
+    }
+
+    // The text a reader can select, one line for each block, anything else in it as `\u{FFFC}`,
+    // and where the comment `id` marks it. The web view counts a passage's place the same way
+    // (src/webview/useSelectedPassage.js).
+    pub fn selectable_text(&self, id: &str) -> (String, Option<Range<usize>>) {
+        let mut out = String::new();
+        let mut marked: Option<Range<usize>> = None;
+        let mut left: Vec<&Node> = self.content.iter().rev().collect();
+        while let Some(node) = left.pop() {
+            match &node.kind {
+                NodeKind::Text { text, .. } => {
+                    let from = out.len();
+                    out.push_str(text);
+                    let marks = node.kind.marks();
+                    if marks.iter().any(|mark| {
+                        matches!(mark, Mark::ReviewHighlight { attrs } if attrs.comment_id == id)
+                    }) {
+                        marked = Some(marked.map_or(from, |marked| marked.start)..out.len());
+                    }
+                }
+                kind => match kind.content() {
+                    Some(content) => {
+                        if !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        left.extend(content.iter().rev());
+                    }
+                    None => out.push('\u{FFFC}'),
+                },
+            }
+        }
+        (out, marked)
     }
 
     // Calls `found` with the inside of each `[[link]]` in reading order and the text before it,
@@ -416,6 +493,13 @@ pub struct ReviewAttrs {
 }
 
 impl Mark {
+    fn is_emphasis(&self) -> bool {
+        matches!(
+            self,
+            Mark::Bold | Mark::Italic | Mark::Strike | Mark::Underline
+        )
+    }
+
     pub(crate) fn type_name(&self) -> &'static str {
         match self {
             Mark::Bold => "bold",

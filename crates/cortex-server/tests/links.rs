@@ -1033,6 +1033,33 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     );
 }
 
+// The web view says which of the places showing the words was selected.
+#[tokio::test]
+async fn a_comment_goes_on_the_place_the_guest_chose() {
+    let s = setup().await;
+    s.server
+        .write(
+            ACME,
+            b"The plan, and [[work/acme/notes|plan]], and a plan.\n",
+            ActorKind::Human,
+        )
+        .await;
+    let (_, segment) = make_link(&s, json!({ "level": "comment" })).await;
+    let uri = format!("/s/{segment}/api/comments?path=acme.md");
+    let on = |place: Value| {
+        let mut start = json!({ "op": "start", "anchor": "plan", "text": "Which?", "authorKey": "ab".repeat(16), "displayName": "Ann" });
+        start["place"] = place;
+        start
+    };
+    let (status, _) = send_json(&s, Method::POST, &uri, on(json!({ "nth": 0, "of": 9 }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = send_json(&s, Method::POST, &uri, on(json!({ "nth": 1, "of": 2 }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s, ACME);
+    assert!(stored.contains("The plan, and [["), "{stored}");
+    assert!(stored.contains(">plan</mark>."), "{stored}");
+}
+
 #[tokio::test]
 async fn only_the_author_key_deletes_a_link_comment() {
     let s = setup().await;

@@ -29,6 +29,7 @@ use crate::notes::merge::{Merge, merge};
 use crate::notes::path::{MAX_PATH_CHARS, MAX_SEGMENT_BYTES, VIEWS_SUFFIX, VaultPath, fold};
 use crate::notes::policy::{AgentOp, WritePolicy, authorize, authorize_change};
 use crate::notes::portable::{self, Kept, KeptReason, Pass, Renames, SlugRename};
+use crate::notes::review::block_last;
 use crate::notes::schema::check_frontmatter;
 use crate::notes::tasks::{set_task_done, task_line, with_task};
 use crate::store::atomic_fs::check_folder_writable;
@@ -594,7 +595,7 @@ impl Vault {
         // Merge in the stored form so returned bytes hash to the returned rev.
         let (base_bytes, base_rev) = base;
         let (base, edited) = (normalize_text(base_bytes), normalize_text(edited));
-        let (base_text, edited_text) = (utf8(&base)?, utf8(&edited)?);
+        let (base_text, edited_text) = (block_last(utf8(&base)?), utf8(&edited)?);
         let mut expected = base_rev.clone();
         let mut bytes = edited.clone();
         let mut merged = false;
@@ -615,10 +616,16 @@ impl Vault {
             };
             // Text another app saved in another encoding cannot merge.
             let normalized = normalize_text(&disk);
-            let outcome = std::str::from_utf8(&normalized)
-                .map_or(Merge::Conflict, |disk| merge(base_text, disk, edited_text));
+            let disk_text = std::str::from_utf8(&normalized).ok().map(block_last);
+            let outcome = disk_text
+                .as_deref()
+                .map_or(Merge::Conflict, |disk| merge(&base_text, disk, edited_text));
             match outcome {
-                Merge::Clean(text) => (bytes, merged, expected) = (text.into_bytes(), true, rev),
+                Merge::Clean(text) => {
+                    // The editor's text has the comments last, wherever the file has them.
+                    merged = disk_text.as_deref() != Some(&*base_text);
+                    (bytes, expected) = (text.into_bytes(), rev);
+                }
                 Merge::Conflict => {
                     let copy = self.save_conflict_copy(path, &edited, device_id, actor)?;
                     return Ok(EditorSave::Conflict {
@@ -1342,7 +1349,7 @@ impl Vault {
             let (text, _) = self.read_text(&page.from)?;
             let mut text = without_page_id(&rewrite_body(&text, rename).unwrap_or(text));
             if page.from == *path {
-                text = retitled(&text, &format!("{title} (copy)"))?;
+                text = retitled(&text, &format!("{title} (copy)"));
             }
             changes.push(Change::Write {
                 path: page.to,
@@ -1434,7 +1441,8 @@ impl Vault {
         let text = self.attachment_note_text(note, expected, bytes)?;
         let (path, is_new) = self.attachment_slot(bytes, name)?;
         let embed = embed_line(attachment_name(&path), name);
-        let edited = insert_block(&text, at, &embed);
+        // `at` counts the lines of the page as opened, its comments last.
+        let edited = insert_block(&block_last(&text), at, &embed);
         let files = new_file(&path, is_new, bytes);
         let note_rev = self.store_with_note(note, Some(expected), files, edited, actor)?;
         Ok(Imported {
@@ -2233,18 +2241,21 @@ fn file_stem(path: &VaultPath) -> &str {
 
 // The note with its frontmatter `title` set; a note whose frontmatter cannot be read keeps
 // its text, so its title follows its heading or file name instead.
-fn retitled(text: &str, title: &str) -> Result<String> {
+fn retitled(text: &str, title: &str) -> String {
     let envelope = Envelope::split(text);
     if envelope.has_unreadable_frontmatter() {
-        return Ok(text.to_owned());
+        return text.to_owned();
     }
     let block = envelope.frontmatter.unwrap_or_default();
-    let frontmatter = edit_frontmatter(block, &[("title", Some(Value::String(title.to_owned())))])?;
-    Ok(Envelope {
-        frontmatter: Some(&frontmatter),
-        ..envelope
+    match edit_frontmatter(block, &[("title", Some(Value::String(title.to_owned())))]) {
+        Ok(frontmatter) => Envelope {
+            frontmatter: Some(&frontmatter),
+            ..envelope
+        }
+        .assemble(),
+        // Its file name still tells the copy apart.
+        Err(_) => text.to_owned(),
     }
-    .assemble())
 }
 
 // The note at `path` with frontmatter keys set (`Some`) or removed (`None`):
@@ -4265,6 +4276,17 @@ mod tests {
         assert_eq!(again.as_str(), "Plan-copy-2.md");
     }
 
+    // A guest's save can leave the frontmatter so.
+    #[test]
+    fn a_page_with_frontmatter_that_is_no_yaml_can_be_duplicated() {
+        let (dir, mut vault) = setup();
+        let page = "---\ntags: [a\n---\nText.\n";
+        fs::write(dir.path().join("odd.md"), page).unwrap();
+        let copy = vault.duplicate_page(&note("odd.md"), &human()).unwrap();
+        assert_eq!(copy.as_str(), "odd-copy.md");
+        assert_eq!(text(&vault, "odd-copy.md"), page);
+    }
+
     #[test]
     fn page_info_counts_body_words_only() {
         let (_dir, mut vault) = setup();
@@ -4657,6 +4679,7 @@ mod tests {
         let base = vault.save(&path, b"a\n", None, &human()).unwrap();
         let start = CommentOp::Start {
             quote: String::new(),
+            place: None,
             text: "Hi".to_owned(),
         };
         vault.comment(&path, &start, "bob", None, &sync()).unwrap();

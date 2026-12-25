@@ -1,6 +1,8 @@
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::panic;
 
+use pdf_extract::{Document, ObjectId, PlainTextOutput, output_doc_page};
 use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
@@ -42,14 +44,43 @@ pub fn attachment_text(bytes: &[u8]) -> Option<String> {
 // One `[page N]` marker per page; malformed PDFs yield no text.
 fn pdf_text(bytes: &[u8]) -> Option<String> {
     // The PDF parser can panic on damaged files.
-    let pages = panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(bytes))
-        .ok()?
-        .ok()?;
-    let mut text = String::new();
-    for (index, page) in pages.iter().enumerate() {
-        text.push_str(&format!("[page {}]\n{}\n", index + 1, page.trim()));
-    }
-    Some(text)
+    panic::catch_unwind(|| {
+        let mut pdf = Document::load_mem(bytes).ok()?;
+        if pdf.is_encrypted() {
+            pdf.decrypt("").ok()?;
+        }
+        if has_looped_pages(&pdf) {
+            return None;
+        }
+        let pages = (1..).map_while(|number| {
+            let mut page = String::new();
+            output_doc_page(&pdf, &mut PlainTextOutput::new(&mut page), number).ok()?;
+            Some(format!("[page {number}]\n{}\n", page.trim()))
+        });
+        Some(pages.collect())
+    })
+    .ok()?
+}
+
+// Whether a page has itself among its parents, which the parser follows without end.
+fn has_looped_pages(pdf: &Document) -> bool {
+    let parent = |id: &ObjectId| {
+        let parent = pdf.get_dictionary(*id).ok()?.get(b"Parent").ok()?;
+        parent.as_reference().ok()
+    };
+    let mut ends = HashSet::new();
+    pdf.page_iter().any(|page| {
+        let mut above = HashSet::new();
+        let mut next = Some(page);
+        while let Some(id) = next.filter(|id| !ends.contains(id)) {
+            if !above.insert(id) {
+                return true;
+            }
+            next = parent(&id);
+        }
+        ends.extend(above);
+        false
+    })
 }
 
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;

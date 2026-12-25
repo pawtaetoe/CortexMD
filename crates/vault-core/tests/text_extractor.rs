@@ -65,9 +65,9 @@ fn a_missing_helper_yields_nothing() {
     assert_eq!(missing.extract(&docx("Text")), None);
 }
 
-// A self-parented page tree overflows the parser's stack; only the helper dies.
+// The parser follows parents without end: in a release build it would run until stopped.
 #[test]
-fn a_parser_crash_stays_in_the_helper() {
+fn a_page_that_is_its_own_parent_yields_nothing_at_once() {
     let cyclic = raw_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 /Parent 2 0 R >>",
@@ -76,5 +76,20 @@ fn a_parser_crash_stays_in_the_helper() {
     ]);
     let started = Instant::now();
     assert_eq!(helper().extract(&cyclic), None);
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+// Drawings that draw each other overflow the parser's stack; only the helper dies.
+#[test]
+fn a_parser_crash_stays_in_the_helper() {
+    let nested = raw_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << /X 5 0 R >> >> >>",
+        "<< /Length 5 >>\nstream\n/X Do\nendstream",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /X 5 0 R >> >> /Length 5 >>\nstream\n/X Do\nendstream",
+    ]);
+    let started = Instant::now();
+    assert_eq!(helper().extract(&nested), None);
     assert!(started.elapsed() < Duration::from_secs(60));
 }

@@ -28,7 +28,7 @@ function deleteEffect({ thread, comment }, threads) {
 
 // The page's comment threads beside it (a bottom sheet on a phone): each thread's passage and
 // comments, replies, and for write links Resolve. A passage chosen on the page starts a new
-// thread at the top (`draft`, `{ anchor }`). It takes the focus on open; Esc closes it.
+// thread at the top (`draft`, `{ anchor, from }`). It takes the focus on open; Esc closes it.
 // - `onSend(operation)`: resolves once the server took it; a rejection is shown here.
 // - `ownComments`: ids of the comments the server says this browser may delete. It checks
 //   again on each delete.
@@ -103,7 +103,7 @@ export function CommentsPanel({
           {draft && (
             <NewThread
               // Another passage chosen for the same draft starts without the last one's problem.
-              key={draft.anchor}
+              key={`${draft.from}:${draft.anchor}`}
               anchor={draft.anchor}
               drafts={drafts}
               askName={askName}

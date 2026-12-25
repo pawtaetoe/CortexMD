@@ -281,6 +281,13 @@ fn whole(mut note: String) -> String {
     note
 }
 
+// `text` with its frontmatter read as part of the note, as with a line typed above it in another
+// program; `None` when it has none.
+fn as_body(text: &str) -> Option<Cow<'_, str>> {
+    let frontmatter = Envelope::split(text).frontmatter;
+    frontmatter.map(|_| Cow::Owned(format!("\n{text}")))
+}
+
 // Whether one of `texts` shows as stored a hidden link that none of `served` does, nor the
 // guest's own text `sent`.
 fn exposes(
@@ -290,9 +297,11 @@ fn exposes(
     served: &[(Form, String)],
 ) -> bool {
     let exposed = |texts: &[(Form, String)]| -> HashSet<String> {
-        let texts = texts.iter();
         texts
-            .flat_map(|(_, text)| view.exposed_links(text))
+            .iter()
+            .flat_map(|(_, text)| [Some(Cow::Borrowed(text.as_str())), as_body(text)])
+            .flatten()
+            .flat_map(|text| view.exposed_links(&text))
             .collect()
     };
     let new = exposed(texts);
@@ -387,6 +396,17 @@ pub(crate) mod tests {
         ] {
             assert!(!may_store(PAGE, sent), "{sent}");
         }
+    }
+
+    // The owner typing above the frontmatter in another program makes it part of the note.
+    #[test]
+    fn a_fence_in_the_frontmatter_over_a_hidden_link_is_refused() {
+        let fenced = "---\na: |\n  x\n```\n---\nLINK\n";
+        assert!(!may_store(PAGE, fenced));
+        assert!(!may_store("---\na: 1\n---\n[[hr/pay]]\n", fenced));
+        assert!(may_store(PAGE, "---\na: 1\ntags: [b]\n---\nLINK\n"));
+        let own = "---\na: x\n```\n---\n[[hr/pay]]\n";
+        assert!(may_store(own, "---\na: x\n```\n---\nWords. LINK\n"));
     }
 
     // The editor holds it as text, which the owner's next word there would escape.

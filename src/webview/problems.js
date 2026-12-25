@@ -4,7 +4,7 @@ const WORDS = {
   PATH_INVALID: 'That name can’t be used. Try a different one.',
   ALREADY_EXISTS: 'A page with that name is already there. Choose a different name.',
   AMBIGUOUS_QUOTE:
-    'Select a passage that appears only once on the page, within one paragraph, then try again.',
+    'A comment can’t go on that passage. Select words within one paragraph, outside links and code and all in one style, then try again.',
   TOO_LARGE: 'That file is over the 100 MB limit. Choose a smaller file.',
 }
 

@@ -232,38 +232,6 @@ fn cut_back(text: &str, keep: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-// `body` with the mention at `start..end` made a link to `slug`, keeping its text as written
-// (`[[slug|Sync design]]`), or `[[slug]]` when the text is the slug; None when no unlinked
-// mention of `name` sits there.
-pub fn link_mention(body: &str, name: &str, start: usize, slug: &str) -> Option<String> {
-    let mention = body_mentions(body, name)
-        .into_iter()
-        .find(|mention| mention.start == start)?;
-    Some(linked(body, &[mention], slug))
-}
-
-// `body` with every unlinked mention of `name` made a link to `slug`; None when it has none.
-pub fn link_every_mention(body: &str, name: &str, slug: &str) -> Option<String> {
-    let mentions = body_mentions(body, name);
-    (!mentions.is_empty()).then(|| linked(body, &mentions, slug))
-}
-
-fn linked(body: &str, mentions: &[BodyMention], slug: &str) -> String {
-    let mut text = String::with_capacity(body.len() + mentions.len() * (slug.len() + 5));
-    let mut copied = 0;
-    for mention in mentions {
-        text.push_str(&body[copied..mention.start]);
-        if mention.name == slug {
-            text.push_str(&format!("[[{slug}]]"));
-        } else {
-            text.push_str(&format!("[[{slug}|{}]]", mention.name));
-        }
-        copied = mention.end;
-    }
-    text.push_str(&body[copied..]);
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,30 +324,5 @@ Plain roadmap here.
         let found = &body_mentions(&body, "Ada")[0];
         assert_eq!(found.before, format!("…{} ", "a".repeat(59)));
         assert_eq!(found.after, format!(" {}…", "b".repeat(99)));
-    }
-
-    #[test]
-    fn linking_one_mention_keeps_its_text_and_the_rest() {
-        let body = "See sync design. Then Sync Design again.\n";
-        let second = body_mentions(body, "Sync design")[1].start;
-        assert_eq!(
-            link_mention(body, "Sync design", second, "projects/sync-design").unwrap(),
-            "See sync design. Then [[projects/sync-design|Sync Design]] again.\n",
-        );
-        assert_eq!(link_mention(body, "Sync design", 1, "x"), None);
-        assert_eq!(
-            link_mention("About roadmap.\n", "Roadmap", 6, "roadmap").unwrap(),
-            "About [[roadmap]].\n",
-        );
-    }
-
-    #[test]
-    fn linking_every_mention_links_each_once() {
-        let body = "Ada and ada.\n`Ada` stays.\n";
-        assert_eq!(
-            link_every_mention(body, "Ada", "people/ada").unwrap(),
-            "[[people/ada|Ada]] and [[people/ada|ada]].\n`Ada` stays.\n",
-        );
-        assert_eq!(link_every_mention("Nobody.\n", "Ada", "people/ada"), None);
     }
 }

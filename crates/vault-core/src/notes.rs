@@ -7,6 +7,7 @@ pub(crate) mod envelope;
 pub(crate) mod folder;
 pub(crate) mod format;
 pub(crate) mod gh_ref;
+pub(crate) mod linking;
 pub(crate) mod mentions;
 pub(crate) mod merge;
 pub(crate) mod network_drive;

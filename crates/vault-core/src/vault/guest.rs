@@ -603,7 +603,7 @@ mod tests {
         let (commented, _) = review::start_thread(
             "work/acme.md",
             ACME,
-            "",
+            ("", None),
             "me",
             "See [[work/hr/salary|the comment's]]",
         )

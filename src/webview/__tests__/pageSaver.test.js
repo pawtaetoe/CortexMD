@@ -16,7 +16,7 @@ function mergedText(base, theirs, mine) {
 // A saver over an editor whose body is `editor.body`.
 function saverFor(savePage, loaded = LOADED) {
   const editor = { body: 'One.\n' }
-  const events = { states: [], merged: [], replaced: [], unsaved: [], lost: [] }
+  const events = { states: [], merged: [], replaced: [], unsaved: [], stored: [], lost: [] }
   vi.stubGlobal('window', new EventTarget())
   const saver = new PageSaver({
     api: { savePage },
@@ -35,7 +35,8 @@ function saverFor(savePage, loaded = LOADED) {
       events.replaced.push(note.body)
       editor.body = note.body
     },
-    onUnsaved: (mine) => events.unsaved.push(mine),
+    onUnsaved: (kept) => events.unsaved.push(kept),
+    onStored: (body) => events.stored.push(body),
     onLost: (error) => events.lost.push(error),
     displayName: () => 'Bob',
   })
@@ -62,6 +63,7 @@ describe('PageSaver', () => {
       'Bob',
     )
     expect(events.states).toEqual(['saving', 'saved'])
+    expect(events.stored).toEqual(['One and two.\n'])
     expect(saver.rev).toBe('r2')
     expect(saver.hasUnsaved).toBe(false)
   })
@@ -254,9 +256,9 @@ describe('PageSaver', () => {
   })
 
   it.each([
-    ['fails for another reason', new TypeError('offline')],
-    ['conflicts', new LinkError(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r5' })],
-  ])('hands back a closed page’s text when its retry %s', async (_, error) => {
+    ['failed', new TypeError('offline')],
+    ['conflict', new LinkError(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r5' })],
+  ])('hands back a closed page’s text when its retry %s', async (reason, error) => {
     vi.useFakeTimers()
     const savePage = vi.fn().mockRejectedValueOnce(new LinkError(429)).mockRejectedValue(error)
     const { saver, editor, events } = saverFor(savePage)
@@ -264,7 +266,7 @@ describe('PageSaver', () => {
     await saver.close()
     expect(events.unsaved).toEqual([])
     await vi.advanceTimersByTimeAsync(2000)
-    expect(events.unsaved).toEqual(['Mine.\n'])
+    expect(events.unsaved).toEqual([{ mine: 'Mine.\n', reason }])
     vi.useRealTimers()
   })
 

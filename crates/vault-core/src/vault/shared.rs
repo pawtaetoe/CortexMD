@@ -9,7 +9,7 @@ use crate::notes::actor::Actor;
 use crate::notes::envelope::{Envelope, check_member_keys, page_id, with_page_id};
 use crate::notes::path::{VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
-use crate::notes::review::{self, CommentDeletion, Thread};
+use crate::notes::review::{self, CommentDeletion, Place, Thread};
 use crate::notes::rewrite::LinkCheck;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
@@ -33,10 +33,23 @@ pub struct SharedFile {
 // its place in the thread, which moves as others delete theirs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommentOp {
-    Start { quote: String, text: String },
-    Reply { thread: String, text: String },
-    Delete { thread: String, comment: String },
-    Resolve { thread: String },
+    // `place`: where on the page the quote was selected, for one shown more than once.
+    Start {
+        quote: String,
+        place: Option<Place>,
+        text: String,
+    },
+    Reply {
+        thread: String,
+        text: String,
+    },
+    Delete {
+        thread: String,
+        comment: String,
+    },
+    Resolve {
+        thread: String,
+    },
 }
 
 // What a comment operation left: the thread (`None` once it is gone, as after deleting a
@@ -150,8 +163,8 @@ impl Vault {
         let shown = view.and_then(|view| view.scope.to_guest(path.as_str()));
         let at = shown.as_deref().unwrap_or(path.as_str());
         let (changed, id) = match op {
-            CommentOp::Start { quote, text } => {
-                review::start_thread(at, &seen, quote, writer, text)?
+            CommentOp::Start { quote, place, text } => {
+                review::start_thread(at, &seen, (quote, *place), writer, text)?
             }
             CommentOp::Reply { thread, text } => (
                 review::reply_as(at, &seen, thread, writer, text)?,
@@ -749,6 +762,7 @@ mod tests {
         let path = VaultPath::parse("a.md").unwrap();
         let start = CommentOp::Start {
             quote: "plan".to_owned(),
+            place: None,
             text: "Which plan?".to_owned(),
         };
         let Commented::Thread(Some(thread)) =
@@ -807,6 +821,7 @@ mod tests {
         let path = VaultPath::parse("rehearsal.md").unwrap();
         let start = |text: &str| CommentOp::Start {
             quote: " ".to_owned(),
+            place: None,
             text: text.to_owned(),
         };
         let Commented::Thread(Some(thread)) = vault
@@ -858,6 +873,7 @@ mod tests {
         let path = VaultPath::parse("a.md").unwrap();
         let start = |text: &str| CommentOp::Start {
             quote: String::new(),
+            place: None,
             text: text.to_owned(),
         };
         vault
@@ -896,6 +912,7 @@ mod tests {
         let view = Projection::new(&scope, b"k", &none);
         let start = |quote: &str| CommentOp::Start {
             quote: quote.to_owned(),
+            place: None,
             text: "Hm".to_owned(),
         };
         let hidden = vault.comment(&path, &start("salary"), "gina", Some(&view), &human());
@@ -1047,6 +1064,7 @@ mod tests {
             let path = VaultPath::parse("work/acme.md").unwrap();
             let first = CommentOp::Start {
                 quote: "Acme".to_owned(),
+                place: None,
                 text: "Ours".to_owned(),
             };
             vault.comment(&path, &first, "alice", None, &human()).unwrap();
@@ -1092,7 +1110,7 @@ mod tests {
                     }
                     Step::Start { at, len, member } => {
                         let quote = seen.chars().skip(at % seen.len()).take(*len).collect();
-                        Some((CommentOp::Start { quote, text: "Hm".to_owned() }, *member))
+                        Some((CommentOp::Start { quote, place: None, text: "Hm".to_owned() }, *member))
                     }
                     Step::Resolve { thread, member } => at_thread(*thread).map(|thread| {
                         touched = Some(Some(thread.id.clone()));
@@ -1146,6 +1164,7 @@ mod tests {
         },
         Comment {
             quote: &'static str,
+            place: Option<Place>,
             member: bool,
         },
         Resolve,
@@ -1159,10 +1178,16 @@ mod tests {
         MarkId,
         // The hidden page is given a name with a backtick, or its old one back.
         Rename,
+        // The owner links the mentions of a hidden page, all or the first.
+        LinkMentions {
+            all: bool,
+        },
+        // The owner types a line above everything in another program.
+        TypeAbove,
     }
 
     // Lines that read otherwise next to others, a comment block's among them.
-    const ODD_LINES: [&str; 18] = [
+    const ODD_LINES: [&str; 23] = [
         "TOKEN",
         "See TOKEN here.",
         "~~~",
@@ -1181,17 +1206,24 @@ mod tests {
         "<!-- cortex-review:end -->",
         "~~~\n<!-- cortex-review:end -->\n~~~",
         "```\n<!-- cortex-review:end -->\n\nTOKEN\n```",
+        "x \\Here !Here `Here` $Here$",
+        "| Here | https://a.b/Here |\n| --- | --- |\n| Here | [Here](https://a.b) |",
+        "<b>Here</b> <i title=\"Here\">",
+        "---",
+        "---\na: |\n  x\n```\n---",
     ];
 
     fn a_later_step() -> impl Strategy<Value = LaterStep> {
         let lines = proptest::collection::vec(proptest::sample::select(&ODD_LINES[..]), 0..4);
-        let quote = proptest::sample::select(&["Acme", "See", "`"][..]);
+        let quote = proptest::sample::select(&["Acme", "See", "Here", "`"][..]);
+        let place =
+            proptest::option::of((0..3_usize, 0..4_usize).prop_map(|(nth, of)| Place { nth, of }));
         let new = proptest::sample::select(&["`", "~~~", "Look"][..]);
         prop_oneof![
             6 => (0..40_usize, 0..3_usize, lines, any::<bool>())
                 .prop_map(|(at, gone, lines, by_link)| LaterStep::Save { at, gone, lines, by_link }),
-            2 => (quote.clone(), any::<bool>())
-                .prop_map(|(quote, member)| LaterStep::Comment { quote, member }),
+            2 => (quote.clone(), place, any::<bool>())
+                .prop_map(|(quote, place, member)| LaterStep::Comment { quote, place, member }),
             1 => (quote, new).prop_map(|(quote, new)| LaterStep::Suggest { quote, new }),
             1 => proptest::sample::select(&[
                 LaterStep::Resolve,
@@ -1199,6 +1231,9 @@ mod tests {
                 LaterStep::Dismiss,
                 LaterStep::MarkId,
                 LaterStep::Rename,
+                LaterStep::LinkMentions { all: true },
+                LaterStep::LinkMentions { all: false },
+                LaterStep::TypeAbove,
             ][..]),
         ]
     }
@@ -1214,15 +1249,16 @@ mod tests {
             const PATH: &str = "work/acme.md";
             const NAMES: [&str; 2] = ["work/hr/salary.md", "work/hr/sal`ary.md"];
             let (_dir, mut vault) = setup();
-            put(&mut vault, NAMES[0], "Secret\n");
+            put(&mut vault, NAMES[0], "# Here\n");
             let own = own.join("\n").replace(TOKEN, "[[work/hr/salary]]");
             put(&mut vault, PATH, &format!("# Acme\n\nSee [[work/hr/salary]] here.\n{own}\n"));
             let (path, me) = (at(PATH), human());
-            let start = |quote: &str| CommentOp::Start {
+            let start = |quote: &str, place: Option<Place>| CommentOp::Start {
                 quote: quote.to_owned(),
+                place,
                 text: "Hm".to_owned(),
             };
-            vault.comment(&path, &start("Acme"), "alice", None, &me).unwrap();
+            vault.comment(&path, &start("Acme", None), "alice", None, &me).unwrap();
             let (scope, none) = (ShareScope::new(PATH), HashMap::new());
             let view = Projection::new(&scope, b"k", &none);
             let links = |text: &str| text.matches("[[work/hr/").count();
@@ -1254,10 +1290,10 @@ mod tests {
                             });
                         }
                     }
-                    LaterStep::Comment { quote, member } => {
+                    LaterStep::Comment { quote, place, member } => {
                         let guest = (!member).then_some(&view);
                         let _ = checked(&mut vault, |vault| {
-                            vault.comment(&path, &start(quote), "alice", guest, &me)
+                            vault.comment(&path, &start(quote, *place), "alice", guest, &me)
                         });
                     }
                     LaterStep::Resolve => {
@@ -1290,6 +1326,24 @@ mod tests {
                         vault.move_note(&from, &to, &rev, &me).unwrap();
                         named = 1 - named;
                     }
+                    LaterStep::LinkMentions { all: true } => {
+                        let linked = vault.link_all_mentions(&at(NAMES[named]), &me).unwrap();
+                        let more = links(&text(&vault, PATH)) > links(&before);
+                        prop_assert_eq!(more, !linked.is_empty(), "from {:?}", before);
+                    }
+                    LaterStep::LinkMentions { all: false } => {
+                        let target = at(NAMES[named]);
+                        let found = vault.unlinked_mentions(&target, 0, 1).unwrap().pages;
+                        for page in found {
+                            let start = page.mentions[0].start;
+                            vault.link_mention(&path, &rev, start, &target, &me).unwrap();
+                            prop_assert_eq!(links(&text(&vault, PATH)), links(&before) + 1);
+                        }
+                    }
+                    LaterStep::TypeAbove => {
+                        let text = format!("Look\n{before}");
+                        vault.save(&path, text.as_bytes(), Some(&rev), &me).unwrap();
+                    }
                 }
                 let now = text(&vault, PATH);
                 for text in [Cow::Borrowed(&*now), review::block_last(&now)] {
@@ -1303,6 +1357,8 @@ mod tests {
                         | LaterStep::Suggest { .. }
                         | LaterStep::MarkId
                         | LaterStep::Rename
+                        | LaterStep::LinkMentions { .. }
+                        | LaterStep::TypeAbove
                 );
                 if adds {
                     let kept = links(&now) >= links(&before);

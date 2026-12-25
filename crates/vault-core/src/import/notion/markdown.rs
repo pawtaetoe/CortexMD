@@ -4,6 +4,7 @@
 
 use super::plan::{Plan, parent_dir};
 use crate::attachments::attachment::{MAX_ATTACHMENT_BYTES, embed_line};
+use crate::notes::projection::Tables;
 
 const CALLOUT_HEADER: &str = "> [!INFO]";
 // Tags the converter turns into blocks of the editor's own.
@@ -55,7 +56,12 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
     let rest = without_properties(rest, page.columns);
     let mut linked = Vec::new();
     let mut fence = None;
+    let joined = rest.join("\n");
+    let tables = Tables::of(&joined);
+    let mut at = 0;
     for line in rest {
+        let start = at;
+        at += line.len() + 1;
         let in_code = fence.is_some() || fence_marker(line).is_some();
         fence = after_fence(fence, line);
         if in_code {
@@ -67,6 +73,8 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
             plan,
             files: &mut *files,
             converted: &mut converted,
+            tables: &tables,
+            start,
         };
         linked.extend(links.line(line));
     }
@@ -181,6 +189,9 @@ struct Links<'a, 'p> {
     plan: &'a Plan,
     files: &'a mut dyn Files,
     converted: &'a mut Converted,
+    tables: &'a Tables,
+    // Where the line starts in the text of `tables`.
+    start: usize,
 }
 
 // What a link becomes: kept as written, replaced in its line, or an embed on its own line.
@@ -282,7 +293,9 @@ impl Links<'_, '_> {
         };
         let text = link_text(link.text);
         let text = if text.is_empty() { &node.title } else { &text };
-        Rewrite::Inline(format!("[[{slug}|{}]]", link_text(text)))
+        let link = format!("{slug}|{}", link_text(text));
+        let link = self.tables.fitted(&link, self.start);
+        Rewrite::Inline(format!("[[{link}]]"))
     }
 }
 

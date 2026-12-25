@@ -89,7 +89,7 @@ impl Vault {
         answer: impl FnOnce(&str, &str) -> Result<String>,
     ) -> Result<RevHash> {
         let text = self.read_for_edit(reviewable(path)?, AgentOp::PatchReplace, expected, actor)?;
-        let answered = answer(path.as_str(), &text)?;
+        let answered = answer(path.as_str(), &review::block_last(&text))?;
         self.save(path, answered.as_bytes(), Some(expected), actor)
     }
 }
@@ -273,5 +273,18 @@ mod tests {
         assert_eq!(ids, ["c1", "c2"]);
         assert_eq!(now.matches("## Agent Review").count(), 1);
         assert!(now.contains("Added <mark data-c=\"c2\">gamma</mark>."));
+
+        // Text below them again: every answer still finds its comment.
+        let rev = vault.read(&path).unwrap().1;
+        let below = format!("{now}\nMore.\n");
+        let rev = vault
+            .save(&path, below.as_bytes(), Some(&rev), &human())
+            .unwrap();
+        let rev = vault
+            .reply_review(&path, &rev, "c1", "Why?", &human())
+            .unwrap();
+        let rev = vault.dismiss_review(&path, &rev, "c1", &human()).unwrap();
+        vault.dismiss_review(&path, &rev, "c2", &human()).unwrap();
+        assert!(text(&vault, "essay.md").ends_with("Alpha beta.\n\nAdded gamma.\n\nMore.\n"));
     }
 }

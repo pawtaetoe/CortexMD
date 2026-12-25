@@ -159,6 +159,29 @@ fn pages_and_sub_pages_go_under_one_new_import_page() {
 }
 
 #[test]
+fn a_page_link_in_a_table_stays_in_its_cell() {
+    let mut f = fixture();
+    let zip = f.zip(
+        "export.zip",
+        &[
+            (
+                &md("Home", HOME_ID),
+                format!(
+                    "# Home\n\n| A | B |\n| --- | --- |\n| [Child](Child%20{CHILD_ID}.md) | 1 |\n"
+                )
+                .as_bytes(),
+            ),
+            (&md("Child", CHILD_ID), b"# Child\n"),
+        ],
+    );
+    f.import(&zip);
+    assert_eq!(
+        f.body(&format!("{IMPORT}/home.md")),
+        format!("| A | B |\n| --- | --- |\n| [[{IMPORT}/child\\|Child]] | 1 |\n")
+    );
+}
+
+#[test]
 fn links_resolve_by_the_last_page_id_never_by_title() {
     let mut f = fixture();
     let zip = f.zip(

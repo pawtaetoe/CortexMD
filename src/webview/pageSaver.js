@@ -11,7 +11,9 @@
 // - `onMerge(base, note)`: bring what changed from the body `base` to `{ body, review }` into the
 //   editor's text, keeping what was typed since `base`; false if both changed the same words.
 // - `onReplace(note)`: show `{ body, review }` in place of the editor's text.
-// - `onUnsaved(mine)`: its page had closed when saving failed for good; `mine` is its text.
+// - `onUnsaved({ mine, reason })`: text of this browser's that no save stored, to keep: it
+//   overlapped another's ('conflict'), or its page had closed when saving failed ('failed').
+// - `onStored(body)`: the server has the page with the body `body`.
 // - `onLost(error)`: the session ended or the link went.
 // - `displayName()`: the reader's name for the page's history, or undefined.
 import { joinNote, splitNote } from './noteText.js'
@@ -41,6 +43,7 @@ export class PageSaver {
     onMerge,
     onReplace,
     onUnsaved,
+    onStored,
     onLost,
     displayName = () => undefined,
     delayMs,
@@ -53,6 +56,7 @@ export class PageSaver {
     this.onMerge = onMerge
     this.onReplace = onReplace
     this.onUnsaved = onUnsaved
+    this.onStored = onStored
     this.onLost = onLost
     this.delayMs = delayMs ?? SAVE_DELAY_MS
     this.#take(loaded)
@@ -196,9 +200,11 @@ export class PageSaver {
   #report(state) {
     this.state = state
     this.onChange(state)
+    if (state.kind === 'saved') this.onStored(this.savedBody)
+    if (state.kind === 'conflict') this.onUnsaved({ mine: state.mine, reason: 'conflict' })
     // Nobody sees a closed page's state, and its text goes with this.
-    if (this.#closed && ['error', 'conflict'].includes(state.kind)) {
-      this.onUnsaved(state.mine ?? this.currentBody())
+    if (this.#closed && state.kind === 'error') {
+      this.onUnsaved({ mine: this.currentBody(), reason: 'failed' })
     }
   }
 

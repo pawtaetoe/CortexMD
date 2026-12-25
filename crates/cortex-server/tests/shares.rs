@@ -464,6 +464,43 @@ async fn levels_gate_edits_and_comments() {
     assert!(owner_text(&s.server, ACME).contains("[[work/hr/salary|see pay]]"));
 }
 
+// Two devices whose edits only together put a link in code: CONFLICT where a guest would see
+// it, a merge where none can.
+#[tokio::test]
+async fn only_a_page_guests_see_conflicts_for_a_link_in_code() {
+    const BASE: &str = "```\na\nb\nc\nd\n```\ne\nf\n[[work/hr/salary]]\n";
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let cases = [
+        ("work/plain.md", StatusCode::OK),
+        ("work/clients/acme2.md", StatusCode::OK),
+        ("work/clients/acme/code.md", StatusCode::CONFLICT),
+    ];
+    for (path, expected) in cases {
+        let hash = fetch(&s.server, &s.alice, &s.vault, path).await.2;
+        let (status, base) = push(
+            &s.server,
+            &s.alice,
+            &s.vault,
+            path,
+            BASE.as_bytes(),
+            hash.as_deref(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{base}");
+        let base = base["hash"].as_str().unwrap();
+        let first = BASE.replace("c\n", "~~~\nc\n");
+        let second = BASE.replace("```\n", "");
+        for (text, expected) in [(first, StatusCode::OK), (second, expected)] {
+            let sent = text.as_bytes();
+            let (status, body) = push(&s.server, &s.alice, &s.vault, path, sent, Some(base)).await;
+            assert_eq!(status, expected, "{path}: {body}");
+        }
+        let merged = owner_text(&s.server, path).contains("a\nb\n~~~\nc\nd\ne\n");
+        assert_eq!(merged, expected == StatusCode::OK, "{path}");
+    }
+}
+
 // Unlike a public link's save, an invited editor's sync push carries the whole file.
 #[tokio::test]
 async fn an_invited_editors_push_still_changes_comments() {

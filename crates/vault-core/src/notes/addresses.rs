@@ -5,12 +5,15 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::iter;
 
-use crate::notes::projection::{link_key, link_places};
+use crate::notes::projection::{MAX_NESTED, link_key, link_places};
 
 const SCHEMES: [&str; 3] = ["https://", "http://", "www."];
 // What the editor puts before the address of one that starts with `www.`.
 const ADDED_SCHEME: &str = "http://";
 const TOKEN: &str = "[[?";
+const BRACKET_AS_TEXT: &str = "\\[";
+const OPEN_AS_TEXT: &str = "\\[\\[";
+const CLOSE_AS_TEXT: &str = "\\]\\]";
 const TOKEN_AS_TEXT: &str = "\\[\\[?";
 // What an address doesn't end with, but text or marks around it do.
 const TAIL: [char; 12] = ['.', ',', ':', ';', '!', '?', ')', '*', '_', '~', '\'', '"'];
@@ -104,6 +107,24 @@ pub(crate) fn joined_links(text: &str) -> HashMap<String, usize> {
         }
     }
     joined
+}
+
+// How often `text` holds each link as text, by `link_key`, with its brackets escaped. Of many
+// that end at the same brackets, the last few.
+pub(crate) fn escaped_links(text: &str) -> HashMap<String, usize> {
+    let mut found = HashMap::new();
+    for line in text.lines() {
+        let mut parts = line.split(CLOSE_AS_TEXT).peekable();
+        while let Some(part) = parts.next()
+            && parts.peek().is_some()
+        {
+            let brackets = part.rmatch_indices(BRACKET_AS_TEXT).take(MAX_NESTED);
+            for inner in brackets.filter_map(|(at, _)| part[at..].strip_prefix(OPEN_AS_TEXT)) {
+                *found.entry(link_key(&without_escapes(inner))).or_default() += 1;
+            }
+        }
+    }
+    found
 }
 
 // The words of a link written `[label](target)…` without its escapes, and how long the target

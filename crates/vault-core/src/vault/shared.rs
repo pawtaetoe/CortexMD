@@ -373,6 +373,7 @@ fn new_page_id(place: String) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
     use std::collections::HashMap;
 
     use proptest::prelude::*;
@@ -1128,6 +1129,184 @@ mod tests {
                 };
                 for thread in had.iter().filter(kept) {
                     prop_assert!(left.contains(thread), "{:?}: {:?}", step, now);
+                }
+            }
+        }
+    }
+
+    // One step after which the page is as someone sees it next, whoever did it.
+    #[derive(Clone, Debug)]
+    enum LaterStep {
+        // A guest's save with `lines` put in place of `gone` lines at `at`.
+        Save {
+            at: usize,
+            gone: usize,
+            lines: Vec<&'static str>,
+            by_link: bool,
+        },
+        Comment {
+            quote: &'static str,
+            member: bool,
+        },
+        Resolve,
+        // An agent's suggestion, and the owner's answer to it.
+        Suggest {
+            quote: &'static str,
+            new: &'static str,
+        },
+        Accept,
+        Dismiss,
+        MarkId,
+        // The hidden page is given a name with a backtick, or its old one back.
+        Rename,
+    }
+
+    // Lines that read otherwise next to others, a comment block's among them.
+    const ODD_LINES: [&str; 18] = [
+        "TOKEN",
+        "See TOKEN here.",
+        "~~~",
+        "```",
+        "`",
+        "x ` y",
+        "> TOKEN",
+        "    TOKEN",
+        "<!--",
+        "$$",
+        "",
+        "https:",
+        "//a.b/ TOKEN",
+        "[ref]: https://a.b/TOKEN",
+        "<!-- cortex-review:start -->",
+        "<!-- cortex-review:end -->",
+        "~~~\n<!-- cortex-review:end -->\n~~~",
+        "```\n<!-- cortex-review:end -->\n\nTOKEN\n```",
+    ];
+
+    fn a_later_step() -> impl Strategy<Value = LaterStep> {
+        let lines = proptest::collection::vec(proptest::sample::select(&ODD_LINES[..]), 0..4);
+        let quote = proptest::sample::select(&["Acme", "See", "`"][..]);
+        let new = proptest::sample::select(&["`", "~~~", "Look"][..]);
+        prop_oneof![
+            6 => (0..40_usize, 0..3_usize, lines, any::<bool>())
+                .prop_map(|(at, gone, lines, by_link)| LaterStep::Save { at, gone, lines, by_link }),
+            2 => (quote.clone(), any::<bool>())
+                .prop_map(|(quote, member)| LaterStep::Comment { quote, member }),
+            1 => (quote, new).prop_map(|(quote, new)| LaterStep::Suggest { quote, new }),
+            1 => proptest::sample::select(&[
+                LaterStep::Resolve,
+                LaterStep::Accept,
+                LaterStep::Dismiss,
+                LaterStep::MarkId,
+                LaterStep::Rename,
+            ][..]),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(200))]
+
+        #[test]
+        fn no_later_step_shows_or_drops_a_hidden_link(
+            own in proptest::collection::vec(proptest::sample::select(&ODD_LINES[..12]), 0..3),
+            steps in proptest::collection::vec(a_later_step(), 1..8),
+        ) {
+            const PATH: &str = "work/acme.md";
+            const NAMES: [&str; 2] = ["work/hr/salary.md", "work/hr/sal`ary.md"];
+            let (_dir, mut vault) = setup();
+            put(&mut vault, NAMES[0], "Secret\n");
+            let own = own.join("\n").replace(TOKEN, "[[work/hr/salary]]");
+            put(&mut vault, PATH, &format!("# Acme\n\nSee [[work/hr/salary]] here.\n{own}\n"));
+            let (path, me) = (at(PATH), human());
+            let start = |quote: &str| CommentOp::Start {
+                quote: quote.to_owned(),
+                text: "Hm".to_owned(),
+            };
+            vault.comment(&path, &start("Acme"), "alice", None, &me).unwrap();
+            let (scope, none) = (ShareScope::new(PATH), HashMap::new());
+            let view = Projection::new(&scope, b"k", &none);
+            let links = |text: &str| text.matches("[[work/hr/").count();
+            // The owner's own lines may show it already.
+            prop_assume!(!view.project(&text(&vault, PATH)).contains("hr/"));
+            let mut named = 0;
+            for step in steps {
+                let before = text(&vault, PATH);
+                let seen = view.project(&review::block_last(&before));
+                let (_, rev) = vault.read(&path).unwrap();
+                let entry = Envelope::split(&before).review.map(review::review_entries);
+                let entry = entry.and_then(|entries| Some(entries.first()?.id.clone()));
+                match &step {
+                    LaterStep::Save { at, gone, lines, by_link } => {
+                        let token = seen
+                            .find("[[?")
+                            .and_then(|at| Some(&seen[at..at + seen[at..].find("]]")? + 2]))
+                            .unwrap_or_default();
+                        let mut pushed: Vec<&str> = seen.split('\n').collect();
+                        let from = at % pushed.len();
+                        let to = (from + gone).min(pushed.len());
+                        pushed.splice(from..to, lines.iter().copied());
+                        let pushed = pushed.join("\n").replace(TOKEN, token);
+                        if let Some(raw) = guest_saved(&view, &path, &before, &pushed, *by_link) {
+                            let own = review::block_last(&before);
+                            let _ = checked(&mut vault, |vault| {
+                                vault.check_links(&view, "acme.md", &pushed, &raw, &[&own])?;
+                                vault.save(&path, raw.as_bytes(), Some(&rev), &me)
+                            });
+                        }
+                    }
+                    LaterStep::Comment { quote, member } => {
+                        let guest = (!member).then_some(&view);
+                        let _ = checked(&mut vault, |vault| {
+                            vault.comment(&path, &start(quote), "alice", guest, &me)
+                        });
+                    }
+                    LaterStep::Resolve => {
+                        if let Some(thread) = threads(&before).first() {
+                            let op = CommentOp::Resolve { thread: thread.id.clone() };
+                            vault.comment(&path, &op, "alice", None, &me).unwrap();
+                        }
+                    }
+                    LaterStep::Suggest { quote, new } => {
+                        let suggestion = review::Annotation {
+                            quote: (*quote).to_owned(),
+                            comment: "Hm".to_owned(),
+                            suggestion: Some((*new).to_owned()),
+                        };
+                        let mode = review::ReviewMode::Suggest;
+                        let _ = vault.review_note(&path, &rev, mode, &[suggestion], &me);
+                    }
+                    LaterStep::Accept => {
+                        let _ = vault.accept_review(&path, &rev, &entry.unwrap_or_default(), &me);
+                    }
+                    LaterStep::Dismiss => {
+                        if let Some(entry) = entry {
+                            vault.dismiss_review(&path, &rev, &entry, &me).unwrap();
+                        }
+                    }
+                    LaterStep::MarkId => vault.mark_external(&path, &me).unwrap(),
+                    LaterStep::Rename => {
+                        let (from, to) = (at(NAMES[named]), at(NAMES[1 - named]));
+                        let (_, rev) = vault.read(&from).unwrap();
+                        vault.move_note(&from, &to, &rev, &me).unwrap();
+                        named = 1 - named;
+                    }
+                }
+                let now = text(&vault, PATH);
+                for text in [Cow::Borrowed(&*now), review::block_last(&now)] {
+                    let shown = view.project(&text);
+                    prop_assert!(!shown.contains("hr/"), "{:?}: {:?} from {:?}", step, now, before);
+                }
+                // The others take text out.
+                let adds = matches!(
+                    step,
+                    LaterStep::Comment { .. }
+                        | LaterStep::Suggest { .. }
+                        | LaterStep::MarkId
+                        | LaterStep::Rename
+                );
+                if adds {
+                    let kept = links(&now) >= links(&before);
+                    prop_assert!(kept, "{:?}: {:?} from {:?}", step, now, before);
                 }
             }
         }

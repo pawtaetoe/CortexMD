@@ -35,6 +35,12 @@ export function LinkView({ api, identity }) {
   const [state, setState] = useState(() => (api ? { kind: 'loading' } : { kind: 'gone' }))
   // A background read of the tree failed: the open page stays, with a notice to try again.
   const [treeStale, setTreeStale] = useState(false)
+  // Text of closed pages that couldn't be saved. Held here, so unlocking again keeps it.
+  const [unsaved, setUnsaved] = useState([])
+  const keepUnsaved = useCallback(
+    (kept) => setUnsaved((now) => [...now, { id: (now.at(-1)?.id ?? 0) + 1, ...kept }]),
+    [],
+  )
   // Reads overlap (live changes, a page made or binned): each takes the next number, and only
   // the newest one's answer is applied, so a slow older answer can't bring back stale pages.
   const latestRead = useRef(0)
@@ -88,6 +94,15 @@ export function LinkView({ api, identity }) {
     setState(stateAfter(error))
   }, [])
 
+  // It goes with the tab. A link that is gone has nowhere left to put it.
+  const asks = unsaved.length > 0 && state.kind !== 'gone'
+  useEffect(() => {
+    if (!asks) return undefined
+    const ask = (event) => event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [asks])
+
   switch (state.kind) {
     case 'loading':
       return <LoadingView />
@@ -107,6 +122,9 @@ export function LinkView({ api, identity }) {
           tree={state.tree}
           reloadTree={refreshTree}
           treeStale={treeStale}
+          unsaved={unsaved}
+          onUnsaved={keepUnsaved}
+          onDismissUnsaved={(id) => setUnsaved((now) => now.filter((each) => each.id !== id))}
           onLost={onLost}
         />
       )

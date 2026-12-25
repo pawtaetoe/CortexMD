@@ -7,6 +7,7 @@ use diffy::Line;
 
 use crate::notes::diff::{MAX_STEPS, patch};
 use crate::notes::envelope::Envelope;
+use crate::notes::projection::exposes_more;
 use crate::notes::review::{note_text, with_block};
 
 // `MAX_STEPS` for a guest's save, about 4,000 changed lines, as the owner's vault waits for it.
@@ -40,7 +41,8 @@ type Edits<'a> = Peekable<IntoIter<Edit<'a>>>;
 // - `incoming`: version being saved or pushed.
 // - Texts must use LF line endings; a missing final newline is added.
 // - A review block that ended a side still ends the result.
-// - Sides with too many changes to look for conflict.
+// - Sides with too many changes to look for conflict, and those that only together would put a
+//   link in code, which shows it to guests.
 pub fn merge(base: &str, current: &str, incoming: &str) -> Merge {
     merge_within(base, current, incoming, MAX_STEPS)
 }
@@ -51,6 +53,18 @@ pub fn merge_guest(base: &str, current: &str, incoming: &str) -> Merge {
 }
 
 fn merge_within(base: &str, current: &str, incoming: &str, steps: usize) -> Merge {
+    match merge_parts(base, current, incoming, steps) {
+        Merge::Clean(text)
+            if ![current, incoming].contains(&&*text)
+                && exposes_more(&text, &[current, incoming]) =>
+        {
+            Merge::Conflict
+        }
+        merged => merged,
+    }
+}
+
+fn merge_parts(base: &str, current: &str, incoming: &str, steps: usize) -> Merge {
     let merged = merge_lines(base, current, incoming, steps);
     let Merge::Clean(text) = &merged else {
         return merged;
@@ -508,6 +522,20 @@ mod tests {
 
     fn base_text(len: usize) -> String {
         (0..len).map(|i| format!("b{i}\n")).collect()
+    }
+
+    // A guest opens a fence of another kind inside a code block that the owner takes away.
+    #[test]
+    fn edits_that_only_together_put_a_link_in_code_conflict() {
+        let base = "```\na\nb\nc\nd\n```\ne\nf\n[[x]]\n";
+        let guest = base.replace("c\n", "~~~\nc\n");
+        let owner = base.replace("```\n", "");
+        assert_eq!(merge(base, &guest, &owner), Merge::Conflict);
+        let other = guest.replace("~~~", "g");
+        assert_eq!(
+            merge(base, &other, &owner),
+            Merge::Clean(owner.replace("c\n", "g\nc\n")),
+        );
     }
 
     proptest! {

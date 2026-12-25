@@ -1614,6 +1614,79 @@ async fn an_invitee_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
     }
 }
 
+// A fence opened before the end marker takes the link below in once the block goes last.
+fn fence_across_block(text: &str, line: &str) -> String {
+    const END: &str = "<!-- cortex-review:end -->";
+    let text = text.replace(line, "");
+    text.replace(END, &format!("~~~\n{END}\n~~~\n{line}"))
+}
+
+#[tokio::test]
+async fn a_moved_comment_block_never_shows_a_hidden_link() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let uri = format!("{VAULTS}/{vault_id}/comments?path=acme.md");
+    let comment = async |text: &str| {
+        let start = json!({ "op": "start", "anchor": "", "text": text });
+        let (status, body) = call(&s.server, Method::POST, &uri, &s.bob, Some(start)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    comment("Hm").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("[[?")).unwrap();
+    let sent = fence_across_block(&text, &format!("{line}\n"));
+    let sent = sent.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &vault_id, "acme.md", sent, Some(&base)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    comment("Well").await;
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert!(seen.contains(line) && !seen.contains("salary"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_guest_never_leaves_a_hidden_link_one_edit_from_an_address() {
+    let s = setup().await;
+    let definition = "Intro.\n\n[ref]: https://x.y/[[work/hr/salary]]\n";
+    let text = format!("---\nwrite_policy: agent_managed\n---\n# Plan\n\n{definition}");
+    const PLAN: &str = "work/clients/acme/plan.md";
+    s.server
+        .write(PLAN, text.as_bytes(), ActorKind::Human)
+        .await;
+    let vault_id = share_acme(&s, "edit").await;
+    let agent_token = s
+        .server
+        .directory
+        .create_agent_token("bob", "claude")
+        .unwrap();
+    let mut agent = McpClient::connect(&s.server, agent_token.token).await;
+    let (seen, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme/plan.md").await;
+    let at = seen.find("[[?").unwrap();
+    let token = &seen[at..at + seen[at..].find("]]").unwrap() + 2];
+    let (top, _) = seen.split_once("Intro.").unwrap();
+    for planted in [
+        // No definition any more but text, joined to an address.
+        format!("Intro.\n[ref]: https://x.y/{token}\n"),
+        format!("Links: https:\n//a.b/{token}\n"),
+        format!("Pay: https&#58;//a.b/ {token}\n"),
+    ] {
+        let sent = format!("{top}{planted}");
+        let sent = sent.as_bytes();
+        let path = "acme/plan.md";
+        let (status, body) = push(&s.server, &s.bob, &vault_id, path, sent, Some(&base)).await;
+        assert_link_kept(status, &body);
+        let patch = json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Plan",
+            "content": planted,
+            "mode": "replace",
+            "rev_hash": base,
+        });
+        let (failed, body) = agent.call("kb_patch_section", patch).await;
+        assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+        assert_eq!(owner_text(&s.server, PLAN), text);
+    }
+}
+
 #[tokio::test]
 async fn an_invitee_adds_little_to_a_page_too_large_to_save() {
     let s = setup().await;

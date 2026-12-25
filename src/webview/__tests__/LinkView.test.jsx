@@ -419,6 +419,22 @@ describe('LinkView', () => {
       expect(button('Retry')).toBeDefined()
     })
 
+    it('keeps the text of a page left before its save failed, until it is dismissed', async () => {
+      const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      serve({ level: 'write' })
+      routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await act(async () => treeLink('Budget').click())
+      await untilSaves(1)
+      expect(text()).toContain('Your last changes to “Q4 plan” weren’t saved')
+      expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+      expect(asks()).toBe(true)
+      await act(async () => button('Dismiss').click())
+      expect(text()).not.toContain('weren’t saved')
+      expect(asks()).toBe(false)
+    })
+
     it.each([
       ['a comment there would break a link', 'That passage cuts a link in two'],
       [

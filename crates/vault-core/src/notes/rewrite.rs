@@ -1,8 +1,8 @@
 // Whether the hidden links of a guest's text stay links once the owner edits the page: the
 // editor reads and writes the whole of it, so a link in a shape it reads otherwise, such as
 // one at the end of a web address, becomes text that projection shows as stored.
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::iter::repeat;
 use std::mem::take;
 use std::ops::Range;
 use std::rc::Rc;
@@ -12,12 +12,14 @@ use md_codec::{Limits, Stopped};
 
 use crate::error::{Result, VaultError};
 use crate::notes::align::kept_lines;
+use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
 use crate::notes::projection::{
     Projection, link_key, link_places, splice, targets_of, token_counts,
 };
-use crate::notes::review::{note_text, settled};
+use crate::notes::review::{block_last, note_text, settled};
 use crate::notes::trial::{Broken, Trial};
 use crate::store::hash::RevHash;
+use crate::store::writer::normalize_text;
 
 // Longest one check runs.
 const MAX_TIME: Duration = Duration::from_secs(20);
@@ -28,9 +30,10 @@ const MAX_WORD: usize = 1024;
 // takes seconds.
 #[derive(Debug)]
 pub struct LinkCheck {
-    // The note to store, as it is and with its comments settled.
-    texts: Vec<String>,
-    // The note as the guest was served it last, whose links may be in such shapes already.
+    // The note to store, in each of its `forms`, with which of `served` it is likest.
+    texts: Vec<(String, usize)>,
+    // The note as the guest was served it last, in its forms too: its links may be in such
+    // shapes already.
     served: Vec<String>,
     // The links the guest can't see as they are, by `link_key`, with how often the text they
     // sent spells each out itself. 0 for a link to a page the texts they were served hide one
@@ -42,7 +45,7 @@ impl LinkCheck {
     // The check that `stored` needs, at the guest's path `at`, made of their text `sent` and the
     // owner's links in `known`, the texts they were served, that of the page as it is now or
     // the last one first; `None` when it needs none. Refuses a text with a token left where one
-    // of the owner's links was.
+    // of the owner's links was, or one in code in any form that was in none.
     pub(crate) fn of(
         view: &Projection,
         at: &str,
@@ -58,23 +61,38 @@ impl LinkCheck {
             return Err(Self::refusal(at));
         }
         // As it is stored.
-        let stored = stored.replace("\r\n", "\n");
-        let texts = forms(&stored);
+        let stored = String::from_utf8_lossy(&normalize_text(stored.as_bytes())).into_owned();
+        let (texts, served) = (forms(&stored), forms(served));
+        if exposes(view, sent, &texts, &served) {
+            return Err(Self::refusal(at));
+        }
         let mut typed = view.note_links(sent);
         let links = known.iter().flat_map(|text| view.hidden_links(text));
         let named: HashSet<String> = links.flat_map(|link| targets_of(&link)).collect();
         typed.retain(|link, _| !targets_of(link).iter().any(|name| named.contains(name)));
         let hidden: BTreeMap<String, usize> = texts
             .iter()
-            .flat_map(|text| view.hidden_links(text))
+            .flat_map(|(_, text)| view.hidden_links(text))
             .map(|link| {
                 let times = typed.get(&link).copied().unwrap_or(0);
                 (link, times)
             })
             .collect();
-        Ok((!hidden.is_empty()).then(|| Self {
+        if hidden.is_empty() {
+            return Ok(None);
+        }
+        let likest = |(moved, settled): Form| {
+            let like = [(moved, settled), (false, settled)];
+            let place = |form| served.iter().position(|(each, _)| each == form);
+            like.iter().find_map(place).unwrap_or(0)
+        };
+        let texts = texts
+            .into_iter()
+            .map(|(form, text)| (text, likest(form)))
+            .collect();
+        Ok(Some(Self {
             texts,
-            served: forms(served),
+            served: served.into_iter().map(|(_, text)| text).collect(),
             hidden,
         }))
     }
@@ -87,10 +105,13 @@ impl LinkCheck {
             parts.extend(text.len().to_le_bytes());
             parts.extend(text.as_bytes());
         };
-        for texts in [&self.texts, &self.served] {
-            texts.iter().for_each(|text| add(text));
-            add("");
+        for (text, served) in &self.texts {
+            add(text);
+            add(&served.to_string());
         }
+        add("");
+        self.served.iter().for_each(|text| add(text));
+        add("");
         for (link, typed) in &self.hidden {
             add(link);
             add(&typed.to_string());
@@ -119,7 +140,8 @@ impl LinkCheck {
             memory,
             goes_on: Rc::new(move || Instant::now() < until && goes_on()),
         };
-        let broken = Trial::new(self.hidden.keys(), &limits).broken(&self.texts)?;
+        let broken = Trial::new(self.hidden.keys(), &limits)
+            .broken(self.texts.iter().map(|(text, _)| text))?;
         let mut lost = self.hidden.clone();
         let mut broken = broken.into_iter();
         lost.retain(|_, typed| broken.next().is_some_and(|ways| !fits(&ways, &[*typed; _])));
@@ -130,15 +152,14 @@ impl LinkCheck {
         let (texts, served): (Vec<String>, Vec<String>) = self
             .texts
             .iter()
-            .zip(self.served.iter().chain(repeat(&self.served[0])))
-            .map(|(text, served)| told_apart(text, served, &lost, &mut kept))
+            .map(|(text, served)| told_apart(text, &self.served[*served], &lost, &mut kept))
             .unzip();
         if kept.is_empty() {
             return Ok(false);
         }
-        let mut most: Vec<Broken> = lost.values().map(|typed| [*typed; 8]).collect();
-        most.extend(Trial::new(kept.iter(), &limits).broken(&served)?);
-        let broken = Trial::new(lost.keys().chain(&kept), &limits).broken(&texts)?;
+        let mut most: Vec<Broken> = lost.values().map(|typed| [*typed; _]).collect();
+        most.extend(Trial::new(kept.iter(), &limits).broken(served.iter())?);
+        let broken = Trial::new(lost.keys().chain(&kept), &limits).broken(texts.iter())?;
         Ok(broken
             .iter()
             .zip(&most)
@@ -229,19 +250,73 @@ fn word<'a>(text: &'a str, place: &Range<usize>) -> Option<(&'a str, usize)> {
     Some((&text[place.start - start..place.end + end], start))
 }
 
-// The note of `text` as it is, then once its comments are settled.
-fn forms(text: &str) -> Vec<String> {
-    [vec![note_text(text).to_owned()], settled(text)].concat()
+// How the note of a text may be read later, with no check in between: whether with its review
+// block moved below the text after it, and with how many of `settled` to go through first.
+type Form = (bool, usize);
+
+// The note of `text` in each of its forms.
+fn forms(text: &str) -> Vec<(Form, String)> {
+    let moved = match block_last(text) {
+        Cow::Owned(moved) => Some(moved),
+        Cow::Borrowed(_) => None,
+    };
+    [Some(text), moved.as_deref()]
+        .into_iter()
+        .zip([false, true])
+        .filter_map(|(text, moved)| Some((text?, moved)))
+        .flat_map(|(text, moved)| {
+            let texts = [vec![note_text(text).to_owned()], settled(text)].concat();
+            (0..)
+                .zip(texts)
+                .map(move |(at, text)| ((moved, at), whole(text)))
+        })
+        .collect()
+}
+
+// `note` so that a block of comments at its end is read as part of it, as with its own below.
+fn whole(mut note: String) -> String {
+    if Envelope::split(&note).review.is_some() {
+        note.push_str(&format!("{REVIEW_START}\n{REVIEW_END}\n"));
+    }
+    note
+}
+
+// Whether one of `texts` shows as stored a hidden link that none of `served` does, nor the
+// guest's own text `sent`.
+fn exposes(
+    view: &Projection,
+    sent: &str,
+    texts: &[(Form, String)],
+    served: &[(Form, String)],
+) -> bool {
+    let exposed = |texts: &[(Form, String)]| -> HashSet<String> {
+        let texts = texts.iter();
+        texts
+            .flat_map(|(_, text)| view.exposed_links(text))
+            .collect()
+    };
+    let new = exposed(texts);
+    !new.is_empty() && {
+        let known = exposed(served);
+        let typed = view.exposed_links(sent);
+        !new.iter()
+            .all(|link| known.contains(link) || typed.contains(link))
+    }
 }
 
 // Whether `stored` holds a token that stands for a link of `known`, more often than any of them
 // does itself: the owner's link would be gone, with nothing to tell which it was.
 fn leaves_token(view: &Projection, stored: &str, known: &[&str]) -> bool {
-    let counts = token_counts(note_text(stored));
+    let stored = block_last(stored);
+    let counts = token_counts(note_text(&stored));
     if counts.is_empty() {
         return false;
     }
-    let before: Vec<HashMap<&str, usize>> = known.iter().map(|text| token_counts(text)).collect();
+    let known_notes: Vec<_> = known.iter().map(|text| block_last(text)).collect();
+    let before: Vec<HashMap<&str, usize>> = known_notes
+        .iter()
+        .map(|text| token_counts(note_text(text)))
+        .collect();
     known
         .iter()
         .flat_map(|text| view.tokens_of(text))
@@ -415,6 +490,68 @@ pub(crate) mod tests {
         ] {
             assert!(!may_store(served, sent), "{served} {sent}");
         }
+    }
+
+    // Alone, the editor keeps a definition as it is; in a paragraph it writes its name as text.
+    #[test]
+    fn a_link_in_a_definition_joined_to_text_is_refused() {
+        let served = "Intro.\n\n[ref]: https://x.y/[[hr/pay]]\n";
+        assert!(!may_store(served, "Intro.\n[ref]: https://x.y/LINK\n"));
+        assert!(may_store(
+            served,
+            "Intro now.\n\nx\n\n[ref]: https://x.y/LINK\n"
+        ));
+    }
+
+    #[test]
+    fn a_bracket_typed_before_a_link_is_stored() {
+        assert!(may_store(PAGE, "See \\[LINK for it.\n"));
+    }
+
+    // The owner mends the address, and their editor writes the link's name as its text.
+    #[test]
+    fn a_link_one_edit_from_an_address_is_refused() {
+        for sent in [
+            "Links: https:\n//a.b/LINK\n",
+            "Links: https:\n\n//a.b/LINK\n",
+            "See https: //a.b/LINK\n",
+            "Pay: https&#58;//a.b/ LINK\n",
+            "Pay: https&#58;//a.b/\n\nLINK\n",
+        ] {
+            assert!(!may_store(PAGE, sent), "{sent}");
+        }
+        let served = "See https: //a.b/[[hr/pay]]\n";
+        assert!(may_store(served, "New.\n\nSee https: //a.b/LINK\n"));
+        assert!(may_store(
+            PAGE,
+            "See https://a.b/ LINK\n\nhttps://a.b/\n\nLINK\n"
+        ));
+    }
+
+    const BLOCK_START: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n\
+        ### [c1] \u{201c}it\u{201d} (`mode: comment_only` \u{b7} `status: open`)\n> **a:** Hm\n";
+
+    // The next comment moves the block below the link.
+    #[test]
+    fn a_link_that_a_moved_comment_block_would_break_is_refused() {
+        let served = format!("See [[hr/pay]].\n\n{BLOCK_START}<!-- cortex-review:end -->\n");
+        let sent =
+            |line: &str| format!("https:\n{BLOCK_START}<!-- cortex-review:end -->\n{line}\n");
+        assert!(may_store(&served, &sent("LINK")));
+        assert!(!may_store(
+            &served,
+            &sent("/a.b/LINK").replace("https:", "https:/")
+        ));
+    }
+
+    // Below the page's own block, the first would be no block but text.
+    #[test]
+    fn a_link_in_a_comment_block_above_another_is_checked() {
+        let block = |line: &str| format!("{BLOCK_START}{line}<!-- cortex-review:end -->\n");
+        let served = format!("See [[hr/pay]].\n\n{}", block(""));
+        let sent = |line: &str| format!("See.\n\n{}{}", block(line), block(""));
+        assert!(may_store(&served, &sent("LINK\n")));
+        assert!(!may_store(&served, &sent("## https://a.b/LINK\n")));
     }
 
     #[test]

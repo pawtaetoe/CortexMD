@@ -76,6 +76,50 @@ impl Document {
         }
         links
     }
+
+    // Calls `found` with the inside of each `[[link]]` in reading order and the text before it,
+    // as far as an edit can join the two: `before` starts as what the blocks above end in.
+    // Another link, code or the like ends it; a line or block break is a line break.
+    pub(crate) fn text_before_links(
+        &self,
+        before: &mut String,
+        mut found: impl FnMut(String, &str),
+    ) {
+        let mut left: Vec<&Node> = self.content.iter().rev().collect();
+        while let Some(node) = left.pop() {
+            match &node.kind {
+                NodeKind::Text { text, .. } => {
+                    let marks = node.kind.marks();
+                    if marks.iter().any(|mark| {
+                        matches!(mark, Mark::Link { .. } | Mark::PlainLink | Mark::Code)
+                    }) {
+                        before.clear();
+                    } else {
+                        before.push_str(text);
+                    }
+                }
+                NodeKind::HardBreak { .. } => before.push('\n'),
+                NodeKind::Wikilink { attrs, .. } => {
+                    let link = link_source(&attrs.target, attrs.alias.as_deref());
+                    found(link, before);
+                    // An address goes on after it.
+                    before.push('-');
+                }
+                kind => match kind.content() {
+                    Some(content) if !matches!(kind, NodeKind::CodeBlock { .. }) => {
+                        if !before.ends_with('\n') {
+                            before.push('\n');
+                        }
+                        left.extend(content.iter().rev());
+                    }
+                    // An empty block joins nothing either way.
+                    _ if matches!(kind, NodeKind::Paragraph { .. }) => {}
+                    _ => before.clear(),
+                },
+            }
+            crate::address::keep_end(before);
+        }
+    }
 }
 
 fn links_in(markdown: &str) -> impl Iterator<Item = String> {

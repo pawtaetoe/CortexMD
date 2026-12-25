@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use md_codec::{Document, Limits, Node, NodeKind, Stopped, rewrite};
 
-use crate::notes::addresses::joined_links;
+use crate::notes::addresses::{escaped_links, joined_links};
 use crate::notes::envelope::Envelope;
 use crate::notes::projection::{link_key, note_links};
 
@@ -14,8 +14,10 @@ const MAX_REWRITES: usize = 4;
 
 // How many of a link the editor would break in one rewrite, at most, by how: as it reads the
 // text and as it reads it `in_lists`, those it holds as no link, those of them it holds as
-// text, and those that are no link once written, or are but joined to an address.
-pub(crate) type Broken = [usize; 8];
+// text, those that are no link once written, or are but joined to an address, those it writes
+// out as text, and those that one small edit joins to an address.
+pub(crate) type Broken = [usize; 2 * WAYS];
+const WAYS: usize = 6;
 const JOINED: usize = 3;
 
 pub(crate) struct Trial<'a> {
@@ -34,7 +36,10 @@ impl<'a> Trial<'a> {
     }
 
     // How many of each link the editor would break, at most, in one of `texts`.
-    pub(crate) fn broken(&self, texts: &[String]) -> Result<Vec<Broken>, Stopped> {
+    pub(crate) fn broken<'t>(
+        &self,
+        texts: impl Iterator<Item = &'t String>,
+    ) -> Result<Vec<Broken>, Stopped> {
         let mut broken = vec![Broken::default(); self.links.len()];
         for text in texts {
             self.add_broken(text, &mut broken)?;
@@ -55,16 +60,23 @@ impl<'a> Trial<'a> {
         }
         let envelope = Envelope::split(text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
-        let mut compare = |ways: usize, links: Vec<String>, spelled: Vec<String>, body: &str| {
-            let read = self.held(counted(links));
-            let spelled = self.held(counted(spelled));
+        let mut compare = |ways: usize, read: [Vec<String>; 3], body: &str| {
+            let [read, spelled, near] = read.map(|links| self.held(counted(links)));
             let body = [frontmatter, body].concat();
             let written = self.held(note_links(&body));
             let joined = self.held(joined_links(&body));
+            let as_text = self.held(escaped_links(&body));
             for (link, broken) in broken.iter_mut().enumerate() {
                 let unread = needed[link].saturating_sub(read[link]);
                 let gone = needed[link].saturating_sub(written[link]);
-                let now = [unread, spelled[link].min(unread), gone, joined[link]];
+                let now: [usize; WAYS] = [
+                    unread,
+                    spelled[link].min(unread),
+                    gone,
+                    joined[link],
+                    as_text[link],
+                    near[link],
+                ];
                 for (most, now) in broken[ways..].iter_mut().zip(now) {
                     *most = now.max(*most);
                 }
@@ -78,10 +90,10 @@ impl<'a> Trial<'a> {
                 [document.clone(), in_lists(document, 0)]
             })?;
             let [written, listed] = read.written;
-            compare(0, read.links, read.spelled, &written);
+            compare(0, [read.links, read.spelled, read.near_address], &written);
             let mut compare_listed = |listed: &str| {
                 let read = rewrite(listed, self.limits, |_| [])?;
-                compare(4, read.links, read.spelled, listed);
+                compare(WAYS, [read.links, read.spelled, read.near_address], listed);
                 Ok(())
             };
             compare_listed(&listed)?;

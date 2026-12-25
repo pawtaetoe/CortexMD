@@ -31,6 +31,10 @@ const ATTACHMENTS_DIR: &str = ".attachments/";
 const ATTACHMENT_KEYS: [&str; 2] = ["cover", "icon"];
 const MAX_EXT_CHARS: usize = 10;
 const CODE_MARK: char = '`';
+const LINK_OPEN: &str = "[[";
+const LINK_CLOSE: &str = "]]";
+// Most links looked at that end in one place. A page's name may hold brackets too.
+pub(crate) const MAX_NESTED: usize = 4;
 // Longest note a guest may send, in bytes and in lines, as the vault waits while one is worked
 // on. A page that is longer already may still be edited, and grow by a little each time.
 const MAX_SENT: usize = 2 * 1024 * 1024;
@@ -227,6 +231,17 @@ impl<'a> Projection<'a> {
                     .is_some()
             })
             .map(|link| link_key(&text[link.inner]))
+            .collect()
+    }
+
+    // The links of `text` the guest would see hidden but for being in code, where they are shown
+    // as stored, by `link_key`.
+    pub(crate) fn exposed_links(&self, text: &str) -> HashSet<String> {
+        let mut links = unlinked(text);
+        links.retain(|(inner, embed)| self.project_inner(inner, *embed).is_some());
+        links
+            .into_iter()
+            .map(|(inner, _)| link_key(inner))
             .collect()
     }
 
@@ -609,6 +624,65 @@ pub(crate) fn note_links(text: &str) -> HashMap<String, usize> {
 // Where the inside of each link in the note of `text` is.
 pub(crate) fn link_places(text: &str) -> Vec<Range<usize>> {
     in_note(text, spans(text)).map(|link| link.inner).collect()
+}
+
+// What `text` has in `[[…]]` that is no link there, as in code: the inside, and whether it would
+// be an embed. Of many that end at the same `]]`, the first and the last few.
+fn unlinked(text: &str) -> Vec<(&str, bool)> {
+    let starts = link_starts(text);
+    let mut starts = starts.iter().peekable();
+    let mut found = Vec::new();
+    // The next `]` or line end, and how many found end there.
+    let (mut end, mut same) = (0, 0);
+    let mut from = 0;
+    while let Some(at) = text[from..].find(LINK_OPEN) {
+        let open = from + at;
+        let inner = open + LINK_OPEN.len();
+        while starts.next_if(|start| **start < inner).is_some() {}
+        if end < inner {
+            let next = text[inner..].find([']', '\n']);
+            (end, same) = (next.map_or(text.len(), |next| inner + next), 0);
+        }
+        from = inner;
+        if starts.peek() == Some(&&inner) {
+            continue;
+        }
+        // A link further in ends there instead.
+        let has_link = starts.peek().is_some_and(|start| **start < end);
+        if !has_link && text[end..].starts_with(LINK_CLOSE) {
+            if same == MAX_NESTED {
+                found.remove(found.len() + 1 - MAX_NESTED);
+                same -= 1;
+            }
+            found.push((&text[inner..end], text[..open].ends_with('!')));
+            same += 1;
+        }
+        // The brackets of `[[[a]]` open it one later.
+        from = open + 1;
+    }
+    found
+}
+
+// Whether `text`, put together from `parts`, shows guests a link as stored that is hidden from
+// them, or not there, in each part.
+pub(crate) fn exposes_more(text: &str, parts: &[&str]) -> bool {
+    let exposed = |text: &str| -> HashSet<String> {
+        let links = unlinked(text).into_iter();
+        links.map(|(inner, _)| link_key(inner)).collect()
+    };
+    let new = exposed(text);
+    !new.is_empty() && {
+        let known: HashSet<String> = parts.iter().flat_map(|part| exposed(part)).collect();
+        !new.is_subset(&known)
+    }
+}
+
+// Where the inside of each link of `text` starts, in its review block too.
+pub(crate) fn link_starts(text: &str) -> Vec<usize> {
+    spans(text)
+        .into_iter()
+        .map(|link| link.inner.start)
+        .collect()
 }
 
 fn count_links(text: &str, spans: Vec<Wikilink>) -> HashMap<String, usize> {

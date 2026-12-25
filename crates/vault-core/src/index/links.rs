@@ -180,20 +180,96 @@ pub fn rewrite_gh_links(text: &str, old: &IssueRef, new: &IssueRef) -> Option<St
     splice(text, targets)
 }
 
-// `text` with each range, in order, replaced; `None` if there are none.
+// `text` with each range, in order, replaced; `None` if there are none. A name's backtick, come
+// or gone, can pair those of the text anew and make code of a link, which shows it to guests: then
+// those that open no code are escaped, which reads the same, and if need be those that open
+// code only some readers see.
 fn splice(text: &str, targets: impl Iterator<Item = (Range<usize>, String)>) -> Option<String> {
+    let targets: Vec<(Range<usize>, String)> = targets.collect();
+    if targets.is_empty() {
+        return None;
+    }
+    let rewritten = replaced(text, &targets);
+    let in_name = |(range, name): &(Range<usize>, String)| {
+        name.contains('`') || text[range.clone()].contains('`')
+    };
+    if !targets.iter().any(in_name) || !loses_links(text, &rewritten) {
+        return Some(rewritten);
+    }
+    let escaped = |split_code: bool| {
+        let escapes = lone_backticks(text, split_code)
+            .into_iter()
+            .map(|at| (at..at, "\\".to_owned()));
+        let mut edits: Vec<_> = targets.iter().cloned().chain(escapes).collect();
+        edits.sort_by_key(|(range, _)| range.start);
+        replaced(text, &edits)
+    };
+    let lone = escaped(false);
+    Some(match loses_links(text, &lone) {
+        true => escaped(true),
+        false => lone,
+    })
+}
+
+fn replaced(text: &str, targets: &[(Range<usize>, String)]) -> String {
     let mut rewritten = String::with_capacity(text.len());
     let mut copied = 0;
     for (target, replacement) in targets {
         rewritten.push_str(&text[copied..target.start]);
-        rewritten.push_str(&replacement);
+        rewritten.push_str(replacement);
         copied = target.end;
     }
-    if copied == 0 {
-        return None;
-    }
     rewritten.push_str(&text[copied..]);
-    Some(rewritten)
+    rewritten
+}
+
+fn loses_links(before: &str, after: &str) -> bool {
+    wikilink_inners(after).len() < wikilink_inners(before).len()
+}
+
+// Where `text` has backticks outside code and links; `split_code`, also those of code that not
+// every reader takes for code: across lines, or with what is a link to some.
+fn lone_backticks(text: &str, split_code: bool) -> Vec<usize> {
+    let linked: Vec<usize> = match split_code {
+        true => wikilink_inners(text)
+            .into_iter()
+            .map(|(inner, _)| inner.start)
+            .collect(),
+        false => Vec::new(),
+    };
+    let lines = code_free_lines(text);
+    let mut found = Vec::new();
+    for paragraph in paragraphs(text, &lines) {
+        let part = &text[paragraph.clone()];
+        let is_split = |span: &Range<usize>| {
+            let [start, end] = [span.start, span.end].map(|at| paragraph.start + at);
+            let next = linked.partition_point(|link| *link < start);
+            split_code
+                && (part[span.clone()].contains('\n')
+                    || linked.get(next).is_some_and(|link| *link < end))
+        };
+        let mut code = inline_code_ranges(part)
+            .into_iter()
+            .filter(|span| !is_split(span))
+            .peekable();
+        let mut links = Wikilinks::new(part);
+        let mut at = 0;
+        while let Some(next) = part[at..].find(['`', '\\', '[']) {
+            at += next;
+            while code.next_if(|span| span.end <= at).is_some() {}
+            if let Some(span) = code.peek().filter(|span| span.contains(&at)) {
+                at = span.end;
+                continue;
+            }
+            match part.as_bytes()[at] {
+                b'`' => found.push(paragraph.start + at),
+                b'\\' => at += 1,
+                _ => at = links.close(at).unwrap_or(at),
+            }
+            at += part[at..].chars().next().map_or(0, char::len_utf8);
+        }
+    }
+    found
 }
 
 // Whether an embed's target names a stored file (`9f86d081884c.pdf|Report.pdf`) rather than
@@ -716,6 +792,41 @@ Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[
         assert_eq!(
             moved.unwrap(),
             "It\\`s [[z/b]] isn\\`t\n\n````\n```\n[[a/b]]\n````\n\nAlso [[z/b|again]]\n",
+        );
+    }
+
+    // The backtick of the new name would pair with the first, around the link between.
+    #[test]
+    fn a_name_with_a_backtick_makes_no_code_of_a_link() {
+        let name = |slug: &str| (slug == "a/b").then(|| "a/it`s".to_owned());
+        for (text, renamed) in [
+            ("Is ` [[x]] [[a/b]]\n", "Is \\` [[x]] [[a/it`s]]\n"),
+            (
+                "`c` is `` \\` [[a/b|b]]\n[[a/b]]\n",
+                "`c` is `` \\` [[a/it`s|b]]\n[[a/it`s]]\n",
+            ),
+            (
+                "`c\n` [[a/b]] and [[x]]\n",
+                "\\`c\n\\` [[a/it`s]] and [[x]]\n",
+            ),
+            (
+                "`See [[a/b]]\n`See [[a/b]]\n",
+                "\\`See [[a/it`s]]\n\\`See [[a/it`s]]\n",
+            ),
+        ] {
+            assert_eq!(rewrite_links(text, name).unwrap(), renamed);
+            assert_eq!(note_links(renamed).len(), 2);
+        }
+    }
+
+    // The old name's backtick kept the two before the links from pairing.
+    #[test]
+    fn a_name_that_loses_its_backtick_makes_no_code_of_a_link() {
+        let name = |slug: &str| (slug == "a/it`s").then(|| "a/b".to_owned());
+        let text = "[[a/it`s]] (`m [[a/it`s]] (`m\n s`\n";
+        assert_eq!(
+            rewrite_links(text, name).unwrap(),
+            "[[a/b]] (\\`m [[a/b]] (\\`m\n s\\`\n",
         );
     }
 

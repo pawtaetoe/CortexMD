@@ -11,8 +11,11 @@ use crate::error::{Result, VaultError};
 use crate::index::code::{
     MIN_FENCE, code_free_lines, ends_in_code, fence_start, inline_code_ranges,
 };
-use crate::index::links::{LineLink, every_line_link, line_links, note_line_links};
+use crate::index::links::{
+    LineLink, every_line_link, line_links, note_line_links, wikilink_inners,
+};
 use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START, stored_frontmatter};
+use crate::notes::projection::{exposes_more, link_starts};
 use crate::store::writer::normalize_text;
 
 const MARK_OPEN: &str = "<mark data-c=\"";
@@ -623,9 +626,36 @@ fn moved_block(text: &str) -> Option<String> {
         Some(cut) if cut.ends_with('\n') => cut,
         _ => before,
     };
-    let note = [envelope.frontmatter.unwrap_or_default(), before, after].concat();
+    let before = &text[..envelope.frontmatter.unwrap_or_default().len() + before.len()];
+    let after_from = text.len() - after.len();
+    // The parts can join into Markdown that hides a link from projection: a fence that ended in
+    // the block starts one without it. Then the block stays where it is.
+    let file = with_block([before, after].concat(), block)?;
+    let kept = [
+        (0..before.len(), 0),
+        (
+            after_from - block.len()..after_from,
+            file.len() - block.len(),
+        ),
+        (after_from..text.len(), before.len()),
+    ];
     // A block on top keeps the lines below it from being the frontmatter.
-    with_block(note, block).filter(|file| stored_frontmatter(file) == stored_frontmatter(text))
+    let stays = stored_frontmatter(&file) == stored_frontmatter(text)
+        && same_links(&link_starts(text), &link_starts(&file), &kept);
+    stays.then_some(file)
+}
+
+// Whether the links that start at `before` in the `kept` parts of a text are those at `after`
+// once each part is where it is told to go.
+fn same_links(before: &[usize], after: &[usize], kept: &[(Range<usize>, usize)]) -> bool {
+    kept.iter().all(|(from, to)| {
+        let within = |starts: &[usize], range: Range<usize>| -> Vec<usize> {
+            let first = starts.partition_point(|start| *start < range.start);
+            let links = starts[first..].iter().take_while(|at| **at < range.end);
+            links.map(|at| at - range.start).collect()
+        };
+        within(before, from.clone()) == within(after, *to..to + from.len())
+    })
 }
 
 // `note` with `block` after it as its review block. `None` when the file would not read back
@@ -695,13 +725,12 @@ pub(crate) fn settled(text: &str) -> Vec<String> {
         .filter_map(|entry| Some((entry.id, entry.suggestion?.new)))
         .collect();
     let settle = |accept: bool| {
-        let replacement = |mark: &Mark| suggested.get(&mark.id).filter(|_| accept);
-        let (body, _) = unmarked(
-            envelope.body,
-            &marks,
-            |mark| replacement(mark).map(String::as_str),
-            Gap::Nothing,
-        );
+        let replacement = |mark: &Mark| {
+            let new = suggested.get(&mark.id).filter(|_| accept);
+            new.map(String::as_str)
+        };
+        let body = without_marks(&envelope, &marks, replacement)
+            .unwrap_or_else(|| unmarked(envelope.body, &marks, replacement, Gap::Nothing).0);
         [envelope.frontmatter.unwrap_or_default(), &body].concat()
     };
     let mut texts = vec![settle(false)];
@@ -836,9 +865,17 @@ fn invalid(path: &str, reason: &'static str) -> VaultError {
 }
 
 // Where the one place `quote` matches in `body` starts: outside existing marks, fenced code
-// and code spans. Overlapping matches count, so `aa` in `aaa` is ambiguous.
+// and code spans, and not from or to inside a link's target, which a tag there would change.
+// Overlapping matches count, so `aa` in `aaa` is ambiguous.
 fn locate(path: &str, body: &str, quote: &str) -> Result<usize> {
     let marks = marks(body);
+    let targets: Vec<Range<usize>> = wikilink_inners(body)
+        .into_iter()
+        .map(|(inner, _)| {
+            let end = body[inner.clone()].find('|').unwrap_or(inner.len());
+            inner.start..inner.start + end + 1
+        })
+        .collect();
     let mut found = Vec::new();
     for (offset, line) in code_free_lines(body) {
         let code = inline_code_ranges(line);
@@ -848,7 +885,8 @@ fn locate(path: &str, body: &str, quote: &str) -> Result<usize> {
             let in_code = overlaps(&code, |span| span, start..end);
             let (start_in_body, end_in_body) = (offset + start, offset + end);
             let marked = overlaps(&marks, |mark| &mark.span, start_in_body..end_in_body);
-            if !in_code && !marked {
+            let cuts = |at: usize| overlaps(&targets, |target| target, at..at + 1);
+            if !in_code && !marked && !cuts(start_in_body) && !cuts(end_in_body) {
                 found.push(start_in_body);
             }
             from = start + line[start..].chars().next().map_or(1, char::len_utf8);
@@ -921,30 +959,34 @@ pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
 
 // The envelope's body with each mark of `id` replaced by `replacement`, or by its passage when
 // `None`, and whether it had one. Text on both sides of a tag can join into Markdown that
-// hides a link from projection, such as a code fence above it, so that stays apart.
+// hides a link from projection, such as a code fence above it, so that stays apart. A new text
+// that would do it is escaped, or goes next to the passage.
 fn replace_marks(
     path: &str,
     envelope: &Envelope,
     id: &str,
     replacement: Option<&str>,
 ) -> Result<(String, bool)> {
-    let frontmatter = envelope.frontmatter.unwrap_or_default();
     let body = envelope.body;
     let marks: Vec<Mark> = marks(body)
         .into_iter()
         .filter(|mark| mark.id == id)
         .collect();
-    let before = envelope.assemble();
-    let replaced = [Gap::Nothing, Gap::Joins, Gap::Unseen]
-        .into_iter()
-        .map(|gap| unmarked(body, &marks, |_| replacement, gap))
-        .find(|(replaced, kept)| {
-            // The body's first lines can become frontmatter too, closed as late as the block.
-            let text = [frontmatter, replaced, envelope.review.unwrap_or_default()].concat();
-            stored_frontmatter(&text) == stored_frontmatter(&before)
-                && keeps_links(frontmatter, body, replaced, kept)
+    let escaped = replacement.map(escaped).unwrap_or_default();
+    // Next to the passage, whose half of a code block has to stay.
+    let beside = |mark: &Mark| format!("{escaped}{UNSEEN_SPACE}{}", &body[mark.inner.clone()]);
+    let beside: HashMap<usize, String> = marks
+        .iter()
+        .map(|mark| (mark.inner.start, beside(mark)))
+        .collect();
+    let hides = |replaced: &String| !exposes_more(replaced, &[body, replacement.unwrap_or("")]);
+    let replaced = without_marks(envelope, &marks, |_| replacement)
+        .or_else(|| without_marks(envelope, &marks, |_| Some(&escaped)).filter(hides))
+        .or_else(|| {
+            let beside = |mark: &Mark| beside.get(&mark.inner.start).map(String::as_str);
+            without_marks(envelope, &marks, beside).filter(hides)
         });
-    let Some((mut replaced, _)) = replaced else {
+    let Some(mut replaced) = replaced else {
         return Err(invalid(
             path,
             "this would turn links on the page into code, or code into links",
@@ -956,6 +998,42 @@ fn replace_marks(
         replaced = break_start_markers(&replaced);
     }
     Ok((replaced, !marks.is_empty()))
+}
+
+// The body of `envelope` with `marks` replaced, put together so that the links in the rest of it
+// stay what they are; `None` when no way does that.
+fn without_marks<'t>(
+    envelope: &Envelope<'t>,
+    marks: &[Mark],
+    replacement: impl Fn(&Mark) -> Option<&'t str>,
+) -> Option<String> {
+    let frontmatter = envelope.frontmatter.unwrap_or_default();
+    let before = envelope.assemble();
+    [Gap::Nothing, Gap::Joins, Gap::Unseen]
+        .into_iter()
+        .map(|gap| unmarked(envelope.body, marks, &replacement, gap))
+        .find(|(replaced, kept)| {
+            // The body's first lines can become frontmatter too, closed as late as the block.
+            let text = [frontmatter, replaced, envelope.review.unwrap_or_default()].concat();
+            stored_frontmatter(&text) == stored_frontmatter(&before)
+                && keeps_links(frontmatter, envelope.body, replaced, kept)
+        })
+        .map(|(replaced, _)| replaced)
+}
+
+// `text` with its marks for code and tags read as text wherever it stands. Its links stay ones,
+// as their names would show as text.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            // An escaped one still closes code.
+            '`' => out.push_str("&#96;"),
+            '\\' | '~' | '<' | '>' => out.extend(['\\', c]),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 // A stretch of a body that stays as it is, and where it starts afterwards.
@@ -2111,6 +2189,14 @@ mod tests {
         }
     }
 
+    // A fence that ended in the block would start one above the link.
+    #[test]
+    fn a_block_whose_move_would_hide_a_link_stays_put() {
+        let fenced = BLOCK.replace(REVIEW_END, &format!("~~~\n{REVIEW_END}"));
+        let text = format!("One.\n\n{fenced}~~~\n[[a/b]]\n");
+        assert_eq!(block_last(&text), text);
+    }
+
     #[test]
     fn text_that_only_looks_like_a_block_stays_put() {
         let headless = BLOCK.replace("## Agent Review\n", "");
@@ -2430,10 +2516,59 @@ mod tests {
         let tampered = text
             .replace(">word<", ">\n```\n<")
             .replace("\n\n[[x]]", "\n```\n[[x]]");
-        let refused = accept_suggestion("essay.md", &tampered, "c1").unwrap_err();
-        assert_eq!(refused.code(), ErrorCode::PathInvalid);
+        let beside = accept_suggestion("essay.md", &tampered, "c1").unwrap();
+        assert_eq!(beside, "One term\u{200B}\n```\n.\n```\n[[x]]\n");
         let accepted = accept_suggestion("essay.md", &text, "c1").unwrap();
         assert_eq!(accepted, "One term.\n\n[[x]]\n");
+    }
+
+    #[test]
+    fn accepting_a_lone_backtick_makes_no_code_of_a_link() {
+        for (text, new, accepted) in [
+            ("One word [[x]] ` two\n", "`", "One &#96; [[x]] ` two\n"),
+            (
+                "One word [[x]] ` two\n",
+                "[[y]] ` <b>",
+                "One [[y]] &#96; \\<b\\> [[x]] ` two\n",
+            ),
+            ("One ` [[x]] word\n", "`", "One ` [[x]] &#96;\n"),
+        ] {
+            let marks = [suggest("word", "Better", new)];
+            let (text, _) = add_review("essay.md", text, ReviewMode::Suggest, &marks).unwrap();
+            assert_eq!(
+                accept_suggestion("essay.md", &text, "c1").unwrap(),
+                accepted
+            );
+        }
+    }
+
+    // The page's own link would point nowhere, and a guest's token would stand for none.
+    #[test]
+    fn a_comment_never_goes_inside_a_links_target() {
+        let comment_on = |quote: &str| {
+            let text = "On [[work/plan|the plan]] and ![[?0123456789abcdef]].\n";
+            let marks = [comment(quote, "Hm")];
+            add_review("a.md", text, ReviewMode::CommentOnly, &marks)
+        };
+        for quote in [
+            "work",
+            "work/plan",
+            "plan|the",
+            "On [[work",
+            "6789",
+            "abcdef]].",
+        ] {
+            let refused = comment_on(quote).unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::AmbiguousQuote, "{quote}");
+        }
+        for quote in [
+            "plan",
+            "the plan",
+            "[[work/plan|the plan]]",
+            "![[?0123456789abcdef]]",
+        ] {
+            assert!(comment_on(quote).is_ok(), "{quote}");
+        }
     }
 
     #[test]

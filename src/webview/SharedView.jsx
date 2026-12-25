@@ -3,6 +3,7 @@ import { trapTab } from '../ui/trapTab.js'
 import { useEscapeKey } from '../ui/useEscapeKey.js'
 import { useScrollLock } from '../ui/useScrollLock.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
+import { ConflictNotice } from './ConflictNotice.jsx'
 import { hashFor, pageFor } from './pageAddress.js'
 import { PageOutline } from './PageOutline.jsx'
 import { PageView } from './PageView.jsx'
@@ -21,8 +22,21 @@ export const LEVEL_LABELS = {
 
 // The unlocked view: the "Shared by" header, the page tree with search, and the open page.
 // On a phone the tree and search sit in a sheet opened from the bar at the bottom.
+// - `unsaved`: what pages closed since couldn't save, `{ id, title, mine }` each.
 // - `treeStale`: the last background read of the tree failed; `reloadTree()` tries again.
-export function SharedView({ api, identity, owner, level, tree, reloadTree, treeStale, onLost }) {
+export function SharedView({
+  api,
+  identity,
+  owner,
+  level,
+  tree,
+  reloadTree,
+  treeStale,
+  unsaved,
+  onUnsaved,
+  onDismissUnsaved,
+  onLost,
+}) {
   const [hash, setHash] = useState(() => window.location.hash)
   const current = pageFor(hash, tree)
   // Whether a page was opened since the view came, so its title takes the focus.
@@ -133,6 +147,18 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
           />
         </aside>
         <main ref={main} tabIndex={-1} className="min-w-0 flex-1 pb-20 outline-none md:pb-0">
+          {unsaved.length > 0 && (
+            <div className="mx-auto max-w-(--note-width) px-6 pt-8">
+              {unsaved.map(({ id, title, mine }) => (
+                <ConflictNotice
+                  key={id}
+                  mine={mine}
+                  unsaved={title}
+                  onDismiss={() => onDismissUnsaved(id)}
+                />
+              ))}
+            </div>
+          )}
           <PageView
             key={current}
             api={api}
@@ -144,6 +170,7 @@ export function SharedView({ api, identity, owner, level, tree, reloadTree, tree
             focusTitle={shown.moved}
             onOpen={openPage}
             onOutline={setOutline}
+            onUnsaved={onUnsaved}
             reloadTree={reloadTree}
             onLost={onLost}
           />

@@ -16,7 +16,7 @@ function mergedText(base, theirs, mine) {
 // A saver over an editor whose body is `editor.body`.
 function saverFor(savePage, loaded = LOADED) {
   const editor = { body: 'One.\n' }
-  const events = { states: [], merged: [], replaced: [], lost: [] }
+  const events = { states: [], merged: [], replaced: [], unsaved: [], lost: [] }
   vi.stubGlobal('window', new EventTarget())
   const saver = new PageSaver({
     api: { savePage },
@@ -35,6 +35,7 @@ function saverFor(savePage, loaded = LOADED) {
       events.replaced.push(note.body)
       editor.body = note.body
     },
+    onUnsaved: (mine) => events.unsaved.push(mine),
     onLost: (error) => events.lost.push(error),
     displayName: () => 'Bob',
   })
@@ -249,6 +250,21 @@ describe('PageSaver', () => {
     // Nothing of a closed page asks any more.
     editor.body = 'Three.\n'
     expect(asks()).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['fails for another reason', new TypeError('offline')],
+    ['conflicts', new LinkError(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r5' })],
+  ])('hands back a closed page’s text when its retry %s', async (_, error) => {
+    vi.useFakeTimers()
+    const savePage = vi.fn().mockRejectedValueOnce(new LinkError(429)).mockRejectedValue(error)
+    const { saver, editor, events } = saverFor(savePage)
+    editor.body = 'Mine.\n'
+    await saver.close()
+    expect(events.unsaved).toEqual([])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(events.unsaved).toEqual(['Mine.\n'])
     vi.useRealTimers()
   })
 

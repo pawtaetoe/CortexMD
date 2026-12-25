@@ -2,6 +2,7 @@
 // lexer, parser and writer over the same text as for the whole of it, but without holding all of
 // it in tokens and nodes at once.
 
+use crate::address::near_addresses;
 use crate::meter::{self, Limits, Stopped};
 use crate::model::{Document, Node};
 use crate::parse::Parser;
@@ -13,6 +14,8 @@ pub struct Rewrite<const N: usize> {
     pub links: Vec<String>,
     // `Document::spelled_links` of it.
     pub spelled: Vec<String>,
+    // The links one small edit makes part of a web address.
+    pub near_address: Vec<String>,
     // `serialize` of what was read, as each document `edit` made of it.
     pub written: [String; N],
 }
@@ -35,12 +38,14 @@ pub fn rewrite<const N: usize>(
         meter::hold_only(markdown.len());
         let document = Parser::parse(markdown);
         let (links, spelled) = (document.links(), document.spelled_links());
+        let near_address = near_addresses(&document, &mut String::new());
         // `edit` makes copies.
         meter::charge(N.saturating_sub(1) * meter::held());
         let written = edit(document).map(serialize);
         Rewrite {
             links,
             spelled,
+            near_address,
             written,
         }
     })
@@ -51,13 +56,15 @@ fn in_parts<const N: usize>(
     markdown: &str,
     edit: impl Fn(Document) -> [Document; N],
 ) -> Option<Rewrite<N>> {
-    let (mut links, mut spelled) = (Vec::new(), Vec::new());
+    let (mut links, mut spelled, mut near_address) = (Vec::new(), Vec::new(), Vec::new());
+    let mut before = String::new();
     let mut kept = 2 * markdown.len();
     let mut writers = [(); N].map(|()| Writer::default());
     let apart = Parser::parse_apart(markdown, |part, size| {
         for (held, found) in [
             (&mut links, part.links()),
             (&mut spelled, part.spelled_links()),
+            (&mut near_address, near_addresses(&part, &mut before)),
         ] {
             kept += found
                 .iter()
@@ -86,6 +93,7 @@ fn in_parts<const N: usize>(
     Some(Rewrite {
         links,
         spelled,
+        near_address,
         written: written.map(Option::unwrap_or_default),
     })
 }

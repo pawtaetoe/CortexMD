@@ -38,6 +38,7 @@ const SAVE_TEXT = {
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.
 // - `focusTitle`: the page was opened from another, so its title takes the focus.
+// - `onUnsaved({ title, mine })`: the page closed and its last text couldn't be saved.
 // - `onOutline(outline)`: the page's headings changed, `{ headings, go(index) }`; null as it
 //   closes.
 export function PageContent({
@@ -51,6 +52,7 @@ export function PageContent({
   focusTitle,
   onOpen,
   onOutline,
+  onUnsaved,
   reloadTree,
   onLost,
 }) {
@@ -100,6 +102,9 @@ export function PageContent({
     onError: showProblem,
   })
 
+  const title = tree.titles.get(path) ?? 'Untitled'
+  const keepUnsaved = useStableCallback((mine) => onUnsaved({ title, mine }))
+
   // A file from the server in place of the text shown.
   const show = useStableCallback((note) => {
     if (editor && !editor.isDestroyed) replaceDocument(editor, codec.parse(note.body))
@@ -134,6 +139,7 @@ export function PageContent({
       },
       onMerge: merge,
       onReplace: show,
+      onUnsaved: keepUnsaved,
       onLost,
       displayName: () => identity.displayName || undefined,
     })
@@ -150,7 +156,7 @@ export function PageContent({
       pageSaver.close()
       if (saver.current === pageSaver) saver.current = null
     }
-  }, [editor, writable, api, path, loaded, show, onLost, identity])
+  }, [editor, writable, api, path, loaded, show, keepUnsaved, onLost, identity])
 
   // Goes to a heading of the outline: the caret to its start on a write link, else focus on
   // the heading itself, then the heading to the top, below the sticky bars.
@@ -265,7 +271,6 @@ export function PageContent({
     back?.focus()
   }
 
-  const title = tree.titles.get(path) ?? 'Untitled'
   const icon = tree.icons.get(path)
   const trail = tree.ancestors(path)
   const pageActions = isRoot ? [NEW_PAGE] : [NEW_PAGE, MOVE_TO_BIN]

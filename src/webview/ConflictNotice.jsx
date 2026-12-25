@@ -1,26 +1,31 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { copyText } from './copyText.js'
 import { QUIET_BUTTON } from './styles.js'
 
 // A save the server's merge couldn't settle (docs/06 §10, Editing): the page now shows the
 // server's text, and this browser's version sits beside it to copy back what is still wanted.
-export function ConflictNotice({ mine, onDismiss }) {
+// - `unsaved`: the title of a page left before its last text, `mine`, failed to save.
+export function ConflictNotice({ mine, unsaved, onDismiss }) {
+  const heading = useId()
   // 'idle', 'copied', or 'failed': nothing could copy, so the user is told to copy by hand.
   const [copy, setCopy] = useState('idle')
   const copyMine = async () => setCopy((await copyText(mine)) ? 'copied' : 'failed')
   return (
     <section
       role="status"
-      aria-labelledby="conflict-title"
+      aria-labelledby={heading}
       className="mb-8 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100"
     >
-      <h2 id="conflict-title" className="font-semibold">
+      <h2 id={heading} className="font-semibold">
         <span aria-hidden="true">⚠ </span>
-        Someone else changed this page at the same time
+        {unsaved
+          ? `Your last changes to “${unsaved}” weren’t saved`
+          : 'Someone else changed this page at the same time'}
       </h2>
       <p className="mt-1 text-sm">
-        Your changes overlapped theirs, so the page now shows their version. Yours is below, to copy
-        back what you still want.
+        {unsaved
+          ? 'You had left the page before they could be saved. Your version of it is below. Copy what you still want, then open the page and add it again.'
+          : 'Your changes overlapped theirs, so the page now shows their version. Yours is below, to copy back what you still want.'}
       </p>
       <details className="mt-3" open>
         <summary className="cursor-pointer text-sm font-medium">Your version</summary>

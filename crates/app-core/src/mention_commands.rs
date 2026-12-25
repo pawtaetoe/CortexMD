@@ -2,8 +2,11 @@
 // embeds the editor draws (docs/03 §3, Page Embeds), over vault-core on the page's own side.
 // Every change goes through vault-core's writer, so it is checked, kept in history and synced.
 
+use std::time::{Duration, Instant};
+
 use vault_core::{
-    EmbeddedPage, ErrorCode, LinkedPage, MentioningPage, VaultError, VaultPath, embedded_page,
+    EmbeddedPage, ErrorCode, LINK_ALL_LIMIT, LinkedPage, MentionWork, MentioningPage, SavedLinks,
+    Vault, VaultError, VaultGone, VaultPath, embedded_page,
 };
 
 use crate::App;
@@ -15,11 +18,18 @@ pub const MENTION_PAGES: usize = 20;
 // Embeds inside embeds drawn, counting the first.
 pub const MAX_EMBED_DEPTH: usize = 2;
 
+// How long one Link all goes on; the next goes on from there.
+const LINK_ALL_TIME: Duration = Duration::from_secs(30);
+
 const OTHER_SIDE: &str = "That page is on another side, so its mention can’t link here.";
 const CHANGED_SINCE: &str =
     "That page changed since the list was made. The list is up to date now, so try again.";
 const MENTION_GONE: &str =
     "That mention isn’t there anymore, or a link there would only read as text.";
+const TOO_SLOW: &str = "That page takes too long to check for one link, so the mention stays text. You can link it in the page itself.";
+const NONE_YET: &str =
+    "No mention could be linked yet, and some are left. Choose Link all again to go on.";
+const NONE_IN_TIME: &str = "No mention could be linked. Some are left in pages that take too long to check. You can link them in the page itself.";
 
 // A mention: `line` 1-based in its page's file, `start` what Link it names, and its sentence
 // as the text before, the name as written, and the text after.
@@ -130,6 +140,7 @@ fn link_failed(error: VaultError) -> CommandError {
     match error {
         VaultError::StaleRev { .. } => CommandError::new(ErrorCode::StaleRev, CHANGED_SINCE),
         VaultError::NotFound(_) => CommandError::new(ErrorCode::NotFound, MENTION_GONE),
+        VaultError::MentionTooSlow => CommandError::new(ErrorCode::TooLarge, TOO_SLOW),
         error => error.into(),
     }
 }
@@ -204,17 +215,68 @@ async fn count_on(sides: &Sides, path: String) -> CommandResult<usize> {
     Ok(count)
 }
 
-// Links every unlinked mention of `target` on its side, in one write.
+// Links every unlinked mention of `target` on its side, a round at a time, with the vault free
+// for others between them; those there was no time for are left to the next Link all.
 async fn link_all_on(sides: &Sides, target: String) -> CommandResult<Vec<LinkedItem>> {
     let (side, target) = side_note(&target)?;
-    let linked = writing(sides, &side)?
-        .run(move |vault| vault.link_all_mentions(&target, &human()))
+    let started = Instant::now();
+    let mut linked: Vec<LinkedItem> = Vec::new();
+    loop {
+        let (page, limit) = (target.clone(), LINK_ALL_LIMIT - linked.len());
+        let work = move |vault: &mut Vault| vault.mentions_to_link(&page, limit);
+        let round = match save_links(sides, &side, work).await {
+            Ok(round) => round,
+            // A page changed since the round read it, so it is read again.
+            Err(error)
+                if error.code() == ErrorCode::StaleRev && started.elapsed() < LINK_ALL_TIME =>
+            {
+                continue;
+            }
+            Err(error) if linked.is_empty() => return Err(error),
+            Err(_) => return Ok(linked),
+        };
+        for page in round.pages {
+            add_linked(&mut linked, linked_item(&side, page));
+        }
+        let is_over = linked.len() == LINK_ALL_LIMIT || started.elapsed() >= LINK_ALL_TIME;
+        if round.goes_on && !is_over {
+            continue;
+        }
+        return match (linked.is_empty(), round.goes_on, round.passed_over) {
+            (true, true, _) => Err(CommandError::new(ErrorCode::TooLarge, NONE_YET)),
+            (true, _, true) => Err(CommandError::new(ErrorCode::TooLarge, NONE_IN_TIME)),
+            _ => Ok(linked),
+        };
+    }
+}
+
+// Adds a page of a later round; one that is there already is undone to before its first.
+fn add_linked(linked: &mut Vec<LinkedItem>, page: LinkedItem) {
+    match linked.iter_mut().find(|earlier| earlier.path == page.path) {
+        Some(earlier) if earlier.after == page.before => earlier.after = page.after,
+        Some(earlier) => *earlier = page,
+        None => linked.push(page),
+    }
+}
+
+// Makes the links `read` asks for on `side`. Only reading and writing hold the vault, as trying
+// the mentions of a long page takes seconds.
+async fn save_links(
+    sides: &Sides,
+    side: &Side,
+    read: impl FnOnce(&mut Vault) -> vault_core::Result<MentionWork> + Send + 'static,
+) -> CommandResult<SavedLinks> {
+    let work = writing(sides, side)?
+        .run(read)
         .await?
         .map_err(link_failed)?;
-    Ok(linked
-        .into_iter()
-        .map(|page| linked_item(&side, page))
-        .collect())
+    let links = tokio::task::spawn_blocking(move || work.link())
+        .await
+        .map_err(|_| VaultGone)?;
+    writing(sides, side)?
+        .run(move |vault| vault.save_links(links, &human()))
+        .await?
+        .map_err(link_failed)
 }
 
 // Makes the mention at `start` in `page`, still at `rev`, a link to `target` on its side.
@@ -230,11 +292,12 @@ async fn link_on(
         return Err(CommandError::new(ErrorCode::PathInvalid, OTHER_SIDE));
     }
     let expected = version_hash(&rev)?;
-    let linked = writing(sides, &side)?
-        .run(move |vault| vault.link_mention(&page, &expected, start, &target, &human()))
-        .await?
-        .map_err(link_failed)?;
-    Ok(linked_item(&side, linked))
+    let read =
+        move |vault: &mut Vault| vault.mention_to_link(&page, &expected, start, &target, &human());
+    let linked = save_links(sides, &side, read).await?.pages.pop();
+    linked
+        .map(|page| linked_item(&side, page))
+        .ok_or_else(|| CommandError::new(ErrorCode::NotFound, MENTION_GONE))
 }
 
 // Puts each linked page back as it was before, unless it changed since (STALE_REV, and the
@@ -321,7 +384,7 @@ async fn embed_on(
 
 #[cfg(test)]
 mod tests {
-    use vault_core::{RevHash, Vault, VaultService};
+    use vault_core::{RevHash, VaultService};
 
     use super::*;
 
@@ -445,6 +508,48 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(count_on(&sides, target).await.unwrap(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn link_all_links_a_long_page_which_one_undo_puts_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "The road plan ~ goes on.\n\n".repeat(1_000);
+        let long = format!("---\ntitle: Long\n---\n{long}");
+        let files = [
+            ("plan.md", PLAN),
+            ("notes.md", &long),
+            ("odd.md", "In `road` $road plan$ only.\n"),
+        ];
+        let local = opened(&dir, "local", &files);
+        let sides = Sides::new(local, opened(&dir, "server", &[])).unwrap();
+        let linked = link_all_on(&sides, "plan.md".to_owned()).await.unwrap();
+        let paths: Vec<&str> = linked.iter().map(|page| page.path.as_str()).collect();
+        assert_eq!(paths, ["notes.md"]);
+        let text = String::from_utf8(written(&sides).await).unwrap();
+        assert_eq!(text, long.replace("road plan", "[[plan|road plan]]"));
+        assert_eq!(linked[0].after, rev_of(&text));
+        undo_on(&sides, linked).await.unwrap();
+        assert_eq!(written(&sides).await, long.as_bytes());
+    }
+
+    #[test]
+    fn a_page_two_rounds_changed_is_undone_to_before_the_first() {
+        let page = |path: &str, before: &str, after: &str| LinkedItem {
+            path: path.to_owned(),
+            before: before.to_owned(),
+            after: after.to_owned(),
+        };
+        let mut linked = Vec::new();
+        for each in [
+            page("a.md", "1", "2"),
+            page("b.md", "5", "6"),
+            page("a.md", "2", "3"),
+            // Changed by someone else in between, which an undo must not take back.
+            page("b.md", "7", "8"),
+        ] {
+            add_linked(&mut linked, each);
+        }
+        assert_eq!(linked, [page("a.md", "1", "3"), page("b.md", "7", "8")]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

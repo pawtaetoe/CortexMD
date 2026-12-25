@@ -117,7 +117,6 @@ impl CommandError {
         self.message.as_deref()
     }
 
-    #[cfg(test)]
     pub(crate) fn code(&self) -> ErrorCode {
         self.code
     }

@@ -1,6 +1,7 @@
 // Unlinked mentions: a page's name written in another page's text without a link to it
 // (docs/03 §4, Mentioned In). Matched as whole words in any case, outside code, links,
 // URLs and HTML tags.
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use crate::index::code::{code_free_lines, inline_code_ranges};
@@ -16,85 +17,139 @@ const URL_SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 // Markers that open a block, left off the front of a sentence.
 const BLOCK_MARKERS: [&str; 7] = ["- [ ] ", "- [x] ", "- [X] ", "> ", "- ", "* ", "+ "];
 
-// One mention in a note's body: `start..end` are byte offsets into the body, `line` is
-// 1-based in the body, and the sentence holding it is `before`, `name` (as written), `after`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+// Where one mention in a note's body is, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BodyMention {
     pub start: usize,
     pub end: usize,
+}
+
+// The line a mention is on, 1-based in the body, and its sentence: the text before it, the name
+// as written, and the text after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MentionSentence {
     pub line: usize,
     pub before: String,
     pub name: String,
     pub after: String,
 }
 
+impl BodyMention {
+    pub fn name<'a>(&self, body: &'a str) -> &'a str {
+        &body[self.start..self.end]
+    }
+
+    pub fn sentence(&self, body: &str) -> MentionSentence {
+        let start = body[..self.start].rfind('\n').map_or(0, |at| at + 1);
+        let end = body[self.end..].find('\n');
+        let end = end.map_or(body.len(), |at| self.end + at);
+        let line = body[start..end].trim_end_matches('\r');
+        let (before, after) = sentence_around(line, &(self.start - start..self.end - start));
+        MentionSentence {
+            line: body[..start].matches('\n').count() + 1,
+            before,
+            name: self.name(body).to_owned(),
+            after,
+        }
+    }
+}
+
 // Every unlinked mention of `name` in `body`, in order; none for a name too short to look for.
 pub fn body_mentions(body: &str, name: &str) -> Vec<BodyMention> {
-    let name: Vec<char> = name.trim().chars().collect();
-    if name.len() < MIN_NAME_CHARS {
+    let Some(name) = Name::new(name) else {
         return Vec::new();
-    }
-    let exact = is_all_caps(&name);
+    };
     let mut found = Vec::new();
-    let mut counted = (0, 1);
     for (offset, line) in code_free_lines(body) {
-        let skipped = skipped_ranges(line);
-        let mut from = 0;
-        while let Some(range) = next_match(line, from, &name, exact) {
-            from = range.end;
-            let overlaps = |span: &Range<usize>| span.start < range.end && range.start < span.end;
-            if skipped.iter().any(overlaps) {
-                continue;
+        let matches = name.matches(line);
+        if matches.is_empty() {
+            continue;
+        }
+        let mut skipped = skipped_ranges(line).into_iter().peekable();
+        for range in matches {
+            while skipped.next_if(|span| span.end <= range.start).is_some() {}
+            if skipped.peek().is_none_or(|span| span.start >= range.end) {
+                found.push(BodyMention {
+                    start: offset + range.start,
+                    end: offset + range.end,
+                });
             }
-            counted.1 += body[counted.0..offset].matches('\n').count();
-            counted.0 = offset;
-            let (before, after) = sentence_around(line, &range);
-            found.push(BodyMention {
-                start: offset + range.start,
-                end: offset + range.end,
-                line: counted.1,
-                before,
-                name: line[range.clone()].to_owned(),
-                after,
-            });
         }
     }
     found
 }
 
-// The first whole-word match of `name` in `line` at or after byte `from`, as written when
-// `exact`, otherwise in any case.
-fn next_match(line: &str, from: usize, name: &[char], exact: bool) -> Option<Range<usize>> {
-    let first = name[0];
-    for (at, c) in line[from..].char_indices() {
-        let at = from + at;
-        if !same_letter(c, first, exact) {
-            continue;
-        }
-        let Some(end) = matched_end(line, at, name, exact) else {
-            continue;
-        };
-        let before = line[..at].chars().next_back();
-        let after = line[end..].chars().next();
-        let starts_word = is_cjk(first) || before.is_none_or(|c| !is_word_char(c));
-        let ends_word = is_cjk(name[name.len() - 1]) || after.is_none_or(|c| !is_word_char(c));
-        if starts_word && ends_word {
-            return Some(at..end);
-        }
-    }
-    None
+// A name to look for, in time that grows with the text alone, however it repeats itself.
+struct Name {
+    chars: Vec<char>,
+    // For its first 1, 2, ... characters, how many of the last of them it starts with too.
+    repeats: Vec<usize>,
+    // Matched as written, not in any case.
+    exact: bool,
 }
 
-// Where `name` ends when `line` holds it from `at`.
-fn matched_end(line: &str, at: usize, name: &[char], exact: bool) -> Option<usize> {
-    let mut chars = line[at..].char_indices();
-    for want in name {
-        let (_, c) = chars.next()?;
-        if !same_letter(c, *want, exact) {
+impl Name {
+    fn new(name: &str) -> Option<Self> {
+        let chars: Vec<char> = name.trim().chars().collect();
+        if chars.len() < MIN_NAME_CHARS {
             return None;
         }
+        let mut name = Self {
+            exact: is_all_caps(&chars),
+            repeats: vec![0],
+            chars,
+        };
+        for at in 1..name.chars.len() {
+            let held = name.held(name.repeats[at - 1], name.chars[at]);
+            name.repeats.push(held);
+        }
+        Some(name)
     }
-    Some(chars.next().map_or(line.len(), |(index, _)| at + index))
+
+    // How much of the name a text ends with, `c` its last and `held` that before it.
+    fn held(&self, mut held: usize, c: char) -> usize {
+        loop {
+            let next = self.chars.get(held);
+            if next.is_some_and(|next| same_letter(c, *next, self.exact)) {
+                return held + 1;
+            }
+            if held == 0 {
+                return 0;
+            }
+            held = self.repeats[held - 1];
+        }
+    }
+
+    // Its whole-word matches in `line`, none over another.
+    fn matches(&self, line: &str) -> Vec<Range<usize>> {
+        let (first, last) = (self.chars[0], self.chars[self.chars.len() - 1]);
+        let (starts_alone, ends_alone) = (is_cjk(first), is_cjk(last));
+        let mut found: Vec<Range<usize>> = Vec::new();
+        // Where each of the last characters starts, and whether it goes on with a word.
+        let mut starts = VecDeque::with_capacity(self.chars.len());
+        let (mut held, mut in_word) = (0, false);
+        let mut chars = line.char_indices().peekable();
+        while let Some((at, c)) = chars.next() {
+            if starts.len() == self.chars.len() {
+                starts.pop_front();
+            }
+            starts.push_back((at, in_word));
+            in_word = is_word_char(c);
+            held = self.held(held, c);
+            if held < self.chars.len() {
+                continue;
+            }
+            let next = chars.peek();
+            let end = next.map_or(line.len(), |(at, _)| *at);
+            let (start, goes_on) = starts[0];
+            let is_word = (starts_alone || !goes_on)
+                && (ends_alone || next.is_none_or(|(_, c)| !is_word_char(*c)));
+            if is_word && found.last().is_none_or(|last| last.end <= start) {
+                found.push(start..end);
+            }
+        }
+        found
+    }
 }
 
 fn same_letter(a: char, b: char, exact: bool) -> bool {
@@ -111,24 +166,39 @@ fn is_word_char(c: char) -> bool {
 }
 
 // What in a line is never a mention: inline code, `[[links]]` and embeds, Markdown links
-// and images, bare URLs and HTML tags.
+// and images, bare URLs and HTML tags. In order, none over another.
 fn skipped_ranges(line: &str) -> Vec<Range<usize>> {
-    let mut skipped = inline_code_ranges(line);
-    skipped.extend(line_links(line).into_iter().map(|link| link.whole));
-    skipped.extend(markdown_links(line));
-    skipped.extend(urls(line));
-    skipped.extend(tags(line));
+    let mut found = inline_code_ranges(line);
+    found.extend(line_links(line).into_iter().map(|link| link.whole));
+    found.extend(markdown_links(line));
+    found.extend(urls(line));
+    found.extend(tags(line));
+    found.sort_by_key(|span| span.start);
+    let mut skipped: Vec<Range<usize>> = Vec::with_capacity(found.len());
+    for span in found {
+        match skipped.last_mut().filter(|last| span.start < last.end) {
+            Some(last) => last.end = last.end.max(span.end),
+            None => skipped.push(span),
+        }
+    }
     skipped
 }
 
 // `[text](url)` and `![alt](src)`, from the `[` to the `)`.
 fn markdown_links(line: &str) -> Vec<Range<usize>> {
     let mut links = Vec::new();
+    // The last `[` before the text looked at.
+    let (mut open, mut looked) = (None, 0);
     let mut from = 0;
     while let Some(found) = line[from..].find("](") {
         let middle = from + found;
         from = middle + 2;
-        let Some(open) = line[..middle].rfind('[') else {
+        open = line[looked..middle]
+            .rfind('[')
+            .map(|at| looked + at)
+            .or(open);
+        looked = middle;
+        let Some(open) = open else {
             continue;
         };
         let Some(close) = line[from..].find(')') else {
@@ -148,8 +218,13 @@ fn markdown_links(line: &str) -> Vec<Range<usize>> {
 fn urls(line: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     for scheme in URL_SCHEMES {
+        let mut end = 0;
         for (start, _) in line.match_indices(scheme) {
-            let end = line[start..]
+            // Those in one address end with it.
+            if start < end {
+                continue;
+            }
+            end = line[start..]
                 .find(char::is_whitespace)
                 .map_or(line.len(), |space| start + space);
             found.push(start..end);
@@ -164,14 +239,14 @@ fn tags(line: &str) -> Vec<Range<usize>> {
     let mut from = 0;
     while let Some(open) = line[from..].find('<').map(|at| from + at) {
         from = open + 1;
-        let opens_tag = line[from..]
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || c == '/');
-        if let (true, Some(close)) = (opens_tag, line[from..].find('>')) {
-            found.push(open..from + close + 1);
-            from += close + 1;
+        if !line[from..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/') {
+            continue;
         }
+        let Some(close) = line[from..].find('>') else {
+            break;
+        };
+        found.push(open..from + close + 1);
+        from += close + 1;
     }
     found
 }
@@ -239,7 +314,7 @@ mod tests {
     fn names(body: &str, name: &str) -> Vec<String> {
         body_mentions(body, name)
             .into_iter()
-            .map(|mention| mention.name)
+            .map(|mention| mention.name(body).to_owned())
             .collect()
     }
 
@@ -264,7 +339,7 @@ Plain roadmap here.
 ";
         let found = body_mentions(body, "Roadmap");
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!((found[0].line, found[0].name.as_str()), (6, "roadmap"));
+        assert_eq!(found[0].sentence(body).line, 6);
         assert_eq!(&body[found[0].start..found[0].end], "roadmap");
     }
 
@@ -304,7 +379,10 @@ Plain roadmap here.
     #[test]
     fn the_sentence_runs_between_sentence_ends_past_block_markers() {
         let body = "- [ ] First part. Then call Ada about the plan! Later.\n## Ada notes\n";
-        let found = body_mentions(body, "ada");
+        let found: Vec<MentionSentence> = body_mentions(body, "ada")
+            .iter()
+            .map(|mention| mention.sentence(body))
+            .collect();
         let parts: Vec<(&str, &str, &str)> = found
             .iter()
             .map(|m| (m.before.as_str(), m.name.as_str(), m.after.as_str()))
@@ -321,7 +399,7 @@ Plain roadmap here.
     #[test]
     fn long_sentences_are_cut_with_an_ellipsis() {
         let body = format!("{} Ada {}\n", "a".repeat(70), "b".repeat(110));
-        let found = &body_mentions(&body, "Ada")[0];
+        let found = body_mentions(&body, "Ada")[0].sentence(&body);
         assert_eq!(found.before, format!("…{} ", "a".repeat(59)));
         assert_eq!(found.after, format!(" {}…", "b".repeat(99)));
     }

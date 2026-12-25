@@ -323,6 +323,7 @@ async fn outline_lists_unlinked_mentions_only_when_asked() {
             "rev_hash": harness.rev("ideas.md"),
             "mentions": [{ "line": 3, "sentence": "We follow the Road Plan." }],
             "more_mentions": 0,
+            "may_be_no_link": false,
         }]),
     );
     assert_eq!(outline["unlinked_next"], Value::Null);

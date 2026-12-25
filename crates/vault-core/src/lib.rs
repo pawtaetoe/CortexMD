@@ -76,7 +76,8 @@ pub use sync::server::sync_upload_dir;
 pub use vault::{
     Backlink, BlockTarget, CommentOp, Commented, ConflictOriginals, DeletedProperty, EditorSave,
     EmbeddedPage, FOLDER_VIEW_LIMIT, FolderListing, FolderViews, Imported, LINK_ALL_LIMIT,
-    LinkedPage, LocalTime, LoggedSession, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
-    Moved, NoteDraft, NoteSlice, Outline, OutlineLink, PagePreview, ProjectedEdit, RelatedPage,
-    SharedFile, Vault, ViewPage, ViewPages, ViewQuery, is_conflict_copy,
+    LinkedPage, LocalTime, LoggedSession, MENTIONS_PER_PAGE, MadeLinks, Mention, MentionWork,
+    MentioningPage, Mentions, Moved, NoteDraft, NoteSlice, Outline, OutlineLink, PagePreview,
+    ProjectedEdit, RelatedPage, SavedLinks, SharedFile, Vault, ViewPage, ViewPages, ViewQuery,
+    is_conflict_copy,
 };

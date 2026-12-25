@@ -46,6 +46,8 @@ pub enum VaultError {
     PageTooLarge,
     #[error("this page took too long to check for a guest to save; its owner can")]
     PageTooSlow,
+    #[error("this page takes too long to check for a link there, so the mention stays text")]
+    MentionTooSlow,
     // The check of a guest's links failed by a fault of its own.
     #[error("the links of a guest's text could not be checked")]
     LinksUncheckable,
@@ -207,7 +209,10 @@ impl VaultError {
             Self::AmbiguousQuote { .. } => ErrorCode::AmbiguousQuote,
             Self::Conflict { .. } => ErrorCode::Conflict,
             Self::ResyncRequired => ErrorCode::ResyncRequired,
-            Self::TooLarge { .. } | Self::PageTooLarge | Self::PageTooSlow => ErrorCode::TooLarge,
+            Self::TooLarge { .. }
+            | Self::PageTooLarge
+            | Self::PageTooSlow
+            | Self::MentionTooSlow => ErrorCode::TooLarge,
             Self::NotAnImage(_) => ErrorCode::NotAnImage,
             Self::FrontmatterInvalid | Self::FrontmatterRejected { .. } => {
                 ErrorCode::FrontmatterInvalid

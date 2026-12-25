@@ -464,41 +464,51 @@ async fn levels_gate_edits_and_comments() {
     assert!(owner_text(&s.server, ACME).contains("[[work/hr/salary|see pay]]"));
 }
 
-// Two devices whose edits only together put a link in code: CONFLICT where a guest would see
-// it, a merge where none can.
+// Two devices whose edits only together put a link in code: CONFLICT, shared or not, as a page
+// can be shared later. Both texts are kept, and then no guest sees the hidden name.
 #[tokio::test]
-async fn only_a_page_guests_see_conflicts_for_a_link_in_code() {
-    const BASE: &str = "```\na\nb\nc\nd\n```\ne\nf\n[[work/hr/salary]]\n";
+async fn a_merge_that_puts_a_link_in_code_conflicts_before_the_page_is_shared() {
+    const BASE: &str =
+        "Notes:\n~~~\none\ntwo\nthree\n~~~\nafter\nSee [[work/hr/salary|secret plan]]\n";
     let s = setup().await;
     share_acme(&s, "view").await;
-    let cases = [
-        ("work/plain.md", StatusCode::OK),
-        ("work/clients/acme2.md", StatusCode::OK),
-        ("work/clients/acme/code.md", StatusCode::CONFLICT),
-    ];
-    for (path, expected) in cases {
+    for (path, copy) in [
+        ("work/plain.md", "work/plain.conflict-phone.md"),
+        (
+            "work/clients/acme/code.md",
+            "work/clients/acme/code.conflict-phone.md",
+        ),
+    ] {
         let hash = fetch(&s.server, &s.alice, &s.vault, path).await.2;
-        let (status, base) = push(
-            &s.server,
-            &s.alice,
-            &s.vault,
-            path,
-            BASE.as_bytes(),
-            hash.as_deref(),
-        )
-        .await;
+        let hash = hash.as_deref();
+        let (status, base) = push(&s.server, &s.alice, &s.vault, path, BASE.as_bytes(), hash).await;
         assert_eq!(status, StatusCode::OK, "{base}");
-        let base = base["hash"].as_str().unwrap();
-        let first = BASE.replace("c\n", "~~~\nc\n");
-        let second = BASE.replace("```\n", "");
-        for (text, expected) in [(first, StatusCode::OK), (second, expected)] {
+        let base = base["hash"].as_str();
+        let laptop = BASE.replace("two\n", "```\ntwo\n");
+        let phone = BASE.replace("~~~\n", "");
+        for (to, text, base, expected) in [
+            (path, &laptop, base, StatusCode::OK),
+            (path, &phone, base, StatusCode::CONFLICT),
+            (copy, &phone, None, StatusCode::OK),
+        ] {
             let sent = text.as_bytes();
-            let (status, body) = push(&s.server, &s.alice, &s.vault, path, sent, Some(base)).await;
-            assert_eq!(status, expected, "{path}: {body}");
+            let (status, body) = push(&s.server, &s.alice, &s.vault, to, sent, base).await;
+            assert_eq!(status, expected, "{to}: {body}");
         }
-        let merged = owner_text(&s.server, path).contains("a\nb\n~~~\nc\nd\ne\n");
-        assert_eq!(merged, expected == StatusCode::OK, "{path}");
+        assert!(owner_text(&s.server, path).ends_with(&laptop));
+        assert!(owner_text(&s.server, copy).ends_with(&phone));
     }
+    share(
+        &s,
+        "work/plain.md",
+        json!({ "user": "bob", "level": "view" }),
+    )
+    .await;
+    let root = format!("p-{}", page_id(&s, "work/plain.md").await);
+    let (text, _) = fetch_text(&s.server, &s.bob, &root, "plain.md").await;
+    assert!(text.contains("See [[?"), "{text}");
+    assert!(!text.contains("salary"), "{text}");
+    assert!(!text.contains("secret plan"), "{text}");
 }
 
 // Unlike a public link's save, an invited editor's sync push carries the whole file.

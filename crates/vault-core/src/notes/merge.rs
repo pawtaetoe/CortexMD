@@ -52,11 +52,6 @@ pub fn merge_guest(base: &str, current: &str, incoming: &str) -> Merge {
     merge_within(base, current, incoming, MAX_GUEST_STEPS)
 }
 
-// `merge` for a page no guest sees, where a link in code shows nobody anything new.
-pub(crate) fn merge_unshared(base: &str, current: &str, incoming: &str) -> Merge {
-    merge_parts(base, current, incoming, MAX_STEPS)
-}
-
 fn merge_within(base: &str, current: &str, incoming: &str, steps: usize) -> Merge {
     match merge_parts(base, current, incoming, steps) {
         Merge::Clean(text)

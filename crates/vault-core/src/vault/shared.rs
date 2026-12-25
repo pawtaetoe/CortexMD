@@ -1184,6 +1184,13 @@ mod tests {
         },
         // The owner types a line above everything in another program.
         TypeAbove,
+        // The owner's other device sends the text of the step before with `lines` put in place
+        // of `gone` lines at `at`, to be merged. Its page is as good as shared later.
+        Sync {
+            at: usize,
+            gone: usize,
+            lines: Vec<&'static str>,
+        },
     }
 
     // Lines that read otherwise next to others, a comment block's among them.
@@ -1220,6 +1227,8 @@ mod tests {
             proptest::option::of((0..3_usize, 0..4_usize).prop_map(|(nth, of)| Place { nth, of }));
         let new = proptest::sample::select(&["`", "~~~", "Look"][..]);
         prop_oneof![
+            4 => (0..40_usize, 0..6_usize, lines.clone())
+                .prop_map(|(at, gone, lines)| LaterStep::Sync { at, gone, lines }),
             6 => (0..40_usize, 0..3_usize, lines, any::<bool>())
                 .prop_map(|(at, gone, lines, by_link)| LaterStep::Save { at, gone, lines, by_link }),
             2 => (quote.clone(), place, any::<bool>())
@@ -1249,6 +1258,7 @@ mod tests {
             const PATH: &str = "work/acme.md";
             const NAMES: [&str; 2] = ["work/hr/salary.md", "work/hr/sal`ary.md"];
             let (_dir, mut vault) = setup();
+            vault.serve_sync().unwrap();
             put(&mut vault, NAMES[0], "# Here\n");
             let own = own.join("\n").replace(TOKEN, "[[work/hr/salary]]");
             put(&mut vault, PATH, &format!("# Acme\n\nSee [[work/hr/salary]] here.\n{own}\n"));
@@ -1265,6 +1275,8 @@ mod tests {
             // The owner's own lines may show it already.
             prop_assume!(!view.project(&text(&vault, PATH)).contains("hr/"));
             let mut named = 0;
+            // As the other device last had it.
+            let mut synced = (text(&vault, PATH), vault.read(&path).unwrap().1);
             for step in steps {
                 let before = text(&vault, PATH);
                 let seen = view.project(&review::block_last(&before));
@@ -1327,17 +1339,32 @@ mod tests {
                         named = 1 - named;
                     }
                     LaterStep::LinkMentions { all: true } => {
-                        let linked = vault.link_all_mentions(&at(NAMES[named]), &me).unwrap();
+                        let work = vault.mentions_to_link(&at(NAMES[named]), 1).unwrap();
+                        let linked = vault.save_links(work.link(), &me).unwrap();
                         let more = links(&text(&vault, PATH)) > links(&before);
-                        prop_assert_eq!(more, !linked.is_empty(), "from {:?}", before);
+                        prop_assert_eq!(more, !linked.pages.is_empty(), "from {:?}", before);
                     }
                     LaterStep::LinkMentions { all: false } => {
                         let target = at(NAMES[named]);
                         let found = vault.unlinked_mentions(&target, 0, 1).unwrap().pages;
                         for page in found {
                             let start = page.mentions[0].start;
-                            vault.link_mention(&path, &rev, start, &target, &me).unwrap();
+                            let work = vault.mention_to_link(&path, &rev, start, &target, &me);
+                            vault.save_links(work.unwrap().link(), &me).unwrap();
                             prop_assert_eq!(links(&text(&vault, PATH)), links(&before) + 1);
+                        }
+                    }
+                    LaterStep::Sync { at, gone, lines } => {
+                        let (base, base_rev) = &synced;
+                        let mut pushed: Vec<&str> = base.split('\n').collect();
+                        let from = at % pushed.len();
+                        let to = (from + gone).min(pushed.len());
+                        pushed.splice(from..to, lines.iter().copied());
+                        let pushed = pushed.join("\n").replace(TOKEN, "[[work/hr/salary]]");
+                        // The owner's own text may show it, or does once they type above it.
+                        let above = format!("Look\n{pushed}");
+                        if ![&pushed, &above].iter().any(|own| view.project(own).contains("hr/")) {
+                            let _ = vault.sync_push(&path, pushed.as_bytes(), Some(base_rev), &me);
                         }
                     }
                     LaterStep::TypeAbove => {
@@ -1345,6 +1372,7 @@ mod tests {
                         vault.save(&path, text.as_bytes(), Some(&rev), &me).unwrap();
                     }
                 }
+                synced = (before.clone(), rev);
                 let now = text(&vault, PATH);
                 for text in [Cow::Borrowed(&*now), review::block_last(&now)] {
                     let shown = view.project(&text);

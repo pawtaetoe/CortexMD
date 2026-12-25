@@ -102,6 +102,13 @@ const MIN_TRIGRAM_CHARS: usize = 3;
 // A literal match's snippet: characters kept before the first term, and in all.
 const LITERAL_SNIPPET_LEAD: i64 = 40;
 const LITERAL_SNIPPET_CHARS: i64 = 100;
+// Words in a ranked match's snippet.
+const SNIPPET_WORDS: usize = 12;
+// Characters such a snippet has at most, however long its words are.
+const MAX_SNIPPET_CHARS: usize = 300;
+// SQLite's snippets go through a page once for each match in it. The most words one search has it
+// go through; a page past that shows its words from the first match on.
+const SNIPPET_EFFORT: usize = 40_000_000;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 // When a file was last indexed, to skip unchanged files on scan.
@@ -418,18 +425,23 @@ impl IndexDb {
             );
         }
         if !query.chars().any(is_cjk) {
-            return match fts_query(query) {
-                Some(fts) => self.hits(
-                    &format!(
-                        "SELECT {HIT_COLUMNS}, snippet(notes_fts, 2, '', '', '…', 12)
-                         FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
-                         WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
-                         ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
-                    ),
-                    params![fts, limit, note_type, status, under],
-                ),
-                None => Ok(Vec::new()),
+            let Some(fts) = fts_query(query) else {
+                return Ok(Vec::new());
             };
+            let hits = self.hits(
+                &format!(
+                    "SELECT {HIT_COLUMNS}, '' FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+                     WHERE notes_fts MATCH ?1 AND {HIT_FILTER}
+                     ORDER BY bm25(notes_fts, 10.0, 5.0, 1.0) LIMIT ?2"
+                ),
+                params![fts, limit, note_type, status, under],
+            )?;
+            return self.with_snippets(
+                hits,
+                "notes_fts",
+                &fts,
+                &query.split_whitespace().collect::<Vec<_>>(),
+            );
         }
         // Each word must appear, not the whole query as one run:
         // - Words of 3+ chars match as trigram phrases in title or body.
@@ -438,8 +450,8 @@ impl IndexDb {
             .split_whitespace()
             .partition(|word| word.chars().count() >= MIN_TRIGRAM_CHARS);
         let matched = phrases
-            .into_iter()
-            .map(quote_phrase)
+            .iter()
+            .map(|phrase| quote_phrase(phrase))
             .collect::<Vec<_>>()
             .join(" ");
         let short: Vec<String> = short.into_iter().map(escape_like).collect();
@@ -448,19 +460,71 @@ impl IndexDb {
             .collect();
         let mut values: Vec<&dyn ToSql> = vec![&matched, &limit, &note_type, &status, &under];
         values.extend(short.iter().map(|word| word as &dyn ToSql));
-        let sql = if matched.is_empty() {
-            format!(
-                "SELECT {HIT_COLUMNS}, '' FROM notes n
-                 WHERE {HIT_FILTER}{in_title} ORDER BY n.title LIMIT ?2"
-            )
-        } else {
-            format!(
-                "SELECT {HIT_COLUMNS}, snippet(notes_cjk, 1, '', '', '…', 12)
-                 FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
+        if matched.is_empty() {
+            return self.hits(
+                &format!(
+                    "SELECT {HIT_COLUMNS}, '' FROM notes n
+                     WHERE {HIT_FILTER}{in_title} ORDER BY n.title LIMIT ?2"
+                ),
+                params_from_iter(values),
+            );
+        }
+        let hits = self.hits(
+            &format!(
+                "SELECT {HIT_COLUMNS}, '' FROM notes_cjk JOIN notes n ON n.id = notes_cjk.rowid
                  WHERE notes_cjk MATCH ?1 AND {HIT_FILTER}{in_title} ORDER BY rank LIMIT ?2"
-            )
-        };
-        self.hits(&sql, params_from_iter(values))
+            ),
+            params_from_iter(values),
+        )?;
+        self.with_snippets(hits, "notes_cjk", &matched, &phrases)
+    }
+
+    // `hits` with the words of each page's body around what `matched`, made of `terms`, finds in
+    // `table`.
+    fn with_snippets(
+        &self,
+        mut hits: Vec<SearchHit>,
+        table: &str,
+        matched: &str,
+        terms: &[&str],
+    ) -> Result<Vec<SearchHit>> {
+        let by_letter = table == "notes_cjk";
+        let column = if by_letter { 1 } else { 2 };
+        let mut body = self.conn.prepare(&format!(
+            "SELECT f.rowid, f.body FROM notes n JOIN {table} f ON f.rowid = n.id WHERE n.path = ?1"
+        ))?;
+        let matches = Matches::of(terms, by_letter);
+        let mut left = SNIPPET_EFFORT;
+        let mut by_id = HashMap::new();
+        for (index, hit) in hits.iter_mut().enumerate() {
+            let (id, text): (i64, String) =
+                body.query_row([&hit.path], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let cost = matches.snippet_cost(&text);
+            if cost <= left {
+                left -= cost;
+                by_id.insert(id, index);
+            } else {
+                hit.snippet = matches.first_snippet(&text);
+            }
+        }
+        // The `+` has the search run once for all pages, not once for each.
+        let ids: Vec<String> = by_id.keys().map(i64::to_string).collect();
+        let mut snippets = self.conn.prepare(&format!(
+            "SELECT rowid, snippet({table}, {column}, '', '', '…', {SNIPPET_WORDS}) FROM {table}
+             WHERE {table} MATCH ?1 AND +rowid IN ({})",
+            ids.join(","),
+        ))?;
+        let mut rows = snippets.query([matched])?;
+        while let Some(row) = rows.next()? {
+            hits[by_id[&row.get(0)?]].snippet = row.get(1)?;
+        }
+        for hit in &mut hits {
+            if let Some((end, _)) = hit.snippet.char_indices().nth(MAX_SNIPPET_CHARS) {
+                hit.snippet.truncate(end);
+                hit.snippet.push('…');
+            }
+        }
+        Ok(hits)
     }
 
     // Notes linking to `path` via `[[folder/slug]]`, case-insensitively.
@@ -1095,6 +1159,69 @@ fn quote_phrase(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
+// Where a page may match a search: at the words that start as one of its terms, or in the trigram
+// index at any letter that does.
+struct Matches {
+    starts: Vec<Vec<char>>,
+    by_letter: bool,
+}
+
+impl Matches {
+    fn of(terms: &[&str], by_letter: bool) -> Self {
+        let mut matches = Self {
+            starts: Vec::new(),
+            by_letter,
+        };
+        let first = |term: &&str| matches.places(term).next().map(|word| matches.start(word));
+        let starts = terms.iter().filter_map(first).collect();
+        matches.starts = starts;
+        matches
+    }
+
+    fn places<'a>(&self, text: &'a str) -> impl Iterator<Item = &'a str> + use<'a> {
+        let by_letter = self.by_letter;
+        text.split_inclusive(move |c: char| by_letter || !c.is_alphanumeric())
+            .map(move |word| match by_letter {
+                true => word,
+                false => word.trim_end_matches(|c: char| !c.is_alphanumeric()),
+            })
+            .filter(|word| !word.is_empty())
+    }
+
+    // Two letters, which stemming keeps but for a `y` it makes an `i`.
+    fn start(&self, word: &str) -> Vec<char> {
+        let letters = word.chars().take(2).flat_map(char::to_lowercase);
+        letters.map(|c| if c == 'y' { 'i' } else { c }).collect()
+    }
+
+    fn may_match(&self, word: &str) -> bool {
+        let start = self.start(word);
+        // The word index drops accents, so such a letter may be any.
+        let is_like =
+            |a: &char, b: &char| a == b || !self.by_letter && !(a.is_ascii() && b.is_ascii());
+        self.starts
+            .iter()
+            .any(|wanted| start.iter().zip(wanted).all(|(a, b)| is_like(a, b)))
+    }
+
+    // How many words SQLite may go through for a snippet of `text`.
+    fn snippet_cost(&self, text: &str) -> usize {
+        let matched = self.places(text).filter(|word| self.may_match(word));
+        matched.count() * self.places(text).count()
+    }
+
+    fn first_snippet(&self, text: &str) -> String {
+        let at = |word: &str| word.as_ptr() as usize - text.as_ptr() as usize;
+        let start = self.places(text).find(|word| self.may_match(word));
+        let start = start.map_or(0, at);
+        let last = self.places(&text[start..]).nth(SNIPPET_WORDS - 1);
+        let end = last.map_or(text.len(), |word| at(word) + word.len());
+        let before = if start > 0 { "…" } else { "" };
+        let after = if end < text.len() { "…" } else { "" };
+        format!("{before}{}{after}", &text[start..end])
+    }
+}
+
 fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
@@ -1113,6 +1240,8 @@ pub(crate) fn is_cjk(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     fn index_note(db: &mut IndexDb, path: &str, text: &str) {
@@ -1152,6 +1281,34 @@ mod tests {
         assert_eq!(paths(db.search("consen", 10).unwrap()).len(), 2);
         assert!(db.search("\"unbalanced (", 10).unwrap().is_empty());
         assert!(db.search("   ", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_page_full_of_matches_is_searched_at_once_and_shows_the_first() {
+        let (_dir, mut db) = open();
+        let long = format!("Start here. {}", "plan ".repeat(100_000));
+        index_note(&mut db, "a.md", &long);
+        index_note(
+            &mut db,
+            "b.md",
+            &format!("看 {}", "会议记录".repeat(50_000)),
+        );
+        index_note(&mut db, "c.md", &format!("plans {}", "x".repeat(5_000)));
+        index_note(&mut db, "d.md", "One small plan in few words.\n");
+        let started = Instant::now();
+        let snippets: HashMap<String, String> = ["plan", "会议记", "small"]
+            .iter()
+            .flat_map(|query| db.search(query, 10).unwrap())
+            .map(|hit| (hit.path, hit.snippet))
+            .collect();
+        // SQLite's own take minutes here.
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let words = ["plan"; 12].join(" ");
+        assert_eq!(snippets["a.md"], format!("…{words}…"));
+        assert_eq!(snippets["b.md"], format!("…{}…", "会议记录".repeat(3)));
+        assert!(snippets["c.md"].starts_with("plans x"));
+        assert_eq!(snippets["c.md"].chars().count(), 301);
+        assert_eq!(snippets["d.md"], "One small plan in few words.\n");
     }
 
     #[test]

@@ -60,8 +60,10 @@ pub use folder_view::{
     ViewPage, ViewPages, ViewQuery,
 };
 pub use guest::ProjectedEdit;
+use mentions::LinkAllPlace;
 pub use mentions::{
-    LINK_ALL_LIMIT, LinkedPage, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
+    LINK_ALL_LIMIT, LinkedPage, MENTIONS_PER_PAGE, MadeLinks, Mention, MentionWork, MentioningPage,
+    Mentions, SavedLinks,
 };
 pub use page_embed::EmbeddedPage;
 pub use shared::{CommentOp, Commented, SharedFile};
@@ -161,6 +163,8 @@ pub struct Vault {
     renamed: Renames,
     // The last checks of guests' texts that passed, by `LinkCheck::id`.
     checked: VecDeque<RevHash>,
+    // Where the last Link all stopped before its end.
+    link_all_place: Option<LinkAllPlace>,
 }
 
 impl Vault {
@@ -204,6 +208,7 @@ impl Vault {
                 ..Renames::default()
             },
             checked: VecDeque::new(),
+            link_all_place: None,
         })
     }
 

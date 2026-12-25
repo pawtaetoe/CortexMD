@@ -174,29 +174,6 @@ impl Directory {
         Ok(shares::of_vault(self.db().conn(), vault_id)?)
     }
 
-    // Whether a share or public link of vault `vault_id`, suspended ones too, shows note
-    // `path`; also when that can't be told.
-    pub fn guests_see(&self, vault_id: &str, vault: &Vault, path: &VaultPath) -> bool {
-        let shared = || -> DirectoryResult<Vec<String>> {
-            let shares = self.vault_shares(vault_id)?.into_iter();
-            let links = self.vault_links(vault_id)?.into_iter();
-            Ok(shares
-                .map(|share| share.page_id)
-                .chain(links.map(|link| link.page_id))
-                .collect())
-        };
-        let shows = |page_id: &String| {
-            vault.pages_with_id(page_id).map_or(true, |roots| {
-                roots.iter().any(|root| {
-                    ShareScope::new(root.as_str())
-                        .to_guest(path.as_str())
-                        .is_some()
-                })
-            })
-        };
-        shared().map_or(true, |page_ids| page_ids.iter().any(shows))
-    }
-
     // Shares page `page_id` of `owner`'s vault with `new` at `level`, or changes the level
     // of their share. An email with no account makes a guest with an invite (docs/06 §3).
     pub fn share_page(

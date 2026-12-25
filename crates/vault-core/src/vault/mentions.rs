@@ -1,7 +1,7 @@
 // Unlinked mentions of a page (docs/03 §4, Mentioned In): found through the full-text
 // index, checked against each page's indexed text, then read from its file, so a mention
 // always names the file as it is and the hash to change it with.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Vault, slug_of};
 use crate::error::{Result, VaultError};
@@ -9,8 +9,7 @@ use crate::index::index_db::LinkingNote;
 use crate::notes::actor::Actor;
 use crate::notes::envelope::Envelope;
 use crate::notes::linking::{
-    Effort, has_linkable_mention, link_every_mention, link_mention, linkable_mentions,
-    may_have_linkable_mention,
+    Effort, has_linkable_mention, link_mentions, linkable_mentions, may_have_linkable_mention,
 };
 use crate::notes::path::VaultPath;
 use crate::notes::policy::AgentOp;
@@ -18,19 +17,22 @@ use crate::notes::review::block_last;
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
 
-// Pages the index is asked for at once while filling a list.
+// Pages the index is asked for at once while filling a list, and while counting.
 const CANDIDATE_BATCH: usize = 64;
-// Pages counted or linked at once by Link all.
-const LINK_ALL_BATCH: usize = 500;
-// Bytes of text the editor's reader may try mentions in, and how long, for one list or count and
-// for one Link all: the vault waits meanwhile. Past that a list still names each mention that
-// may be a link, and Link all leaves it, so it stays listed. Link it has one to try, in a page
-// of any size.
+const COUNT_BATCH: usize = 500;
+// Bytes of text the editor's reader may try mentions in, and how long, for one list or count:
+// the vault waits meanwhile. Past that a list still names each mention that may be a link.
 const LIST_EFFORT: (usize, Duration) = (16_000, Duration::from_millis(500));
-const LINK_EFFORT: (usize, Duration) = (1_000_000, Duration::from_secs(2));
+// Bytes of pages one round of Link all reads at least, if there are, and how long it looks for
+// them: the vault waits for that alone, not while the mentions are tried.
+const ROUND_BYTES: usize = 1_000_000;
+const ROUND_READ: Duration = Duration::from_millis(300);
+// How long the mentions of one round, and the one of a Link it, may be tried.
+const ROUND_EFFORT: Duration = Duration::from_secs(5);
+const LINK_EFFORT: Duration = Duration::from_secs(10);
 // Mentions a listed page shows; `more` counts the rest.
 pub const MENTIONS_PER_PAGE: usize = 3;
-// Pages Link all changes in one go.
+// Pages Link all counts, and changes in one go.
 pub const LINK_ALL_LIMIT: usize = 500;
 
 // A mention in a page: `line` 1-based in its file, `start` the byte offset of the name in
@@ -44,7 +46,8 @@ pub struct Mention {
     pub after: String,
 }
 
-// A page naming another without linking it, with its first mentions and how many more.
+// A page naming another without linking it, with its first mentions and how many more; when
+// `unsure`, some may turn out to be none that can be a link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentioningPage {
     pub path: String,
@@ -52,6 +55,7 @@ pub struct MentioningPage {
     pub rev_hash: RevHash,
     pub mentions: Vec<Mention>,
     pub more: usize,
+    pub unsure: bool,
 }
 
 // One list of mentioning pages; `next` continues it, None at its end.
@@ -67,6 +71,157 @@ pub struct LinkedPage {
     pub path: VaultPath,
     pub before: RevHash,
     pub after: RevHash,
+}
+
+// A page read to have mentions in it made links, and which of the index's candidates it is.
+struct PageText {
+    path: VaultPath,
+    rev: RevHash,
+    text: String,
+    candidate: usize,
+}
+
+// Where Link all goes on: at which candidate for `target`, and how far from the end of its body,
+// which a link before that doesn't change.
+#[derive(Clone)]
+pub(super) struct LinkAllPlace {
+    target: VaultPath,
+    candidate: usize,
+    from_end: usize,
+}
+
+enum Wanted {
+    // The mention that starts there.
+    One(usize),
+    // Every one from a place on, up to the candidate the next round starts at, None at the end.
+    All(LinkAllPlace, Option<usize>),
+}
+
+// Mentions to make links, with their pages read. `link` does the work apart from the vault, as
+// one long page can take seconds; `Vault::save_links` writes what it made.
+pub struct MentionWork {
+    name: String,
+    slug: String,
+    pages: Vec<PageText>,
+    wanted: Wanted,
+}
+
+pub struct MadeLinks {
+    changes: Vec<Change<'static>>,
+    // Where Link all goes on, None for Link it.
+    next: Option<Option<LinkAllPlace>>,
+    passed_over: bool,
+}
+
+// What `save_links` changed. Link all `goes_on` with another round, and may have `passed_over`
+// mentions that take too long to try.
+pub struct SavedLinks {
+    pub pages: Vec<LinkedPage>,
+    pub goes_on: bool,
+    pub passed_over: bool,
+}
+
+impl MentionWork {
+    pub fn link(self) -> MadeLinks {
+        let time = match self.wanted {
+            Wanted::One(_) => LINK_EFFORT,
+            Wanted::All(..) => ROUND_EFFORT,
+        };
+        self.link_within(time)
+    }
+
+    fn link_within(mut self, time: Duration) -> MadeLinks {
+        let mut effort = Effort::new(usize::MAX, time);
+        let pages = std::mem::take(&mut self.pages);
+        match &self.wanted {
+            Wanted::One(start) => self.link_one(pages, *start, &mut effort),
+            Wanted::All(place, next) => self.link_all(pages, place, *next, &mut effort),
+        }
+    }
+
+    fn link_one(&self, pages: Vec<PageText>, wanted: usize, effort: &mut Effort) -> MadeLinks {
+        let (mut changes, mut passed_over) = (Vec::new(), false);
+        for page in pages {
+            let (change, untried) = self.linked(page, |start, _| start == wanted, effort);
+            changes.extend(change);
+            passed_over |= untried.is_some();
+        }
+        MadeLinks {
+            changes,
+            next: None,
+            passed_over,
+        }
+    }
+
+    fn link_all(
+        &self,
+        pages: Vec<PageText>,
+        place: &LinkAllPlace,
+        next_candidate: Option<usize>,
+        effort: &mut Effort,
+    ) -> MadeLinks {
+        let go_on = |candidate, from_end| LinkAllPlace {
+            target: place.target.clone(),
+            candidate,
+            from_end,
+        };
+        let (mut changes, mut passed_over) = (Vec::new(), false);
+        let mut next = next_candidate.map(|candidate| go_on(candidate, usize::MAX));
+        for (index, page) in pages.into_iter().enumerate() {
+            let candidate = page.candidate;
+            let from_end = match candidate == place.candidate {
+                true => place.from_end,
+                false => usize::MAX,
+            };
+            let is_left = |start, len| len - start <= from_end;
+            let (change, untried) = self.linked(page, is_left, effort);
+            let has_links = change.is_some();
+            changes.extend(change);
+            let Some(untried) = untried else {
+                continue;
+            };
+            // One that takes more than a round alone would be tried forever.
+            let goes_on = index > 0 || has_links || untried < from_end;
+            passed_over = !goes_on;
+            next = Some(match goes_on {
+                true => go_on(candidate, untried),
+                false => go_on(candidate + 1, usize::MAX),
+            });
+            break;
+        }
+        MadeLinks {
+            changes,
+            next: Some(next),
+            passed_over,
+        }
+    }
+
+    // `page` with each mention a link that `is_wanted` by its start and the length of the body,
+    // None when none can be, and how far from the body's end the first is that wasn't tried.
+    fn linked(
+        &self,
+        page: PageText,
+        is_wanted: impl Fn(usize, usize) -> bool,
+        effort: &mut Effort,
+    ) -> (Option<Change<'static>>, Option<usize>) {
+        let text = block_last(&page.text);
+        let envelope = Envelope::split(&text);
+        let len = envelope.body.len();
+        let is_wanted = |start| is_wanted(start, len);
+        let linked = link_mentions(envelope.body, &self.name, &self.slug, is_wanted, effort);
+        let change = linked.body.map(|body| Change::Write {
+            path: page.path,
+            bytes: Envelope {
+                body: &body,
+                ..envelope
+            }
+            .assemble()
+            .into_bytes(),
+            expected: Some(page.rev),
+            op: Some(AgentOp::PatchReplace),
+        });
+        (change, linked.untried.map(|at| len - at))
+    }
 }
 
 impl Vault {
@@ -88,28 +243,17 @@ impl Vault {
         }
         let slug = slug_of(path);
         let mut effort = Effort::new(LIST_EFFORT.0, LIST_EFFORT.1);
-        let mut pages = Vec::new();
-        let mut offset = from;
-        loop {
-            let batch =
-                self.indexer
-                    .mention_candidates(&name, path.as_str(), offset, CANDIDATE_BATCH)?;
-            let fetched = batch.len();
-            for (index, (note, _)) in batch.into_iter().enumerate() {
-                if !may_have_linkable_mention(&note.body, &name) {
-                    continue;
-                }
+        let (mut pages, mut next) = (Vec::new(), None);
+        self.each_candidate(path, &name, from, CANDIDATE_BATCH, |note, candidate| {
+            if may_have_linkable_mention(&note.body, &name) {
                 pages.extend(self.mentioning_page(note, &name, slug, &mut effort)?);
-                if pages.len() == limit {
-                    let next = Some(offset + index + 1);
-                    return Ok(Mentions { pages, next });
-                }
             }
-            if fetched < CANDIDATE_BATCH {
-                return Ok(Mentions { pages, next: None });
+            if pages.len() == limit {
+                next = Some(candidate + 1);
             }
-            offset += fetched;
-        }
+            Ok(next.is_none())
+        })?;
+        Ok(Mentions { pages, next })
     }
 
     // How many pages Link all would change, from the index alone, at most LINK_ALL_LIMIT. Those
@@ -118,114 +262,130 @@ impl Vault {
         let (name, slug) = (self.page_name(path)?, slug_of(path));
         let mut effort = Effort::new(LIST_EFFORT.0, LIST_EFFORT.1);
         let mut count = 0;
-        self.each_candidate(path, &name, |note, _| {
+        self.each_candidate(path, &name, 0, COUNT_BATCH, |note, _| {
             count += usize::from(has_linkable_mention(&note.body, &name, slug, &mut effort));
             Ok(count < LINK_ALL_LIMIT)
         })?;
         Ok(count)
     }
 
-    // Makes the mention at `start` of the body of `page`, still at `expected`, a link to the
-    // page at `target`, keeping its text: STALE_REV if the page changed since, NOT_FOUND if
-    // no unlinked mention of the target's title that can be a link starts there.
-    pub fn link_mention(
-        &mut self,
+    // Reads `page`, still at `expected`, to have the mention at `start` of its body made a link
+    // to the page at `target`, keeping its text: STALE_REV if it changed since.
+    pub fn mention_to_link(
+        &self,
         page: &VaultPath,
         expected: &RevHash,
         start: usize,
         target: &VaultPath,
         actor: &Actor,
-    ) -> Result<LinkedPage> {
-        let name = self.page_name(target)?;
-        let text = self.read_for_edit(page, AgentOp::PatchReplace, expected, actor)?;
-        let text = block_last(&text);
-        let envelope = Envelope::split(&text);
-        let mut effort = Effort::new(usize::MAX, LINK_EFFORT.1);
-        let body = link_mention(envelope.body, &name, start, slug_of(target), &mut effort)
-            .ok_or_else(|| {
-                VaultError::NotFound(format!("a mention of {name} in {}", page.as_str()))
-            })?;
-        let linked = Envelope {
-            body: &body,
-            ..envelope
-        }
-        .assemble();
-        let after = self.save(page, linked.as_bytes(), Some(expected), actor)?;
-        Ok(LinkedPage {
-            path: page.clone(),
-            before: expected.clone(),
-            after,
+    ) -> Result<MentionWork> {
+        Ok(MentionWork {
+            name: self.page_name(target)?,
+            slug: slug_of(target).to_owned(),
+            pages: vec![PageText {
+                path: page.clone(),
+                rev: expected.clone(),
+                text: self.read_for_edit(page, AgentOp::PatchReplace, expected, actor)?,
+                candidate: 0,
+            }],
+            wanted: Wanted::One(start),
         })
     }
 
-    // Makes every unlinked mention of the page at `target`, in up to LINK_ALL_LIMIT pages, a
-    // link to it, in one commit; retried from the start if a page changes meanwhile. One that
-    // can be no link, or was not tried, stays listed or text.
-    pub fn link_all_mentions(
-        &mut self,
-        target: &VaultPath,
-        actor: &Actor,
-    ) -> Result<Vec<LinkedPage>> {
+    // Reads up to `limit` pages for the next round of Link all, which makes every unlinked
+    // mention of the page at `target` a link to it. It goes on where the last round for that
+    // page stopped, so what can be no link doesn't take each round's time again.
+    pub fn mentions_to_link(&self, target: &VaultPath, limit: usize) -> Result<MentionWork> {
         let name = self.page_name(target)?;
-        let slug = slug_of(target).to_owned();
-        let mut last_error = None;
-        for _ in 0..super::MAX_WRITE_ATTEMPTS {
-            let mut changes = Vec::new();
-            let mut before = Vec::new();
-            let mut effort = Effort::new(LINK_EFFORT.0, LINK_EFFORT.1);
-            self.each_candidate(target, &name, |note, left| {
-                if !may_have_linkable_mention(&note.body, &name) {
-                    return Ok(true);
+        let place = self.link_all_place.clone();
+        let place = place
+            .filter(|place| place.target == *target)
+            .unwrap_or(LinkAllPlace {
+                target: target.clone(),
+                candidate: 0,
+                from_end: usize::MAX,
+            });
+        let started = Instant::now();
+        let (mut pages, mut bytes, mut next) = (Vec::new(), 0, None);
+        self.each_candidate(
+            target,
+            &name,
+            place.candidate,
+            CANDIDATE_BATCH,
+            |note, candidate| {
+                let is_long = bytes >= ROUND_BYTES || started.elapsed() > ROUND_READ;
+                if pages.len() == limit || is_long && candidate > place.candidate {
+                    next = Some(candidate);
+                    return Ok(false);
                 }
-                let page = VaultPath::parse(&note.path)?;
-                let (text, rev) = match self.read_text(&page) {
-                    Err(VaultError::NotFound(_)) => return Ok(true),
-                    result => result?,
-                };
-                let text = block_last(&text);
-                let envelope = Envelope::split(&text);
-                let linked = effort.for_one_of(left, |effort| {
-                    link_every_mention(envelope.body, &name, &slug, effort)
-                });
-                let Some(body) = linked else {
-                    return Ok(true);
-                };
-                let linked = Envelope {
-                    body: &body,
-                    ..envelope
-                }
-                .assemble();
-                changes.push(Change::Write {
-                    path: page.clone(),
-                    bytes: linked.into_bytes(),
-                    expected: Some(rev.clone()),
-                    op: Some(AgentOp::PatchReplace),
-                });
-                before.push((page, rev));
-                Ok(changes.len() < LINK_ALL_LIMIT)
-            })?;
-            if changes.is_empty() {
-                return Ok(Vec::new());
-            }
-            match self.commit(changes, actor) {
-                Err(error @ VaultError::StaleRev { .. }) => last_error = Some(error),
-                result => {
-                    let revs = result?;
-                    return Ok(before
-                        .into_iter()
-                        .zip(revs)
-                        .filter_map(|((path, before), after)| {
-                            Some(LinkedPage {
+                if may_have_linkable_mention(&note.body, &name) {
+                    let path = VaultPath::parse(&note.path)?;
+                    match self.read_text(&path) {
+                        Err(VaultError::NotFound(_)) => {}
+                        read => {
+                            let (text, rev) = read?;
+                            bytes += text.len();
+                            pages.push(PageText {
                                 path,
-                                before,
-                                after: after?,
-                            })
-                        })
-                        .collect());
+                                rev,
+                                text,
+                                candidate,
+                            });
+                        }
+                    }
                 }
-            }
+                Ok(true)
+            },
+        )?;
+        Ok(MentionWork {
+            name,
+            slug: slug_of(target).to_owned(),
+            pages,
+            wanted: Wanted::All(place, next),
+        })
+    }
+
+    // Writes `links` in one commit: STALE_REV if a page changed since it was read, and for a
+    // Link it NOT_FOUND if no mention that can be a link starts there, or that it takes too long
+    // to know. Mentions Link all left stay listed or text.
+    pub fn save_links(&mut self, links: MadeLinks, actor: &Actor) -> Result<SavedLinks> {
+        let MadeLinks {
+            changes,
+            next,
+            passed_over,
+        } = links;
+        if next.is_none() && changes.is_empty() {
+            return Err(match passed_over {
+                true => VaultError::MentionTooSlow,
+                false => VaultError::NotFound("a mention that can be a link".to_owned()),
+            });
         }
-        Err(last_error.unwrap_or_else(|| VaultError::NotFound(target.as_str().to_owned())))
+        let before: Vec<_> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::Write { path, expected, .. } => Some((path.clone(), expected.clone()?)),
+                _ => None,
+            })
+            .collect();
+        let after = match changes.is_empty() {
+            true => Vec::new(),
+            false => self.commit(changes, actor)?,
+        };
+        self.link_all_place = next.flatten();
+        let pages = before.into_iter().zip(after);
+        Ok(SavedLinks {
+            pages: pages
+                .filter_map(|((path, before), after)| {
+                    Some(LinkedPage {
+                        path,
+                        before,
+                        after: after?,
+                    })
+                })
+                .collect(),
+            goes_on: self.link_all_place.is_some(),
+            passed_over,
+        })
     }
 
     // The title mentions of the page at `path` name.
@@ -237,25 +397,28 @@ impl Vault {
     }
 
     // Calls `each` with every page whose indexed text may name the page at `path` by `name`, by
-    // title, and how many are left of those read with it, until it returns false.
+    // title, and which one it is, from `first` on, until it returns false. They are read `batch`
+    // at a time.
     fn each_candidate(
         &self,
         path: &VaultPath,
         name: &str,
+        first: usize,
+        batch: usize,
         mut each: impl FnMut(LinkingNote, usize) -> Result<bool>,
     ) -> Result<()> {
-        let mut offset = 0;
+        let mut offset = first;
         loop {
-            let batch =
-                self.indexer
-                    .mention_candidates(name, path.as_str(), offset, LINK_ALL_BATCH)?;
-            let fetched = batch.len();
-            for (index, (note, _)) in batch.into_iter().enumerate() {
-                if !each(note, fetched - index)? {
+            let notes = self
+                .indexer
+                .mention_candidates(name, path.as_str(), offset, batch)?;
+            let fetched = notes.len();
+            for (index, (note, _)) in notes.into_iter().enumerate() {
+                if !each(note, offset + index)? {
                     return Ok(());
                 }
             }
-            if fetched < LINK_ALL_BATCH {
+            if fetched < batch {
                 return Ok(());
             }
             offset += fetched;
@@ -278,7 +441,9 @@ impl Vault {
         };
         let text = block_last(&text);
         let envelope = Envelope::split(&text);
-        let found = linkable_mentions(envelope.body, name, slug, effort).all();
+        let found = linkable_mentions(envelope.body, name, slug, effort);
+        let unsure = !found.untried.is_empty();
+        let found = found.all();
         if found.is_empty() {
             return Ok(None);
         }
@@ -286,12 +451,15 @@ impl Vault {
         let mentions = found
             .into_iter()
             .take(MENTIONS_PER_PAGE)
-            .map(|mention| Mention {
-                line: envelope.body_line() + mention.line - 1,
-                start: mention.start,
-                before: mention.before,
-                name: mention.name,
-                after: mention.after,
+            .map(|mention| {
+                let sentence = mention.sentence(envelope.body);
+                Mention {
+                    line: envelope.body_line() + sentence.line - 1,
+                    start: mention.start,
+                    before: sentence.before,
+                    name: sentence.name,
+                    after: sentence.after,
+                }
             })
             .collect();
         Ok(Some(MentioningPage {
@@ -300,6 +468,7 @@ impl Vault {
             rev_hash,
             mentions,
             more,
+            unsure,
         }))
     }
 }
@@ -320,6 +489,34 @@ mod tests {
         let cache = dir.path().join("index-cache");
         let vault = Vault::open_with(&root, TextExtractor::InProcess, &cache).unwrap();
         (dir, vault)
+    }
+
+    // As the app links one mention.
+    fn link_one(
+        vault: &mut Vault,
+        page: &str,
+        rev: &RevHash,
+        start: usize,
+        target: &VaultPath,
+    ) -> Result<LinkedPage> {
+        let work = vault.mention_to_link(&note(page), rev, start, target, &human())?;
+        Ok(vault.save_links(work.link(), &human())?.pages.remove(0))
+    }
+
+    fn link_round(vault: &mut Vault, target: &VaultPath) -> SavedLinks {
+        let work = vault.mentions_to_link(target, LINK_ALL_LIMIT).unwrap();
+        vault.save_links(work.link(), &human()).unwrap()
+    }
+
+    fn link_all(vault: &mut Vault, target: &VaultPath) -> Vec<LinkedPage> {
+        let mut pages = Vec::new();
+        loop {
+            let round = link_round(vault, target);
+            pages.extend(round.pages);
+            if !round.goes_on {
+                return pages;
+            }
+        }
     }
 
     fn note(path: &str) -> VaultPath {
@@ -436,15 +633,7 @@ mod tests {
             .pages
             .remove(0);
         let second = &page.mentions[1];
-        let linked = vault
-            .link_mention(
-                &note("c.md"),
-                &page.rev_hash,
-                second.start,
-                &target,
-                &human(),
-            )
-            .unwrap();
+        let linked = link_one(&mut vault, "c.md", &page.rev_hash, second.start, &target).unwrap();
         assert_eq!(linked.before, page.rev_hash);
         assert_eq!(
             body(&vault, "c.md"),
@@ -471,15 +660,9 @@ mod tests {
             .pages
             .remove(0);
         let start = page.mentions[0].start;
-        let stale = vault.link_mention(
-            &note("c.md"),
-            &RevHash::of(b"old"),
-            start,
-            &target,
-            &human(),
-        );
+        let stale = link_one(&mut vault, "c.md", &RevHash::of(b"old"), start, &target);
         assert_eq!(stale.unwrap_err().code(), ErrorCode::StaleRev);
-        let nowhere = vault.link_mention(&note("c.md"), &page.rev_hash, 0, &target, &human());
+        let nowhere = link_one(&mut vault, "c.md", &page.rev_hash, 0, &target);
         assert_eq!(nowhere.unwrap_err().code(), ErrorCode::NotFound);
         assert_eq!(
             body(&vault, "c.md"),
@@ -492,7 +675,7 @@ mod tests {
         let (_dir, mut vault) = mentioned();
         let target = note("projects/sync.md");
         assert_eq!(vault.mentioning_page_count(&target).unwrap(), 2);
-        let linked = vault.link_all_mentions(&target, &human()).unwrap();
+        let linked = link_all(&mut vault, &target);
         let mut paths: Vec<&str> = linked.iter().map(|page| page.path.as_str()).collect();
         paths.sort();
         assert_eq!(paths, vec!["b.md", "c.md"]);
@@ -624,16 +807,16 @@ mod tests {
         assert_eq!(every_page(&vault, "run.md", 64), numbered(0..130));
     }
 
-    // The least time of three that listing, counting and linking all mentions take in a vault of
-    // `count` pages of `part`, repeated to `bytes`.
+    // The least of three of how long listing, counting and the longest step of Link all hold a
+    // vault of `count` pages of `part`, repeated to `bytes`.
     fn times(count: usize, bytes: usize, part: &str) -> [Duration; 3] {
         let target = note("run.md");
+        let body = part.repeat(bytes / part.len());
         let mut least = [Duration::MAX; 3];
         for _ in 0..3 {
             let (_dir, mut vault) = setup();
             put(&mut vault, "run.md", "Run", "");
             for index in 0..count {
-                let body = part.repeat(bytes / part.len());
                 put(&mut vault, &format!("p{index:03}.md"), "Page", &body);
             }
             let started = Instant::now();
@@ -641,8 +824,17 @@ mod tests {
             let listed = started.elapsed();
             vault.mentioning_page_count(&target).unwrap();
             let counted = started.elapsed();
-            vault.link_all_mentions(&target, &human()).unwrap();
-            let took = [listed, counted - listed, started.elapsed() - counted];
+            let (mut held, mut goes_on) = (Duration::ZERO, true);
+            while goes_on {
+                let started = Instant::now();
+                let work = vault.mentions_to_link(&target, LINK_ALL_LIMIT).unwrap();
+                held = held.max(started.elapsed());
+                let links = work.link();
+                let started = Instant::now();
+                goes_on = vault.save_links(links, &human()).unwrap().goes_on;
+                held = held.max(started.elapsed());
+            }
+            let took = [listed, counted - listed, held];
             least = std::array::from_fn(|index| least[index].min(took[index]));
         }
         least
@@ -670,30 +862,105 @@ mod tests {
 
     #[test]
     fn trying_mentions_takes_no_longer_on_eight_times_the_pages() {
-        let (few, many) = (times(2, 20_000, UNSURE), times(16, 20_000, UNSURE));
+        // Link all tries them apart from the vault, and holds it to write each page.
+        let ([few @ .., _], [many @ .., _]) = (times(2, 4_000, UNSURE), times(16, 4_000, UNSURE));
         let is_bound = few.iter().zip(many).all(|(few, many)| many < *few * 5);
         assert!(is_bound, "{few:?} for 2 pages, {many:?} for 16");
     }
 
+    // One line, as a guest may write it: a search for each mention in all of it took minutes.
     #[test]
-    fn mentions_past_the_effort_stay_listed_until_linked_one_by_one() {
+    fn a_long_line_that_repeats_the_title_holds_the_vault_no_longer_than_many_lines() {
+        const LONG: &str = "aaaa aaaa aaaa aaab";
+        let shapes = [
+            ("Run", "run ".repeat(100_000)),
+            ("Run", "run http://".repeat(40_000)),
+            ("Run", format!("{}|]] run", "[[".repeat(200_000))),
+            ("Run", format!("run {}", "](a)".repeat(100_000))),
+            ("Run", format!("run {}", "<a ".repeat(130_000))),
+            (LONG, format!("{}aaab", "aaaa ".repeat(80_000))),
+            ("Run", format!("{}run", "$$".repeat(200_000))),
+        ];
+        for (title, line) in shapes {
+            let (_dir, mut vault) = setup();
+            put(&mut vault, "run.md", title, "");
+            let started = Instant::now();
+            let rev = put(&mut vault, "p.md", "P", &format!("{line}\n"));
+            let target = note("run.md");
+            let found = vault.unlinked_mentions(&target, 0, 10).unwrap();
+            assert_eq!(found.pages.len(), 1, "{:?}", &line[..20]);
+            vault.mentioning_page_count(&target).unwrap();
+            vault.search(title, 10).unwrap();
+            vault.search("a", 10).unwrap();
+            let start = found.pages[0].mentions[0].start;
+            let page = note("p.md");
+            vault
+                .mention_to_link(&page, &rev, start, &target, &human())
+                .unwrap();
+            // Each took from 5 to 60 s, and all of them take far less than one now.
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                &line[..20]
+            );
+        }
+    }
+
+    #[test]
+    fn mentions_past_the_effort_of_a_list_are_told_unsure_and_link_all_reaches_them() {
         let (_dir, mut vault) = setup();
         put(&mut vault, "run.md", "Run", "");
-        let body = format!("Go for a run.\n\n{}", UNSURE.repeat(8_000));
+        let body = format!("Go for a run.\n\n{}", UNSURE.repeat(2_000));
         put(&mut vault, "p.md", "P", &body);
+        put(&mut vault, "q.md", "Q", "A run.\n");
         let target = note("run.md");
-        let listed = |vault: &Vault| {
-            let mut found = vault.unlinked_mentions(&target, 0, 1).unwrap();
-            found.pages.remove(0)
+        let listed = vault.unlinked_mentions(&target, 0, 2).unwrap().pages;
+        assert_eq!(listed[0].more, 2_001 - MENTIONS_PER_PAGE);
+        assert_eq!((listed[0].unsure, listed[1].unsure), (true, false));
+        link_all(&mut vault, &target);
+        assert_eq!(vault.unlinked_mentions(&target, 0, 1).unwrap().pages, []);
+        assert_eq!(body.matches("run.").count(), 2_001);
+        assert_eq!(
+            self::body(&vault, "p.md").matches("[[run]].").count(),
+            2_001
+        );
+    }
+
+    #[test]
+    fn link_all_goes_on_past_mentions_there_was_no_time_for() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "run.md", "Run", "");
+        put(&mut vault, "a.md", "A", &UNSURE.repeat(3));
+        put(&mut vault, "b.md", "B", "A run.\n");
+        let target = note("run.md");
+        let round = |vault: &mut Vault, time| {
+            let work = vault.mentions_to_link(&target, LINK_ALL_LIMIT).unwrap();
+            vault.save_links(work.link_within(time), &human()).unwrap()
         };
-        assert_eq!(listed(&vault).more, 8_001 - MENTIONS_PER_PAGE);
-        vault.link_all_mentions(&target, &human()).unwrap();
-        let page = listed(&vault);
-        assert!(page.more > 0);
-        let start = page.mentions[0].start;
-        let linked = vault.link_mention(&note("p.md"), &page.rev_hash, start, &target, &human());
-        assert!(linked.is_ok());
-        assert_eq!(listed(&vault).more, page.more - 1);
+        // The first page is given up once no round gets anywhere in it.
+        let given_up = (0..3).any(|_| {
+            let round = round(&mut vault, Duration::ZERO);
+            assert!(round.goes_on);
+            round.passed_over
+        });
+        assert!(given_up);
+        let last = round(&mut vault, ROUND_EFFORT);
+        assert_eq!(last.pages[0].path, note("b.md"));
+        assert!(!last.goes_on);
+        // Another Link all starts over.
+        assert_eq!(link_all(&mut vault, &target)[0].path, note("a.md"));
+    }
+
+    #[test]
+    fn a_mention_that_takes_too_long_to_try_is_told_so() {
+        let (_dir, mut vault) = setup();
+        put(&mut vault, "run.md", "Run", "");
+        let rev = put(&mut vault, "a.md", "A", UNSURE);
+        let start = UNSURE.rfind("run").unwrap();
+        let work = vault.mention_to_link(&note("a.md"), &rev, start, &note("run.md"), &human());
+        let links = work.unwrap().link_within(Duration::ZERO);
+        let refused = vault.save_links(links, &human());
+        assert!(matches!(refused.err(), Some(VaultError::MentionTooSlow)));
     }
 
     #[test]
@@ -731,9 +998,9 @@ mod tests {
         assert_eq!((found.pages[0].mentions.len(), found.pages[0].more), (1, 0));
         assert_eq!(vault.mentioning_page_count(&target).unwrap(), 1);
         let (_, rev) = vault.read(&note("a.md")).unwrap();
-        let alone = vault.link_mention(&note("a.md"), &rev, 6, &target, &human());
+        let alone = link_one(&mut vault, "a.md", &rev, 6, &target);
         assert_eq!(alone.unwrap_err().code(), ErrorCode::NotFound);
-        assert_eq!(vault.link_all_mentions(&target, &human()).unwrap().len(), 1);
+        assert_eq!(link_all(&mut vault, &target).len(), 1);
         assert_eq!(body(&vault, "a.md"), "Pay: \\Salaries\n");
         assert_eq!(
             body(&vault, "b.md"),

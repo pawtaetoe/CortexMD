@@ -431,13 +431,19 @@ fn code_ranges(text: &str, wikilinks: bool) -> Vec<Range<usize>> {
 // The wikilinks of `text`, looked up from left to right.
 pub(crate) struct Wikilinks<'a> {
     text: &'a str,
-    // The last `]` or line end found, so repeated brackets don't scan the line again.
+    // The last `]` or line end found, and the last `|`, so repeated brackets don't scan the line
+    // again.
     stop: usize,
+    bar: usize,
 }
 
 impl<'a> Wikilinks<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
-        Self { text, stop: 0 }
+        Self {
+            text,
+            stop: 0,
+            bar: 0,
+        }
     }
 
     // Where the `]]` of a link that starts at `open` is: `[[target]]` or `[[target|alias]]`,
@@ -455,9 +461,14 @@ impl<'a> Wikilinks<'a> {
         if !self.text[self.stop..].starts_with("]]") {
             return None;
         }
-        let named = match self.text[inner..self.stop].split_once('|') {
-            Some((target, alias)) => !target.is_empty() && !alias.is_empty(),
-            None => self.stop > inner,
+        if self.bar < inner {
+            self.bar = self.text[inner..]
+                .find('|')
+                .map_or(self.text.len(), |found| inner + found);
+        }
+        let named = match self.bar < self.stop {
+            true => self.bar > inner && self.bar + 1 < self.stop,
+            false => self.stop > inner,
         };
         named.then_some(self.stop)
     }

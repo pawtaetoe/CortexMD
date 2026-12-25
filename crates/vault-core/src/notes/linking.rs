@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use md_codec::{Limits, Stopped, block_starts, parse};
+use md_codec::{Limits, Stopped, block_starts, parse, rewrite};
 
 use crate::notes::mentions::{BodyMention, body_mentions};
 use crate::notes::projection::{Tables, exposes_more, link_key, note_links};
@@ -15,7 +15,7 @@ use crate::notes::trial::Trial;
 
 // Characters, besides letters and digits, that never keep a mention among them from being a link,
 // and those a name, a page's slug and the inside of another link may have.
-const PLAIN: &str = " \n.,;:?'\"()-*#+%>";
+const PLAIN: &str = " \n.,;:?'\"()-#+%>";
 const PLAIN_NAME: &str = " -";
 const PLAIN_SLUG: &str = " -_./";
 const PLAIN_LINK: &str = " -_./|";
@@ -23,16 +23,19 @@ const PLAIN_LINK: &str = " -_./|";
 const PLAIN_ADDRESS: &str = "-_./";
 const PLAIN_CODE: &str = " -_./:,=+()";
 const SCHEMES: [&str; 2] = ["https:", "http:"];
+// A table's line under its top row, which may have no `|`.
+const UNDER_TOP: [&str; 2] = [":-", "-:"];
 // What may take in more than the lines around it.
 const OPENS_BLOCK: [&str; 4] = ["<", "$$", FENCE, "~~~"];
 const TASKS: [&str; 2] = ["- [ ] ", "- [x] "];
 const FENCE: &str = "```";
 // Put on top of a body, so none of it is read as frontmatter.
 const NO_FRONTMATTER: &str = "---\n---\n";
-// What a try takes besides its text, and how much more text finding a page's blocks goes through
-// at the same cost.
+// What a try takes besides its text.
 const TRY_COST: usize = 200;
-const BLOCKS_PER_TRY: usize = 32;
+// Tries of a whole page before its blocks are tried one by one.
+const WHOLE_TRIES: usize = 3;
+const WHOLE_TIME: Duration = Duration::from_secs(2);
 
 // How much text one operation may still have the editor's reader try mentions in, over all of
 // its pages. What it doesn't get to is told as untried.
@@ -47,18 +50,6 @@ impl Effort {
             left: bytes,
             until: Instant::now() + time,
         }
-    }
-
-    // Does `work` with an even part of what is left for `pages` more.
-    pub fn for_one_of<T>(&mut self, pages: usize, work: impl FnOnce(&mut Self) -> T) -> T {
-        let given = self.left / pages.max(1);
-        let mut part = Self {
-            left: given,
-            until: self.until,
-        };
-        let done = work(&mut part);
-        self.left -= given - part.left;
-        done
     }
 
     fn take(&mut self, bytes: usize) -> bool {
@@ -96,6 +87,12 @@ pub fn linkable_mentions(body: &str, name: &str, slug: &str, effort: &mut Effort
     linkable(body, name, slug, found_mentions(body, name), effort)
 }
 
+// What finding the blocks of a page takes: little next to a try, but some of those with one long
+// line take time by the square of their length.
+fn blocks_cost(bytes: usize) -> usize {
+    bytes / 32 + bytes / 1024 * bytes / 1024
+}
+
 fn linkable(
     body: &str,
     name: &str,
@@ -106,7 +103,7 @@ fn linkable(
     let mut plain = PlainText::new(body, name, slug);
     let (links, unsure): (Vec<_>, Vec<_>) =
         found.into_iter().partition(|mention| plain.holds(mention));
-    if unsure.is_empty() || !effort.take(body.len() / BLOCKS_PER_TRY) {
+    if unsure.is_empty() || !effort.take(blocks_cost(body.len())) {
         return Linkable {
             links,
             untried: unsure,
@@ -140,8 +137,8 @@ fn linkable(
                 .binary_search_by_key(&start, |each| each.start)
                 .is_ok()
         };
-        tried.extend(group.iter().filter(|each| is_in(&good, each)).cloned());
-        untried.extend(group.iter().filter(|each| is_in(&unknown, each)).cloned());
+        tried.extend(group.iter().filter(|each| is_in(&good, each)).copied());
+        untried.extend(group.iter().filter(|each| is_in(&unknown, each)).copied());
     }
     let all = in_order([&links[..], &tried].concat());
     if !tried.is_empty() && !Linking::new(body, slug).are_links(&all) {
@@ -180,17 +177,20 @@ fn moved(mentions: &[BodyMention], from: usize) -> Vec<BodyMention> {
     let moved = |mention: &BodyMention| BodyMention {
         start: mention.start - from,
         end: mention.end - from,
-        ..mention.clone()
     };
     mentions.iter().map(moved).collect()
 }
 
-// The mentions of `name` in `body` but for those a `!` would make an embed or a backslash text.
+// The mentions of `name` in `body` but for those a `!` would make an embed, a backslash text, or
+// a `[[` part of another link.
 fn found_mentions(body: &str, name: &str) -> Vec<BodyMention> {
     let mut found = body_mentions(body, name);
     found.retain(|mention| {
         let before = &body[..mention.start];
-        !before.ends_with('!') && !is_escaped(before)
+        let is_in_link = before
+            .strip_suffix("[[")
+            .is_some_and(|rest| !is_escaped(rest));
+        !before.ends_with('!') && !is_escaped(before) && !is_in_link
     });
     found
 }
@@ -213,32 +213,49 @@ pub fn has_linkable_mention(body: &str, name: &str, slug: &str, effort: &mut Eff
         || !linkable(body, name, slug, found, effort).all().is_empty()
 }
 
-// `body` with the mention at `start` made a link to `slug`, keeping its text as written
-// (`[[slug|Sync design]]`), or `[[slug]]` when the text is the slug; `None` when no mention of
-// `name` that can be a link sits there.
-pub fn link_mention(
-    body: &str,
-    name: &str,
-    start: usize,
-    slug: &str,
-    effort: &mut Effort,
-) -> Option<String> {
-    let mut found = found_mentions(body, name);
-    found.retain(|mention| mention.start == start);
-    let links = linkable(body, name, slug, found, effort).links;
-    (!links.is_empty()).then(|| Linking::new(body, slug).linked(&links, |_| String::new()))
+// A page's body once some of its mentions are links, `None` when none can be, and where in the
+// body as it was the first is that there was no effort left to try.
+pub struct Linked {
+    pub body: Option<String>,
+    pub untried: Option<usize>,
 }
 
-// `body` with every mention of `name` that can be one made a link to `slug`; `None` when it has
-// none.
-pub fn link_every_mention(
+// Makes each mention of `name` in `body` that starts where `is_wanted` says and can be a link
+// one to `slug`, keeping its text as written (`[[slug|Sync design]]`), or `[[slug]]` when the
+// text is the slug.
+pub fn link_mentions(
     body: &str,
     name: &str,
     slug: &str,
+    is_wanted: impl Fn(usize) -> bool,
     effort: &mut Effort,
-) -> Option<String> {
-    let links = linkable_mentions(body, name, slug, effort).links;
-    (!links.is_empty()).then(|| Linking::new(body, slug).linked(&links, |_| String::new()))
+) -> Linked {
+    let mut found = found_mentions(body, name);
+    found.retain(|mention| is_wanted(mention.start));
+    let linking = Linking::new(body, slug);
+    let mut plain = PlainText::new(body, name, slug);
+    let all_plain = !found.is_empty() && found.iter().all(|mention| plain.holds(mention));
+    if all_plain && linking.outlast_a_save(&found, effort.until) {
+        return Linked {
+            body: Some(linking.linked(&found, |_| String::new())),
+            untried: None,
+        };
+    }
+    // Mostly the whole page can be tried at once; its blocks are where that takes too long.
+    let mut whole = Effort {
+        left: WHOLE_TRIES * (body.len() + TRY_COST),
+        until: effort.until.min(Instant::now() + WHOLE_TIME),
+    };
+    let (mut links, unknown) = linking.good(Vec::new(), found, &mut whole);
+    let mut untried = Vec::new();
+    if !unknown.is_empty() {
+        let left = in_order([links, unknown].concat());
+        Linkable { links, untried } = linkable(body, name, slug, left, effort);
+    }
+    Linked {
+        body: (!links.is_empty()).then(|| linking.linked(&links, |_| String::new())),
+        untried: untried.first().map(|mention| mention.start),
+    }
 }
 
 // Where a mention can be a link for sure, with no need to try: among letters, digits, `PLAIN`
@@ -255,7 +272,11 @@ struct PlainText<'a> {
 
 impl<'a> PlainText<'a> {
     fn new(body: &'a str, name: &str, slug: &str) -> Self {
-        let is_plain_link = is_plain(name, PLAIN_NAME) && is_plain(slug, PLAIN_SLUG);
+        let is_name = name.starts_with(char::is_alphanumeric)
+            && name.ends_with(char::is_alphanumeric)
+            && is_plain(name, PLAIN_NAME);
+        let is_plain_link =
+            is_name && is_plain(slug, PLAIN_SLUG) && !has_www(&[name, slug].join(" "));
         Self {
             body,
             end: if is_plain_link { plain_end(body) } else { 0 },
@@ -265,7 +286,7 @@ impl<'a> PlainText<'a> {
     }
 
     fn holds(&mut self, mention: &BodyMention) -> bool {
-        if mention.end > self.end || !self.keeps_marks(mention) {
+        if mention.end > self.end || self.may_number(mention) {
             return false;
         }
         if !self.last.0.contains(&mention.start) {
@@ -282,30 +303,45 @@ impl<'a> PlainText<'a> {
     fn holds_all(&self, block: Range<usize>, mentions: &[BodyMention]) -> bool {
         self.is_plain_link
             && self.are_plain(block)
-            && mentions.iter().all(|mention| self.keeps_marks(mention))
+            && !mentions.iter().any(|mention| self.may_number(mention))
     }
 
-    // Whether the stars around `mention` mark it still when it is a link: those inside a word do
-    // only next to a letter.
-    fn keeps_marks(&self, mention: &BodyMention) -> bool {
-        let (before, after) = (&self.body[..mention.start], &self.body[mention.end..]);
-        let (left, right) = (before.trim_end_matches('*'), after.trim_start_matches('*'));
-        let is_apart = |c: Option<char>| c.is_none_or(|c| c.is_ascii() && !c.is_alphanumeric());
-        (left.len() == before.len() || is_apart(left.chars().next_back()))
-            && (right.len() == after.len() || is_apart(right.chars().next()))
+    // Whether `mention` may be the number of a list's item, as in `2024. Plans`: no letter is
+    // near before it on its line.
+    fn may_number(&self, mention: &BodyMention) -> bool {
+        const NEAR: usize = 100;
+        let mut before = self.body[..mention.start].chars().rev().take(NEAR);
+        self.body[mention.end..].starts_with(['.', ')'])
+            && before
+                .find(|c| *c == '\n' || c.is_alphabetic())
+                .is_none_or(|c| c == '\n')
     }
 
     fn are_plain(&self, lines: Range<usize>) -> bool {
-        // An address may start in the word above.
-        let above = self.body[..lines.start].split_whitespace().next_back();
-        let joins = |word: &str| word.contains('/') || has_www(word);
+        let above = self.body[..lines.start].split_whitespace().rev();
         let text = &self.body[lines];
-        !above.is_some_and(joins)
+        !may_join(above)
             && !text.starts_with(' ')
             && !text.contains("    ")
             && !has_www(text)
+            && !UNDER_TOP.iter().any(|line| text.contains(line))
             && without_plain_parts(text).is_some_and(|text| is_plain(&text, PLAIN))
     }
+}
+
+// Whether an address that starts in the words `above`, last first, may go on below them, past
+// those that may be signs alone, as a list's number is.
+fn may_join<'a>(above: impl Iterator<Item = &'a str>) -> bool {
+    const MOST_SIGNS: usize = 8;
+    for (index, word) in above.enumerate() {
+        if index == MOST_SIGNS || word.contains('/') || has_www(word) {
+            return true;
+        }
+        if word.contains(char::is_alphanumeric) && !word.ends_with(['.', ')', ']']) {
+            return false;
+        }
+    }
+    false
 }
 
 fn is_plain(text: &str, others: &str) -> bool {
@@ -343,9 +379,11 @@ fn plain_end(body: &str) -> usize {
 // that are plain where they stand; `None` when it has another.
 fn without_plain_parts(text: &str) -> Option<Cow<'_, str>> {
     const SIGNS: [char; 8] = ['[', '`', '$', '&', '/', '_', '!', '|'];
-    if !text.contains(SIGNS) {
-        return Some(Cow::Borrowed(text));
+    let unmarked = without_stars(text)?;
+    if !unmarked.contains(SIGNS) {
+        return Some(unmarked);
     }
+    let text = &*unmarked;
     let text = match text.starts_with("| ") {
         true => without_table_lines(text)?,
         false => TASKS
@@ -371,14 +409,15 @@ fn without_plain_parts(text: &str) -> Option<Cow<'_, str>> {
             (is_words(words, PLAIN_NAME) && is_address(address)).then_some(after)?
         } else if let Some(code) = part.strip_prefix('`') {
             let (code, after) = code.split_once('`')?;
-            (is_words(code, PLAIN_CODE) && !rest.ends_with('`')).then_some(after)?
-        } else if part.starts_with("//") {
+            (is_words(code, PLAIN_CODE) && !after.starts_with('`')).then_some(after)?
+        } else if let Some(host) = part.strip_prefix("//") {
             let scheme = SCHEMES.iter().find(|scheme| rest.ends_with(*scheme))?;
             let before = &rest[..rest.len() - scheme.len()];
             let len = part.find(char::is_whitespace).unwrap_or(part.len());
             let is_apart = before.is_empty() || before.ends_with(char::is_whitespace);
             let ends = !part[..len].ends_with(['.', '_', '-']);
-            (is_apart && ends && is_address(&[scheme, &part[..len]].concat()))
+            let has_host = host.starts_with(char::is_alphanumeric);
+            (is_apart && has_host && ends && is_address(&[scheme, &part[..len]].concat()))
                 .then_some(&part[len..])?
         } else {
             let after = &part[1..];
@@ -395,10 +434,45 @@ fn without_plain_parts(text: &str) -> Option<Cow<'_, str>> {
             };
             is_plain.then_some(after)?
         };
+        if !part.starts_with("//") {
+            // What comes after it doesn't go on from what is before.
+            rest.push('.');
+        }
         left = after;
     }
     rest.push_str(left);
     Some(Cow::Owned(rest))
+}
+
+// `text` with `- ` for each bullet and what stars mark without them; `None` when any mark
+// nothing, or it isn't plain what.
+fn without_stars(text: &str) -> Option<Cow<'_, str>> {
+    const ENDS: [char; 8] = [' ', '\n', '.', ',', ';', ':', '?', ')'];
+    if !text.contains('*') {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut unmarked = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut left = match line.strip_prefix("* ") {
+            Some(item) => {
+                unmarked.push_str("- ");
+                item
+            }
+            None => line,
+        };
+        while let Some((before, marked)) = left.split_once('*') {
+            let marks = if marked.starts_with('*') { "**" } else { "*" };
+            let (words, after) = marked[marks.len() - 1..].split_once(marks)?;
+            let is_apart = before.is_empty() || before.ends_with([' ', '(']);
+            let ends = after.is_empty() || after.starts_with(ENDS);
+            let is_plain = !words.is_empty() && words.trim() == words && !words.contains('*');
+            (is_apart && ends && is_plain).then_some(())?;
+            unmarked.extend([before, words]);
+            left = after;
+        }
+        unmarked.push_str(left);
+    }
+    Some(Cow::Owned(unmarked))
 }
 
 // Whether `text` is plain with nothing at its ends.
@@ -409,7 +483,7 @@ fn is_words(text: &str, others: &str) -> bool {
 fn is_address(text: &str) -> bool {
     let rest = SCHEMES.iter().find_map(|scheme| text.strip_prefix(scheme));
     rest.and_then(|rest| rest.strip_prefix("//"))
-        .is_some_and(|rest| is_words(rest, PLAIN_ADDRESS) && !has_www(rest))
+        .is_some_and(|rest| rest.is_ascii() && is_words(rest, PLAIN_ADDRESS) && !has_www(rest))
 }
 
 // `text` with a line for each cell of the table it is; `None` when it is none, or not as the
@@ -466,6 +540,9 @@ impl<'a> Linking<'a> {
     ) -> (Vec<BodyMention>, Vec<BodyMention>) {
         let mut left = vec![unsure];
         while let Some(mut group) = left.pop() {
+            if group.is_empty() {
+                continue;
+            }
             let tried = in_order([&kept[..], &group].concat());
             let stay = match effort.take(self.body.len() + TRY_COST) {
                 true => self.links(&tried, effort.until),
@@ -517,9 +594,10 @@ impl<'a> Linking<'a> {
                 None => text.push_str(before),
             }
             let target = mark(index) + slug;
-            let link = match mention.name == target {
+            let name = mention.name(body);
+            let link = match name == target {
                 true => target,
-                false => format!("{target}|{}", mention.name),
+                false => format!("{target}|{name}"),
             };
             let link = self.tables.fitted(&link, mention.start);
             text.extend(["[[", &link, "]]"]);
@@ -548,12 +626,35 @@ impl<'a> Linking<'a> {
             .collect())
     }
 
+    // Whether each of `mentions` is a link once all are, and in the page as the editor next saves
+    // it: enough for those the shortcut is sure of, in far less time than `links` takes.
+    fn outlast_a_save(&self, mentions: &[BodyMention], until: Instant) -> bool {
+        let (text, keys) = self.marked(mentions);
+        let limits = Limits {
+            memory: usize::MAX,
+            goes_on: Rc::new(move || Instant::now() < until),
+        };
+        let body = &text[NO_FRONTMATTER.len()..];
+        rewrite(body, &limits, |document| [document]).is_ok_and(|saved| {
+            let [written] = saved.written;
+            [text, NO_FRONTMATTER.to_owned() + &written]
+                .iter()
+                .map(|text| note_links(text))
+                .all(|links| keys.iter().all(|key| links.get(key) == Some(&1)))
+        })
+    }
+
     // The body with each of `mentions` a link that is no other, and their keys.
     fn marked(&self, mentions: &[BodyMention]) -> (String, Vec<String>) {
         let mark = |index: usize| format!("k{index}k");
         let text = NO_FRONTMATTER.to_owned() + &self.linked(mentions, mark);
         let key = |(index, mention): (usize, &BodyMention)| {
-            link_key(&format!("{}{}|{}", mark(index), self.slug, mention.name))
+            link_key(&format!(
+                "{}{}|{}",
+                mark(index),
+                self.slug,
+                mention.name(self.body)
+            ))
         };
         (text, mentions.iter().enumerate().map(key).collect())
     }
@@ -591,17 +692,18 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::notes::projection::{Projection, ShareScope};
 
     fn effort() -> Effort {
         Effort::new(usize::MAX, Duration::from_secs(60))
     }
 
     fn link_mention(body: &str, name: &str, start: usize, slug: &str) -> Option<String> {
-        super::link_mention(body, name, start, slug, &mut effort())
+        link_mentions(body, name, slug, |at| at == start, &mut effort()).body
     }
 
     fn link_every_mention(body: &str, name: &str, slug: &str) -> Option<String> {
-        super::link_every_mention(body, name, slug, &mut effort())
+        link_mentions(body, name, slug, |_| true, &mut effort()).body
     }
 
     // Whether the editor reads each of `mentions` as a link, alone or not, and the rest as before.
@@ -664,6 +766,73 @@ mod tests {
             let linked = link_every_mention(&mixed, "Title", "hr/pay").unwrap();
             assert_eq!(linked, expected, "{body}");
         }
+    }
+
+    // Whether guests see the target of a link in `text`, now or once the editor saves it.
+    fn shows_target(text: &str) -> bool {
+        let (scope, none) = (ShareScope::new("work/acme"), HashMap::new());
+        let guest = Projection::new(&scope, b"key", &none);
+        let saved = md_codec::serialize(&parse(text));
+        [text, &saved]
+            .iter()
+            .any(|text| guest.project(text).contains("pay"))
+    }
+
+    #[test]
+    fn a_mention_whose_link_would_make_or_end_a_table_or_marks_stays_text() {
+        for body in [
+            "Owner\n:-:\nTitle\n",
+            "Owner\n-:\nTitle\n",
+            "Title\n:-\nx\n",
+            "Title\n-|-\nx\n",
+            "**Title**x\n",
+            "***Title**\n",
+            "https://\n\n-\n\n| Title |\n| --- |\n",
+            "https://\n1. \n\nTitle\n",
+            "https:$//A Title.\n",
+            "See https://é.b Title/x\n",
+            "https:///\nTitle\n",
+            "https:[[a|b]]//Title\n",
+        ] {
+            let found = linkable_mentions(body, "Title", "hr/pay", &mut effort());
+            assert!(are_links_to_the_editor(body, &found.links), "{body}");
+            for text in [
+                link_every_mention(body, "Title", "hr/pay"),
+                link_mention(body, "Title", body.find("Title").unwrap(), "hr/pay"),
+            ] {
+                assert!(!shows_target(text.as_deref().unwrap_or(body)), "{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_page_named_as_an_address_is_one_to_the_editor() {
+        let body = "Ask Title now.\n\nThen Title(x)Title.\n";
+        let text = link_every_mention(body, "Title", "www.pay.b/x").unwrap();
+        assert!(!shows_target(&text), "{text}");
+    }
+
+    #[test]
+    fn a_mention_after_open_brackets_or_that_numbers_a_list_stays_text() {
+        assert_eq!(
+            link_every_mention("[[Title(x)Title\n", "Title", "hr/pay"),
+            None,
+        );
+        assert_eq!(link_every_mention("2024. x\n", "2024", "hr/pay"), None);
+        assert_eq!(
+            link_every_mention("In 2024. Then 2024.\n", "2024", "hr/pay").unwrap(),
+            "In [[hr/pay|2024]]. Then [[hr/pay|2024]].\n",
+        );
+    }
+
+    #[test]
+    fn mentions_on_one_long_line_become_links() {
+        let body = format!("{}Title ~ end\n", "so Title goes *on* & ".repeat(4_000));
+        let linked = link_every_mention(&body, "Title", "hr/pay").unwrap();
+        assert_eq!(linked, body.replace("Title", "[[hr/pay|Title]]"));
+        let last = body.rfind("Title").unwrap();
+        let one = link_mention(&body, "Title", last, "hr/pay").unwrap();
+        assert!(one.ends_with("& [[hr/pay|Title]] ~ end\n"));
     }
 
     #[test]

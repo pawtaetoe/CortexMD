@@ -602,3 +602,36 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PATCH "repos/${{ github.repository }}/releases/${{ needs.release-draft.outputs.id }}" -F draft=false
+
+  # Sends the release's AAB to Google Play. Runs last, so a Play error never holds a release.
+  release-play:
+    name: Release (Google Play)
+    if: >-
+      !failure() && !cancelled() && needs.release-publish.result == 'success' &&
+      needs.release-android.result == 'success'
+    needs: [release-draft, release-android, release-publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      - if: env.HAS_PLAY != 'true'
+        run: echo "::warning::No PLAY_SERVICE_ACCOUNT_JSON in secrets, so this release isn't sent to Google Play."
+      - if: env.HAS_PLAY == 'true'
+        name: Download the AAB
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-draft.outputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*_android.aab' --output app.aab
+      - if: env.HAS_PLAY == 'true'
+        name: Upload to Google Play
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: md.cortex.app
+          releaseFiles: app.aab
+          tracks: ${{ vars.PLAY_TRACK || 'internal' }}
+          # Play takes only drafts until the app's first release is rolled out by hand.
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}

@@ -130,6 +130,32 @@ void main() {
     expect(find.text('Pages that mention it'), findsNothing);
   });
 
+  testWidgets('Link all says when mentions are left or none could be linked', (tester) async {
+    final backend = FakeBackend()
+      ..unlinkable.add('Projects.md')
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
+        page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
+      ];
+    await openJournal(tester, backend);
+
+    await tester.tap(find.text('Link all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link 2 pages'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Linked mentions of “Journal” on 1 page. Some are left in the list.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Link all'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Link 1 page'));
+    await tester.pumpAndSettle();
+    expect(find.text('No mention of “Journal” could be linked.'), findsOneWidget);
+    expect(inFoot(find.text('Projects')), findsOneWidget);
+  });
+
   testWidgets('a page that can\'t be edited lists mentions without Link it', (tester) async {
     final backend = FakeBackend()
       ..rights['Journal.md'] = const PageRights(access: EditAccess.read, startsThreads: false)

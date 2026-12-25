@@ -9,6 +9,8 @@ const FIXTURES_DIR = join(import.meta.dirname, 'fixtures')
 const LETTERS_AND_NUMBERS = JSON.parse(
   readFileSync(join(import.meta.dirname, 'lettersAndNumbers.json'), 'utf8'),
 )
+// Notes whose save once dropped text, also read by md-codec's codec_cases.rs.
+const KEPT_TEXT = JSON.parse(readFileSync(join(import.meta.dirname, 'keptText.json'), 'utf8'))
 loadCodecFrom(readFileSync(join(import.meta.dirname, '../../webview/codec/md_codec_bg.wasm')))
 
 // The JS codec the app's editor writes with, and md-codec's WASM build the web view uses,
@@ -26,6 +28,11 @@ describe.each([
       const markdown = readFileSync(join(FIXTURES_DIR, name), 'utf8')
       expect(roundTrip(markdown)).toBe(markdown)
     })
+  })
+
+  it.each(KEPT_TEXT)('keeps all text of $name', ({ markdown, saved }) => {
+    expect(roundTrip(markdown)).toBe(saved)
+    expect(roundTrip(saved)).toBe(saved)
   })
 
   describe('non-canonical input normalizes, then stays stable', () => {
@@ -186,6 +193,10 @@ describe.each([
         '- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n',
       ],
       ['underlined heading over two lines', 'a\nb\n---\n', '## a b\n'],
+      ['rule opening the note', '***\n\na\n\n***\n', '***\n\na\n\n---\n'],
+      ['rule alone', '---\n', '***\n'],
+      ['rules together at the top', '--- \n---\na\n', '***\n\n---\n\na\n'],
+      ['rule below blank lines', '\n\n---\n', '\n\n---\n'],
       [
         'emphasis after a code span holding backticks',
         '`` 0 ``` `` *a* `b`\n',
@@ -635,7 +646,22 @@ describe('the WASM codec matches the JS codec through the editor', () => {
   })
 })
 
-// md-codec opens 100 containers inside each other and keeps deeper ones as text; the JS
+// Left first by an edit, a rule must not turn the text below it into frontmatter.
+describe('a rule never opens a note as a fence', () => {
+  it.each([
+    ['JS', new MarkdownCodec()],
+    ['WASM', wasmCodec],
+  ])('%s codec', (_name, codec) => {
+    const [text, ...rest] = codec.parse('a\n\n---\n\nid: b\n\n---\n').content
+    expect(codec.serialize({ type: 'doc', content: rest })).toBe('***\n\nid: b\n\n---\n')
+    const emptied = { type: 'doc', content: [{ type: text.type }, ...rest] }
+    const markdown = codec.serialize(emptied)
+    expect(markdown.split('\n')[0]).not.toBe('---')
+    expect(codec.serialize(codec.parse(markdown))).toBe(markdown)
+  })
+})
+
+// md-codec opens 100 containers inside each other and keeps deeper ones as source; the JS
 // codec must read such files the same, or the editor and the vault disagree on save.
 describe('both codecs stop nesting at 100 levels', () => {
   const js = new MarkdownCodec()
@@ -650,7 +676,7 @@ describe('both codecs stop nesting at 100 levels', () => {
     ['100 quotes', quotes(100), 'blockquote', 100, 'x'],
     ['101 quotes', quotes(101), 'blockquote', 100, '> x'],
     ['100 bullet items', list(100, '-', 2), 'bulletList', 100, 'x99'],
-    ['101 bullet items', list(101, '-', 2), 'bulletList', 100, 'x99\n- x100'],
+    ['101 bullet items', list(101, '-', 2), 'bulletList', 100, '- x100'],
   ])('%s', (_name, markdown, type, depth, text) => {
     const doc = wasmCodec.parse(markdown)
     expect(depthOf(doc, type)).toBe(depth)
@@ -666,6 +692,92 @@ describe('both codecs stop nesting at 100 levels', () => {
     expect(js.parse(markdown)).toEqual(doc)
   })
 
+  // Letters tell opening marks from closing ones.
+  it('100 levels of emphasis', () => {
+    const nest = (levels) =>
+      Array.from({ length: levels }).reduce(
+        (inner, _, i) => (i % 2 ? `_a ${inner} a_` : `*a ${inner} a*`),
+        'x',
+      )
+    const text = (doc) =>
+      doc.content[0].content
+        .map((node) => node.text)
+        .join('')
+        .replace(/[a ]/g, '')
+    const kept = wasmCodec.parse(nest(100))
+    expect(text(kept)).toBe('x')
+    const doc = wasmCodec.parse(nest(103))
+    expect(text(doc)).toBe('*_*x*_*')
+    for (const each of [kept, doc]) {
+      expect(js.serialize(each)).toBe(wasmCodec.serialize(each))
+      expect(text(wasmCodec.parse(wasmCodec.serialize(each)))).toBe(text(each))
+    }
+    expect(js.parse(nest(100))).toEqual(kept)
+    expect(js.parse(nest(103))).toEqual(doc)
+  })
+
+  // The unquoted lines after a quote go on in its innermost text.
+  it.each([
+    ['quotes', '> ', 130],
+    ['lists in quotes', '> - ', 70],
+    ['quotes in lists', '- > ', 70],
+    ['tasks in quotes', '> - [ ] ', 70],
+  ])('%s with lines on each level', (_name, marker, levels) => {
+    const line = (_, i) => `${marker.repeat(levels - i)}x${i}\n`
+    const markdown = `${marker.repeat(levels)}a\nb\n\n${Array.from({ length: 12 }, line).join('')}`
+    const doc = wasmCodec.parse(markdown)
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = wasmCodec.serialize(doc)
+    expect(js.serialize(doc)).toBe(saved)
+    expect(js.serialize(js.parse(saved))).toBe(saved)
+    expect(saved.replace(/&\w+;|[^a-z0-9]/g, '')).toBe(markdown.replace(/[^a-z0-9]/g, ''))
+  })
+
+  it('keeps what is deeper as a source block', () => {
+    const quote = '> '.repeat(100)
+    const markdown = `${quote}> x\n${quote}> y\n`
+    const doc = wasmCodec.parse(markdown)
+    expect(depthOf(doc, 'codeBlock')).toBe(1)
+    expect(lastText(doc)).toBe('> x\n> y')
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = js.serialize(doc)
+    expect(wasmCodec.serialize(doc)).toBe(saved)
+    expect(js.parse(saved)).toEqual(doc)
+  })
+
   // Upstream's ordered and task list tokenizers nest items themselves, not through the lexer.
   it.todo('101 ordered or task list items: the JS codec still opens the 101st list')
+})
+
+// md-codec's bounds, so that no small note takes minutes to read or grows without bound.
+describe('both codecs bound what a note can cost', () => {
+  const js = new MarkdownCodec()
+  const widths = '<!-- column-widths: 60 -->\n'
+  const address = `https://example.com/${'a'.repeat(9_980)}`
+  const rows = (count) => `${'|b|\n'.repeat(count)}|${'c'.repeat(count)}|\n`
+
+  // Each widths line once doubled the time.
+  it.each([
+    ['widths lines', widths.repeat(300)],
+    ['widths lines above a table', `${widths.repeat(300)}| a |\n| --- |\n| b |\n`],
+    ['widths lines between text', `${widths}a\n`.repeat(300)],
+    ['a table of little padding', `|a|\n|-|\n${rows(20)}`],
+    ['a table of much padding', `|a|\n|-|\n${rows(1_100)}`],
+    ['a table short of many cells', `|${'a|'.repeat(400)}\n|${'-|'.repeat(400)}\n${rows(400)}`],
+    ['references to a long definition', `${'[b] '.repeat(10)}\n\n[b]: ${address}\n`],
+    ['few references to one', `${'[b] '.repeat(9)}\n\n[b]: ${address}\n`],
+  ])('%s', (_name, markdown) => {
+    const doc = wasmCodec.parse(markdown)
+    expect(js.parse(markdown)).toEqual(doc)
+    const saved = wasmCodec.serialize(doc)
+    expect(js.serialize(doc)).toBe(saved)
+    expect(js.serialize(js.parse(saved))).toBe(saved)
+    expect(saved.length).toBeLessThan(200_000)
+  })
+
+  it('a long definition stays with its references', () => {
+    const note = (uses) => `${'[b] '.repeat(uses).trim()}\n\n[b]: ${address}\n`
+    expect(js.serialize(js.parse(note(10)))).toBe(note(10))
+    expect(js.serialize(js.parse(note(9)))).not.toContain('[b]:')
+  })
 })

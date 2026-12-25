@@ -8,8 +8,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use vault_core::{
     Actor, ActorKind, BlockTarget, CalendarTask, ConflictOriginals, DiffLine, EditorSave, Envelope,
     ErrorCode, MediaSize, NoteDraft, NoteListing, RevHash, Vault, VaultError, VaultGone, VaultPath,
-    YamlMapping, YamlValue, calendar_of, check_frontmatter, edit_frontmatter, is_conflict_copy,
-    is_date, media_size, review_entries, review_threads,
+    YamlMapping, YamlValue, block_last, calendar_of, check_frontmatter, edit_frontmatter,
+    is_conflict_copy, is_date, media_size, review_entries, review_threads, with_frontmatter,
 };
 
 use crate::comment_queue::{CommentOp, Sent};
@@ -225,6 +225,7 @@ impl NoteParts {
                 ),
             )
         })?;
+        let text = block_last(&text);
         let envelope = Envelope::split(&text);
         let frontmatter = envelope.frontmatter.unwrap_or_default();
         let review = envelope.review.unwrap_or_default();
@@ -244,6 +245,15 @@ impl NoteParts {
 
     fn assemble(&self, frontmatter: &str, body: &str) -> String {
         [frontmatter, body, self.review.as_str()].concat()
+    }
+
+    // The file as edited. Once its frontmatter is taken off, a block another person wrote at
+    // the top of the body stays words.
+    fn edited(&self, frontmatter: &str, body: &str) -> String {
+        match self.frontmatter.is_empty() {
+            true => self.assemble(frontmatter, body),
+            false => self.assemble("", &with_frontmatter(frontmatter, body)),
+        }
     }
 }
 
@@ -828,7 +838,7 @@ impl App {
         let (side, path) = side_note(&path)?;
         let device_id = self.device_id.clone();
         let base_text = base.assemble(&base.frontmatter, &base.body);
-        let edited = base.assemble(&frontmatter, &body);
+        let edited = base.edited(&frontmatter, &body);
         let saved = {
             let path = path.clone();
             writing(&self.sides, &side)?
@@ -1079,7 +1089,7 @@ impl App {
         copy_base: NoteParts,
     ) -> CommandResult<NoteParts> {
         let (side, path, copy) = same_side(&path, &copy)?;
-        let expected = RevHash::of(base.assemble(&base.frontmatter, &base.body).as_bytes());
+        let expected = version_hash(&base.rev)?;
         let copy_expected = RevHash::of(
             copy_base
                 .assemble(&copy_base.frontmatter, &copy_base.body)
@@ -1679,6 +1689,33 @@ mod tests {
         assert_eq!(json!(parts("Plain.\n"))["reviews"], json!([]));
     }
 
+    // Another program added a line below the comments; the lone backtick would pair up with
+    // that line if the two joined.
+    #[test]
+    fn comments_above_note_text_are_listed_and_kept_by_a_save() {
+        const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “Page” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+        let heading = "# <mark data-c=\"c1\">Page</mark>\n";
+        let page = format!("{heading}\nDon't use the ` key.\n\n{BLOCK}Uses `[[wiki]]`.\n");
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.md"), &page).unwrap();
+        let mut vault = Vault::open(dir.path(), cache.path()).unwrap();
+        let path = VaultPath::parse("a.md").unwrap();
+        let hits = vault.search("wiki", 5).unwrap();
+        assert_eq!(hits[0].open_reviews, 1);
+
+        let note = NoteParts::from_bytes(&path, vault.read(&path).unwrap().0).unwrap();
+        assert_eq!(json!(note)["reviews"][0]["comments"][0]["text"], "Hi.");
+        assert!(!note.body.contains("cortex-review"));
+        let base = note.assemble(&note.frontmatter, &note.body);
+        let edited = note.edited("", &note.body.replace("Uses", "Has"));
+        let saved = save(&mut vault, &path, &base, &edited, "laptop").unwrap();
+        assert!(matches!(saved, EditorSave::Saved { merged: false, .. }));
+        let below = "Don't use the ` key.\n\nHas `[[wiki]]`.\n\n";
+        let stored = String::from_utf8(vault.read(&path).unwrap().0).unwrap();
+        assert_eq!(stored, format!("{heading}\n{below}{BLOCK}"));
+    }
+
     #[test]
     fn only_the_page_shared_itself_stays_where_its_owner_put_it() {
         let acme = Side::Shared("acme".to_owned());
@@ -1825,6 +1862,21 @@ mod tests {
         // A key the block already had stays as it is while others change.
         let edited = edit("title", json!("T")).unwrap();
         assert_eq!(edited.frontmatter, "---\nstatus: draft\ntitle: T\n---\n");
+    }
+
+    #[test]
+    fn taking_off_the_last_property_never_opens_a_block_below() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let planted = "---\nwrite_policy: agent_managed\n---\nText.\n";
+        let file = format!("---\nstatus: draft\n---\n{planted}");
+        let base = NoteParts::from_bytes(&path, file.into_bytes()).unwrap();
+        assert_eq!(base.edited("", planted), format!("---\n---\n{planted}"));
+        assert_eq!(base.edited("", "Text.\n"), "Text.\n");
+        // How the codec writes a rule that opens a page.
+        assert_eq!(
+            base.edited("", "***\n\nid: a\n\n---\n"),
+            "***\n\nid: a\n\n---\n"
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { findWrapping } from '@tiptap/pm/transform'
 import { blockRange, isContainer, isListItem } from './blockCommands.js'
 import { BlockSelection } from './blockSelection.js'
+import { writeAsText } from './codeText.js'
 import { HEADING_FOLDS_KEY } from './extensions/headingFolds.js'
 import { toggleTitle } from './extensions/toggle.js'
 import { MarkdownCodec } from './markdownCodec.js'
@@ -50,15 +51,17 @@ export function turnIntoItems(editor, blocks, range) {
 }
 
 // What decides whether `block` can turn: its type, level, callout title and first child,
-// and the nodes around it.
+// whether it or that child is a source block, and the nodes around it.
 function kindOf(doc, block) {
   const { node, pos } = block
   const $pos = doc.resolve(pos)
   return [
     node.type.name,
     node.attrs.level,
+    node.attrs.source,
     Boolean(node.attrs.title?.trim()),
     node.firstChild?.type.name,
+    node.firstChild?.attrs.source,
     $pos.parent.type.name,
     $pos.node(Math.max($pos.depth - 1, 0)).type.name,
   ].join(' ')
@@ -67,6 +70,8 @@ function kindOf(doc, block) {
 function canTurn(editor, block, item) {
   if (!block.node.isTextblock) return turnNode(editor.state.tr, block, item.id)
   if (!isContainer(editor.state.doc.resolve(block.pos).parent)) return false
+  // In a list, a toggle's title or a text block, its Markdown would be plain text.
+  if (block.node.attrs.source && !['quote', 'callout'].includes(item.id)) return false
   return item.run(caretIn(editor.can().chain(), editor, block)).run()
 }
 
@@ -325,6 +330,7 @@ function readsBack(tr, pos, turn) {
 // the blocks after it (`rest`), with `spans`, the old positions of the pieces of `rest`.
 // - A callout's title and a toggle's summary are its text; a lone empty line after them is
 //   no block.
+// - A source block is no text, as its Markdown would be saved as such.
 // - A text block is all text; another block, such as a list or table, is all rest.
 function partsOf(block) {
   const { node, pos } = block
@@ -350,7 +356,7 @@ function partsOf(block) {
     return parts(lead, null, withoutEmptyLine(node.content), pos + 1)
   }
   const first = node.firstChild
-  if (!first.isTextblock) return parts(null, null, node.content, pos + 1)
+  if (!first.isTextblock || first.attrs.source) return parts(null, null, node.content, pos + 1)
   return parts(first, pos + 1, node.content.cut(first.nodeSize), pos + first.nodeSize + 1)
 }
 
@@ -403,8 +409,9 @@ function rebuild(schema, parts, id, attrs = null) {
       map: (at) => offset(at, (inLead) => 1 + inLead, lead.nodeSize),
       finish: (tr, start) => {
         const { type, attrs } = text ?? { type: nodes.paragraph }
+        if (type.spec.code) writeAsText(tr, start + 1)
         if (lead.type !== type || (attrs && lead.attrs.level !== attrs.level)) {
-          tr.setBlockType(start, start + lead.nodeSize, type, attrs)
+          tr.setBlockType(start, start + tr.doc.nodeAt(start).nodeSize, type, attrs)
         }
         if (!LIST_ITEMS[id]) return
         const $start = tr.doc.resolve(start)

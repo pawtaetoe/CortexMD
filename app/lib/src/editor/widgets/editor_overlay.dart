@@ -391,12 +391,13 @@ class _TurnIntoMenu extends StatelessWidget {
       onClose: editor.closePanel,
       entries: [
         for (final MapEntry(key: type, value: (label, icon)) in blockTypeNames.entries)
-          MenuEntry(
-            label,
-            icon: icon,
-            checked: type == now,
-            onPick: () => editor.turnBlockInto(lineId, type),
-          ),
+          if (canTurnInto(editor.document, index, type))
+            MenuEntry(
+              label,
+              icon: icon,
+              checked: type == now,
+              onPick: () => editor.turnBlockInto(lineId, type),
+            ),
       ],
     );
   }

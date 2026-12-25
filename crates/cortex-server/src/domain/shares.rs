@@ -22,6 +22,8 @@ pub const SHARE_VAULT_PREFIX: &str = "p-";
 pub const SUSPENDED_SHARE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
 // Served bases are kept as long as sync keeps versions (docs/02 §4).
 const SHARE_BASE_KEEP_SECS: i64 = 90 * 24 * 60 * 60;
+// Served versions looked through for a pasted link's target.
+pub const MAX_RECENT_BASES: i64 = 1000;
 const SHARE_KEY_BYTES: usize = 32;
 // An applied comment operation's id is remembered this long; a queued one is resent sooner.
 const COMMENT_OP_KEEP_SECS: i64 = 30 * 24 * 60 * 60;
@@ -172,6 +174,29 @@ impl Directory {
         Ok(shares::of_vault(self.db().conn(), vault_id)?)
     }
 
+    // Whether a share or public link of vault `vault_id`, suspended ones too, shows note
+    // `path`; also when that can't be told.
+    pub fn guests_see(&self, vault_id: &str, vault: &Vault, path: &VaultPath) -> bool {
+        let shared = || -> DirectoryResult<Vec<String>> {
+            let shares = self.vault_shares(vault_id)?.into_iter();
+            let links = self.vault_links(vault_id)?.into_iter();
+            Ok(shares
+                .map(|share| share.page_id)
+                .chain(links.map(|link| link.page_id))
+                .collect())
+        };
+        let shows = |page_id: &String| {
+            vault.pages_with_id(page_id).map_or(true, |roots| {
+                roots.iter().any(|root| {
+                    ShareScope::new(root.as_str())
+                        .to_guest(path.as_str())
+                        .is_some()
+                })
+            })
+        };
+        shared().map_or(true, |page_ids| page_ids.iter().any(shows))
+    }
+
     // Shares page `page_id` of `owner`'s vault with `new` at `level`, or changes the level
     // of their share. An email with no account makes a guest with an invite (docs/06 §3).
     pub fn share_page(
@@ -267,6 +292,15 @@ impl Directory {
         Ok(shares::raw_base(self.db().conn(), user_id, projected)?)
     }
 
+    // The owner's versions `user_id` was served of late, newest first.
+    pub fn recent_bases(&self, user_id: i64) -> DirectoryResult<Vec<String>> {
+        Ok(shares::recent_bases(
+            self.db().conn(),
+            user_id,
+            MAX_RECENT_BASES,
+        )?)
+    }
+
     pub fn record_upload(&self, upload: &shares::Upload) -> DirectoryResult<()> {
         Ok(shares::insert_upload(self.db().conn(), upload)?)
     }
@@ -320,7 +354,9 @@ fn level_of(share: &ShareRow) -> DirectoryResult<Level> {
 #[derive(Clone, Debug)]
 pub struct ShareView {
     pub scope: ShareScope,
+    // The root's title as the guest sees it.
     pub title: String,
+    owner_title: String,
     key: Vec<u8>,
     level: Level,
     // The guest's shares on pages below the root, which raise the level under them.
@@ -370,10 +406,13 @@ impl ShareView {
             attachments.insert(owner.clone(), guest.clone());
         }
         let (text, _) = vault.read(&root)?;
-        let title = NoteFacts::extract(&root, &String::from_utf8_lossy(&text)).title;
+        let text = String::from_utf8_lossy(&text);
+        let projection = Projection::new(&scope, &grant.key, &attachments);
+        let title = NoteFacts::extract(&root, &projection.project(&text)).title;
         Ok(Resolved::Root(Self {
             scope,
             title,
+            owner_title: NoteFacts::extract(&root, &text).title,
             key: grant.key.clone(),
             level: grant.level,
             nested,
@@ -399,11 +438,7 @@ impl ShareView {
     }
 
     pub fn projection(&self) -> Projection<'_> {
-        Projection {
-            scope: &self.scope,
-            key: &self.key,
-            attachments: &self.attachments,
-        }
+        Projection::new(&self.scope, &self.key, &self.attachments)
     }
 
     // The owner's path for guest path `guest`, when the guest can see what is there: a note
@@ -446,11 +481,10 @@ pub async fn with_view<T: Send + 'static>(
 ) -> DirectoryResult<Option<T>> {
     let seen = grant.clone();
     let (found, done) = hosted
-        .service
-        .run(move |vault| -> Result<_, VaultError> {
+        .run_for_guest(move |vault| -> Result<_, VaultError> {
             Ok(match ShareView::resolve(vault, &seen)? {
                 Resolved::Root(view) => {
-                    let found = Some((view.scope.root(), view.title.clone()));
+                    let found = Some((view.scope.root(), view.owner_title.clone()));
                     (Some(found), Some(work(vault, &view)))
                 }
                 Resolved::Nested => (None, None),

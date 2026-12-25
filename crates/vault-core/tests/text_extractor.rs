@@ -65,16 +65,50 @@ fn a_missing_helper_yields_nothing() {
     assert_eq!(missing.extract(&docx("Text")), None);
 }
 
-// A self-parented page tree overflows the parser's stack; only the helper dies.
+// The parser follows parents without end: in a release build it would run until stopped.
+#[test]
+fn a_page_below_itself_yields_its_text_when_it_has_a_size() {
+    let looped = |above: &str, page: &str| {
+        raw_pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            &format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {above} >>"),
+            &format!("<< /Type /Page /Parent 2 0 R /Contents 4 0 R {page} >>"),
+            "<< /Length 23 >>\nstream\nBT /F1 12 Tf (x) Tj ET\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Parent 2 0 R >>",
+        ])
+    };
+    let size = "/MediaBox [0 0 612 792]";
+    let fonts = "/Resources << /Font << /F1 5 0 R >> >>";
+    let started = Instant::now();
+    for (above, page, text) in [
+        ("/Parent 2 0 R", format!("{size} {fonts}"), true),
+        ("/Parent 6 0 R", format!("{size} {fonts}"), true),
+        (&format!("/Parent 6 0 R {size}"), fonts.to_owned(), true),
+        ("/Parent 2 0 R", fonts.to_owned(), false),
+        ("/Parent 6 0 R", String::new(), false),
+    ] {
+        let found = helper().extract(&looped(above, &page));
+        assert_eq!(
+            found.is_some_and(|found| found.contains('x')),
+            text,
+            "{above} {page}"
+        );
+    }
+    assert!(started.elapsed() < Duration::from_secs(60));
+}
+
+// Drawings that draw each other overflow the parser's stack; only the helper dies.
 #[test]
 fn a_parser_crash_stays_in_the_helper() {
-    let cyclic = raw_pdf(&[
+    let nested = raw_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Parent 2 0 R >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
-        "<< /Length 23 >>\nstream\nBT /F1 12 Tf (x) Tj ET\nendstream",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << /X 5 0 R >> >> >>",
+        "<< /Length 5 >>\nstream\n/X Do\nendstream",
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /X 5 0 R >> >> /Length 5 >>\nstream\n/X Do\nendstream",
     ]);
     let started = Instant::now();
-    assert_eq!(helper().extract(&cyclic), None);
+    assert_eq!(helper().extract(&nested), None);
     assert!(started.elapsed() < Duration::from_secs(60));
 }

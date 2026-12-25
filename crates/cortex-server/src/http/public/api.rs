@@ -33,8 +33,8 @@ use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
 use crate::http::share_root::{
-    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, need, owner_note,
-    save_projected, text,
+    ATTACHMENTS_DIR, Pushing, UPLOAD_ID_BYTES, guest_error, hidden, holds_tokens, link_text, need,
+    owner_note, save_projected, text,
 };
 use crate::http::{ApiError, AppState, blocking};
 
@@ -223,11 +223,12 @@ pub async fn tree(
                             Err(VaultError::NotFound(_)) => continue,
                             Err(error) => return Err(guest_error(error, &file.guest)),
                         };
-                        let facts = NoteFacts::extract(&file.owner, &text(&bytes));
+                        let seen = projection.project(&text(&bytes));
+                        let facts = NoteFacts::extract(&file.owner, &seen);
                         pages.push(TreePage {
                             parent: parent_of(&file.guest).filter(|up| known.contains(up)),
                             path: file.guest,
-                            title: projection.project(&facts.title),
+                            title: facts.title,
                             icon: facts.icon,
                         });
                     }
@@ -274,7 +275,7 @@ pub async fn page(
                     let (bytes, raw) = vault
                         .read(&owner)
                         .map_err(|error| guest_error(error, path.as_str()))?;
-                    let seen = view.projection().project(&text(&bytes));
+                    let seen = view.projection().project(&link_text(&bytes));
                     let rev = RevHash::of(seen.as_bytes()).as_str().to_owned();
                     let body = PageBody {
                         path: path.as_str().to_owned(),
@@ -313,6 +314,7 @@ enum Outcome {
 
 // `PUT api/page?path= { text, rev }`: merged with changes made since `rev`, or `409` with the
 // server's text when the merge can't settle. The page is marked as edited through a link.
+// The review block sent is ignored: comments change only by `comment`.
 pub async fn save(
     State(state): State<AppState>,
     Path(segment): Path<String>,
@@ -337,13 +339,21 @@ pub async fn save(
         })?;
         let directory = Arc::clone(&state.directory);
         let (link_id, served) = (linked.link().link_id.clone(), base.as_str().to_owned());
-        let raw_base = blocking(move || Ok(directory.link_raw_base(&link_id, &served)?))
-            .await
-            .map_err(IntoResponse::into_response)?
-            .and_then(|raw| RevHash::parse(&raw));
+        let holds_tokens = holds_tokens(&save.text);
+        let (raw_base, earlier) = blocking(move || {
+            let earlier = match holds_tokens {
+                true => directory.recent_link_bases(&link_id)?,
+                false => Vec::new(),
+            };
+            Ok((directory.link_raw_base(&link_id, &served)?, earlier))
+        })
+        .await
+        .map_err(IntoResponse::into_response)?;
+        let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
         let actor = actor(&link_writer(save.display_name.as_deref()));
+        let guest = path.as_str().to_owned();
         let outcome = linked
-            .run(&state, move |vault, view| {
+            .run_checked(&state, &guest, move |vault, view| {
                 let owner = owner_note(view, &path)?;
                 if !path.is_note() || vault.read(&owner).is_err() {
                     return Err(hidden());
@@ -353,7 +363,9 @@ pub async fn save(
                 let pushing = Pushing {
                     base: Some(&base),
                     raw_base: raw_base.as_ref(),
+                    earlier: &earlier,
                     actor: &actor,
+                    keep_comments: true,
                 };
                 let conflicted =
                     match save_projected(vault, view, &owner, guest, &save.text, pushing) {
@@ -369,7 +381,7 @@ pub async fn save(
                 let (bytes, raw) = vault
                     .read(&owner)
                     .map_err(|error| guest_error(error, guest))?;
-                let seen = view.projection().project(&text(&bytes));
+                let seen = view.projection().project(&link_text(&bytes));
                 let body = PageBody {
                     path: guest.to_owned(),
                     rev: RevHash::of(seen.as_bytes()).as_str().to_owned(),
@@ -857,7 +869,7 @@ pub async fn own_comments(
                     let (bytes, _) = vault
                         .read(&owner)
                         .map_err(|error| guest_error(error, path.as_str()))?;
-                    let text = text(&bytes);
+                    let text = link_text(&bytes);
                     let threads = Envelope::split(&text).review.map(review_threads);
                     Ok(provable_ids(&threads.unwrap_or_default()))
                 })
@@ -897,8 +909,9 @@ async fn apply(
     writer: String,
     needed: Level,
 ) -> Result<Option<Thread>, Response> {
+    let guest = path.as_str().to_owned();
     let commented = linked
-        .run(state, move |vault, view| {
+        .run_checked(state, &guest, move |vault, view| {
             let owner = owner_note(view, &path)?;
             need(view, owner.as_str(), needed)?;
             vault

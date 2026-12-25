@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vault_core::{Actor, ActorKind, CommentOp, Commented, ErrorCode, Thread, VaultPath};
+use vault_core::{Actor, ActorKind, CommentOp, Commented, ErrorCode, Place, Thread, VaultPath};
 
 use crate::domain::directory::{DeviceSession, Role};
 use crate::domain::shares::is_share_root;
@@ -39,6 +39,8 @@ pub struct CommentRequest {
     pub(crate) op: String,
     // The quoted passage a new thread is anchored on.
     pub(crate) anchor: Option<String>,
+    // Which of the places showing that passage was chosen; older clients leave it out.
+    pub(crate) place: Option<Place>,
     pub(crate) thread: Option<String>,
     #[serde(rename = "commentId")]
     pub(crate) comment_id: Option<String>,
@@ -104,6 +106,7 @@ pub(crate) fn operation(request: &CommentRequest) -> Result<CommentOp, ApiError>
     Ok(match request.op.as_str() {
         "start" => CommentOp::Start {
             quote: capped("anchor", request.anchor.as_ref(), MAX_ANCHOR_CHARS)?,
+            place: request.place,
             text: text()?,
         },
         "reply" => CommentOp::Reply {

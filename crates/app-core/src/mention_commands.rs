@@ -18,7 +18,8 @@ pub const MAX_EMBED_DEPTH: usize = 2;
 const OTHER_SIDE: &str = "That page is on another side, so its mention can’t link here.";
 const CHANGED_SINCE: &str =
     "That page changed since the list was made. The list is up to date now, so try again.";
-const MENTION_GONE: &str = "That mention isn’t there anymore. The list is up to date now.";
+const MENTION_GONE: &str =
+    "That mention isn’t there anymore, or a link there would only read as text.";
 
 // A mention: `line` 1-based in its page's file, `start` what Link it names, and its sentence
 // as the text before, the name as written, and the text after.

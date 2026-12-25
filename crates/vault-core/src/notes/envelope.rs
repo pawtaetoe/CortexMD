@@ -1,12 +1,23 @@
+use std::borrow::Cow;
+
 use serde_norway::{Mapping, Value};
 
 use crate::error::{Result, VaultError};
+use crate::notes::path::VaultPath;
+use crate::notes::yaml::{MAX_BYTES, read_yaml};
 
 const FENCE: &str = "---";
+const RULE: &str = "***";
 pub(crate) const REVIEW_START: &str = "<!-- cortex-review:start -->";
 pub(crate) const REVIEW_END: &str = "<!-- cortex-review:end -->";
 // A shared page's stable id (docs/01 §2): hidden from views, never copied to a new page.
 pub(crate) const PAGE_ID_KEY: &str = "id";
+// What agents may do to a page (docs/01 §2).
+pub(crate) const WRITE_POLICY_KEY: &str = "write_policy";
+// Keys only a page's own members set.
+const MEMBER_KEYS: [&str; 2] = [PAGE_ID_KEY, WRITE_POLICY_KEY];
+// Far more than unreadable frontmatter has entries for one key.
+const MAX_ENTRY_READS: usize = 1000;
 
 // A note split into frontmatter, body, and trailing review block.
 // Concatenating the three raw slices reproduces the file byte-for-byte.
@@ -47,7 +58,27 @@ impl<'a> Envelope<'a> {
 
     // Parsed frontmatter keys; `None` when absent or not a YAML mapping.
     pub fn frontmatter_map(&self) -> Option<Mapping> {
-        serde_norway::from_str(self.frontmatter_yaml()?).ok()
+        read_yaml(self.frontmatter_yaml()?).ok()
+    }
+
+    // The page id in the frontmatter, `map` once parsed.
+    pub(crate) fn page_id(&self, map: Option<&Mapping>) -> Option<String> {
+        self.value(map, PAGE_ID_KEY)?.as_str().map(str::to_owned)
+    }
+
+    // The value of top-level `key`, `map` once parsed. While the rest isn't YAML, as when half
+    // typed, the first entry giving it as text still counts, so the page's links keep working.
+    fn value(&self, map: Option<&Mapping>, key: &str) -> Option<Value> {
+        if let Some(map) = map {
+            return map.get(key).cloned();
+        }
+        let mut reader = EntryReader::new(key);
+        let mut given = entries(self.frontmatter_yaml()?)
+            .filter_map(|entry| reader.value(entry))
+            .filter(|value| !value.is_null())
+            .peekable();
+        let first = given.peek().cloned();
+        given.find(Value::is_string).or(first)
     }
 
     // The 1-based line of the file the body starts on.
@@ -103,7 +134,7 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
             return Err(invalid());
         }
         let yaml = envelope.frontmatter_yaml().ok_or_else(invalid)?;
-        let map = match serde_norway::from_str::<Option<Mapping>>(yaml) {
+        let map = match read_yaml::<Option<Mapping>>(yaml) {
             Ok(map) => map.unwrap_or_default(),
             Err(_) => return Err(invalid()),
         };
@@ -154,8 +185,265 @@ pub fn edit_frontmatter(block: &str, edits: &[(&str, Option<Value>)]) -> Result<
 
 // The page id in a note's frontmatter (docs/01 §2, Page Id).
 pub fn page_id(text: &str) -> Option<String> {
-    let map = Envelope::split(text).frontmatter_map()?;
-    frontmatter_str(&map, PAGE_ID_KEY).map(str::to_owned)
+    let envelope = Envelope::split(text);
+    envelope.page_id(envelope.frontmatter_map().as_ref())
+}
+
+// `text`, written from `served`, with the `---` of frontmatter `served` left open where the
+// editor wrote that line as `***`, a rule. Not when that would close the frontmatter or change
+// the keys only members set.
+pub fn reopen_frontmatter(text: String, served: &str) -> String {
+    let mut lines = text.splitn(2, '\n');
+    if lines.next().map(str::trim_end) != Some(RULE) {
+        return text;
+    }
+    let served = without_bom(served);
+    let open = served.split_inclusive('\n').next().unwrap_or_default();
+    let reopened = [open, lines.next().unwrap_or_default()].concat();
+    let given = GivenKeys::of(&reopened);
+    match given.left_open && given == GivenKeys::of(served) {
+        true => reopened,
+        false => text,
+    }
+}
+
+// `text`, a guest's save of the page `stored`, with the keys only members set as `stored` has
+// them; `text` itself when that is so already. In frontmatter `stored` left open they have no
+// force, so where `text` closes it or changes them, its first `---` becomes a rule instead.
+pub fn keep_member_keys(text: &str, stored: &str) -> String {
+    let text = without_bom(text);
+    let old = GivenKeys::of(stored);
+    if old.left_open {
+        let new = GivenKeys::of(text);
+        return match new == old || new.values == [None, None] {
+            true => text.to_owned(),
+            false => text.replacen(FENCE, RULE, 1),
+        };
+    }
+    let stored = Envelope::split(without_bom(stored));
+    if Envelope::split(text).frontmatter == stored.frontmatter {
+        return text.to_owned();
+    }
+    let map = stored.frontmatter_map();
+    keep_keys(
+        text,
+        &MEMBER_KEYS.map(|key| (key, stored.value(map.as_ref(), key))),
+    )
+}
+
+// Refuses `text`, a guest's version of the page `stored` at `path` as it would be stored, when
+// it gives the keys only members set other values, or puts them in or out of force.
+pub fn check_member_keys(path: &VaultPath, text: &str, stored: &str) -> Result<()> {
+    let block = stored_frontmatter(text);
+    let same = block.is_some() && block == stored_frontmatter(stored);
+    if same || GivenKeys::of(text).may_replace(&GivenKeys::of(stored)) {
+        return Ok(());
+    }
+    Err(VaultError::PathInvalid {
+        path: path.as_str().to_owned(),
+        reason: "only its owner can change a page's id or write policy",
+    })
+}
+
+// The keys only members set, as a page gives them. A key left blank gives no value.
+#[derive(PartialEq)]
+struct GivenKeys {
+    values: [Option<Value>; 2],
+    // Then no key has force, and `values` are those a rule typed at the end would give it.
+    left_open: bool,
+}
+
+impl GivenKeys {
+    fn of(text: &str) -> Self {
+        let mut text = Cow::Borrowed(without_bom(text));
+        let left_open = Envelope::split(&text).has_unreadable_frontmatter();
+        if left_open {
+            text.to_mut().push_str(&format!("\n{FENCE}\n"));
+        }
+        let envelope = Envelope::split(&text);
+        let map = envelope.frontmatter_map();
+        let values = MEMBER_KEYS.map(|key| {
+            envelope
+                .value(map.as_ref(), key)
+                .filter(|value| !value.is_null())
+        });
+        Self { values, left_open }
+    }
+
+    // Whether a guest may make a page with the keys `old` one with these.
+    fn may_replace(&self, old: &Self) -> bool {
+        self.values
+            .iter()
+            .zip(&old.values)
+            .all(|(new, had)| match new {
+                Some(_) => new == had && self.left_open == old.left_open,
+                None => had.is_none() || old.left_open,
+            })
+    }
+}
+
+// The frontmatter block `text` has once stored.
+pub(crate) fn stored_frontmatter(text: &str) -> Option<&str> {
+    Envelope::split(without_bom(text)).frontmatter
+}
+
+// `text` as the writer keeps it: without a byte order mark, which hides the frontmatter.
+fn without_bom(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}')
+}
+
+// `text` with each key of `kept` at its value, or without it, whatever the frontmatter gives
+// and however it is written; `text` itself when that is so already.
+// - The other keys keep their values. Where the lines can't be told apart, as in `{…}`, the
+//   frontmatter is written anew.
+// - Frontmatter that isn't YAML stays as it is but for the kept keys' own lines.
+// - Without frontmatter, a block holding only the kept keys goes on top.
+fn keep_keys(text: &str, kept: &[(&str, Option<Value>)]) -> String {
+    let text = without_bom(text);
+    let envelope = Envelope::split(text);
+    let Some((block, yaml)) = envelope.frontmatter.zip(envelope.frontmatter_yaml()) else {
+        return edit_frontmatter("", kept).unwrap_or_default() + text;
+    };
+    let mut map = envelope.frontmatter_map();
+    let same = kept
+        .iter()
+        .all(|(key, value)| envelope.value(map.as_ref(), key) == *value);
+    if same && map.is_some() {
+        return text.to_owned();
+    }
+    let (others, given) = without_entries(yaml, kept);
+    if same && given.iter().all(|count| *count <= 1) {
+        return text.to_owned();
+    }
+    if let Some(map) = &mut map {
+        for (key, value) in kept {
+            match value {
+                Some(value) => map.insert((*key).into(), value.clone()),
+                None => map.remove(*key),
+            };
+        }
+    }
+    let open = block.split_inclusive('\n').next().unwrap_or_default();
+    let close = &block[open.len() + yaml.len()..];
+    let fits = |edited: &String| {
+        let read = Envelope::split(edited).frontmatter_map();
+        map.as_ref()
+            .is_none_or(|map| read.unwrap_or_default() == *map)
+    };
+    let edited = map
+        .as_ref()
+        .and_then(|_| edit_frontmatter(block, kept).ok())
+        .or_else(|| edit_frontmatter(&format!("{open}{others}{close}"), kept).ok())
+        .filter(fits)
+        .or_else(|| {
+            let yaml = serde_norway::to_string(map.as_ref()?).ok()?;
+            Some(format!("{open}{yaml}{close}"))
+        });
+    let rest = &text[block.len()..];
+    if let Some(edited) = edited {
+        return with_frontmatter(&edited, rest);
+    }
+    // Written as JSON, each value stays on its key's line.
+    let lines: String = kept
+        .iter()
+        .filter_map(|(key, value)| {
+            let value = serde_json::to_string(value.as_ref()?).ok()?;
+            Some(format!("{key}: {value}\n"))
+        })
+        .collect();
+    let edited = format!("{open}{lines}{others}{close}{rest}");
+    match Envelope::split(&edited).frontmatter_map() {
+        // Without the entries it repeated, the frontmatter reads, and may give other values.
+        Some(_) => keep_keys(&edited, kept),
+        None => edited,
+    }
+}
+
+// `rest` of a note below its edited frontmatter `block`. With no block left, an empty one keeps
+// a second one below from becoming the frontmatter.
+pub fn with_frontmatter(block: &str, rest: &str) -> String {
+    let below = without_bom(rest).split_inclusive('\n').next();
+    match block.is_empty() && below.is_some_and(is_fence) {
+        true => format!("{FENCE}\n{FENCE}\n{rest}"),
+        false => [block, rest].concat(),
+    }
+}
+
+// `yaml` without the top-level entries that only give a key of `kept`, quoted keys included,
+// and how many each key had.
+fn without_entries(yaml: &str, kept: &[(&str, Option<Value>)]) -> (String, Vec<usize>) {
+    let mut others = String::with_capacity(yaml.len());
+    let mut given = vec![0; kept.len()];
+    let mut readers: Vec<_> = kept.iter().map(|(key, _)| EntryReader::new(key)).collect();
+    for entry in entries(yaml) {
+        match readers.iter_mut().position(|key| key.gives_only(entry)) {
+            Some(index) => given[index] += 1,
+            None => others.push_str(entry),
+        }
+    }
+    (others, given)
+}
+
+// The top-level entries of `yaml`, each with the lines its value goes on over.
+fn entries(yaml: &str) -> impl Iterator<Item = &str> {
+    let mut lines = yaml.split_inclusive('\n').peekable();
+    let mut end = 0;
+    std::iter::from_fn(move || {
+        let start = end;
+        end += lines.next()?.len();
+        while let Some(more) = lines.next_if(|line| continues_value(line.trim_end())) {
+            end += more.len();
+        }
+        Some(&yaml[start..end])
+    })
+}
+
+// Reads the entries of one frontmatter that may give `key`. Each is parsed on its own, so past
+// `MAX_ENTRY_READS` of them, or `MAX_BYTES` in all, the rest count as giving no value.
+struct EntryReader<'k> {
+    key: &'k str,
+    reads: usize,
+    bytes: usize,
+}
+
+impl<'k> EntryReader<'k> {
+    fn new(key: &'k str) -> Self {
+        Self {
+            key,
+            reads: MAX_ENTRY_READS,
+            bytes: MAX_BYTES,
+        }
+    }
+
+    // Whether `entry` gives the key and no other, readable or not.
+    fn gives_only(&mut self, entry: &str) -> bool {
+        let first = entry.lines().next().unwrap_or_default();
+        is_key_line(first, self.key) || self.value(entry).is_some()
+    }
+
+    // The value `entry` gives the key, when it gives no other. A plain key's first line is enough.
+    fn value(&mut self, entry: &str) -> Option<Value> {
+        // Written out or, between double quotes, with escapes.
+        if !entry.contains(self.key) && !entry.contains('\\') {
+            return None;
+        }
+        // A plain key is the first thing in its entry, comments and document marks aside.
+        let start = entry.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let marks = ['?', '{', '"', '\'', '!', '&', '#', '-'];
+        if !start.starts_with(self.key) && !start.starts_with(marks) {
+            return None;
+        }
+        let key = self.key;
+        let first = entry.lines().next().filter(|line| is_key_line(line, key));
+        self.read(entry).or_else(|| self.read(first?))
+    }
+
+    fn read(&mut self, yaml: &str) -> Option<Value> {
+        self.reads = self.reads.checked_sub(1)?;
+        self.bytes = self.bytes.checked_sub(yaml.len())?;
+        let mut map: Mapping = read_yaml(yaml).ok()?;
+        map.remove(self.key).filter(|_| map.is_empty())
+    }
 }
 
 // `text` with its page id set to `id`.
@@ -170,19 +458,16 @@ pub(crate) fn with_page_id(text: &str, id: &str) -> Result<String> {
     ))
 }
 
-// `text` without a page id, for a copy; unchanged when it has none or can't be edited.
+// `text` with page id `id`, or none, whatever id its frontmatter gives.
+pub(crate) fn keep_page_id(text: &str, id: Option<&str>) -> String {
+    keep_keys(text, &[(PAGE_ID_KEY, id.map(Value::from))])
+}
+
+// `text` without a page id, for a copy.
 pub(crate) fn without_page_id(text: &str) -> String {
-    let envelope = Envelope::split(text);
-    let Some(block) = envelope.frontmatter.filter(|_| page_id(text).is_some()) else {
-        return text.to_owned();
-    };
-    match edit_frontmatter(block, &[(PAGE_ID_KEY, None)]) {
-        Ok(edited) => format!(
-            "{edited}{}{}",
-            envelope.body,
-            envelope.review.unwrap_or_default()
-        ),
-        Err(_) => text.to_owned(),
+    match page_id(text) {
+        Some(_) => keep_page_id(text, None),
+        None => text.to_owned(),
     }
 }
 
@@ -202,9 +487,12 @@ fn is_key_line(line: &str, key: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
 }
 
-// Indented lines and block-sequence items belong to the key above them.
+// Indented lines, block-sequence items and the value of a `? key` belong to the key above them.
 fn continues_value(line: &str) -> bool {
-    line.starts_with([' ', '\t']) || line == "-" || line.starts_with("- ")
+    line.starts_with([' ', '\t'])
+        || ["-", ":"].contains(&line)
+        || line.starts_with("- ")
+        || line.starts_with(": ")
 }
 
 // Length of the leading `---` block, including the closing fence's line break.
@@ -441,5 +729,185 @@ mod tests {
     fn review_block_must_end_the_file() {
         let text = "<!-- cortex-review:start -->\n<!-- cortex-review:end -->\nMore body.\n";
         assert_eq!(Envelope::split(text).review, None);
+    }
+
+    #[test]
+    fn a_kept_id_leaves_other_lines_as_they_are() {
+        for (text, kept) in [
+            // One already there stays where it is, whatever else can't be read.
+            (
+                "---\ntitle: [x\nid: abc\n---\nBody\n",
+                "---\ntitle: [x\nid: abc\n---\nBody\n",
+            ),
+            (
+                "---\n# Note\nid: z\ntags:\n- a\n---\nBody\n",
+                "---\n# Note\nid: abc\ntags:\n- a\n---\nBody\n",
+            ),
+            (
+                "---\r\nid: z\r\ntitle: x\r\n---\r\nBody\r\n",
+                "---\r\nid: abc\r\ntitle: x\r\n---\r\nBody\r\n",
+            ),
+            (
+                "---\nID: z\n'id': z\n\"id\": z\n---\n",
+                "---\nID: z\nid: abc\n---\n",
+            ),
+            (
+                "---\ntitle: \"x\nid: z\n---\n",
+                "---\nid: \"abc\"\ntitle: \"x\n---\n",
+            ),
+            ("Body\n", "---\nid: abc\n---\nBody\n"),
+        ] {
+            let edited = keep_page_id(text, Some("abc"));
+            assert_eq!(edited, kept);
+            assert_eq!(page_id(&edited).as_deref(), Some("abc"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_copy_takes_no_id_from_unreadable_frontmatter() {
+        for (text, copy) in [
+            (
+                "---\nid: abc\ntitle: [x\n---\nBody\n",
+                "---\ntitle: [x\n---\nBody\n",
+            ),
+            ("---\nid: abc\n---\nBody\n", "Body\n"),
+            ("---\n{id: abc}\n---\nBody\n", "Body\n"),
+            (
+                "---\nid: abc\n{id: z, title: x}\n---\n",
+                "---\ntitle: x\n---\n",
+            ),
+            ("---\ntitle: x\n---\n", "---\ntitle: x\n---\n"),
+            (
+                "---\nid: abc\n---\n---\nid: z\n---\nBody\n",
+                "---\n---\n---\nid: z\n---\nBody\n",
+            ),
+        ] {
+            assert_eq!(without_page_id(text), copy);
+        }
+    }
+
+    #[test]
+    fn a_guests_text_that_changes_a_member_key_is_refused() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let keys = "id: aaaaaaaaaaaa\nwrite_policy: hybrid\n";
+        let own = format!("---\n{keys}---\nText.\n");
+        let closed = LEFT_OPEN.replace("Text", "---\nText");
+        let deep = "x: [[[\n".repeat(5_000);
+        for (text, stored, allowed) in [
+            (own.clone(), own.as_str(), true),
+            (format!("---\ntitle: T\n{keys}---\nOther.\n"), &own, true),
+            (own.replace("hybrid", "agent_managed"), &own, false),
+            (own.replace("aaaaaaaaaaaa", "bbbbbbbbbbbb"), &own, false),
+            ("Text.\n".to_owned(), &own, false),
+            (own.clone(), "Text.\n", false),
+            // The writer drops the byte order mark.
+            (format!("\u{feff}{own}"), "Text.\n", false),
+            // A rule typed below would close it.
+            (format!("---\n{keys}Text.\n"), "Text.\n", false),
+            (own.clone(), LEFT_OPEN, false),
+            (LEFT_OPEN.to_owned(), &closed, false),
+            (closed.clone(), LEFT_OPEN, false),
+            // Keys in the page's words are only words.
+            (format!("Text.\n---\n{keys}---\n"), "Text.\n", true),
+            // Too large or nested to read.
+            (format!("---\n{keys}{deep}---\nText.\n"), &own, true),
+            (format!("---\n{deep}{keys}---\nText.\n"), "Text.\n", false),
+            (format!("---\n{deep}---\nText.\n"), &own, false),
+            (format!("---\nid:\n{deep}---\nText.\n"), "Text.\n", true),
+        ] {
+            let result = check_member_keys(&path, &text, stored);
+            let start: String = text.chars().take(80).collect();
+            assert_eq!(result.is_ok(), allowed, "{start:?}");
+        }
+    }
+
+    const LEFT_OPEN: &str = "---\nwrite_policy: hybrid\n\nText.\n";
+
+    #[test]
+    fn frontmatter_left_open_is_reopened_when_that_changes_no_key() {
+        // The editor puts each line in a paragraph of its own.
+        for (text, reopened) in [
+            (
+                "***\n\nwrite_policy: hybrid\n\nMore text.\n",
+                Some("---\n\nwrite_policy: hybrid\n\nMore text.\n"),
+            ),
+            ("***\n\nText.\n", None),
+            ("***\n\nwrite_policy: agent_managed\n", None),
+            ("***\n\nwrite_policy: hybrid\nid: aaaaaaaaaaaa\n", None),
+            ("***\n\nwrite_policy: hybrid\n\n---\n\nText.\n", None),
+            ("Text.\n", None),
+        ] {
+            let read = reopen_frontmatter(text.to_owned(), LEFT_OPEN);
+            assert_eq!(read, reopened.unwrap_or(text));
+        }
+        let rule = "***\n\nText.\n";
+        for served in ["", "***\n\nText.\n", "---\ntitle: T\n---\nText.\n"] {
+            assert_eq!(reopen_frontmatter(rule.to_owned(), served), rule);
+        }
+    }
+
+    #[test]
+    fn a_guest_never_puts_a_key_of_frontmatter_left_open_in_force() {
+        for (text, kept) in [
+            (LEFT_OPEN, LEFT_OPEN),
+            (
+                "---\nwrite_policy: hybrid\n---\nText.\n",
+                "***\nwrite_policy: hybrid\n---\nText.\n",
+            ),
+            (
+                "---\nwrite_policy: agent_managed\n\nText.\n",
+                "***\nwrite_policy: agent_managed\n\nText.\n",
+            ),
+            ("write_policy: hybrid\n", "write_policy: hybrid\n"),
+            ("---\ntitle: T\n---\nText.\n", "---\ntitle: T\n---\nText.\n"),
+        ] {
+            assert_eq!(keep_member_keys(text, LEFT_OPEN), kept);
+            let path = VaultPath::parse("a.md").unwrap();
+            assert!(check_member_keys(&path, kept, LEFT_OPEN).is_ok(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn checking_a_long_page_left_open_stays_quick() {
+        let path = VaultPath::parse("a.md").unwrap();
+        let text = format!("---\n{}", "id: 'a\n".repeat(150_000));
+        let started = std::time::Instant::now();
+        let _ = check_member_keys(&path, &text, "Text.\n");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn removing_the_last_property_never_opens_a_block_below() {
+        assert_eq!(
+            with_frontmatter("", "---\nid: b\n---\n"),
+            "---\n---\n---\nid: b\n---\n"
+        );
+        assert_eq!(with_frontmatter("", "Text.\n---\n"), "Text.\n---\n");
+    }
+
+    #[test]
+    fn a_key_written_with_a_question_mark_goes_whole() {
+        let text = "---\n? id\n: bbbbbbbbbbbb\ntitle: [T\n---\n";
+        assert_eq!(keep_member_keys(text, "Text.\n"), "---\ntitle: [T\n---\n");
+    }
+
+    #[test]
+    fn keeping_the_id_of_long_frontmatter_stays_quick() {
+        let started = std::time::Instant::now();
+        for line in [
+            "id: z\n",
+            "\"id\": z\n",
+            "a: b: c\n",
+            "- x\n",
+            "x: [[[\n",
+            "? id: [[[\n",
+        ] {
+            let text = format!("---\n{}---\nBody\n", line.repeat(50_000));
+            let kept = keep_page_id(&text, Some("abc"));
+            assert_eq!(page_id(&kept).as_deref(), Some("abc"));
+        }
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
     }
 }

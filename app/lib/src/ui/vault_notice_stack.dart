@@ -1,10 +1,12 @@
-// The vault's notices above every view (React's App notices): sync that needs the user, the
+// The vault's notices above every view (React's App notices): sync that needs the user, pages
+// the server doesn't take as they are, the
 // fallback vault with Try again and Choose folder…, a network drive, pages renamed or left out on opening,
 // and spaces this device lost access to with their kept edits. Each listens to its own
 // notice only.
 import 'package:flutter/material.dart';
 
 import '../rust/api/vaults.dart';
+import '../state/page_paths.dart';
 import '../state/settings_part.dart';
 import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
@@ -54,6 +56,30 @@ class VaultNoticeStack extends StatelessWidget {
                         ],
                       )
                     : const SizedBox.shrink(),
+              ),
+            ),
+            _Pad(
+              // Each gone once its page syncs.
+              ValueListenableBuilder<List<UnsavedPage>>(
+                valueListenable: notices.unsaved,
+                builder: (context, pages, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final page in pages.take(_shown))
+                      UnsavedNotice(
+                        key: ValueKey(page.path),
+                        page: page,
+                        name: workspace.sidebar.titleOf(page.path) ?? fileNameOf(page.path),
+                        onOpen: workspace.openPage,
+                      ),
+                    if (pages.length > _shown)
+                      Padding(
+                        padding: _gap,
+                        child: Text('and ${pages.length - _shown} more pages that haven’t synced'),
+                      ),
+                  ],
+                ),
               ),
             ),
             _Pad(
@@ -280,6 +306,23 @@ class RenamedNotice extends StatelessWidget {
     for (final item in items.take(_shown)) row(item),
     if (items.length > _shown) Text('and ${items.length - _shown} more', style: style),
   ];
+}
+
+// A page the server doesn't take as it is, and why.
+class UnsavedNotice extends StatelessWidget {
+  const UnsavedNotice({super.key, required this.page, required this.name, required this.onOpen});
+
+  final UnsavedPage page;
+  final String name;
+  final void Function(String path, String title) onOpen;
+
+  @override
+  Widget build(BuildContext context) => NoticeBox(
+    margin: _gap,
+    label: 'Page not synced',
+    words: unsavedSummary(page, name),
+    actions: [LabelButton('Open the page', onPressed: () => onOpen(page.path, name))],
+  );
 }
 
 // A space this device no longer has: the unsynced edits kept, and Open for them when they

@@ -55,6 +55,47 @@ fn concurrent_appends_to_one_note_merge_with_the_servers_first() {
     );
 }
 
+const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] On the page (`mode: comment_only` · `status: open`)\n> **bob:** Hi.\n<!-- cortex-review:end -->\n";
+
+#[test]
+fn a_first_comment_stays_last_when_another_device_appends() {
+    // Which device reaches the server first.
+    for first in [0, 1] {
+        let mut cluster = Cluster::new(2);
+        put(cluster.device(0), "plan.md", "# Plan\n");
+        cluster.settle();
+        put(cluster.device(0), "plan.md", &format!("# Plan\n\n{BLOCK}"));
+        put(cluster.device(1), "plan.md", "# Plan\n\nAppended.\n");
+        cluster.sync(first);
+        assert_eq!(cluster.sync(1 - first).merged, ["plan.md"]);
+        cluster.settle();
+        cluster.assert_converged();
+        assert_eq!(
+            text(cluster.device(first), "plan.md").unwrap(),
+            format!("# Plan\n\nAppended.\n\n{BLOCK}"),
+        );
+        assert!(cluster.sync(0).is_quiet() && cluster.sync(1).is_quiet());
+    }
+}
+
+#[test]
+fn two_first_comments_conflict_and_both_are_kept() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    cluster.settle();
+    let (ours, theirs) = (
+        format!("# Plan\n\n{BLOCK}"),
+        format!("# Plan\n\n{}", BLOCK.replace("Hi", "Yo")),
+    );
+    put(cluster.device(0), "plan.md", &ours);
+    put(cluster.device(1), "plan.md", &theirs);
+    cluster.settle();
+    cluster.assert_converged();
+    let device = cluster.device(0);
+    assert_eq!(text(device, "plan.md").unwrap(), ours);
+    assert_eq!(text(device, "plan.conflict-alice-d1.md").unwrap(), theirs);
+}
+
 #[test]
 fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
     let mut cluster = Cluster::new(2);
@@ -73,6 +114,52 @@ fn overlapping_edits_keep_the_servers_version_and_a_conflict_copy() {
     );
     cluster.settle();
     cluster.assert_converged();
+}
+
+#[test]
+fn a_conflict_copy_of_a_page_with_outside_text_is_flagged_here_and_on_the_server() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "plan.md", "# Plan\nship friday\n");
+    let marked = |vault: &mut Vault| vault.mark_external(&path("plan.md"), &human()).unwrap();
+    marked(cluster.device(0));
+    cluster.settle();
+    marked(&mut cluster.server.lock().unwrap());
+    let edited = |vault: &mut Vault, day: &str| {
+        let edited = text(vault, "plan.md").unwrap().replace("friday", day);
+        put(vault, "plan.md", &edited);
+    };
+    edited(&mut cluster.server.lock().unwrap(), "monday");
+    edited(cluster.device(0), "tuesday");
+    let report = cluster.sync(0);
+    assert_eq!(report.conflict_copies, ["plan.conflict-alice-d0.md"]);
+    cluster.settle();
+    cluster.assert_converged();
+    let flagged = |vault: &Vault| {
+        vault
+            .is_external(&path("plan.conflict-alice-d0.md"))
+            .unwrap()
+    };
+    assert!(flagged(cluster.device(0)));
+    assert!(flagged(&cluster.server.lock().unwrap()));
+}
+
+// The page's id finds it for its shared links, so only the page holds it.
+#[test]
+fn a_conflict_copy_never_holds_its_pages_id() {
+    let mut cluster = Cluster::new(2);
+    let page = |line: &str| format!("---\nid: abc\ntitle: Plan\n---\nship {line}\n");
+    put(cluster.device(0), "plan.md", &page("friday"));
+    cluster.settle();
+    put(cluster.device(0), "plan.md", &page("monday"));
+    put(cluster.device(1), "plan.md", &page("tuesday"));
+    cluster.settle();
+    cluster.assert_converged();
+    let device = cluster.device(1);
+    assert_eq!(text(device, "plan.md").unwrap(), page("monday"));
+    assert_eq!(
+        text(device, "plan.conflict-alice-d1.md").unwrap(),
+        "---\ntitle: Plan\n---\nship tuesday\n",
+    );
 }
 
 #[test]

@@ -1,53 +1,75 @@
-// marked's blockquote tokenizer, except that a list only our tokenizers read ends the quote
-// when lines follow it: marked re-lexes such a list with its own rules, finds none and throws.
+// marked's blockquote tokenizer, except that:
+// - A list only our tokenizers read ends the quote when lines follow it: marked re-lexes such
+//   a list with its own rules, finds none and throws.
+// - A line is read once however many quotes it goes on in, and `raw` is the quote's own source:
+//   marked puts markers and text there twice for such lines.
 // Mirrors md-codec's `blockquote`.
 export function blockquote(src) {
-  const [match] = this.rules.block.blockquote.exec(src) ?? []
+  const { block, other } = this.rules
+  const [match] = block.blockquote.exec(src) ?? []
   if (!match) return undefined
-  let lines = match.replace(/\n+$/, '').split('\n')
-  let raw = ''
-  let text = ''
+  const whole = match.replace(/\n+$/, '')
+  if (this.lexer.lazy && whole.length === src.length) {
+    return withLazyLines(this.lexer, src, (source) => this.blockquote(source))
+  }
   const tokens = []
-  while (lines.length) {
-    const end = quotedEnd(lines, this.rules.other.blockquoteStart)
-    const part = lines.slice(0, end).join('\n')
-    lines = lines.slice(end)
-    const partText = part
-      .replace(this.rules.other.blockquoteSetextReplace, '\n    $1')
-      .replace(this.rules.other.blockquoteSetextReplace2, '')
-    raw = raw ? `${raw}\n${part}` : part
-    text = text ? `${text}\n${partText}` : partText
-    lexAtTop(this.lexer, partText, tokens)
+  let start = 0
+  let end = 0
+  while (start < whole.length) {
+    const part = quotedPart(whole.slice(start), other.blockquoteStart)
+    end = start + part.length
+    const text = part
+      .replace(other.blockquoteSetextReplace, '\n    $1')
+      .replace(other.blockquoteSetextReplace2, '')
+    lexAtTop(this.lexer, text, tokens, whole.slice(end + 1))
 
     const last = tokens.at(-1)
-    if (!lines.length || !last || last.type === 'code') break
-    const isQuote = last.type === 'blockquote'
-    if (!isQuote && last.type !== 'list') continue
-    // Unquoted lines may go on with the nested quote or list.
-    const source = `${last.raw}\n${lines.join('\n')}`
-    const longer = isQuote ? this.blockquote(source) : this.list(source)
-    if (!longer) break
-    tokens[tokens.length - 1] = longer
-    const inner = isQuote ? 'text' : 'raw'
-    raw = raw.slice(0, raw.length - last.raw.length) + longer.raw
-    text = text.slice(0, text.length - last[inner].length) + longer[inner]
-    if (isQuote) break
-    lines = source.slice(longer.raw.length).split('\n')
+    if (!last) break
+    end += last.lazyLength ?? 0
+    last.lazyLength = 0
+    if (last.type === 'code' || last.type === 'blockquote') break
+    if (last.type === 'list' && !block.list.test(last.raw)) break
+    start = last.type === 'list' ? end : end + 1
   }
-  return { type: 'blockquote', raw, tokens, text }
+  return { type: 'blockquote', raw: whole.slice(0, end), tokens }
 }
 
-// Where the unquoted lines after the first quoted ones start.
-function quotedEnd(lines, quoteStart) {
+// marked's list tokenizer `upstream`, which takes in the unquoted lines after a quote's text.
+export const listTokenizer = (upstream) =>
+  function (src) {
+    if (this.lexer.lazy) {
+      // Where the list ends, without reading what is in it.
+      const outline = Object.create(this, {
+        lexer: { value: { state: {}, blockTokens: () => [] } },
+      })
+      if (upstream.call(outline, src)?.raw.length === src.length) {
+        return withLazyLines(this.lexer, src, (source) => this.list(source))
+      }
+    }
+    return upstream.call(this, src)
+  }
+
+// What `read` makes of `src` and the unquoted lines after it, `lexer.lazy`. `lazyLength` is
+// how much of them the token takes.
+export function withLazyLines(lexer, src, read) {
+  const { lazy } = lexer
+  lexer.lazy = ''
+  const token = read(lazy ? `${src}\n${lazy}` : src)
+  lexer.lazy = lazy
+  return { ...token, lazyLength: Math.max(0, token.raw.length - src.length) }
+}
+
+// The lines of `text` up to the first unquoted one after a quoted one.
+function quotedPart(text, quoteStart) {
+  const lines = text.split('\n')
   const first = lines.findIndex((line) => quoteStart.test(line))
-  if (first < 0) return lines.length
   const end = lines.findIndex((line, at) => at > first && !quoteStart.test(line))
-  return end < 0 ? lines.length : end
+  return first < 0 || end < 0 ? text : lines.slice(0, end).join('\n')
 }
 
-function lexAtTop(lexer, text, tokens) {
+function lexAtTop(lexer, text, tokens, lazy) {
   const { top } = lexer.state
   lexer.state.top = true
-  lexer.blockTokens(text, tokens, true)
+  lexer.blockTokens(text, tokens, true, lazy)
   lexer.state.top = top
 }

@@ -18,7 +18,7 @@ use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::protocol::{
     Manifest, ManifestMove, Pushed, RemoteFile, SYNC_VERSION, version_at_least,
 };
-use crate::vault::{Vault, conflict_copy_path};
+use crate::vault::{Vault, conflict_copy_bytes, conflict_copy_path};
 
 // Numbered conflict copies tried before giving up on a free name.
 const MAX_CONFLICT_COPIES: usize = 20;
@@ -135,6 +135,9 @@ pub struct SyncReport {
     pub skipped: Vec<String>,
     // Refused by the server, with its code; tried again next round.
     pub failed: Vec<(String, ErrorCode)>,
+    // Of `failed`, notes the server takes only once their text is changed, with its words. One
+    // that changed there too is named by the conflict copy the text went to.
+    pub unsaved: Vec<(String, String)>,
     // The whole vault was compared, after RESYNC_REQUIRED or on a first sync.
     pub full: bool,
 }
@@ -221,7 +224,8 @@ enum Remote {
 enum Action {
     // Both sides agree; the base was brought up to date in the same step.
     Settled,
-    Push(Option<Base>),
+    // `behind`: the server's version isn't the base.
+    Push { base: Option<Base>, behind: bool },
     PushDelete(Base),
     // Pull over the local version compared (`None`: nothing here).
     Pull(Option<RevHash>),
@@ -477,7 +481,7 @@ impl Round<'_> {
         let action = self.on_vault(move |vault| decide(vault, &at, remote))?;
         match action {
             Action::Settled => Ok(()),
-            Action::Push(base) => self.push(&path, base.as_ref()),
+            Action::Push { base, behind } => self.push(&path, base.as_ref(), behind),
             Action::PushDelete(base) => self.push_delete(&path, &base),
             Action::Pull(local) => self.pull(&path, local),
             Action::Remove(local) => self.remove(&path, local),
@@ -485,7 +489,12 @@ impl Round<'_> {
     }
 
     // Sends the local version on `base`, then adopts what the server stored.
-    fn push(&mut self, path: &VaultPath, base: Option<&Base>) -> Result<(), SyncError> {
+    fn push(
+        &mut self,
+        path: &VaultPath,
+        base: Option<&Base>,
+        behind: bool,
+    ) -> Result<(), SyncError> {
         let at = path.clone();
         let Some((bytes, hash)) = self.on_vault(move |vault| local(vault, &at))? else {
             self.report.skipped.push(path.as_str().to_owned());
@@ -522,7 +531,22 @@ impl Round<'_> {
             Err(RemoteError::Refused {
                 code: ErrorCode::Conflict,
                 ..
-            }) => self.keep_both(path, bytes, hash)?,
+            }) => {
+                self.keep_both(path, bytes, hash)?;
+            }
+            Err(RemoteError::Refused { code, message, .. })
+                if path.is_note()
+                    && matches!(code, ErrorCode::PathInvalid | ErrorCode::TooLarge) =>
+            {
+                // The server's edits arrive all the same.
+                let copy = match behind {
+                    true => self.keep_both(path, bytes, hash)?,
+                    false => None,
+                };
+                let at = copy.as_ref().unwrap_or(path).as_str().to_owned();
+                self.report.failed.push((at.clone(), code));
+                self.report.unsaved.push((at, message));
+            }
             Err(error) => self.refused(path, error)?,
         }
         Ok(())
@@ -574,15 +598,15 @@ impl Round<'_> {
     }
 
     // CONFLICT: the local version goes to a conflict copy and the server's takes its place,
-    // in one commit (docs/02 §4, Server Push Handling).
+    // in one commit (docs/02 §4, Server Push Handling). Returns the copy, if one was made.
     fn keep_both(
         &mut self,
         path: &VaultPath,
         mine: Vec<u8>,
         hash: RevHash,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Option<VaultPath>, SyncError> {
         let Some(file) = self.fetch(path)? else {
-            return Ok(());
+            return Ok(None);
         };
         let base = Base {
             hash: file.hash,
@@ -595,22 +619,24 @@ impl Round<'_> {
         );
         // Named and written in one step, so the free name is still free at the commit.
         let kept = self.on_vault(move |vault| {
+            let mine = conflict_copy_bytes(&at, mine);
             let copy = free_copy(vault, &at, &mine, &device_id)?;
             let mut changes = vec![write(&at, file.bytes, Some(hash))];
             if let Some(copy) = &copy {
+                vault.flag_copy(&at, copy)?;
                 changes.push(write(copy, mine, None));
             }
             let bases = vec![(at, Some(base))];
             Ok(commit(vault, changes, bases, &actor)?.then_some(copy))
         })?;
-        match kept {
-            Some(copy) => self
-                .report
-                .conflict_copies
-                .extend(copy.map(|copy| copy.as_str().to_owned())),
-            None => self.report.skipped.push(path.as_str().to_owned()),
-        }
-        Ok(())
+        let Some(copy) = kept else {
+            self.report.skipped.push(path.as_str().to_owned());
+            return Ok(None);
+        };
+        self.report
+            .conflict_copies
+            .extend(copy.iter().map(|copy| copy.as_str().to_owned()));
+        Ok(copy)
     }
 
     // The server's file, checked against its hash; `None` (and skipped) if it went meanwhile.
@@ -698,7 +724,10 @@ fn decide(vault: &mut Vault, path: &VaultPath, remote: Remote) -> Result<Action,
     }
     if remote.as_ref() == base_hash {
         return Ok(match (local, base) {
-            (Some(_), base) => Action::Push(base),
+            (Some(_), base) => Action::Push {
+                base,
+                behind: false,
+            },
             (None, Some(base)) => Action::PushDelete(base),
             (None, None) => Action::Settled,
         });
@@ -711,9 +740,12 @@ fn decide(vault: &mut Vault, path: &VaultPath, remote: Remote) -> Result<Action,
         });
     }
     Ok(match (local, remote) {
-        (Some(_), Some(_)) => Action::Push(base),
+        (Some(_), Some(_)) => Action::Push { base, behind: true },
         // Edit wins: the note comes back on the server, or here.
-        (Some(_), None) => Action::Push(None),
+        (Some(_), None) => Action::Push {
+            base: None,
+            behind: false,
+        },
         (None, Some(_)) => Action::Pull(None),
         (None, None) => Action::Settled,
     })

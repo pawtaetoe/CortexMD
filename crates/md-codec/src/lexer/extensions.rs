@@ -6,16 +6,17 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use super::block::{advance, opens_table, starts_with_table, table_columns};
+use super::ahead::{Ahead, CodeRuns, NextMatch};
+use super::block::{advance, first_line, is_quote_line, opens_table, table_columns};
+use super::details::{DetailsEnds, fence_run};
 use super::markers::{ListMarkers, marker_line, starts_item};
+use super::rules::{BLOCKQUOTE, LHEADING_STOP, LIST, TABLE};
+use super::table_header::HeaderCells;
 use super::{Kind, Lexer, MAX_NESTING, Token, shared};
 use crate::escape::INLINE_MATH;
-use crate::js::{self, DOT, WS, captures, group, re, test};
+use crate::js::{self, DOT, Regex, WS, captures, group, re, test};
+use crate::meter;
 
-static EMBED: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^!\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\][ \t]*(?:\n|$)"));
 static DETAILS_OPEN: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
         r"^<details>[ \t]*\n<summary>({DOT}*?)</summary>[ \t]*(?:\n|$)"
@@ -28,10 +29,10 @@ static WIDTHS_LINE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^<!-- column-widths:((?: +(?:[0-9]+|-))+) -->[ \t]*\n"));
 static TASK_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^([{WS}]*)([-+*])[{WS}]+\[([ xX])\][{WS}]+({DOT}*)$"
+        r"^([{WS}]*)([-+*])[{WS}]+\[([ xX])\][{WS}]+([^\n]*)$"
     ))
 });
-static TASK_START: LazyLock<Regex> =
+pub(crate) static TASK_START: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static THEMATIC_BREAK: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$"));
@@ -43,8 +44,6 @@ pub(crate) static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:`{3,}[
 static BULLET_START: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^[-+*][{WS}]+")));
 static REVIEW_MARK: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^<mark data-c="(c[0-9]+)">([\s\S]*?)</mark>"#));
-static UNDERLINE_CODE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)"));
 
 fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
@@ -104,6 +103,51 @@ pub(super) struct BlockStarts<'a> {
     base: &'a str,
     cache: [Option<(usize, Option<usize>)>; 5],
     uneven_table: Option<UnevenTable>,
+    // Up to here, no line is part of a setext heading.
+    no_lheading: usize,
+    // Up to here, no column widths line is above a table.
+    no_widths_table: usize,
+    header: Option<HeaderLine<'a>>,
+    // Where the run of quotes last read ends.
+    quotes_end: usize,
+    // The source with the unquoted lines after it, and where a run of quotes in both ends.
+    with_lazy: Option<(String, usize)>,
+    text_start: NextMatch,
+    // Where text last began, and whether it began as a task.
+    task_start: Option<(usize, bool)>,
+    line_end: NextMatch,
+    blank_line: NextMatch,
+    code_pipes: NextMatch,
+    // The searches a file embed shares with an inline wikilink.
+    wikilinks: Box<Ahead<'a>>,
+    // Where the space after a wikilink ends.
+    after_link: NextMatch,
+    details_ends: Option<DetailsEnds>,
+}
+
+// How much of `src` the run of quotes it starts with takes, without its last line ends.
+fn quotes_len(src: &str) -> Option<usize> {
+    let caps = captures(&BLOCKQUOTE, src)?;
+    Some(js::rtrim_char(group(&caps, 0)?, '\n').len())
+}
+
+// Where the last quoted line of a run of quotes starts.
+fn last_quote_line(src: &str) -> usize {
+    let mut end = src.len();
+    loop {
+        let start = src[..end].rfind('\n').map_or(0, |at| at + 1);
+        if start == 0 || is_quote_line(&src[start..]) {
+            return start;
+        }
+        end = start - 1;
+    }
+}
+
+// A line, with its cells when a delimiter row of `columns` follows it.
+struct HeaderLine<'a> {
+    range: Range<usize>,
+    cells: Option<HeaderCells<'a>>,
+    columns: usize,
 }
 
 // The next uneven table for every position in `searched`, which ends at it or at the block's end.
@@ -118,7 +162,147 @@ impl<'a> BlockStarts<'a> {
             base,
             cache: [None; 5],
             uneven_table: None,
+            no_lheading: 0,
+            no_widths_table: 0,
+            header: None,
+            quotes_end: 0,
+            with_lazy: None,
+            text_start: NextMatch::default(),
+            task_start: None,
+            line_end: NextMatch::default(),
+            blank_line: NextMatch::default(),
+            code_pipes: NextMatch::default(),
+            wikilinks: Ahead::boxed(base),
+            after_link: NextMatch::default(),
+            details_ends: None,
         }
+    }
+
+    // Byte offset of `src`, a suffix of the source.
+    fn offset_of(&self, src: &str) -> usize {
+        self.base.len() - src.len()
+    }
+
+    // The run of quotes `src` starts with, and goes on to in `lazy`. It is read once: every
+    // quote in it starts at a line the rule starts over at, so reaches the same end.
+    pub(super) fn quote(&mut self, src: &str, lazy: &str) -> Option<&str> {
+        let at = self.offset_of(src);
+        if !is_quote_line(src) {
+            return None;
+        }
+        if at >= self.quotes_end {
+            self.quotes_end = at + quotes_len(src)?;
+        }
+        if lazy.is_empty() || self.quotes_end < self.base.len() {
+            return Some(&self.base[at..self.quotes_end]);
+        }
+        let (both, end) = self.with_lazy.get_or_insert_with(|| {
+            let last = last_quote_line(src);
+            // From its first quoted line on, `lazy` is all in the run it was cut from.
+            let unquoted = lazy
+                .split_inclusive('\n')
+                .take_while(|line| !is_quote_line(line))
+                .map(str::len)
+                .sum();
+            let read = format!("{}\n{}", &src[last..], &lazy[..unquoted]);
+            let end = match quotes_len(&read) {
+                Some(length) if length < js::rtrim_char(&read, '\n').len() => at + last + length,
+                _ => self.base.len() + 1 + lazy.len(),
+            };
+            (format!("{}\n{lazy}", self.base), end)
+        });
+        Some(&both[at..*end])
+    }
+
+    // Whether `src` starts with a table.
+    pub(super) fn opens_table(&mut self, src: &str) -> bool {
+        let at = self.offset_of(src);
+        let known = self.header.take();
+        let header = known
+            .filter(|header| header.range.contains(&at))
+            .unwrap_or_else(|| self.header_line(at));
+        let header = self.header.insert(header);
+        header
+            .cells
+            .as_ref()
+            .is_some_and(|cells| cells.has(at - header.range.start, header.columns))
+    }
+
+    fn header_line(&self, start: usize) -> HeaderLine<'a> {
+        let mut lines = self.base[start..].split('\n');
+        let line = lines.next().unwrap_or_default();
+        let columns = lines.next().and_then(table_columns);
+        HeaderLine {
+            range: start..start + line.len() + 1,
+            cells: columns.map(|_| HeaderCells::new(line)),
+            columns: columns.unwrap_or_default(),
+        }
+    }
+
+    // What `read` makes of `src` as a setext heading. When that is none, no later
+    // line of the text it went over starts one either.
+    pub(super) fn try_lheading(
+        &mut self,
+        src: &str,
+        read: impl FnOnce() -> Option<Token>,
+    ) -> Option<Token> {
+        let at = self.offset_of(src);
+        // Such a heading's lines end in `\n`, not in another line terminator.
+        let line_end = self.line_end.next_by(self.base, at, |base, at| {
+            base[at..].find(is_line_terminator).map(|end| at + end)
+        })?;
+        if at < self.no_lheading || !self.base[line_end..].starts_with('\n') {
+            return None;
+        }
+        let token = read();
+        if token.is_none() {
+            // A first line of other whitespace is read over too.
+            let mut line = if js::is_blank(&self.base[at..line_end]) {
+                line_end + 1
+            } else {
+                at
+            };
+            while line < self.base.len() && !test(&LHEADING_STOP, &self.base[line..]) {
+                let length = self.base[line..].find('\n');
+                line = length.map_or(self.base.len(), |length| line + length + 1);
+            }
+            self.no_lheading = line;
+        }
+        token
+    }
+
+    // Whether the first line of `src` that is not blank is a task item's.
+    fn starts_task(&mut self, src: &str) -> bool {
+        let at = self.offset_of(src);
+        let text = self.text_start.end_of(self.base, at, js::is_ws);
+        if !self.base[text..].starts_with(['-', '+', '*']) {
+            return false;
+        }
+        let line = self.base[at..text]
+            .rfind('\n')
+            .map_or(at, |end| at + end + 1);
+        test(&TASK_ITEM, first_line(&self.base[line..]))
+    }
+
+    // Whether escaping the pipes in code spans changes `src` before its next blank line.
+    fn has_code_pipes(&mut self, src: &str) -> bool {
+        let at = self.offset_of(src);
+        let changes = |line: &str| {
+            line.contains('|') && line.contains('`') && escape_table_cell_pipes(line) != line
+        };
+        let after = |at: usize, index: Option<usize>| index.map(|index| at + index);
+        let blank = self
+            .blank_line
+            .next_by(self.base, at, |base, at| after(at, base[at..].find("\n\n")));
+        let changed = self.code_pipes.next_by(self.base, at, |base, at| {
+            let mut start = at;
+            base[at..].split('\n').skip(1).find_map(|line| {
+                start += base[start..].find('\n')? + 1;
+                changes(line).then_some(start)
+            })
+        });
+        let end = blank.unwrap_or(self.base.len());
+        changes(first_line(src)) || changed.is_some_and(|changed| changed < end)
     }
 
     // First line after `after`, in the same run of text, over a delimiter row of another width.
@@ -133,7 +317,10 @@ impl<'a> BlockStarts<'a> {
         let mut lines = self.base[after..].split('\n').peekable();
         let mut at = None;
         while let Some(line) = lines.next() {
-            let Some(next) = lines.peek() else { break };
+            let Some(next) = lines.peek() else {
+                start = self.base.len();
+                break;
+            };
             if start > after && js::is_blank(line) {
                 break;
             }
@@ -204,74 +391,55 @@ impl<'a> BlockStarts<'a> {
         if let Some(found) = self.next_uneven_table(at) {
             offer(found - at);
         }
-        if !lone_surrogate && test(&TASK_START, tmp) {
+        if !lone_surrogate && self.opens_task(at) {
             offer(0);
         }
         best
+    }
+
+    // Whether `TASK_START` matches at `at`, read once for all the space before a marker.
+    fn opens_task(&mut self, at: usize) -> bool {
+        let text = self.text_start.end_of(self.base, at, js::is_ws);
+        match self.task_start {
+            Some((known, opens)) if known == text => opens,
+            _ => {
+                let opens = test(&TASK_START, &self.base[text..]);
+                self.task_start = Some((text, opens));
+                opens
+            }
+        }
     }
 }
 
 // Escapes pipes inside code spans on a table row (upstream `escapeTableCellPipes`).
 pub(super) fn escape_table_cell_pipes(line: &str) -> String {
-    let chars: Vec<char> = line.chars().collect();
+    let code_runs = CodeRuns::new(line);
     let mut result = String::with_capacity(line.len() + 4);
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '\\' && i + 1 < chars.len() {
-            result.push(chars[i]);
-            result.push(chars[i + 1]);
-            i += 2;
+    let mut rest = line;
+    while let Some(index) = rest.find(['\\', '`']) {
+        let at = line.len() - rest.len() + index;
+        result.push_str(&rest[..index]);
+        rest = &rest[index..];
+        let end = if rest.starts_with('\\') {
+            // With what it escapes.
+            rest.char_indices()
+                .nth(2)
+                .map_or(rest.len(), |(end, _)| end)
+        } else if let Some(content) = code_runs.content(line, at) {
+            let fence = &line[at..content.start];
+            let content = &line[content];
+            // `\|` stays one escape.
+            let escaped = content.replace("\\|", "|").replace('|', "\\|");
+            result.push_str(&format!("{fence}{escaped}{fence}"));
+            rest = &rest[content.len() + 2 * fence.len()..];
             continue;
-        }
-        if chars[i] != '`' {
-            result.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let mut run = 0;
-        while i + run < chars.len() && chars[i + run] == '`' {
-            run += 1;
-        }
-        let mut j = i + run;
-        let mut found = false;
-        while j < chars.len() {
-            if chars[j] != '`' {
-                j += 1;
-                continue;
-            }
-            let mut close = 0;
-            while j + close < chars.len() && chars[j + close] == '`' {
-                close += 1;
-            }
-            if close == run {
-                let span: String = chars[i + run..j].iter().collect();
-                let fence: String = chars[i..i + run].iter().collect();
-                result.push_str(&fence);
-                let mut k = span.chars().peekable();
-                while let Some(c) = k.next() {
-                    if c == '\\' && k.peek() == Some(&'|') {
-                        result.push_str("\\|");
-                        k.next();
-                    } else if c == '|' {
-                        result.push_str("\\|");
-                    } else {
-                        result.push(c);
-                    }
-                }
-                result.push_str(&fence);
-                i = j + run;
-                found = true;
-                break;
-            }
-            j += close;
-        }
-        if !found {
-            for c in &chars[i..i + run] {
-                result.push(*c);
-            }
-            i += run;
-        }
+        } else {
+            rest.len() - rest.trim_start_matches('`').len()
+        };
+        result.push_str(&rest[..end]);
+        rest = &rest[end..];
     }
+    result.push_str(rest);
     result
 }
 
@@ -386,12 +554,28 @@ pub(super) fn starts_other_block<S: AsRef<str>>(lines: &[S]) -> bool {
         || line.starts_with("```")
         || line.starts_with("~~~")
         || line.starts_with("$$")
-        || test(&EMBED, line)
+        || line.starts_with("![[") && Lexer::file_embed(line, &mut BlockStarts::new(line)).is_some()
         || starts_table(line, next)
         || next.is_some_and(|next| {
             starts_toggle(line, js::trim_start(next))
                 || (line.starts_with("<!--") && test(&WIDTHS_LINE, &format!("{line}\n")))
         })
+}
+
+// Whether `src` starts with a block past the nesting cap opens none of.
+pub(super) fn starts_container(src: &str, starts: &mut BlockStarts) -> bool {
+    let lines: Vec<&str> = src.splitn(65, '\n').take(64).collect();
+    let blocks = [
+        &BLOCKQUOTE,
+        &LIST,
+        &TASK_START,
+        &DETAILS_OPEN,
+        &BLOCK_MATH,
+        &WIDTHS_LINE,
+    ];
+    starts_item(&lines) != Some(false)
+        || Lexer::file_embed(src, starts).is_some()
+        || blocks.iter().any(|block| test(block, src))
 }
 
 fn starts_table(line: &str, next: Option<&str>) -> bool {
@@ -494,6 +678,7 @@ fn collect_ordered_items(lines: &[&str]) -> Option<OrderedLines> {
             }
             next += 1;
         }
+        meter::charge(content_lines.iter().map(|line| held_line(line)).sum());
         items.push(OrderedItem {
             content_lines,
             raw: lines[current..next].join("\n"),
@@ -508,6 +693,11 @@ fn collect_ordered_items(lines: &[&str]) -> Option<OrderedLines> {
     })
 }
 
+// The memory a line held on its own takes.
+fn held_line(line: &str) -> usize {
+    3 * size_of::<String>() + line.len()
+}
+
 // `line` without its first `size` units of leading whitespace, or all it has.
 fn strip_indent(line: &str, size: usize) -> &str {
     if leading_spaces(line) >= size {
@@ -516,92 +706,52 @@ fn strip_indent(line: &str, size: usize) -> &str {
     &line[js::byte_at_utf16(line, indent_units(line).min(size))..]
 }
 
-// The next match of a search at or after a position in one inline source.
-// Positions only grow while a line is lexed, so a remembered match at or past the
-// position, or a remembered miss, still holds and each line is scanned about once.
-#[derive(Default)]
-pub(super) struct NextMatch {
-    from: usize,
-    found: Option<Option<usize>>,
-}
-
-impl NextMatch {
-    fn next_by(
+impl Lexer {
+    // `lazy` as in `block_tokens_before`. Boxed, as are other containers, so that nesting takes
+    // little stack.
+    pub(super) fn block_extension(
         &mut self,
         src: &str,
-        from: usize,
-        search: impl Fn(&str, usize) -> Option<usize>,
-    ) -> Option<usize> {
-        if let Some(found) = self.found
-            && self.from <= from
-            && found.is_none_or(|index| index >= from)
-        {
-            return found;
-        }
-        let found = search(src, from);
-        self.from = from;
-        self.found = Some(found);
-        found
-    }
-
-    fn next(&mut self, src: &str, from: usize, chars: &[char]) -> Option<usize> {
-        self.next_by(src, from, |src, from| {
-            src.get(from..)?.find(chars).map(|index| from + index)
-        })
-    }
-}
-
-// Remembered searches over one `inline_tokens` source, so long lines stay linear.
-pub(super) struct Ahead<'s> {
-    src: &'s str,
-    extension_starts: [NextMatch; 4],
-    target_stop: NextMatch,
-    alias_stop: NextMatch,
-}
-
-impl<'s> Ahead<'s> {
-    pub(super) fn new(src: &'s str) -> Self {
-        Self {
-            src,
-            extension_starts: Default::default(),
-            target_stop: NextMatch::default(),
-            alias_stop: NextMatch::default(),
-        }
-    }
-
-    // Byte offset of `rest`, a suffix of the source.
-    pub(super) fn offset_of(&self, rest: &str) -> usize {
-        self.src.len() - rest.len()
-    }
-}
-
-impl Lexer {
-    pub(super) fn block_extension(&mut self, src: &str) -> Option<Token> {
-        Self::file_embed(src)
-            .or_else(|| self.details(src))
+        starts: &mut BlockStarts,
+        lazy: &str,
+    ) -> Option<Box<Token>> {
+        self.details(src, starts)
             .or_else(|| self.callout(src))
-            .or_else(|| Self::block_math(src))
-            .or_else(|| self.attempt(|lexer| lexer.canonical_table(src)))
-            .or_else(|| self.task_list(src))
-            .or_else(|| self.ordered_list(src))
+            .or_else(|| self.leaf_extension(src, starts))
+            .or_else(|| self.task_list(src, starts))
+            .or_else(|| self.ordered_list(src, lazy))
     }
 
-    pub(super) fn inline_extension(&mut self, src: &str, ahead: &mut Ahead) -> Option<Token> {
-        if let Some(caps) = captures(&REVIEW_MARK, src) {
+    #[inline(never)]
+    fn leaf_extension(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Box<Token>> {
+        Self::file_embed(src, starts)
+            .or_else(|| Self::block_math(src))
+            .or_else(|| self.attempt(|lexer| lexer.canonical_table(src, starts)))
+            .map(Box::new)
+    }
+
+    pub(super) fn inline_extension(&mut self, src: &str, ahead: &mut Ahead) -> Option<Box<Token>> {
+        let at = ahead.offset_of(src);
+        if src.starts_with("<mark ")
+            && ahead.has_mark_close(at)
+            && let Some(caps) = captures(&REVIEW_MARK, src)
+        {
             let mut token = Token::new(Kind::ReviewHighlight, group(&caps, 0)?);
             token.comment_id = group(&caps, 1)?.to_string();
             token.tokens = shared(self.inline_tokens(group(&caps, 2).unwrap_or("")));
-            return Some(token);
+            return Some(Box::new(token));
         }
         if let Some(token) = Self::wikilink(src, ahead) {
-            return Some(token);
+            return Some(Box::new(token));
         }
-        if let Some(caps) = captures(&INLINE_MATH, src) {
+        if src.starts_with('$')
+            && let Some(caps) = captures(&INLINE_MATH, src)
+        {
             let mut token = Token::new(Kind::InlineMath, group(&caps, 0)?);
             token.latex = group(&caps, 1)?.to_string();
-            return Some(token);
+            return Some(Box::new(token));
         }
-        self.underline(src)
+        self.underline(src, ahead)
     }
 
     // `^\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]`, finding each stop through `ahead`.
@@ -639,6 +789,25 @@ impl Lexer {
         Some(token)
     }
 
+    // The links in `text` that no backslash escapes, each with where it starts.
+    pub(crate) fn wikilinks(text: &str) -> Vec<(usize, Token)> {
+        let mut ahead = Ahead::boxed(text);
+        let mut links = Vec::new();
+        let mut from = 0;
+        while let Some(found) = text[from..].find("[[") {
+            let open = from + found;
+            let before = &text[..open];
+            let escaped = (open - before.trim_end_matches('\\').len()) % 2 == 1;
+            let link = (!escaped)
+                .then(|| Self::wikilink(&text[open..], &mut ahead))
+                .flatten()
+                .filter(|link| !link.target.is_empty());
+            from = open + link.as_ref().map_or(1, |link| link.raw.len());
+            links.extend(link.map(|link| (open, link)));
+        }
+        links
+    }
+
     // Smallest index in `src` at or after `from` where an inline extension may start, as
     // marked's `startInline`. Each needle is remembered on its own, so a near one does
     // not force rescans for the far ones.
@@ -662,102 +831,88 @@ impl Lexer {
         .min()
     }
 
-    fn underline(&mut self, src: &str) -> Option<Token> {
+    fn underline(&mut self, src: &str, ahead: &mut Ahead) -> Option<Box<Token>> {
         if !src
             .get(..3)
             .is_some_and(|open| open.eq_ignore_ascii_case("<u>"))
         {
             return None;
         }
-        let mut pos = 3;
-        while pos < src.len() {
-            let rest = &src[pos..];
-            let next = rest.find(['\\', '`', '<']).map(|i| pos + i)?;
+        let base = ahead.offset_of(src);
+        let end = Self::underline_end(ahead, base + 3)? - base;
+        let text = &src[3..end];
+        if text.is_empty() {
+            return None;
+        }
+        let mut token = Token::new(Kind::Underline, &src[..end + 4]);
+        token.text = text.to_string();
+        token.tokens = shared(self.inline_tokens(text));
+        Some(Box::new(token))
+    }
+
+    // The first `</u>` from `from` on, outside escapes and code spans. Where one search that
+    // found none looked, no other needs to go on.
+    fn underline_end(ahead: &mut Ahead, from: usize) -> Option<usize> {
+        let src = ahead.src;
+        let mut looked = Vec::new();
+        let mut pos = from;
+        while let Some(index) = src[pos..].find(['\\', '`', '<']) {
+            let next = pos + index;
+            if ahead.no_underline_end.contains(&next) {
+                break;
+            }
+            looked.push(next);
             let tail = &src[next..];
             if let Some(after) = tail.strip_prefix('\\') {
-                let escaped = after.chars().next().map_or(0, char::len_utf8);
-                if escaped == 0 {
-                    pos = next + 1;
-                    continue;
-                }
-                pos = next + 1 + escaped;
+                pos = next + 1 + after.chars().next().map_or(0, char::len_utf8);
             } else if tail.starts_with('`') {
                 let run = tail.len() - tail.trim_start_matches('`').len();
-                pos = next + run;
-                if let Some(caps) = captures(&UNDERLINE_CODE, tail) {
-                    pos = next + group(&caps, 0)?.len();
-                }
+                let code = ahead.code_span(next);
+                pos = code.map_or(next, |code| code.end) + run;
             } else if tail
                 .get(..4)
                 .is_some_and(|close| close.eq_ignore_ascii_case("</u>"))
             {
-                let text = &src[3..next];
-                if text.is_empty() {
-                    return None;
-                }
-                let mut token = Token::new(Kind::Underline, &src[..next + 4]);
-                token.text = text.to_string();
-                token.tokens = shared(self.inline_tokens(text));
-                return Some(token);
+                return Some(next);
             } else {
                 pos = next + 1;
             }
         }
+        meter::charge_brief(4 * looked.len() * size_of::<usize>());
+        ahead.no_underline_end.extend(looked);
         None
     }
 
-    fn file_embed(src: &str) -> Option<Token> {
-        let caps = captures(&EMBED, src)?;
-        let mut token = Token::new(Kind::FileEmbed, group(&caps, 0)?);
-        token.src = js::trim(group(&caps, 1)?).to_string();
-        token.name = group(&caps, 2).map(|name| js::trim(name).to_string());
+    // A wikilink after `!`, alone on its line.
+    pub(super) fn file_embed(src: &str, starts: &mut BlockStarts) -> Option<Token> {
+        let link = Self::wikilink(src.strip_prefix('!')?, &mut starts.wikilinks)?;
+        let is_space = |c| matches!(c, ' ' | '\t');
+        let linked = starts.offset_of(src) + 1 + link.raw.len();
+        let end = starts.after_link.end_of(starts.base, linked, is_space);
+        if !matches!(starts.base[end..].chars().next(), None | Some('\n')) {
+            return None;
+        }
+        let end = starts.base.len().min(end + 1);
+        let mut token = Token::new(Kind::FileEmbed, &starts.base[starts.offset_of(src)..end]);
+        token.src = link.target.clone();
+        token.name = link.alias.clone();
         Some(token)
     }
 
-    fn details(&mut self, src: &str) -> Option<Token> {
+    fn details(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Box<Token>> {
         let open = captures(&DETAILS_OPEN, src)?;
-        let open_raw = group(&open, 0)?;
-        let after = &src[open_raw.len()..];
-        let lines: Vec<&str> = after.split('\n').collect();
-        let mut depth = 1;
-        let mut open_fence: Option<(char, usize)> = None;
-        let mut close = None;
-        for (index, line) in lines.iter().enumerate() {
-            match (open_fence, fence_run(line)) {
-                (None, Some(run)) => open_fence = Some(run),
-                (Some((mark, length)), Some((run_mark, run_length)))
-                    if run_mark == mark
-                        && run_length >= length
-                        && line[run_length..].trim_end_matches([' ', '\t']).is_empty() =>
-                {
-                    open_fence = None;
-                    continue;
-                }
-                _ => {}
-            }
-            if open_fence.is_some() {
-                continue;
-            }
-            let trimmed = line.trim_end_matches([' ', '\t']);
-            if trimmed == "<details>" {
-                depth += 1;
-            }
-            if trimmed == "</details>" {
-                depth -= 1;
-            }
-            if depth == 0 {
-                close = Some(index);
-                break;
-            }
-        }
-        let index = close?;
-        let body = lines[..index].join("\n");
-        let close_end = lines[..=index].join("\n").len();
-        let length = close_end + usize::from(index < lines.len() - 1);
-        let mut token = Token::new(Kind::Details, &src[..open_raw.len() + length]);
-        token.summary = self.queue_inline(group(&open, 1).unwrap_or(""));
-        token.tokens = shared(self.container_tokens(&body));
-        Some(token)
+        let text = starts.offset_of(src) + group(&open, 0)?.len();
+        let base = starts.base;
+        let ends = starts
+            .details_ends
+            .get_or_insert_with(|| DetailsEnds::new(base));
+        let close = ends.close(text)?;
+        let body = &base[text..text.max(close.start.saturating_sub(1))];
+        let end = base.len().min(close.end + 1);
+        let mut token = Token::new(Kind::Details, &base[starts.offset_of(src)..end]);
+        token.summary = Some(self.queue_inline(group(&open, 1).unwrap_or("")));
+        token.tokens = shared(self.container_tokens(body));
+        Some(Box::new(token))
     }
 
     // A container body lexed as blocks, bare text read as paragraphs (`blockTokens.js`).
@@ -771,7 +926,7 @@ impl Lexer {
         tokens
     }
 
-    fn callout(&mut self, src: &str) -> Option<Token> {
+    fn callout(&mut self, src: &str) -> Option<Box<Token>> {
         let caps = captures(&CALLOUT, src)?;
         let body = group(&caps, 3)
             .unwrap_or("")
@@ -790,7 +945,7 @@ impl Lexer {
         token.callout_kind = group(&caps, 1)?.to_uppercase();
         token.text = js::trim(group(&caps, 2).unwrap_or("")).to_string();
         token.tokens = shared(self.container_tokens(&body));
-        Some(token)
+        Some(Box::new(token))
     }
 
     fn block_math(src: &str) -> Option<Token> {
@@ -811,67 +966,89 @@ impl Lexer {
         token
     }
 
-    fn canonical_table(&mut self, src: &str) -> Option<Token> {
+    fn canonical_table(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Token> {
         let Some(line) = captures(&WIDTHS_LINE, src) else {
-            return self.upstream_table(src);
+            return self.upstream_table(src, starts);
         };
-        let line_raw = group(&line, 0)?;
-        let rest = &src[line_raw.len()..];
+        let at = starts.offset_of(src);
+        if at < starts.no_widths_table {
+            return None;
+        }
+        // Of several such lines the first counts.
+        let mut rest = &src[group(&line, 0)?.len()..];
+        while let Some(line) = captures(&WIDTHS_LINE, rest) {
+            rest = &rest[group(&line, 0)?.len()..];
+        }
+        if !starts.opens_table(rest) {
+            starts.no_widths_table = starts.offset_of(rest);
+            return None;
+        }
         let body = match rest.find("\n\n") {
             Some(end) => &rest[..end + 1],
             None => rest,
         };
-        let mut table = self.helper_block_tokens(body).into_iter().next()?;
-        if table.kind != Kind::Table || !rest.starts_with(&table.raw) {
+        let Some(mut table) = self
+            .first_table(body)
+            .filter(|table| rest.starts_with(&table.raw))
+        else {
+            starts.no_widths_table = starts.offset_of(rest);
             return None;
-        }
-        table.raw = format!("{line_raw}{}", table.raw);
+        };
+        table.raw = src[..src.len() - rest.len() + table.raw.len()].to_string();
         table.widths = Some(parse_column_widths(group(&line, 1)?));
         Some(table)
     }
 
-    fn upstream_table(&mut self, src: &str) -> Option<Token> {
-        if !starts_with_table(src) {
+    // The table `src` starts with. What is in another container it starts with is not read, as
+    // that would double the time at each level.
+    fn first_table(&mut self, src: &str) -> Option<Token> {
+        let depth = std::mem::replace(&mut self.depth, MAX_NESTING - 1);
+        self.only_first = true;
+        let tokens = self.helper_block_tokens(src);
+        self.depth = depth;
+        tokens
+            .into_iter()
+            .next()
+            .filter(|token| token.kind == Kind::Table)
+    }
+
+    fn upstream_table(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Token> {
+        if !starts.opens_table(src) || !starts.has_code_pipes(src) {
             return None;
         }
-        let candidate = &src[..src.find("\n\n").unwrap_or(src.len())];
-        let preprocessed = preprocess_table_pipes(candidate);
-        if preprocessed == candidate {
+        // The table alone, as what is lexed past its rows would count as the table's. It is found
+        // in all of `src`, as whether a line ends a table can hang on the line end after it.
+        let caps = captures(&TABLE, src)?;
+        let table = group(&caps, 0)?;
+        let text = table.find("\n\n").map_or(table, |end| &table[..end]);
+        let escaped = preprocess_table_pipes(text);
+        if escaped == text {
             return None;
         }
-        let mut table = self.helper_block_tokens(&preprocessed).into_iter().next()?;
-        if table.kind != Kind::Table || table.raw.is_empty() {
-            return None;
-        }
-        let line_count = table.raw.split('\n').count();
-        table.raw = src
-            .split('\n')
-            .take(line_count)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut table = self.first_table(&escaped)?;
+        // Escaped pipes add no lines, so its rows are those of `text`.
+        table.raw = text.to_string();
         Some(table)
     }
 
-    fn task_list(&mut self, src: &str) -> Option<Token> {
+    fn task_list(&mut self, src: &str, starts: &mut BlockStarts) -> Option<Box<Token>> {
+        if !starts.starts_task(src) {
+            return None;
+        }
         let result = self.parse_indented_blocks(src)?;
         let mut token = Token::new(Kind::TaskList, result.raw);
         token.items = result.items;
-        Some(token)
-    }
-
-    fn parse_task_list_content(&mut self, content: &str) -> Vec<Token> {
-        self.depth += 1;
-        let tokens = self.nested_task_tokens(content);
-        self.depth -= 1;
-        tokens
+        Some(Box::new(token))
     }
 
     fn nested_task_tokens(&mut self, content: &str) -> Vec<Token> {
+        self.depth += 1;
         let nested = if self.too_deep() {
             None
         } else {
             self.parse_indented_blocks(content)
         };
+        self.depth -= 1;
         let Some(nested) = nested else {
             return self.item_tokens(content);
         };
@@ -887,6 +1064,7 @@ impl Lexer {
 
     // Core `parseIndentedBlocks` with the task list's item pattern.
     fn parse_indented_blocks(&mut self, src: &str) -> Option<Indented> {
+        meter::charge(2 * src.len());
         let mut lines = Lines::new(src);
         let mut items = Vec::new();
         let mut total_raw = String::new();
@@ -914,37 +1092,22 @@ impl Lexer {
             // A code fence on the marker line opens a block under an empty first line.
             let fence = test(&FENCE_LINE, &main_content).then(|| std::mem::take(&mut main_content));
 
-            while let Some(next) = lines.get(i) {
+            // Blank lines belong to the item when a nested line comes after them.
+            let mut end = i;
+            while let Some(next) = lines.get(end) {
+                end += 1;
                 if js::is_blank(next) {
-                    let mut look = i + 1;
-                    let mut next_non_empty = None;
-                    while let Some(candidate) = lines.get(look) {
-                        if !js::is_blank(candidate) {
-                            next_non_empty = Some(candidate);
-                            break;
-                        }
-                        look += 1;
-                    }
-                    let Some(candidate) = next_non_empty else {
-                        break;
-                    };
-                    if indent_units(candidate) > indent_level {
-                        nested_lines.push(next);
-                        total_raw.push_str(next);
-                        total_raw.push('\n');
-                        i += 1;
-                        continue;
-                    }
+                    continue;
+                }
+                if indent_units(next) <= indent_level {
                     break;
                 }
-                if indent_units(next) > indent_level {
-                    nested_lines.push(next);
-                    total_raw.push_str(next);
+                for line in &lines.lines[i..end] {
+                    nested_lines.push(line);
+                    total_raw.push_str(line);
                     total_raw.push('\n');
-                    i += 1;
-                } else {
-                    break;
                 }
+                i = end;
             }
 
             let mut nested_tokens = None;
@@ -953,6 +1116,7 @@ impl Lexer {
                     .iter()
                     .map(|line| dedent_line(line, indent_level + 2))
                     .collect();
+                meter::charge(dedented.iter().map(|line| held_line(line)).sum());
                 if let Some(fence) = fence {
                     align_fenced_lines(&fence, &mut dedented);
                     dedented.insert(0, fence);
@@ -960,7 +1124,7 @@ impl Lexer {
                 let (main, nested) = self.parse_continuation(&main_content, &dedented);
                 main_content = main;
                 if !js::is_blank(&nested) {
-                    nested_tokens = Some(self.parse_task_list_content(&nested));
+                    nested_tokens = Some(self.nested_task_tokens(&nested));
                 }
             }
 
@@ -974,8 +1138,12 @@ impl Lexer {
         if items.is_empty() {
             return None;
         }
-        let raw = total_raw[..js::byte_at_utf16(&total_raw, js::utf16_len(src))].to_string();
-        Some(Indented { items, raw })
+        // Less the line end added to a last line without one.
+        total_raw.truncate(src.len());
+        Some(Indented {
+            items,
+            raw: total_raw,
+        })
     }
 
     // Leading nested lines that continue the item's paragraph join its main text.
@@ -1008,6 +1176,8 @@ impl Lexer {
     fn is_paragraph_continuation(&self, line: &str) -> bool {
         let source = format!("text\n{line}\n");
         let mut probe = Lexer::with_extensions(false);
+        // What is in a container after `text` does not matter.
+        probe.depth = MAX_NESTING;
         let mut tokens = Vec::new();
         probe.block_tokens(&source, &mut tokens, false);
         if !tokens
@@ -1021,12 +1191,17 @@ impl Lexer {
         }
         let mut extension_lexer = Lexer::new();
         extension_lexer.top = self.top;
+        let source = format!("{line}\n");
         extension_lexer
-            .block_extension(&format!("{line}\n"))
+            .block_extension(&source, &mut BlockStarts::new(&source), "")
             .is_none()
     }
 
-    fn ordered_list(&mut self, src: &str) -> Option<Token> {
+    fn ordered_list(&mut self, src: &str, lazy: &str) -> Option<Box<Token>> {
+        // First, as the rest reads the whole line.
+        if !src.starts_with(|c: char| js::is_ws(c) || c.is_ascii_alphanumeric()) {
+            return None;
+        }
         let mut window = 64;
         let (list, raw) = loop {
             let lines: Vec<&str> = src.splitn(window + 1, '\n').take(window).collect();
@@ -1041,7 +1216,12 @@ impl Lexer {
         if list.items.is_empty() {
             return None;
         }
+        // marked reads a list that unquoted lines go on in.
+        if !lazy.is_empty() && raw.len() == src.len() && test(&LIST, src) {
+            return self.list(&format!("{src}\n{lazy}"), "");
+        }
         let mut token = Token::new(Kind::List, raw);
+        token.depth = self.depth;
         token.ordered = true;
         token.start = Some(list.markers.start());
         token.type_marker = list.markers.kind().map(str::to_string);
@@ -1050,7 +1230,7 @@ impl Lexer {
             .iter()
             .map(|item| self.ordered_item(item))
             .collect();
-        Some(token)
+        Some(Box::new(token))
     }
 
     fn ordered_item(&mut self, item: &OrderedItem) -> Token {
@@ -1079,13 +1259,7 @@ impl Lexer {
     fn item_tokens(&mut self, body: &str) -> Vec<Token> {
         let was_top = self.top;
         self.top = false;
-        // Past the nesting cap items stay text, whose indent would drift on each save.
-        let tokens = if self.depth >= MAX_NESTING {
-            let lines: Vec<&str> = body.split('\n').map(js::trim_start).collect();
-            self.container_tokens(&lines.join("\n"))
-        } else {
-            self.container_tokens(body)
-        };
+        let tokens = self.container_tokens(body);
         self.top = was_top;
         tokens
     }
@@ -1144,13 +1318,6 @@ fn align_fenced_lines(fence: &str, lines: &mut [String]) {
     for line in lines {
         *line = strip_indent(line, shift).to_string();
     }
-}
-
-// The backtick or tilde run of three or more opening `line`, as `(mark, length)`.
-fn fence_run(line: &str) -> Option<(char, usize)> {
-    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.len() - line.trim_start_matches(mark).len();
-    (length >= 3).then_some((mark, length))
 }
 
 #[cfg(test)]

@@ -19,10 +19,22 @@ const BLANK_LINE_AFTER = {
   blockMath: ['blockquote', 'table', 'bulletList'],
 }
 
-// Blocks no line can continue.
-const WHOLE_BLOCKS = new Set(['heading', 'codeBlock', 'horizontalRule'])
+// Markdown that starts a block right under a paragraph.
+const ENDS_TEXT = /^ {0,3}(?:>|<details>|(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\n])/
+
+// Whether `node` is Markdown shown as code, as it is too much to show.
+const isSource = (node) => node?.type === 'codeBlock' && Boolean(node.attrs?.source)
+
+// Whether no line can continue `node`.
+const isWholeBlock = (node) =>
+  ['heading', 'codeBlock', 'horizontalRule'].includes(node?.type) && !isSource(node)
 
 function needsBlankLine(previous, block) {
+  if (isSource(previous)) return true
+  if (isSource(block)) {
+    const endsText = previous.type === 'paragraph' && ENDS_TEXT.test(block.content?.[0]?.text ?? '')
+    return !endsText && !isWholeBlock(previous)
+  }
   if (block.type === 'paragraph') return true
   if (block.type === 'orderedList') return orderedNeedsBlankLine(previous, block.attrs)
   return BLANK_LINE_AFTER[block.type]?.includes(previous.type) ?? false
@@ -37,7 +49,7 @@ function orderedNeedsBlankLine(previous, { start, type } = {}) {
     case 'table':
       return (start ?? 1) !== 1 || Boolean(type)
     case 'bulletList':
-      return Boolean(type) && !WHOLE_BLOCKS.has(previous.content?.at(-1)?.content?.at(-1)?.type)
+      return Boolean(type) && !isWholeBlock(previous.content?.at(-1)?.content?.at(-1))
     default:
       return previous.type === 'orderedList'
   }

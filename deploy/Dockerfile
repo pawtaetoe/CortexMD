@@ -20,13 +20,8 @@ COPY crates/github-sync/Cargo.toml crates/github-sync/
 COPY crates/app-core/Cargo.toml crates/app-core/
 COPY crates/app-bridge/Cargo.toml crates/app-bridge/
 COPY crates/spell-check/Cargo.toml crates/spell-check/
-RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src \
-        crates/cortex-sync-client/src crates/github-sync/src crates/app-core/src crates/app-bridge/src \
-        crates/spell-check/src \
-    && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs \
-        crates/cortex-server/src/lib.rs crates/cortex-sync-client/src/lib.rs \
-        crates/github-sync/src/lib.rs crates/app-core/src/lib.rs crates/app-bridge/src/lib.rs \
-        crates/spell-check/src/lib.rs \
+RUN for crate in crates/*/; do mkdir -p "${crate}src" && touch "${crate}src/lib.rs" || exit 1; done \
+    && mkdir crates/vault-core/src/bin \
     && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
     && echo 'fn main() {}' > crates/cortex-server/src/main.rs
 COPY crates/md-codec crates/md-codec
@@ -67,14 +62,9 @@ COPY crates/md-codec/Cargo.toml crates/md-codec/
 COPY crates/app-core/Cargo.toml crates/app-core/
 COPY crates/app-bridge/Cargo.toml crates/app-bridge/
 COPY crates/spell-check/Cargo.toml crates/spell-check/
-# Every workspace member needs a manifest and a stub here, or cargo can't load the workspace.
-RUN mkdir -p crates/vault-core/src/bin crates/cortex-mcp/src crates/cortex-server/src \
-        crates/cortex-sync-client/src crates/github-sync/src crates/md-codec/src crates/app-core/src \
-        crates/app-bridge/src crates/spell-check/src \
-    && touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs \
-        crates/cortex-server/src/lib.rs crates/cortex-sync-client/src/lib.rs \
-        crates/github-sync/src/lib.rs crates/md-codec/src/lib.rs crates/app-core/src/lib.rs \
-        crates/app-bridge/src/lib.rs crates/spell-check/src/lib.rs \
+# Every workspace member needs its manifest here, or cargo can't load the workspace.
+RUN for crate in crates/*/; do mkdir -p "${crate}src" && touch "${crate}src/lib.rs" || exit 1; done \
+    && mkdir crates/vault-core/src/bin \
     && echo 'fn main() {}' > crates/vault-core/src/bin/cortex-extract.rs \
     && echo 'fn main() {}' > crates/cortex-server/src/main.rs
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -82,11 +72,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked -p cortex-server --bin cortex-server
 
 COPY crates crates
-# The stubs' build outputs are older than the real sources, so cargo rebuilds only these.
+# Newer than the stubs' build outputs, so cargo builds each crate again from its real source.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    touch crates/vault-core/src/lib.rs crates/cortex-mcp/src/lib.rs crates/cortex-server/src/lib.rs \
-        crates/github-sync/src/lib.rs crates/cortex-server/src/main.rs crates/vault-core/src/bin/cortex-extract.rs \
+    find crates -name '*.rs' -exec touch {} + \
     && cargo build --release --locked -p cortex-server --bin cortex-server \
     && cargo build --release --locked -p vault-core --bin cortex-extract \
     && mkdir /out \

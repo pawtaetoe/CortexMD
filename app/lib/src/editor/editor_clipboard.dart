@@ -90,13 +90,16 @@ extension EditorClipboard on EditorController {
     });
   }
 
-  // The selected text of one paragraph-like line, a thread's passage; null otherwise.
+  // The selected text of one paragraph-like line, a thread's passage; null otherwise. Code and
+  // page links can't be marked, so their words could only be found somewhere else.
   String? selectedPassage() {
     final range = _range();
     if (range == null || _collapsed(range) || range.startLine != range.endLine) return null;
     final line = _doc[range.startLine];
     if (!line.isText || line.kind == LineKind.code) return null;
-    return line.inline.slice(range.startOffset, range.endOffset).text.replaceAll(atomChar, '');
+    final chosen = line.inline.slice(range.startOffset, range.endOffset);
+    final markable = chosen.runs.every((run) => run.atom == null && !run.marks.contains(Mark.code));
+    return markable ? chosen.text : null;
   }
 
   // The page through the top-level block holding the caret, as a document's JSON, for a

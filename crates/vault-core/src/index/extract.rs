@@ -1,11 +1,13 @@
 use serde_norway::{Mapping, Value};
 
-use crate::index::links::{code_free_lines, embeds_file, gh_links, note_links, space_links};
+use crate::index::code::code_free_lines;
+use crate::index::links::{embeds_file, gh_links, note_links, space_links};
 use crate::notes::calendar::EventDates;
 use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
+use crate::notes::review::block_last;
 use crate::notes::tasks::{Task, tasks};
 use crate::vault::is_conflict_copy;
 
@@ -86,7 +88,10 @@ impl NoteFacts {
             author: field("author"),
             tags: frontmatter.as_ref().map(tags).unwrap_or_default(),
             write_policy: WritePolicy::from_frontmatter(path, frontmatter.as_ref()),
-            open_reviews: envelope.review.map(count_open_reviews).unwrap_or_default(),
+            open_reviews: Envelope::split(&block_last(text))
+                .review
+                .map(count_open_reviews)
+                .unwrap_or_default(),
             body: envelope.body.to_owned(),
             links: note_links(envelope.body)
                 .into_iter()
@@ -109,9 +114,11 @@ impl NoteFacts {
                 .filter_map(|(_, line)| observation(line))
                 .collect(),
             event: frontmatter.as_ref().and_then(EventDates::from_frontmatter),
-            tasks: tasks(envelope.body, envelope.body_line()),
+            tasks: tasks(envelope.body, &lines, envelope.body_line()),
             properties: json_properties(frontmatter.as_ref()),
-            page_id: field(PAGE_ID_KEY).filter(|_| !is_conflict_copy(path)),
+            page_id: envelope
+                .page_id(frontmatter.as_ref())
+                .filter(|_| !is_conflict_copy(path)),
         }
     }
 }
@@ -171,7 +178,7 @@ fn count_open_reviews(review: &str) -> usize {
 
 // `![[<id>.<ext>|Name]]` on its own line becomes `.attachments/<id>.<ext>`; a page embed
 // (`![[page]]`) is a link instead.
-fn embed(line: &str) -> Option<Embed> {
+pub(crate) fn embed(line: &str) -> Option<Embed> {
     let inner = line
         .trim()
         .strip_prefix(EMBED_OPEN)?

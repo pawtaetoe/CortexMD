@@ -306,6 +306,16 @@ pub fn raw_base(conn: &Connection, link_id: &str, projected: &str) -> DbResult<O
     .optional()
 }
 
+// The owner's versions `link_id` was served, newest first, at most `limit`.
+pub fn recent_bases(conn: &Connection, link_id: &str, limit: i64) -> DbResult<Vec<String>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT raw FROM link_bases WHERE link_id = ?1
+         GROUP BY raw ORDER BY max(at) DESC LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![link_id, limit], |row| row.get(0))?;
+    rows.collect()
+}
+
 pub fn delete_bases_before(conn: &Connection, before: i64) -> DbResult<usize> {
     conn.execute("DELETE FROM link_bases WHERE at < ?1", [before])
 }

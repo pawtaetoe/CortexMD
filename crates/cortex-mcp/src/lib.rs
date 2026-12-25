@@ -6,6 +6,7 @@ mod github;
 mod github_host;
 mod guest;
 mod host;
+pub mod links;
 mod params;
 mod reply;
 mod server;

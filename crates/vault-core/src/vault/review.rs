@@ -23,6 +23,7 @@ impl Vault {
     ) -> Result<(RevHash, Vec<String>)> {
         let op = AgentOp::Review;
         let text = self.read_for_edit(reviewable(path)?, op, expected, actor)?;
+        let text = review::block_last(&text);
         let (reviewed, ids) = review::add_review(path.as_str(), &text, mode, annotations)?;
         let change = Change::Write {
             path: path.clone(),
@@ -88,7 +89,7 @@ impl Vault {
         answer: impl FnOnce(&str, &str) -> Result<String>,
     ) -> Result<RevHash> {
         let text = self.read_for_edit(reviewable(path)?, AgentOp::PatchReplace, expected, actor)?;
-        let answered = answer(path.as_str(), &text)?;
+        let answered = answer(path.as_str(), &review::block_last(&text))?;
         self.save(path, answered.as_bytes(), Some(expected), actor)
     }
 }
@@ -245,5 +246,45 @@ mod tests {
             text(&vault, "essay.md"),
             "---\ntitle: T\nwrite_policy: review_only\n---\nGamma beta.\n"
         );
+    }
+
+    #[test]
+    fn a_review_joins_comments_that_have_text_below_them() {
+        let (_dir, mut vault) = setup();
+        let rev = put(&mut vault, "essay.md", "Alpha beta.\n", "hybrid");
+        let path = note("essay.md");
+        let first = [annotation("Alpha", None)];
+        vault
+            .review_note(&path, &rev, ReviewMode::CommentOnly, &first, &agent())
+            .unwrap();
+        let below = format!("{}\nAdded gamma.\n", text(&vault, "essay.md"));
+        let rev = vault.read(&path).unwrap().1;
+        let rev = vault
+            .save(&path, below.as_bytes(), Some(&rev), &human())
+            .unwrap();
+        let second = [annotation("gamma", None)];
+        let (_, ids) = vault
+            .review_note(&path, &rev, ReviewMode::CommentOnly, &second, &agent())
+            .unwrap();
+        assert_eq!(ids, ["c2"]);
+        let now = text(&vault, "essay.md");
+        let entries = review_entries(Envelope::split(&now).review.unwrap());
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["c1", "c2"]);
+        assert_eq!(now.matches("## Agent Review").count(), 1);
+        assert!(now.contains("Added <mark data-c=\"c2\">gamma</mark>."));
+
+        // Text below them again: every answer still finds its comment.
+        let rev = vault.read(&path).unwrap().1;
+        let below = format!("{now}\nMore.\n");
+        let rev = vault
+            .save(&path, below.as_bytes(), Some(&rev), &human())
+            .unwrap();
+        let rev = vault
+            .reply_review(&path, &rev, "c1", "Why?", &human())
+            .unwrap();
+        let rev = vault.dismiss_review(&path, &rev, "c1", &human()).unwrap();
+        vault.dismiss_review(&path, &rev, "c2", &human()).unwrap();
+        assert!(text(&vault, "essay.md").ends_with("Alpha beta.\n\nAdded gamma.\n\nMore.\n"));
     }
 }

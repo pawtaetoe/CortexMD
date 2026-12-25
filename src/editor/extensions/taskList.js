@@ -4,7 +4,7 @@ import { itemTokens } from './blockTokens.js'
 import { FENCE_LINE, indentOf, startsItem, startsTable, stripIndent } from './itemLines.js'
 import { renderItem } from './listItem.js'
 
-const ITEM_LINE = /^(\s*)[-+*]\s+\[([ xX])\]\s+(.*)$/
+const ITEM_LINE = /^(\s*)[-+*]\s+\[([ xX])\]\s+([^\n]*)$/
 const TAB_WIDTH = 4
 
 // `line` with its leading whitespace as spaces, `size` columns fewer.

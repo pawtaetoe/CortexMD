@@ -20,7 +20,8 @@ use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
 // 12: page embeds (`![[page]]`) became links, not attachments.
-const SCHEMA_VERSION: i64 = 12;
+// 13: more text next to backticks and in lists reads as links.
+const SCHEMA_VERSION: i64 = 13;
 // - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 // - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "

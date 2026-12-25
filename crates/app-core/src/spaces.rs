@@ -27,7 +27,7 @@ use crate::server_commands::open_copy;
 use crate::server_link::{ServerLink, Session};
 use crate::sides::{Side, SyncedRoot, SyncedRoots, valid_root_slug, valid_slug};
 use crate::space_sync::{SpaceSync, synced_file, unsynced};
-use crate::sync_runner::{RunOutcome, SyncEvent, Syncer};
+use crate::sync_runner::{RunOutcome, SyncEvent, Syncer, UnsavedPage};
 use crate::vault_place::write_data;
 
 const RECORD_FILE: &str = "spaces.json";
@@ -329,6 +329,11 @@ pub enum SpaceEvent {
     },
     // Paths a root's sync wrote, as the webview names them.
     Changed(Vec<String>),
+    // Every page of a root that stays unsynced until its text is changed.
+    Unsaved {
+        side: Side,
+        pages: Vec<UnsavedPage>,
+    },
     // A root's folder opened, so its attachments may load.
     Opened(PathBuf),
 }
@@ -768,6 +773,7 @@ impl SpaceManager {
         let notify = Arc::clone(&self.notify);
         Arc::new(move |event| match event {
             SyncEvent::Changed(paths) => notify(SpaceEvent::Changed(paths)),
+            SyncEvent::Unsaved { side, pages } => notify(SpaceEvent::Unsaved { side, pages }),
             SyncEvent::Finished(RunOutcome::Failed) => {
                 if let Some(manager) = manager.upgrade() {
                     manager.refresh_soon();
@@ -781,6 +787,7 @@ impl SpaceManager {
     async fn close(&self, side: &Side) {
         if let Some(syncer) = lock(&self.syncers).remove(side) {
             syncer.stop();
+            syncer.tell_unsaved(&[]);
         }
         if let Some(root) = self.roots.remove(side) {
             let vault = root.service.with_slot(Option::take).await.ok().flatten();

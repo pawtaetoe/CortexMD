@@ -313,7 +313,8 @@ class LineBody extends StatelessWidget {
         text: '',
         label: shape.language,
         palette: palette,
-        onLabel: editor.editable
+        // With a language it would be saved as code.
+        onLabel: editor.editable && !shape.source
             ? (anchor) => editor.openPanel(LanguagePanel(anchor, handle.lineId))
             : null,
         child: editable,

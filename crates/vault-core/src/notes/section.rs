@@ -1,5 +1,6 @@
-use crate::index::links::code_free_lines;
+use crate::index::code::code_free_lines;
 use crate::notes::envelope::Envelope;
+use crate::notes::review::block_last;
 
 // Deepest heading an outline lists (docs/02 §3, kb_outline).
 const OUTLINE_DEPTH: usize = 3;
@@ -64,6 +65,8 @@ pub fn patch_section(
     content: &str,
     mode: SectionMode,
 ) -> Option<String> {
+    // Comments between sections would be written over with the one above them.
+    let text = &*block_last(text);
     let envelope = Envelope::split(text);
     let body = envelope.body;
     let (level, name) = heading_query(heading);
@@ -300,6 +303,16 @@ mod tests {
     fn replace_of_the_last_section_runs_to_the_end_of_the_body() {
         let patched = patch_section(NOTE, "## Decisions", "None yet.", SectionMode::Replace);
         assert!(patched.unwrap().ends_with("## Decisions ##\n\nNone yet.\n"));
+    }
+
+    #[test]
+    fn replacing_a_section_keeps_the_comments_written_inside_it() {
+        let block = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+        let text = format!("# Log\n\nOne.\n\n{block}\nTwo.\n");
+        assert_eq!(
+            patch_section(&text, "Log", "New.", SectionMode::Replace),
+            Some(format!("# Log\n\nNew.\n\n{block}")),
+        );
     }
 
     #[test]

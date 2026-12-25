@@ -165,6 +165,11 @@ fn non_canonical_input_normalizes_then_stays_stable() {
             "- a\n  1. x\n\n  > q\n\n  ![[b.png]]\n",
         ),
         ("a\nb\n---\n", "## a b\n"),
+        ("***\n\na\n\n***\n", "***\n\na\n\n---\n"),
+        ("---\n", "***\n"),
+        ("--- \n---\na\n", "***\n\n---\n\na\n"),
+        // Below a blank line it opens no frontmatter.
+        ("\n\n---\n", "\n\n---\n"),
         (
             "- x\n\n- [x] a\n\n  b [c ](u)\n- [x] d\n",
             "- x\n\n- [x] a\n\n  b [c](u)\n- [x] d\n",
@@ -174,6 +179,21 @@ fn non_canonical_input_normalizes_then_stays_stable() {
         assert_eq!(round_trip(input), canonical, "input {input:?}");
         assert_eq!(round_trip(canonical), canonical, "canonical {canonical:?}");
     }
+}
+
+// Left first by an edit, a rule must not turn the text below it into frontmatter.
+#[test]
+fn a_rule_never_opens_a_note_as_a_fence() {
+    let doc = parse("a\n\n---\n\nid: b\n\n---\n");
+    let without_text = Document {
+        content: doc.content[1..].to_vec(),
+    };
+    assert_eq!(serialize(&without_text), "***\n\nid: b\n\n---\n");
+    let mut emptied = doc;
+    emptied.content[0] = Node::from(NodeKind::Paragraph { content: None });
+    let markdown = serialize(&emptied);
+    assert_ne!(markdown.lines().next(), Some("---"), "{markdown:?}");
+    assert_eq!(round_trip(&markdown), markdown);
 }
 
 #[test]
@@ -852,4 +872,24 @@ fn letters_typed_in_a_lettered_list_stay_in_their_item() {
     let markdown = serialize_value(&doc);
     assert_eq!(markdown, "a. x\n   b. y\nb. z\n\nc\\. w\n");
     assert_eq!(to_json(&parse(&markdown)), doc);
+}
+
+// Notes whose save once dropped text, read by both codecs from one file.
+#[test]
+fn text_next_to_tables_lists_and_links_is_kept() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../src/editor/__tests__/keptText.json"))
+            .expect("cases");
+    for case in &cases {
+        let text = |key: &str| case[key].as_str().expect("text");
+        assert_saves_as(text("markdown"), text("saved"));
+    }
+}
+
+// The items without text are read while the list around them is.
+#[test]
+fn a_loose_list_of_empty_items_in_a_task_is_read() {
+    let markdown = "- -\n  - [ ]\n    -\n\n\t- [ ] x";
+    let saved = "- &nbsp;\n  - &nbsp;\n  - [ ] \n    - &nbsp;\n    - [ ] x\n";
+    assert_saves_as(markdown, saved);
 }

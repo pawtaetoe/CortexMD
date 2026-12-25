@@ -1,5 +1,6 @@
 // The editor's model: lines read from and written to md-codec's document, the edits on
 // them, undo and redo, and selection mapping.
+import 'package:cortexmd/src/editor/model/blocks.dart';
 import 'package:cortexmd/src/editor/model/document.dart';
 import 'package:cortexmd/src/editor/model/edits.dart';
 import 'package:cortexmd/src/editor/model/history.dart';
@@ -190,6 +191,129 @@ void main() {
 
       expect(document.toJson(), doc([p('held')]));
       expect(caret, DocPosition(document[0].id, 2));
+    });
+
+    group('text that becomes code keeps its links and equations as Markdown', () {
+      Map<String, Object?> code(String value, [bool source = false]) =>
+          source ? sourceBlock(value) : node('codeBlock', [text(value)], {'language': null});
+      Map<String, Object?> linked(String value, String href, [String? title, String? mark]) => {
+        'type': 'text',
+        'text': value,
+        'marks': [
+          {
+            'type': 'link',
+            'attrs': {'href': href, 'title': title},
+          },
+          if (mark != null) {'type': mark},
+        ],
+      };
+      final paragraph = node('paragraph', [
+        text('End '),
+        {
+          'type': 'wikilink',
+          'attrs': {'target': 'Plan', 'alias': 'the plan'},
+        },
+        {
+          'type': 'wikilink',
+          'attrs': {'target': 'New', 'alias': null},
+        },
+        text(' '),
+        {
+          'type': 'inlineMath',
+          'attrs': {'latex': 'x^2'},
+        },
+        {'type': 'hardBreak'},
+        linked('a ', r'https://a.b/\(c d)', 'say "t"'),
+        linked('b', r'https://a.b/\(c d)', 'say "t"', 'bold'),
+        text(' '),
+        linked('https://c.d/', 'https://c.d/'),
+      ]);
+      const written =
+          r'End [[Plan|the plan]][[New]] $x^2$'
+          '\n'
+          r'[a b](<https://a.b/\\(c d)> "say \"t\"") https://c.d/';
+
+      for (final source in [false, true]) {
+        final page = doc([code('x', source), paragraph]);
+        final joined = doc([code('x$written', source)]);
+
+        test('on Backspace, source block $source', () {
+          final document = EditorDocument.fromJson(page);
+
+          final caret = joinBackward(Edit(document), 1);
+
+          expect(document.toJson(), joined);
+          expect(caret, DocPosition(document[0].id, 1));
+        });
+
+        test('on Delete, source block $source', () {
+          final document = EditorDocument.fromJson(page);
+
+          joinForward(Edit(document), 0);
+
+          expect(document.toJson(), joined);
+        });
+      }
+
+      test('on a deletion from code into the text', () {
+        final document = EditorDocument.fromJson(doc([code('xyz'), paragraph]));
+        final range = OrderedRange.of(
+          document,
+          DocSelection(DocPosition(document[0].id, 1), DocPosition(document[1].id, 4)),
+        )!;
+
+        deleteRange(Edit(document), range);
+
+        expect(document.toJson(), doc([code('x${written.substring(4)}')]));
+      });
+
+      test('on Turn into code, the caret staying in its place', () {
+        final document = EditorDocument.fromJson(doc([paragraph]));
+
+        final caret = turnInto(Edit(document), 0, BlockType.code, 5);
+
+        expect(document.toJson(), doc([code(written)]));
+        expect(caret, DocPosition(document[0].id, 'End [[Plan|the plan]]'.length));
+      });
+    });
+
+    group('a source block', () {
+      final page = doc([p('ab'), sourceBlock('> [[Plan]]')]);
+
+      test('stays one on Backspace at its start', () {
+        final document = EditorDocument.fromJson(page);
+
+        expect(joinBackward(Edit(document), 1), isNull);
+        expect(document.toJson(), page);
+      });
+
+      test('does not join the line before it on Delete', () {
+        final document = EditorDocument.fromJson(page);
+
+        expect(joinForward(Edit(document), 0), isNull);
+        expect(document.toJson(), page);
+      });
+
+      test('keeps what a deletion from the line before leaves of it', () {
+        final document = EditorDocument.fromJson(page);
+        final range = OrderedRange.of(
+          document,
+          DocSelection(DocPosition(document[0].id, 1), DocPosition(document[1].id, 2)),
+        )!;
+
+        final caret = deleteRange(Edit(document), range);
+
+        expect(document.toJson(), doc([p('a'), sourceBlock('[[Plan]]')]));
+        expect(caret, DocPosition(document[0].id, 1));
+      });
+
+      test('is one on both sides of a split', () {
+        final document = EditorDocument.fromJson(doc([sourceBlock('> a\n> b')]));
+
+        splitLine(Edit(document), 0, 3);
+
+        expect(document.toJson(), doc([sourceBlock('> a'), sourceBlock('\n> b')]));
+      });
     });
 
     test('Delete at the end of a line joins the next one', () {

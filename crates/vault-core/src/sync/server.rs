@@ -8,14 +8,14 @@ use crate::error::{Result, VaultError};
 use crate::index::indexer::vault_files;
 use crate::notes::actor::Actor;
 use crate::notes::folder::CORTEX_DIR;
-use crate::notes::merge::{Merge, merge};
+use crate::notes::merge::{Merge, merge, merge_unshared};
 use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::SyncEffects;
 use crate::sync::log;
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
-use crate::vault::Vault;
+use crate::vault::{Vault, conflict_copy_bytes};
 
 // Hex digits of a new epoch.
 const EPOCH_LEN: usize = 32;
@@ -89,7 +89,42 @@ impl Vault {
         base: Option<&RevHash>,
         actor: &Actor,
     ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, Some(merge))
+    }
+
+    // As `sync_push`, for a page no guest sees: it merges all that a shared page's push leaves
+    // as a CONFLICT for putting a link in code, where a guest would see it.
+    pub fn sync_push_unshared(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, Some(merge_unshared))
+    }
+
+    // As `sync_push`, but CONFLICT instead of a merge, for text checked as it is to be stored.
+    pub fn sync_push_checked(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        self.push(path, bytes, base, actor, None)
+    }
+
+    fn push(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+        merge: Option<MergeFn>,
+    ) -> Result<Pushed> {
         self.serving()?;
+        self.flag_pushed_copy(path)?;
         let pushed = if path.is_note() {
             normalize_text(bytes)
         } else {
@@ -97,6 +132,10 @@ impl Vault {
         };
         let stored = self.writer_mut()?.locked(|locked| {
             let Some(current) = locked.read(path)? else {
+                if let Some(base) = base {
+                    locked.state().flag_as_before(path, base)?;
+                }
+                locked.state().flag_arrived(path, &RevHash::of(&pushed))?;
                 write(locked, path, &pushed, None, actor)?;
                 return Ok(pushed);
             };
@@ -108,8 +147,8 @@ impl Vault {
                 write(locked, path, &pushed, Some(current_hash), actor)?;
                 return Ok(pushed);
             }
-            let merged = match base.filter(|_| path.is_note()) {
-                Some(base) => merged(locked, base, &current, &pushed)?,
+            let merged = match base.filter(|_| path.is_note()).zip(merge) {
+                Some((base, merge)) => merged(locked, base, &current, &pushed, merge)?,
                 None => None,
             };
             let Some(merged) = merged else {
@@ -194,12 +233,20 @@ impl Vault {
         }
         let mut refreshed = vec![from.clone(), to.clone()];
         refreshed.extend(extra.iter().map(|change| change.path().clone()));
+        let copied_id = self.has_copied_id(from, to)?;
+        if copied_id {
+            self.flag_by_path(from)?;
+        }
         let hash = self.writer_mut()?.locked(|locked| {
-            let bytes = locked
+            let mut bytes = locked
                 .read(from)?
                 .ok_or_else(|| VaultError::NotFound(from.as_str().to_owned()))?;
             if !locked.is_free(to)? {
                 return Err(VaultError::AlreadyExists(to.as_str().to_owned()));
+            }
+            let current = RevHash::of(&bytes);
+            if copied_id {
+                bytes = conflict_copy_bytes(from, bytes);
             }
             let hash = RevHash::of(&bytes);
             let mut changes = vec![
@@ -211,7 +258,7 @@ impl Vault {
                 },
                 Change::Delete {
                     path: from.clone(),
-                    expected: hash.clone(),
+                    expected: current,
                     op: None,
                 },
             ];
@@ -250,6 +297,9 @@ impl Vault {
     }
 }
 
+// The merge of a base, the text here and the text pushed.
+type MergeFn = fn(&str, &str, &str) -> Merge;
+
 fn write(
     locked: &mut Locked,
     path: &VaultPath,
@@ -273,6 +323,7 @@ fn merged(
     base: &RevHash,
     current: &[u8],
     pushed: &[u8],
+    merge: MergeFn,
 ) -> Result<Option<Vec<u8>>> {
     let Some(base) = locked.sync_blob(base)? else {
         return Ok(None);

@@ -5,33 +5,43 @@
 // - The lexer ports marked v17 (GFM) and the editor's tokenizer extensions, so
 //   files round-trip byte for byte against the JS codec.
 
+mod address;
 mod edge_whitespace;
 mod escape;
 mod js;
 mod lexer;
 mod links;
+mod meter;
 mod model;
 mod parse;
+mod rewrite;
 mod serialize;
 #[cfg(feature = "wasm")]
 mod wasm;
 
 use serde::Deserialize;
 
+pub use meter::{Limits, Stopped};
 pub use model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
     WikilinkAttrs,
 };
+pub use rewrite::{Rewrite, rewrite};
 
 // Parses a note body (no frontmatter) into a document.
 pub fn parse(markdown: &str) -> Document {
     parse::Parser::parse(markdown)
 }
 
+// Where each block of a note body that is in no other starts, when all stand on their own.
+pub fn block_starts(markdown: &str) -> Option<Vec<usize>> {
+    lexer::Lexer::block_starts(markdown)
+}
+
 // Writes a document as canonical Markdown.
 pub fn serialize(doc: &Document) -> String {
-    serialize::serialize(doc)
+    serialize::serialize(doc.clone())
 }
 
 // `parse` with the document as Tiptap JSON.

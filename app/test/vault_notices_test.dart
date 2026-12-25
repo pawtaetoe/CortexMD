@@ -3,9 +3,11 @@
 // away.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
+import 'package:cortexmd/src/state/vault_notices.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -179,5 +181,51 @@ void main() {
     await tester.tap(find.text('Open the kept copy'));
     await tester.pumpAndSettle();
     expect(_workspace(tester).tabs.currentPath.value, 'server:orphaned/team/Plans.md');
+  });
+
+  testWidgets('a page the server does not take says why until it syncs', (tester) async {
+    final backend = await pumpShell(tester);
+    backend.pages['shared:acme'] = {'shared:acme:acme.md': 'Acme'};
+    Future<void> hear(String side, List<Map<String, Object>> pages) async {
+      final payload = jsonEncode({'side': side, 'pages': pages});
+      backend.eventSink.add(AppEvent(name: 'unsaved-pages', payload: payload));
+      await tester.pumpAndSettle();
+    }
+
+    const link = "a link to a page its owner hasn't shared would stop being a link there";
+    await hear('shared:acme', [
+      {'path': 'shared:acme:acme.md', 'reason': 'invalid path acme.md: $link', 'copy': false},
+    ]);
+    expect(
+      find.text(
+        'Your changes to “acme” haven’t synced. They are kept on this device. ${saveRefusals[link]}',
+      ),
+      findsOneWidget,
+    );
+    await hear('server', []);
+    expect(find.text('Open the page'), findsOneWidget);
+
+    await hear('shared:acme', [
+      {'path': 'shared:acme:acme.conflict-d1.md', 'reason': 'something else', 'copy': true},
+    ]);
+    expect(find.textContaining('so your version is kept in “acme.conflict-d1”'), findsOneWidget);
+    expect(find.textContaining('Undo your last change'), findsOneWidget);
+    await tester.tap(find.text('Open the page'));
+    await tester.pumpAndSettle();
+    expect(_workspace(tester).tabs.currentPath.value, 'shared:acme:acme.conflict-d1.md');
+
+    await hear('shared:acme', []);
+    expect(find.text('Open the page'), findsNothing);
+  });
+
+  test('a refusal is said as in the web view', () {
+    final web = File('../src/webview/problems.js').readAsStringSync();
+    for (final MapEntry(key: reason, value: words) in saveRefusals.entries) {
+      // The web view ends its size refusal with advice on leaving the page.
+      expect(web, contains(words.substring(0, words.length - 1)), reason: reason);
+    }
+    for (final reason in saveRefusals.keys.take(2)) {
+      expect(web, contains(reason));
+    }
   });
 }

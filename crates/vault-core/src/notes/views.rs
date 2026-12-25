@@ -6,6 +6,7 @@ use serde_norway::{Mapping, Value};
 
 use crate::notes::calendar::is_date;
 use crate::notes::property_defs::{PropertyDef, properties_value, read_properties, same_name};
+use crate::notes::yaml::{YamlError, read_yaml};
 
 // The comment every written file starts with, so a person opening it knows what it is.
 const HEADER: &str = "# Saved views of the page beside this file, shown as tabs above its sub-pages.\n\
@@ -130,9 +131,15 @@ pub fn read_views(text: &str, file: &str) -> ViewsFile {
     if text.trim().is_empty() {
         return read;
     }
-    let top = match serde_norway::from_str::<Value>(text) {
+    let top = match read_yaml::<Value>(text) {
         Ok(value) => value,
-        Err(error) => {
+        Err(error @ YamlError::TooMuch) => {
+            read.warnings
+                .push(format!("{file} {error}, so its views can’t be read."));
+            read.damaged = true;
+            return read;
+        }
+        Err(YamlError::Invalid(error)) => {
             let line = error
                 .location()
                 .map(|at| format!(" (line {})", at.line()))

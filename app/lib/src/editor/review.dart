@@ -113,7 +113,8 @@ class PageReview {
     if (passage == null || passage.trim().isEmpty) {
       view.value = const ThreadsOpen();
       note.value = (
-        words: 'Select a passage within one paragraph to comment on it.',
+        words:
+            'Select words within one paragraph, outside page links and code, to comment on them.',
         problem: true,
       );
       return;

@@ -11,7 +11,11 @@ let root, container
 beforeEach(() => {
   container = document.body.appendChild(document.createElement('div'))
   root = createRoot(container)
-  act(() => root.render(<ConflictNotice mine="my unsaved text" onDismiss={() => {}} />))
+  act(() =>
+    root.render(
+      <ConflictNotice mine="my unsaved text" reason="conflict" here onDismiss={() => {}} />,
+    ),
+  )
 })
 
 afterEach(() => {

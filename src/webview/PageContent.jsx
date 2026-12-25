@@ -3,11 +3,11 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { FormattingToolbar } from '../editor/components/FormattingToolbar.jsx'
 import { MathEditor } from '../editor/components/MathEditor.jsx'
 import { setReviewKinds, showReview } from '../editor/extensions/reviewMarks.js'
+import { mergeDocument, mergedDocument } from '../editor/mergeDocument.js'
 import { replaceDocument } from '../editor/replaceDocument.js'
 import { useStableCallback } from '../ui/useStableCallback.js'
 import { codec } from './codec.js'
 import { CommentsPanel } from './CommentsPanel.jsx'
-import { ConflictNotice } from './ConflictNotice.jsx'
 import { CopyLinkButton } from './CopyLinkButton.jsx'
 import { LinkDialog } from './LinkDialog.jsx'
 import { LinkedFromList } from './LinkedFromList.jsx'
@@ -16,22 +16,29 @@ import { PageLink } from './PageLink.jsx'
 import { headingsOf, sameHeadings } from './pageOutline.js'
 import { splitNote, threadsOf } from './noteText.js'
 import { PageSaver } from './pageSaver.js'
-import { problemText } from './problems.js'
+import { problemText, saveRefusal } from './problems.js'
 import { INPUT, MUTED, QUIET_BUTTON } from './styles.js'
 import { useLinkEditor } from './useLinkEditor.js'
 import { useOwnComments } from './useOwnComments.js'
-import { useSelectedPassage } from './useSelectedPassage.js'
+import { placeOf, useSelectedPassage } from './useSelectedPassage.js'
 import { WebImagesBar } from './WebImagesBar.jsx'
 
 // What More holds on a narrow bar; each id names the dialog it opens.
 const NEW_PAGE = { id: 'new', label: 'New page' }
 const MOVE_TO_BIN = { id: 'bin', label: 'Move to Bin' }
 
-const SAVE_TEXT = { saving: 'Saving…', saved: 'Saved', conflict: 'Saved' }
+const SAVE_TEXT = {
+  saving: 'Saving…',
+  saved: 'Saved',
+  waiting: 'Not saved yet. Trying again soon.',
+  conflict: 'Saved',
+}
 
 // An open page: its trail and actions, its text in the app's editor (editable on a write
 // link), Linked from, and its comments. Live updates show at once unless edits are pending.
 // - `focusTitle`: the page was opened from another, so its title takes the focus.
+// - `onUnsaved({ path, title, mine, reason })`: text of this browser's that no save stored, as
+//   `PageSaver` tells it; `onStored(path, body)`: the server has the page with `body`.
 // - `onOutline(outline)`: the page's headings changed, `{ headings, go(index) }`; null as it
 //   closes.
 export function PageContent({
@@ -45,6 +52,8 @@ export function PageContent({
   focusTitle,
   onOpen,
   onOutline,
+  onUnsaved,
+  onStored,
   reloadTree,
   onLost,
 }) {
@@ -55,10 +64,12 @@ export function PageContent({
   const [shownThread, setShownThread] = useState(null)
   const [panelOpen, setPanelOpen] = useState(false)
   const [draft, setDraft] = useState(null)
+  const draftRange = useRef(null)
   // Half-typed comments by thread id, or `new`, kept while the panel is closed.
   const [drafts] = useState(() => new Map())
   const [saveState, setSaveState] = useState({ kind: 'saved' })
-  const [conflict, setConflict] = useState(null)
+  // Why the server won't take the page as typed; stays while the next save runs.
+  const [refusal, setRefusal] = useState(null)
   const [problem, setProblem] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [askName, setAskName] = useState(() => identity.displayName === null)
@@ -92,6 +103,9 @@ export function PageContent({
     onError: showProblem,
   })
 
+  const title = tree.titles.get(path) ?? 'Untitled'
+  const keepUnsaved = useStableCallback((kept) => onUnsaved({ path, title, ...kept }))
+
   // A file from the server in place of the text shown.
   const show = useStableCallback((note) => {
     if (editor && !editor.isDestroyed) replaceDocument(editor, codec.parse(note.body))
@@ -100,17 +114,33 @@ export function PageContent({
 
   useEffect(() => {
     if (!editor || !writable) return undefined
-    let last = codec.serialize(editor.getJSON())
+    // The page's document, kept for a save still under way once its editor is gone.
+    let last = editor.state.doc
+    const currentDoc = () => (editor.isDestroyed ? last : (last = editor.state.doc))
+    const merge = (base, note) => {
+      const [from, to] = [base, note.body].map(codec.parse)
+      if (editor.isDestroyed) {
+        const merged = mergedDocument(last, from, to)
+        last = merged ?? last
+        return merged !== null
+      }
+      if (!mergeDocument(editor, from, to)) return false
+      setThreads(threadsOf(note.review))
+      return true
+    }
     const pageSaver = new PageSaver({
       api,
       path,
       loaded,
-      currentBody: () => (editor.isDestroyed ? last : (last = codec.serialize(editor.getJSON()))),
+      currentBody: () => codec.serialize(currentDoc().toJSON()),
       onChange: (state) => {
         setSaveState(state)
-        if (state.kind === 'conflict') setConflict(state.mine)
+        if (state.kind !== 'saving') setRefusal(saveRefusal(state.error))
       },
+      onMerge: merge,
       onReplace: show,
+      onUnsaved: keepUnsaved,
+      onStored: (body) => onStored(path, body),
       onLost,
       displayName: () => identity.displayName || undefined,
     })
@@ -123,11 +153,11 @@ export function PageContent({
     editor.on('update', edited)
     return () => {
       editor.off('update', edited)
-      pageSaver.flush()
-      pageSaver.stop()
+      currentDoc()
+      pageSaver.close()
       if (saver.current === pageSaver) saver.current = null
     }
-  }, [editor, writable, api, path, loaded, show, onLost, identity])
+  }, [editor, writable, api, path, loaded, show, keepUnsaved, onStored, onLost, identity])
 
   // Goes to a heading of the outline: the caret to its start on a write link, else focus on
   // the heading itself, then the heading to the top, below the sticky bars.
@@ -174,16 +204,6 @@ export function PageContent({
     }
   }, [focusTitle])
 
-  // Leaving with edits not yet saved asks first.
-  useEffect(() => {
-    if (!writable) return undefined
-    const guard = (event) => {
-      if (saver.current?.hasUnsaved) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [writable])
-
   // Someone else changed this page: shown at once, unless this browser has edits pending,
   // which the next save merges with theirs.
   const reloadPage = useStableCallback(async () => {
@@ -211,12 +231,29 @@ export function PageContent({
     if (editor) showReview(editor, panelOpen ? shownThread : null)
   }, [editor, shownThread, panelOpen])
 
+  // The chosen passage moves as the page changes around it.
+  useEffect(() => {
+    if (!editor) return undefined
+    const follow = ({ transaction: { mapping } }) => {
+      const range = draftRange.current
+      if (range) {
+        draftRange.current = { from: mapping.map(range.from, 1), to: mapping.map(range.to, -1) }
+      }
+    }
+    editor.on('transaction', follow)
+    return () => editor.off('transaction', follow)
+  }, [editor])
+
   const sendComment = async ({ displayName: typed, ...operation }) => {
     if (typed !== undefined) {
       identity.rememberName(typed)
       setAskName(false)
     }
     await saver.current?.flush()
+    // Counted now, as the page may have changed since the passage was chosen.
+    if (operation.op === 'start') {
+      operation.place = placeOf(editor.state.doc, draftRange.current, operation.anchor)
+    }
     let left
     try {
       left = await api.comment(path, {
@@ -238,10 +275,12 @@ export function PageContent({
     await reloadPage().catch(() => {})
   }
 
-  const passage = useSelectedPassage(editor?.view.dom ?? null, canComment && Boolean(editor))
+  const passage = useSelectedPassage(editor, canComment)
   const startThread = () => {
     if (!passage?.text) return
-    setDraft({ anchor: passage.text })
+    const { text: anchor, from, to } = passage
+    draftRange.current = { from, to }
+    setDraft({ anchor, from })
     setPanelOpen(true)
   }
 
@@ -252,7 +291,6 @@ export function PageContent({
     back?.focus()
   }
 
-  const title = tree.titles.get(path) ?? 'Untitled'
   const icon = tree.icons.get(path)
   const trail = tree.ancestors(path)
   const pageActions = isRoot ? [NEW_PAGE] : [NEW_PAGE, MOVE_TO_BIN]
@@ -296,7 +334,13 @@ export function PageContent({
               </span>
             ))}
           </nav>
-          {writable && <SaveStatus state={saveState} onRetry={() => saver.current?.flush()} />}
+          {writable && (
+            <SaveStatus
+              state={saveState}
+              refused={refusal !== null}
+              onRetry={() => saver.current?.flush()}
+            />
+          )}
           <div className="flex basis-full items-center gap-1 overflow-x-auto @2xl:basis-auto @2xl:shrink-0">
             <CopyLinkButton
               onFailed={() =>
@@ -345,6 +389,19 @@ export function PageContent({
             )}
           </div>
         </div>
+        {/* In the sticky bar, so it is seen wherever on the page the typing is. */}
+        {refusal && (
+          <p
+            role="alert"
+            className="flex items-start gap-2 bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-950 dark:text-red-200"
+          >
+            <span aria-hidden="true">⚠</span>
+            <span>
+              Your latest changes aren’t saved. {refusal} The page saves by itself once that’s
+              fixed.
+            </span>
+          </p>
+        )}
       </div>
       <article className="mx-auto max-w-(--note-width) px-6 pt-8 pb-24">
         {problem && (
@@ -362,9 +419,6 @@ export function PageContent({
               Dismiss
             </button>
           </p>
-        )}
-        {conflict !== null && (
-          <ConflictNotice mine={conflict} onDismiss={() => setConflict(null)} />
         )}
         {nameBanner && (
           <NameBanner
@@ -393,7 +447,9 @@ export function PageContent({
         {writable && <MathEditor editor={editor} />}
         <LinkedFromList api={api} path={path} change={change} onOpen={onOpen} />
       </article>
-      {passage && !draft && <CommentButton passage={passage} onStart={startThread} />}
+      {passage && !(passage.text === draft?.anchor && passage.from === draft.from) && (
+        <CommentButton passage={passage} onStart={startThread} />
+      )}
       {panelOpen && (
         <CommentsPanel
           threads={threads}
@@ -439,7 +495,11 @@ export function PageContent({
   )
 }
 
-function SaveStatus({ state, onRetry }) {
+// - `refused`: the server won't take the text as it is, and the bar says why.
+function SaveStatus({ state, refused, onRetry }) {
+  if (refused) {
+    return <span className="shrink-0 text-sm text-red-700 dark:text-red-300">Not saved</span>
+  }
   if (state.kind === 'error') {
     return (
       <span

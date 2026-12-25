@@ -107,6 +107,32 @@ void main() {
       );
     });
 
+    for (final (type, wrapper) in [
+      (BlockType.quote, (Object? block) => node('blockquote', [block])),
+      (
+        BlockType.callout,
+        (Object? block) => node('callout', [block], {'kind': 'INFO', 'title': ''}),
+      ),
+    ]) {
+      test('a source block goes in a ${type.name} as it is', () {
+        final source = sourceBlock('> [[Plan]]');
+
+        expect(edited(doc([source]), (edit) => turnInto(edit, 0, type, 0)), doc([wrapper(source)]));
+      });
+    }
+
+    for (final type in BlockType.values.where(
+      (type) => type != BlockType.quote && type != BlockType.callout,
+    )) {
+      test('a source block does not turn into ${type.name}, which would lose its links', () {
+        final document = EditorDocument.fromJson(doc([sourceBlock('> [[Plan]]')]));
+        final edit = Edit(document);
+
+        expect(turnInto(edit, 0, type, 0), isNull);
+        expect(edit.steps, isEmpty);
+      });
+    }
+
     test('a block already of that type is left as it is', () {
       final document = EditorDocument.fromJson(doc([p('a')]));
       final edit = Edit(document);

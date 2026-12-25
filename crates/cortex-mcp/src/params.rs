@@ -48,7 +48,7 @@ pub(crate) struct SearchParams {
     pub space: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct OutlineParams {
     #[schemars(description = "Note path, with or without .md")]
     pub path: String,
@@ -62,7 +62,7 @@ pub(crate) struct OutlineParams {
     pub unlinked_from: usize,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct ReadParams {
     #[schemars(description = "Note path, with or without .md, or an .attachments/ path")]
     pub path: String,
@@ -74,7 +74,7 @@ pub(crate) struct ReadParams {
     pub end_line: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateNoteParams {
     #[schemars(description = "<slug> or <parent-path>/<slug>, every segment lowercase kebab-case")]
     pub path: String,
@@ -87,7 +87,7 @@ pub(crate) struct CreateNoteParams {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CaptureParams {
     pub text: String,
     #[serde(default)]
@@ -101,7 +101,7 @@ pub(crate) enum PatchMode {
     Append,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct PatchSectionParams {
     pub path: String,
     #[schemars(
@@ -121,7 +121,7 @@ pub(crate) enum ReviewModeParam {
     Suggest,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct AnnotationParams {
     #[schemars(
         description = "Exact text of one passage on one line, unique outside existing marks and code; add 3–5 words of context if it repeats"
@@ -135,7 +135,7 @@ pub(crate) struct AnnotationParams {
     pub suggestion: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct ReviewParams {
     pub path: String,
     #[schemars(description = "rev_hash from kb_read or kb_outline")]
@@ -144,14 +144,14 @@ pub(crate) struct ReviewParams {
     pub annotations: Vec<AnnotationParams>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct MoveNoteParams {
     pub path: String,
     pub new_path: String,
     pub rev_hash: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct LogSessionParams {
     #[schemars(description = "Project name: projects/<project>.md must exist")]
     pub project: String,
@@ -225,7 +225,7 @@ pub(crate) struct FolderViewParams {
     pub limit: usize,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateEventParams {
     #[schemars(description = "<slug> or <parent-path>/<slug>, as for kb_create_note")]
     pub path: String,
@@ -243,7 +243,7 @@ pub(crate) struct CreateEventParams {
     pub end_time: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct MoveEventParams {
     pub path: String,
     #[schemars(description = "New first day, YYYY-MM-DD; `end` moves by as many days")]
@@ -267,7 +267,7 @@ pub(crate) enum IssueStateParam {
     Closed,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct ListIssuesParams {
     #[schemars(description = "owner/repo")]
     pub repo: String,
@@ -281,14 +281,14 @@ pub(crate) struct ListIssuesParams {
     pub limit: usize,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct IssueParams {
     #[schemars(description = "owner/repo#n, or owner/repo#local-<uuid> for one not yet sent")]
     #[serde(rename = "ref")]
     pub issue: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateIssueParams {
     #[schemars(description = "owner/repo, in the agent allowlist")]
     pub repo: String,
@@ -304,7 +304,7 @@ pub(crate) struct CreateIssueParams {
     pub issue_type: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct UpdateIssueParams {
     #[schemars(description = "owner/repo#n")]
     #[serde(rename = "ref")]
@@ -325,7 +325,7 @@ pub(crate) struct UpdateIssueParams {
     pub assignees: Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct CommentParams {
     #[schemars(description = "owner/repo#n")]
     #[serde(rename = "ref")]
@@ -333,7 +333,7 @@ pub(crate) struct CommentParams {
     pub body: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct SetStatusParams {
     #[schemars(description = "owner/repo#n, already an item of the project")]
     #[serde(rename = "ref")]
@@ -344,7 +344,7 @@ pub(crate) struct SetStatusParams {
     pub status: String,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct SetTaskDoneParams {
     pub path: String,
     #[schemars(description = "The task's 1-based line, from cal_list")]

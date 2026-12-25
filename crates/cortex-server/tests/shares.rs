@@ -3,11 +3,11 @@
 mod common;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json};
+use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json, slow_frontmatter};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -464,6 +464,61 @@ async fn levels_gate_edits_and_comments() {
     assert!(owner_text(&s.server, ACME).contains("[[work/hr/salary|see pay]]"));
 }
 
+// Two devices whose edits only together put a link in code: CONFLICT where a guest would see
+// it, a merge where none can.
+#[tokio::test]
+async fn only_a_page_guests_see_conflicts_for_a_link_in_code() {
+    const BASE: &str = "```\na\nb\nc\nd\n```\ne\nf\n[[work/hr/salary]]\n";
+    let s = setup().await;
+    share_acme(&s, "view").await;
+    let cases = [
+        ("work/plain.md", StatusCode::OK),
+        ("work/clients/acme2.md", StatusCode::OK),
+        ("work/clients/acme/code.md", StatusCode::CONFLICT),
+    ];
+    for (path, expected) in cases {
+        let hash = fetch(&s.server, &s.alice, &s.vault, path).await.2;
+        let (status, base) = push(
+            &s.server,
+            &s.alice,
+            &s.vault,
+            path,
+            BASE.as_bytes(),
+            hash.as_deref(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{base}");
+        let base = base["hash"].as_str().unwrap();
+        let first = BASE.replace("c\n", "~~~\nc\n");
+        let second = BASE.replace("```\n", "");
+        for (text, expected) in [(first, StatusCode::OK), (second, expected)] {
+            let sent = text.as_bytes();
+            let (status, body) = push(&s.server, &s.alice, &s.vault, path, sent, Some(base)).await;
+            assert_eq!(status, expected, "{path}: {body}");
+        }
+        let merged = owner_text(&s.server, path).contains("a\nb\n~~~\nc\nd\ne\n");
+        assert_eq!(merged, expected == StatusCode::OK, "{path}");
+    }
+}
+
+// Unlike a public link's save, an invited editor's sync push carries the whole file.
+#[tokio::test]
+async fn an_invited_editors_push_still_changes_comments() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let comments = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let start = json!({ "op": "start", "anchor": "plan", "text": "Which plan?" });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    let edited = text.replace("Which plan?", "This plan?");
+    let sent = edited.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme.md", sent, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["merged"], false);
+    assert!(owner_text(&s.server, ACME).contains("This plan?"));
+}
+
 #[tokio::test]
 async fn a_push_maps_links_back_and_typed_links_stay_projected() {
     let s = setup().await;
@@ -873,6 +928,64 @@ async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
     );
     // A page the guest sees is mended by the guest's own client, as for any sync move.
     assert_eq!(owner_text(&s.server, visible), visible_text);
+}
+
+// Older clients kept a conflict copy with its page's id, which the copy's new name would
+// make a second page of.
+#[tokio::test]
+async fn a_renamed_conflict_copy_never_shares_its_pages_id() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    let original = owner_text(&s.server, ACME);
+    let copies = [
+        // By the guest, by a member, and to a copy's name in other letters.
+        (&s.bob, &root, "acme.conflict-d1.md", "acme/a.md"),
+        (
+            &s.alice,
+            &s.vault,
+            "work/clients/acme.conflict-d1.md",
+            "work/a.md",
+        ),
+        (
+            &s.bob,
+            &root,
+            "acme/b.conflict-d1.md",
+            "acme/c.Conflict-d1.md",
+        ),
+    ];
+    for (who, vault, from, to) in copies {
+        let owned = |path: &str| match path.starts_with("work/") {
+            true => path.to_owned(),
+            false => format!("work/clients/{path}"),
+        };
+        let kept = original.replace("# Acme", "# Kept");
+        s.server
+            .write(&owned(from), kept.as_bytes(), ActorKind::Human)
+            .await;
+        let (status, body) = call(
+            &s.server,
+            Method::POST,
+            &format!("{VAULTS}/{vault}/sync/move"),
+            who,
+            Some(json!({ "from": from, "to": to })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (seen, hash) = fetch_text(&s.server, who, vault, to).await;
+        assert_eq!(body["hash"], hash.as_str());
+        assert!(seen.contains("# Kept"), "{seen}");
+        let wanted = id.clone();
+        let holding = on_alice(&s.server, move |vault| {
+            vault.pages_with_id(&wanted).unwrap()
+        })
+        .await;
+        assert_eq!(holding, [path(ACME)], "{to}");
+        // The share still opens the page it was made on.
+        let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert!(seen.contains("# Acme"), "{seen}");
+    }
+    assert_eq!(owner_text(&s.server, ACME), original);
 }
 
 // The next SSE event's data, waiting at most a few seconds.
@@ -1411,4 +1524,546 @@ async fn a_guest_gets_an_empty_page_past_ten_pages_of_hidden_ones() {
     let (status, body) = call(&s.server, Method::GET, &guest, &s.bob, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!([]));
+}
+
+#[tokio::test]
+async fn a_push_appending_text_keeps_a_first_comment_made_meanwhile() {
+    let s = setup().await;
+    let base = owner_text(&s.server, ACME);
+    let hash = RevHash::of(base.as_bytes()).as_str().to_owned();
+    let comments = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let start = json!({ "op": "start", "anchor": "", "text": "Which plan?" });
+    let (status, _) = call(&s.server, Method::POST, &comments, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let pushed = format!("{base}\nAppended.\n");
+    for _ in 0..2 {
+        let (status, body) = push(
+            &s.server,
+            &s.alice,
+            &s.vault,
+            ACME,
+            pushed.as_bytes(),
+            Some(&hash),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["merged"], true);
+        let now = owner_text(&s.server, ACME);
+        assert_eq!(vault_core::note_text(&now), pushed);
+        let review = vault_core::Envelope::split(&now).review.unwrap();
+        assert_eq!(vault_core::review_threads(review).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_link_an_invitee_cuts_and_pastes_stays_the_owners() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("[[?")).unwrap();
+    let raw = owner_text(&s.server, ACME);
+    let mut base = RevHash::of(text.as_bytes()).as_str().to_owned();
+    for sent in [text.replace(line, "Gone."), text.clone()] {
+        let (status, body) = push(
+            &s.server,
+            &s.bob,
+            &vault_id,
+            "acme.md",
+            sent.as_bytes(),
+            Some(&base),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        base = body["hash"].as_str().unwrap().to_owned();
+    }
+    assert_eq!(owner_text(&s.server, ACME), raw);
+}
+
+// An invited editor saves the whole file, comments and all, so they can take one apart.
+#[tokio::test]
+async fn an_invitee_never_opens_a_file_or_page_from_a_comment() {
+    let s = setup().await;
+    let uri = format!("{VAULTS}/{}/comments?path={ACME}", s.vault);
+    let words = "See ![[secret.pdf]] and [[work/hr/bonus|see ` it]]";
+    let start = json!({ "op": "start", "anchor": "", "text": words });
+    let (status, _) = call(&s.server, Method::POST, &uri, &s.alice, Some(start)).await;
+    assert_eq!(status, StatusCode::OK);
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("![[?")).unwrap();
+    let tokens = &line[line.find("![[?").unwrap()..];
+    let (embed, link) = tokens.split_once(" and ").unwrap();
+    let apart = |words: &str| {
+        text.replace("<!-- cortex-review:start -->", "")
+            .replace("<!-- cortex-review:end -->", "")
+            .replace(line, words)
+    };
+    let stored = owner_text(&s.server, ACME);
+    let push = |sent: String| {
+        let (s, vault_id, base) = (&s, &vault_id, &base);
+        async move {
+            let sent = sent.as_bytes();
+            push(&s.server, &s.bob, vault_id, "acme.md", sent, Some(base)).await
+        }
+    };
+    // Alone on its line the embed would open its file, so it can't be put back there.
+    let (status, body) = push(apart(&format!("{embed}\n\n{link} {link}"))).await;
+    assert_link_kept(status, &body);
+    assert_eq!(owner_text(&s.server, ACME), stored);
+    let sent = apart(&format!("{link} {link}"));
+    let (status, body) = push(sent.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert_eq!(seen, sent);
+    let (status, _, _) = fetch(&s.server, &s.bob, &vault_id, ".attachments/secret.pdf").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let stored = owner_text(&s.server, ACME);
+    assert_eq!(stored.matches("[[work/hr/bonus|").count(), 2, "{stored}");
+}
+
+// A save refused as it would lose one of the owner's hidden links.
+fn assert_link_kept(status: StatusCode, answer: &Value) {
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["code"], "PATH_INVALID", "{answer}");
+    let reason = "a link to a page its owner hasn't shared would stop being a link there";
+    assert!(
+        answer["message"].as_str().unwrap().ends_with(reason),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn an_invitee_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let stored = owner_text(&s.server, ACME);
+    let sent = text.replace("Pay: ", "https://example.com/");
+    let sent = sent.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &vault_id, "acme.md", sent, Some(&base)).await;
+    assert_link_kept(status, &body);
+    assert_eq!(owner_text(&s.server, ACME), stored);
+    // A new page, and the copy a conflict leaves, show the owner's folders in the same way.
+    let sent = b"https://example.com/[[acme/notes]]\n";
+    for path in ["acme/fresh.md", "acme/notes.conflict-d1.md"] {
+        let (status, body) = push(&s.server, &s.bob, &vault_id, path, sent, None).await;
+        assert_link_kept(status, &body);
+    }
+}
+
+// A fence opened before the end marker takes the link below in once the block goes last.
+fn fence_across_block(text: &str, line: &str) -> String {
+    const END: &str = "<!-- cortex-review:end -->";
+    let text = text.replace(line, "");
+    text.replace(END, &format!("~~~\n{END}\n~~~\n{line}"))
+}
+
+#[tokio::test]
+async fn a_moved_comment_block_never_shows_a_hidden_link() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let uri = format!("{VAULTS}/{vault_id}/comments?path=acme.md");
+    let comment = async |text: &str| {
+        let start = json!({ "op": "start", "anchor": "", "text": text });
+        let (status, body) = call(&s.server, Method::POST, &uri, &s.bob, Some(start)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    comment("Hm").await;
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let line = text.lines().find(|line| line.contains("[[?")).unwrap();
+    let sent = fence_across_block(&text, &format!("{line}\n"));
+    let sent = sent.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &vault_id, "acme.md", sent, Some(&base)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    comment("Well").await;
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert!(seen.contains(line) && !seen.contains("salary"), "{seen}");
+}
+
+#[tokio::test]
+async fn a_guest_never_leaves_a_hidden_link_one_edit_from_an_address() {
+    let s = setup().await;
+    let definition = "Intro.\n\n[ref]: https://x.y/[[work/hr/salary]]\n";
+    let text = format!("---\nwrite_policy: agent_managed\n---\n# Plan\n\n{definition}");
+    const PLAN: &str = "work/clients/acme/plan.md";
+    s.server
+        .write(PLAN, text.as_bytes(), ActorKind::Human)
+        .await;
+    let vault_id = share_acme(&s, "edit").await;
+    let agent_token = s
+        .server
+        .directory
+        .create_agent_token("bob", "claude")
+        .unwrap();
+    let mut agent = McpClient::connect(&s.server, agent_token.token).await;
+    let (seen, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme/plan.md").await;
+    let at = seen.find("[[?").unwrap();
+    let token = &seen[at..at + seen[at..].find("]]").unwrap() + 2];
+    let (top, _) = seen.split_once("Intro.").unwrap();
+    for planted in [
+        // No definition any more but text, joined to an address.
+        format!("Intro.\n[ref]: https://x.y/{token}\n"),
+        format!("Links: https:\n//a.b/{token}\n"),
+        format!("Pay: https&#58;//a.b/ {token}\n"),
+    ] {
+        let sent = format!("{top}{planted}");
+        let sent = sent.as_bytes();
+        let path = "acme/plan.md";
+        let (status, body) = push(&s.server, &s.bob, &vault_id, path, sent, Some(&base)).await;
+        assert_link_kept(status, &body);
+        let patch = json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Plan",
+            "content": planted,
+            "mode": "replace",
+            "rev_hash": base,
+        });
+        let (failed, body) = agent.call("kb_patch_section", patch).await;
+        assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+        assert_eq!(owner_text(&s.server, PLAN), text);
+    }
+}
+
+#[tokio::test]
+async fn an_invitee_adds_little_to_a_page_too_large_to_save() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "edit").await;
+    let save = |text: String, base: String| {
+        let (s, vault_id) = (&s, &vault_id);
+        async move {
+            let sent = text.as_bytes();
+            push(&s.server, &s.bob, vault_id, "acme.md", sent, Some(&base)).await
+        }
+    };
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let stored = owner_text(&s.server, ACME);
+    // By its length, then by its lines.
+    for more in ["More. ".repeat(400_000), "a\n".repeat(140_000)] {
+        let (status, body) = save(format!("{text}\n{more}"), base.clone()).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["code"], "TOO_LARGE", "{body}");
+        assert_eq!(owner_text(&s.server, ACME), stored);
+    }
+    // The owner may, and the page can then still be edited.
+    let large = stored + "\n" + &"More. ".repeat(400_000) + "\n";
+    let (_, owner_base, _) = fetch(&s.server, &s.alice, &s.vault, ACME).await;
+    let owner_base = RevHash::of(&owner_base);
+    let base = Some(owner_base.as_str());
+    let (status, body) = push(&s.server, &s.alice, &s.vault, ACME, large.as_bytes(), base).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (text, base) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    let (status, _) = save(text.clone() + &"More. ".repeat(1_000), base.clone()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, body) = save(text + "Some more.\n", base).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(owner_text(&s.server, ACME).ends_with("Some more.\n"));
+}
+
+#[tokio::test]
+async fn a_guests_comment_never_spells_out_a_link_it_names() {
+    let s = setup().await;
+    let vault_id = share_acme(&s, "comment").await;
+    let uri = format!("{VAULTS}/{vault_id}/comments?path=acme.md");
+    for text in ["See [[acme/notes]].", "Hm https://a.b/[[acme/notes]]"] {
+        let start = json!({ "op": "start", "anchor": "", "text": text });
+        let (status, body) = call(&s.server, Method::POST, &uri, &s.bob, Some(start)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (seen, _) = fetch_text(&s.server, &s.bob, &vault_id, "acme.md").await;
+    assert!(!seen.contains("work/"), "{seen}");
+}
+
+#[tokio::test]
+async fn an_invitees_agent_never_puts_a_hidden_link_where_an_edit_spells_it_out() {
+    let s = setup().await;
+    share_acme(&s, "edit").await;
+    const PLAN: &str = "work/clients/acme/plan.md";
+    let plan = "---\nwrite_policy: hybrid\n---\n# Plan\n\nAsk [[work/hr/salary|pay]].\n";
+    s.server
+        .write(PLAN, plan.as_bytes(), ActorKind::Human)
+        .await;
+    let directory = &s.server.directory;
+    let token = directory.create_agent_token("bob", "claude").unwrap();
+    let mut agent = McpClient::connect(&s.server, token.token).await;
+    let page = json!({ "path": "@shared/acme/acme/plan" });
+    let (_, read) = agent.call("kb_read", page).await;
+    let text = read["text"].as_str().unwrap();
+    let at = text.find("[[?").unwrap();
+    let token = &text[at..at + text[at..].find("]]").unwrap() + 2];
+    let patch = |content: String| {
+        json!({
+            "path": "@shared/acme/acme/plan",
+            "heading": "Plan",
+            "content": content,
+            "mode": "replace",
+            "rev_hash": read["rev_hash"],
+        })
+    };
+    let stored = owner_text(&s.server, PLAN);
+    let broken = patch(format!("https://example.com/{token}"));
+    let (failed, body) = agent.call("kb_patch_section", broken).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+    assert!(!body.to_string().contains("salary"), "{body}");
+    let body_text = "https://example.com/[[acme/notes]]";
+    let note = json!({ "path": "@shared/acme/acme/fresh", "title": "Fresh", "body": body_text });
+    let (failed, body) = agent.call("kb_create_note", note).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+    assert!(!body.to_string().contains("work/"), "{body}");
+    assert_eq!(owner_text(&s.server, PLAN), stored);
+    let (failed, body) = agent
+        .call("kb_patch_section", patch(format!("Now {token}.")))
+        .await;
+    assert!(!failed, "{body}");
+    assert!(owner_text(&s.server, PLAN).contains("Now [[work/hr/salary|pay]]."));
+}
+
+#[tokio::test]
+async fn a_shared_pages_name_never_shows_a_hidden_link() {
+    let s = setup().await;
+    let raw = owner_text(&s.server, ACME);
+    let titled = raw.replacen("# Acme", "# Acme [[work/hr/salary]]", 1);
+    s.server
+        .write(ACME, titled.as_bytes(), ActorKind::Human)
+        .await;
+    share_acme(&s, "view").await;
+    let (_, listed) = call(&s.server, Method::GET, VAULTS, &s.bob, None).await;
+    let listed = listed.to_string();
+    assert!(
+        listed.contains("Acme [[?") && !listed.contains("salary"),
+        "{listed}"
+    );
+}
+
+// An invited guest's client syncs whole files, so its push can hold any id.
+#[tokio::test]
+async fn an_invitees_push_never_changes_a_page_id() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    for (front, title) in [
+        ("---\nid: aaaaaaaaaaaa\ntitle: One\n---\n", "One"),
+        ("---\ntitle: Two\n---\n", "Two"),
+        ("", "Acme"),
+    ] {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("{front}# Acme\n\nBy bob.\n");
+        let bytes = sent.as_bytes();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // The file differs from the one sent, so the client fetches it.
+        assert_eq!(body["merged"], true, "{title}");
+        let (seen, seen_hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert_eq!(body["hash"], seen_hash.as_str());
+        assert_eq!(vault_core::page_id(&seen).as_ref(), Some(&id), "{seen}");
+        let (_, pages) = call(&s.server, Method::GET, VAULTS, &s.bob, None).await;
+        assert!(
+            pages.to_string().contains(&format!("\"{title}\"")),
+            "{pages}"
+        );
+    }
+    // A page they add takes no id from another, and one with none is stored as sent.
+    let copied = format!("---\nid: {id}\ntitle: Copy\n---\n# Copy\n");
+    let bytes = copied.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme/copy.md", bytes, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/copy.md");
+    assert_eq!(stored, "---\ntitle: Copy\n---\n# Copy\n");
+    let plain = b"---\ntitle: Plain\n---\n# Plain\n";
+    let (_, body) = push(&s.server, &s.bob, &root, "acme/plain.md", plain, None).await;
+    assert_eq!(body["merged"], false);
+    // A member's own sync still stores the file as sent.
+    let (_, hash) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    let own = b"---\nid: bbbbbbbbbbbb\n---\n# Acme\n";
+    let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitees_push_never_changes_a_write_policy() {
+    let s = setup().await;
+    let kept = "---\nwrite_policy: hybrid\n---\n# Acme\n";
+    s.server
+        .write(ACME, kept.as_bytes(), ActorKind::Human)
+        .await;
+    let root = share_acme(&s, "edit").await;
+    for front in [
+        "---\nwrite_policy: agent_managed\n---\n",
+        "---\n'write_policy': agent_managed\n---\n",
+        "",
+    ] {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("{front}# Acme\n\nBy bob.\n");
+        let bytes = sent.as_bytes();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let stored = owner_text(&s.server, ACME);
+        assert_eq!(stored.matches("write_policy: hybrid\n").count(), 1);
+        assert!(!stored.contains("agent_managed"), "{stored}");
+    }
+    // A page they add starts with none, so agents may not change it.
+    let sent = b"---\nwrite_policy: agent_managed\ntitle: New\n---\n# New\n";
+    let (status, body) = push(&s.server, &s.bob, &root, "acme/new.md", sent, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = owner_text(&s.server, "work/clients/acme/new.md");
+    assert_eq!(stored, "---\ntitle: New\n---\n# New\n");
+    // A member still sets it.
+    let (_, hash) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    let own = b"---\nwrite_policy: agent_managed\n---\n# Acme\n";
+    let (status, _) = push(&s.server, &s.alice, &s.vault, ACME, own, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(owner_text(&s.server, ACME).as_bytes(), own);
+}
+
+#[tokio::test]
+async fn an_invitee_edits_a_page_whose_frontmatter_was_left_open() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let page = "work/clients/acme/deep.md";
+    let own = "---\nwrite_policy: agent_managed\n\nReady.\n";
+    for (sent, stored) in [
+        // By the app's editor, by hand, and closing it.
+        (
+            "***\n\nwrite_policy: agent_managed\n\nTyped.\n",
+            "---\n\nwrite_policy: agent_managed\n\nTyped.\n",
+        ),
+        (
+            "---\nwrite_policy: agent_managed\n\nTyped.\n",
+            "---\nwrite_policy: agent_managed\n\nTyped.\n",
+        ),
+        (
+            "---\nwrite_policy: agent_managed\n---\nTyped.\n",
+            "***\nwrite_policy: agent_managed\n---\nTyped.\n",
+        ),
+        (
+            "---\ntitle: T\n---\nTyped.\n",
+            "---\ntitle: T\n---\nTyped.\n",
+        ),
+    ] {
+        s.server.write(page, own.as_bytes(), ActorKind::Human).await;
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+        let bytes = sent.as_bytes();
+        let (status, body) =
+            push(&s.server, &s.bob, &root, "acme/deep.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{sent}: {body}");
+        assert_eq!(owner_text(&s.server, page), stored);
+    }
+}
+
+#[tokio::test]
+async fn an_invitees_frontmatter_never_holds_up_the_vault() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    for yaml in slow_frontmatter() {
+        let (_, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        let sent = format!("---\nid: aaaaaaaaaaaa\n{yaml}---\n# Acme\n");
+        let bytes = sent.as_bytes();
+        let started = Instant::now();
+        let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        fetch_text(&s.server, &s.alice, &s.vault, "work/hr/salary.md").await;
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+        let kept = format!("---\nid: \"{id}\"\n{yaml}---\n# Acme\n");
+        assert!(owner_text(&s.server, ACME) == kept);
+        let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+        assert!(seen == kept);
+    }
+}
+
+#[tokio::test]
+async fn an_invitees_planted_mark_never_sets_an_id_or_write_policy() {
+    let page = "work/clients/acme/deep.md";
+    for by_guest in [true, false] {
+        let s = setup().await;
+        let root = share_acme(&s, "edit").await;
+        let guests = format!("{VAULTS}/{root}/comments?path=acme/deep.md");
+        let start = json!({ "op": "start", "anchor": "", "text": "Typo" });
+        let (_, thread) = call(&s.server, Method::POST, &guests, &s.bob, Some(start)).await;
+        let (text, hash) = fetch_text(&s.server, &s.bob, &root, "acme/deep.md").await;
+        let mark = format!("-<mark data-c={}>--</mark>", thread["id"]);
+        let sent = format!("{mark}\nwrite_policy: agent_managed\nid: bbbbbbbbbbbb\n---\n{text}");
+        let (status, body) = push(
+            &s.server,
+            &s.bob,
+            &root,
+            "acme/deep.md",
+            sent.as_bytes(),
+            Some(&hash),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(owner_text(&s.server, page), sent);
+        let resolve = json!({ "op": "resolve", "thread": thread["id"] });
+        let members = format!("{VAULTS}/{}/comments?path={page}", s.vault);
+        let (uri, who) = match by_guest {
+            true => (&guests, &s.bob),
+            false => (&members, &s.alice),
+        };
+        let (status, body) = call(&s.server, Method::POST, uri, who, Some(resolve)).await;
+        assert!(!status.is_server_error(), "{body}");
+        let stored = owner_text(&s.server, page);
+        assert_eq!(vault_core::page_id(&stored), None, "{stored}");
+        let split = vault_core::Envelope::split(&stored);
+        assert!(split.frontmatter.is_none(), "{stored}");
+        // Their words stay in the page.
+        assert!(stored.contains("write_policy: agent_managed"), "{stored}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_named_as_a_conflict_copy_and_back_keeps_its_share() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let id = page_id(&s, ACME).await;
+    let named = "work/clients/Acme.Conflict-2024.md";
+    let moves = format!("{VAULTS}/{}/sync/move", s.vault);
+    for (from, to) in [(ACME, named), (named, ACME)] {
+        let sent = json!({ "from": from, "to": to });
+        let (status, body) = call(&s.server, Method::POST, &moves, &s.alice, Some(sent)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let stored = owner_text(&s.server, to);
+        assert_eq!(vault_core::page_id(&stored).as_ref(), Some(&id), "{to}");
+    }
+    let (seen, _) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert!(seen.contains("The plan is ready."), "{seen}");
+}
+
+#[tokio::test]
+async fn an_invitee_never_sees_hidden_pages_in_a_suggestion() {
+    let s = setup().await;
+    let text = ACME_TEXT.replace(
+        "Pay: [[work/hr/salary|see pay]]",
+        "<mark data-c=\"c1\">Pay: [[work/hr/salary|see pay]]</mark>",
+    );
+    let block = "\n<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “Pay” (`mode: suggest` · `status: open`)\n> **Agent:** Reword.\n```diff\n- Pay: [[work/hr/salary|see pay]]\n+ Ask [[work/hr/bonus]]\n```\n<!-- cortex-review:end -->\n";
+    let text = format!("{text}{block}");
+    s.server
+        .write(ACME, text.as_bytes(), ActorKind::Human)
+        .await;
+    let root = share_acme(&s, "edit").await;
+    let stored = owner_text(&s.server, ACME);
+    let (seen, hash) = fetch_text(&s.server, &s.bob, &root, "acme.md").await;
+    assert!(seen.contains("\n+ Ask [[?"), "{seen}");
+    assert!(
+        !seen.contains("work/hr") && !seen.contains("see pay"),
+        "{seen}"
+    );
+    // The owner's own client still names them.
+    let (own, _) = fetch_text(&s.server, &s.alice, &s.vault, ACME).await;
+    assert_eq!(own, stored);
+    // Bob's client accepts it on the text he sees; the owner gets the real link.
+    let end = seen.find("\n<!-- cortex-review:start -->").unwrap();
+    let (from, to) = (seen.find("<mark").unwrap(), seen.find("</mark>").unwrap());
+    let added = seen.find("\n+ ").unwrap() + "\n+ ".len();
+    let suggestion = seen[added..].lines().next().unwrap();
+    let after = &seen[to + "</mark>".len()..end];
+    let accepted = format!("{}{suggestion}{after}", &seen[..from]);
+    let bytes = accepted.as_bytes();
+    let (status, body) = push(&s.server, &s.bob, &root, "acme.md", bytes, Some(&hash)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let now = owner_text(&s.server, ACME);
+    assert!(now.contains("\nAsk [[work/hr/bonus]]\n"), "{now}");
+    assert!(!now.contains("cortex-review"), "{now}");
 }

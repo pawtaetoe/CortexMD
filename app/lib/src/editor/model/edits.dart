@@ -74,6 +74,14 @@ DocPosition deleteRange(Edit edit, OrderedRange range) {
     return DocPosition(first.id, range.startOffset);
   }
   final last = doc[range.endLine];
+  // What is left of a source block stays one.
+  if (last.isSource && !first.isSource && range.endOffset < last.length) {
+    edit.splice(range.startLine, range.endLine - range.startLine + 1, [
+      first.copyWith(inline: first.inline.slice(0, range.startOffset)),
+      last.copyWith(inline: last.inline.slice(range.endOffset)),
+    ]);
+    return DocPosition(first.id, range.startOffset);
+  }
   final rest = last.isText ? last.inline.slice(range.endOffset) : Inline.empty;
   final merged = first.copyWith(inline: first.inline.slice(0, range.startOffset) + rest);
   edit.splice(range.startLine, range.endLine - range.startLine + 1, [merged]);
@@ -114,12 +122,12 @@ DocPosition splitLine(Edit edit, int index, int offset) {
     ]);
     return DocPosition(next.id, 0);
   }
-  // A heading split before its end stays a heading on both sides.
-  final heading = line.kind == LineKind.heading && offset < line.length;
+  // A heading or source block split before its end stays one on both sides.
+  final same = (line.kind == LineKind.heading || line.isSource) && offset < line.length;
   final next = doc.newLine(
-    heading ? LineKind.heading : LineKind.paragraph,
+    same ? line.kind : LineKind.paragraph,
     line.path,
-    attrs: heading ? line.attrs : null,
+    attrs: same ? line.attrs : null,
     inline: after,
   );
   edit.splice(index, 1, [line.copyWith(inline: before), next]);
@@ -206,7 +214,7 @@ bool outdentItem(Edit edit, int index) {
 // Backspace at the start of text line `index`:
 // - A list item's first line leaves its list, or moves out a level when nested.
 // - A quote's or callout's first line leaves it.
-// - A heading or code block turns into a paragraph.
+// - A heading or code block turns into a paragraph; a source block stays one.
 // - Otherwise the line joins the text line before it; an empty one after a block that
 //   isn't text is removed.
 DocPosition? joinBackward(Edit edit, int index) {
@@ -227,6 +235,7 @@ DocPosition? joinBackward(Edit edit, int index) {
     unwrapToggle(edit, index);
     return here;
   }
+  if (line.isSource) return null;
   if (line.kind != LineKind.paragraph) {
     edit.set(index, line.copyWith(kind: LineKind.paragraph));
     return here;
@@ -245,11 +254,13 @@ DocPosition? joinBackward(Edit edit, int index) {
   return after >= 0 ? DocPosition(doc[after].id, 0) : null;
 }
 
-// Delete at the end of text line `index`: the next text line joins it.
+// Delete at the end of text line `index`: the next text line joins it, unless its Markdown
+// would become plain text.
 DocPosition? joinForward(Edit edit, int index) {
   final doc = edit.doc;
   if (index + 1 >= doc.length || !doc[index + 1].isText) return null;
   final line = doc[index];
+  if (doc[index + 1].isSource && !line.isSource) return null;
   edit.splice(index, 2, [line.copyWith(inline: line.inline + doc[index + 1].inline)]);
   return DocPosition(line.id, line.length);
 }

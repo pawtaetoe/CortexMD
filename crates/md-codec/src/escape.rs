@@ -6,17 +6,12 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, WS, re, test};
-use crate::lexer::{opens_table, reference_label};
+use crate::js::{self, Regex, WS, re, test};
+use crate::lexer::{Labels, NextMatch, opens_table};
 
 // Inline math `$x$`, not followed by a digit or `$`.
 pub(crate) static INLINE_MATH: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"^\$([^{WS}$](?:[^$\n]*[^{WS}$])?)\$(?![0-9$])")));
-// `[` that would open a wikilink, link, reference, definition, or task box.
-static LINK_LIKE_BRACKET: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^\[(?:\[|[^\]\n]*\][(\[:]|[ xX]\])"));
 // Line starts that would reparse as a heading, list, rule, or block math.
 static BLOCK_START: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -26,8 +21,8 @@ static BLOCK_START: LazyLock<Regex> = LazyLock::new(|| {
 // A line that makes the text above it a heading.
 static UNDERLINE: LazyLock<Regex> = LazyLock::new(|| re(r"^ {0,3}(?:-+|=+)[ \t]*$"));
 static ALPHANUMERIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}]$"));
-// What a backslash escapes in a link destination or title.
-static PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{P}\p{S}]$"));
+// One character a backslash escapes, and that `*` and `_` read as punctuation.
+pub(crate) static PUNCTUATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{P}\p{S}]$"));
 // A destination holding any of these needs `<...>`.
 static BREAKS_BARE_DESTINATION: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"[{WS}\x00-\x1f]")));
@@ -68,12 +63,6 @@ impl<'a> OpenBrackets<'a> {
         }
     }
 
-    // Whether `text` starts with a reference to a definition.
-    fn starts_reference(&self, text: &str) -> bool {
-        !self.labels.is_empty()
-            && reference_label(text).is_some_and(|label| self.labels.contains(&label))
-    }
-
     fn open(&mut self, before: &str) {
         if self.count == 0 {
             self.leads_block = !self.past_start && js::is_blank(before);
@@ -91,6 +80,20 @@ impl<'a> OpenBrackets<'a> {
     }
 }
 
+// Whether the `[` at `at` would open a wikilink, link, reference, definition or task box.
+fn is_link_like(text: &str, at: usize, label_end: &mut NextMatch) -> bool {
+    if text[at + 1..].starts_with('[') {
+        return true;
+    }
+    let Some(end) = label_end.next(text, at + 1, &[']', '\n']) else {
+        return false;
+    };
+    ["](", "][", "]:"]
+        .iter()
+        .any(|link| text[end..].starts_with(link))
+        || matches!(&text[at + 1..=end], " ]" | "x]" | "X]")
+}
+
 // `escapeInlineText`:
 // - `in_link` escapes every bracket, so none ends a link label early.
 // - `before_wikilink` escapes a last `[`, which would join a wikilink right after the text.
@@ -101,12 +104,23 @@ pub(crate) fn escape_inline_text(
     before_wikilink: bool,
     brackets: &mut OpenBrackets<'_>,
 ) -> String {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
     let has_tilde_pair = text.matches('~').count() > 1;
+    let labels = (!brackets.labels.is_empty()).then(|| Labels::new(text));
+    let mut label_end = NextMatch::default();
+    let mut starts_link = |at: usize| {
+        is_link_like(text, at, &mut label_end)
+            // A reference to a definition.
+            || labels.as_ref().is_some_and(|labels| {
+                let reference = labels.reference(at);
+                reference.is_some_and(|r| brackets.labels.contains(&labels.key(&r)))
+            })
+    };
     let mut out = String::with_capacity(text.len() + 8);
-    for (i, &(at, c)) in chars.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| chars[p].1);
-        let next = chars.get(i + 1).map(|n| n.1);
+    let mut chars = text.char_indices().peekable();
+    let mut last = None;
+    while let Some((at, c)) = chars.next() {
+        let prev = last.replace(c);
+        let next = chars.peek().map(|n| n.1);
         match c {
             '*' | '`' => {
                 out.push('\\');
@@ -136,11 +150,7 @@ pub(crate) fn escape_inline_text(
             }
             '[' => {
                 let joins_wikilink = before_wikilink && next.is_none();
-                if in_link
-                    || joins_wikilink
-                    || test(&LINK_LIKE_BRACKET, &text[at..])
-                    || brackets.starts_reference(&text[at..])
-                {
+                if in_link || joins_wikilink || starts_link(at) {
                     out.push_str("\\[");
                 } else {
                     brackets.open(&text[..at]);

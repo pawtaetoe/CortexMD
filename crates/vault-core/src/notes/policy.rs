@@ -4,7 +4,7 @@ use serde_norway::Mapping;
 
 use crate::error::{Result, VaultError};
 use crate::notes::actor::{Actor, ActorKind};
-use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::envelope::{Envelope, WRITE_POLICY_KEY, frontmatter_str};
 use crate::notes::path::VaultPath;
 
 const APPEND_ONLY_HEADINGS: &[&str] = &["Session Log", "Decisions"];
@@ -54,7 +54,7 @@ impl WritePolicy {
             return Self::HumanLocked;
         }
         frontmatter
-            .and_then(|map| frontmatter_str(map, "write_policy"))
+            .and_then(|map| frontmatter_str(map, WRITE_POLICY_KEY))
             .and_then(Self::parse)
             .unwrap_or(Self::HumanLocked)
     }

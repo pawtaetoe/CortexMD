@@ -93,11 +93,16 @@ BlockType blockTypeOf(EditorDocument doc, int index) {
   };
 }
 
+// Whether line `index` can turn into `to`: a source block only goes in a quote or callout.
+bool canTurnInto(EditorDocument doc, int index, BlockType to) =>
+    !doc[index].isSource || to == BlockType.quote || to == BlockType.callout;
+
 // Turns text line `index` into a block of type `to`, out of the toggle or list item it
 // heads first; the caret stays at `offset`. Null when it is that already.
 DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   final doc = edit.doc;
   if (!doc[index].isText || blockTypeOf(doc, index) == to) return null;
+  if (!canTurnInto(doc, index, to)) return null;
   if (doc[index].isSummary) unwrapToggle(edit, index);
   final item = doc[index].itemDepth;
   if (item >= 1 && startsFrame(doc, index, item)) liftItem(edit, index);
@@ -110,6 +115,7 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   }
   final line = doc[index];
   final paragraph = line.copyWith(kind: LineKind.paragraph);
+  final quoted = line.isSource ? line : paragraph;
   final listType = _listTypeOf(to);
   final changed = switch (to) {
     BlockType.text => paragraph,
@@ -123,8 +129,8 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
       attrs: {'level': headingTypes.indexOf(to) + 1},
     ),
     BlockType.code => line.copyWith(kind: LineKind.code, attrs: const {'language': null}),
-    BlockType.quote => paragraph.withPath([...line.path, Frame('blockquote')]),
-    BlockType.callout => paragraph.withPath([
+    BlockType.quote => quoted.withPath([...line.path, Frame('blockquote')]),
+    BlockType.callout => quoted.withPath([
       ...line.path,
       Frame('callout', const {'kind': 'INFO', 'title': ''}),
     ]),
@@ -140,7 +146,8 @@ DocPosition? turnInto(Edit edit, int index, BlockType to, int offset) {
   } else {
     edit.set(index, changed);
   }
-  return DocPosition(line.id, offset.clamp(0, changed.length));
+  final caret = to == BlockType.code ? line.inline.slice(0, offset).asCode.length : offset;
+  return DocPosition(line.id, caret.clamp(0, changed.length));
 }
 
 // Puts block `node` in at line `index`: in place of an empty paragraph, which then follows

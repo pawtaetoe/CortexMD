@@ -537,6 +537,16 @@ void main() {
     expect(editor.lineAt(0).attrs?['language'], 'python');
   });
 
+  testWidgets('a source block offers no language, which would save it as code', (tester) async {
+    final page = doc([sourceBlock('> [[Plan]]')]);
+    final (editor, _) = await openPage(tester, page);
+
+    expect(find.text('Plain text'), findsNothing);
+
+    editor.setLanguage(editor.lineAt(0).id, 'js');
+    expect(bodyOf(editor), page);
+  });
+
   group('properties', () {
     testWidgets('a tag added in the bar saves with the body', (tester) async {
       final (_, backend) = await openPage(tester, doc([p('a')]));

@@ -415,6 +415,8 @@ abstract class _WorkspaceCore {
         _takeJoinLink();
       case 'sync-status':
         sync.heard(event.payload);
+      case 'unsaved-pages':
+        vaultNotices.unsavedHeard(event.payload);
       case 'space-removed':
         vaultNotices.spaceRemoved(event.payload);
       case 'presence':

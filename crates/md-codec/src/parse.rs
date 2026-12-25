@@ -4,11 +4,10 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, DOT, WS, captures, group, re, test};
-use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, Token, closing_html};
+use crate::js::{self, Regex, WS, captures, group, re, test};
+use crate::lexer::{Align, FENCE_LINE, Kind, Lexer, TASK_START, Token, closing_tags};
 use crate::links::{definitions_as_paragraphs, is_kept_definition, is_plain_link};
+use crate::meter;
 use crate::model::{
     CalloutAttrs, CellAttrs, CodeBlockAttrs, DetailsAttrs, Document, FileEmbedAttrs, HeadingAttrs,
     LinkAttrs, Mark, MathAttrs, Node, NodeKind, OrderedListAttrs, ReviewAttrs, TaskItemAttrs,
@@ -20,10 +19,8 @@ static TRAILING_BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| {
     let space = WS.replace(r"\n", "");
     re(&format!(r"\n[{space}]*(?:\n[{space}]*)+$"))
 });
-static TASK_ITEM_START: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^([{WS}]*)[-+*][{WS}]+\[([ xX])\][{WS}]+")));
 static TASK_ITEM_LINE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+({DOT}*)$")));
+    LazyLock::new(|| re(&format!(r"^[{WS}]*[-+*][{WS}]+\[([ xX])\][{WS}]+([^\n]*)$")));
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| re(r"&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|(lt|gt|quot|amp));"));
 
@@ -103,14 +100,15 @@ pub(crate) fn decode_entities(text: &str) -> String {
 }
 
 fn node(kind: NodeKind) -> Node {
+    // With what a growing list of nodes keeps free.
+    meter::charge(2 * size_of::<Node>());
     Node::from(kind)
 }
 
 fn text(text: impl Into<String>) -> Node {
-    node(NodeKind::Text {
-        text: text.into(),
-        marks: None,
-    })
+    let text = text.into();
+    meter::charge(text.len());
+    node(NodeKind::Text { text, marks: None })
 }
 
 // The source of a link kept as text.
@@ -143,18 +141,54 @@ fn align_name(align: Option<Align>) -> Option<String> {
 }
 
 // HTML is never parsed: it stays literal text (docs/03 §3).
-fn html_as_text(html: &str, block: bool) -> Option<Node> {
-    if js::is_blank(html) {
-        return None;
+fn html_as_text(html: &str, block: bool) -> Vec<Node> {
+    let source = js::trim_end(html);
+    if source.is_empty() {
+        return Vec::new();
     }
-    let text = js::trim_end(html);
-    if text.is_empty() {
-        return None;
-    }
-    Some(if block {
-        paragraph(vec![self::text(text)])
+    let content = with_wikilinks(source, source);
+    if block {
+        vec![paragraph(content)]
     } else {
-        self::text(text)
+        content
+    }
+}
+
+// `text` with the links of `source`, the same text as written, as links: as text they would
+// be escaped, and no longer hidden from a guest.
+fn with_wikilinks(text: &str, source: &str) -> Vec<Node> {
+    let mut content = Vec::new();
+    let mut from = 0;
+    for (start, link) in Lexer::wikilinks(source) {
+        if start > from {
+            content.push(self::text(&text[from..start]));
+        }
+        from = start + link.raw.len();
+        content.push(wikilink(&link));
+    }
+    if from < text.len() {
+        content.push(self::text(&text[from..]));
+    }
+    content
+}
+
+// A code span is one line once saved, so its links on a line of their own stay links.
+fn code_span(token: &Token) -> Vec<Node> {
+    if !token.raw.contains('\n') {
+        return vec![text(token.text.clone())];
+    }
+    let source = token.raw.trim_matches('`');
+    let padding = (source.len() - token.text.len()) / 2;
+    with_wikilinks(&token.text, &source[padding..source.len() - padding])
+}
+
+fn wikilink(token: &Token) -> Node {
+    node(NodeKind::Wikilink {
+        attrs: WikilinkAttrs {
+            target: token.target.clone(),
+            alias: token.alias.clone(),
+        },
+        marks: None,
     })
 }
 
@@ -199,6 +233,7 @@ fn split_empty_text(mut tokens: Vec<Token>) -> Vec<Token> {
 
 // Lexed text in a list item becomes a paragraph: as a bare text node,
 // text after a block in a tight item kept its escapes literally.
+#[inline(never)]
 fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
     split_empty_text(definitions_as_paragraphs(tokens).into_owned())
         .into_iter()
@@ -212,6 +247,7 @@ fn text_as_paragraphs(tokens: &[Token]) -> Vec<Token> {
 }
 
 // Splits trailing blank lines off tokens into their own space token.
+#[inline(never)]
 fn extract_absorbed_blank_lines(tokens: &[Token]) -> Vec<Cow<'_, Token>> {
     let mut out = Vec::with_capacity(tokens.len());
     for (index, token) in tokens.iter().enumerate() {
@@ -261,6 +297,11 @@ fn mark_for(token: &Token) -> Option<Mark> {
 
 // `applyMarkToContent`: marks go on text nodes only, innermost first.
 fn apply_mark(mark: &Mark, content: Vec<Node>) -> Vec<Node> {
+    let address = match mark {
+        Mark::Link { attrs } => attrs.href.len() + attrs.title.as_ref().map_or(0, String::len),
+        _ => 0,
+    };
+    meter::charge(content.len() * (2 * size_of::<Mark>() + address));
     content
         .into_iter()
         .map(|mut child| {
@@ -300,14 +341,43 @@ pub(crate) struct Parser {
 impl Parser {
     pub(crate) fn parse(markdown: &str) -> Document {
         let mut lexer = Lexer::new();
+        let before = meter::held();
         let tokens = lexer.lex(markdown);
+        let lexed = meter::held();
         let mut parser = Parser { lexer };
-        Document {
-            content: parser.parse_tokens(&tokens, true),
-        }
+        let content = parser.parse_tokens(&tokens, true);
+        meter::hold_only(before + meter::held() - lexed);
+        Document { content }
+    }
+
+    // `parse` of a text whose blocks stand on their own (`Lexer::lex_apart`), a few at a time.
+    // `each` gets the memory each part takes too, and returns what `lex_apart` asks for.
+    pub(crate) fn parse_apart(
+        markdown: &str,
+        mut each: impl FnMut(Document, usize) -> Option<usize>,
+    ) -> bool {
+        Lexer::lex_apart(markdown, |lexer, tokens, goes_on| {
+            let mut parser = Parser {
+                lexer: std::mem::take(lexer),
+            };
+            let before = meter::held();
+            let content = parser.parse_blocks(tokens, true, goes_on);
+            *lexer = parser.lexer;
+            each(Document { content }, meter::held() - before)
+        })
     }
 
     fn parse_tokens(&mut self, tokens: &[Token], implicit_paragraphs: bool) -> Vec<Node> {
+        self.parse_blocks(tokens, implicit_paragraphs, false)
+    }
+
+    // The nodes of `tokens`, with another block after them if it `goes_on`.
+    fn parse_blocks(
+        &mut self,
+        tokens: &[Token],
+        implicit_paragraphs: bool,
+        goes_on: bool,
+    ) -> Vec<Node> {
         let tokens = &*definitions_as_paragraphs(tokens);
         let tokens: Vec<Cow<'_, Token>> = if implicit_paragraphs {
             extract_absorbed_blank_lines(tokens)
@@ -330,12 +400,13 @@ impl Parser {
             }
             if implicit_paragraphs && token.kind == Kind::Space {
                 let separators = token.raw.matches("\n\n").count();
-                let at_edge = previous.is_none() || pointer >= non_space.len();
+                let at_edge = previous.is_none() || (pointer >= non_space.len() && !goes_on);
                 let count = if at_edge {
                     separators
                 } else {
                     separators.saturating_sub(1)
                 };
+                meter::charge(count * size_of::<Node>());
                 out.extend((0..count).map(|_| paragraph(Vec::new())));
                 continue;
             }
@@ -363,47 +434,49 @@ impl Parser {
     }
 
     fn parse_list_token(&mut self, token: &Token) -> Vec<Node> {
-        let is_task = |item: &Token| {
-            test(
-                &TASK_ITEM_START,
-                if item.raw.is_empty() {
-                    &item.text
-                } else {
-                    &item.raw
-                },
-            )
-        };
-        let has_task = token.items.iter().any(is_task);
-        let has_other = token.items.iter().any(|item| !is_task(item));
-        if token.items.is_empty() || !has_task || !has_other {
+        if !token.is_mixed() {
             return self.parse_with_handlers(token);
         }
 
-        let mut groups: Vec<(bool, Vec<Token>)> = Vec::new();
+        self.task_and_other_lists(token)
+            .iter()
+            .flat_map(|list| self.parse_token(list, false))
+            .collect()
+    }
+
+    // Each run of tasks and each of other items as a list of its own.
+    #[inline(never)]
+    fn task_and_other_lists(&mut self, token: &Token) -> Vec<Token> {
+        // Never the whole token per run, as many short runs would copy every item each time.
+        let list_of = |task: bool| {
+            let mut list = Token::new(if task { Kind::TaskList } else { Kind::List }, "");
+            list.depth = token.depth;
+            list.ordered = token.ordered;
+            list.start = token.start;
+            list.loose = token.loose;
+            list.type_marker = token.type_marker.clone();
+            list
+        };
+        let mut lists: Vec<(bool, Token)> = Vec::new();
         for item in &token.items {
-            let task = is_task(item);
+            let task = item.is_task_item();
             let processed = if task {
-                self.rebuild_task_item(item)
+                self.rebuild_task_item(item, token.depth)
             } else {
                 item.clone()
             };
-            match groups.last_mut() {
-                Some((kind, items)) if *kind == task => items.push(processed),
-                _ => groups.push((task, vec![processed])),
+            if lists.last().is_none_or(|(kind, _)| *kind != task) {
+                lists.push((task, list_of(task)));
+            }
+            if let Some((_, list)) = lists.last_mut() {
+                list.items.push(processed);
             }
         }
-        let mut out = Vec::new();
-        for (task, items) in groups {
-            let mut sub = token.clone();
-            sub.kind = if task { Kind::TaskList } else { Kind::List };
-            sub.items = items;
-            out.extend(self.parse_token(&sub, false));
-        }
-        out
+        lists.into_iter().map(|(_, list)| list).collect()
     }
 
-    // A task line inside a marked list, rebuilt from its raw text.
-    fn rebuild_task_item(&mut self, item: &Token) -> Token {
+    // A task line inside a marked list in `depth` containers, rebuilt from its raw text.
+    fn rebuild_task_item(&mut self, item: &Token, depth: usize) -> Token {
         let source = if item.raw.is_empty() {
             &item.text
         } else {
@@ -411,7 +484,8 @@ impl Parser {
         };
         let lines: Vec<&str> = source.split('\n').collect();
         let mut main = captures(&TASK_ITEM_LINE, lines[0])
-            .and_then(|c| group(&c, 2).map(str::to_string))
+            // As the JS codec, whose rule for this line stops at these separators.
+            .and_then(|c| group(&c, 2).map(|text| text.replace(['\u{2028}', '\u{2029}'], " ")))
             .unwrap_or_default();
         // A code fence on the marker line opens a block under an empty first line.
         let fence = test(&FENCE_LINE, &main).then(|| {
@@ -423,8 +497,8 @@ impl Parser {
             .into_iter()
             .chain(lines[1..].iter().copied())
             .collect();
-        let checked = captures(&TASK_ITEM_START, source)
-            .is_some_and(|c| group(&c, 2) == Some("x") || group(&c, 2) == Some("X"));
+        let checked = captures(&TASK_START, source)
+            .is_some_and(|c| group(&c, 1) == Some("x") || group(&c, 1) == Some("X"));
         let mut nested_tokens = Vec::new();
         if !js::is_blank(&nested.join("\n")) {
             let min_indent = nested
@@ -446,7 +520,7 @@ impl Parser {
                 .join("\n");
             let content = js::trim(&content);
             if !content.is_empty() {
-                nested_tokens = self.lexer.lex(&format!("{content}\n"));
+                nested_tokens = self.lexer.reread(&format!("{content}\n"), depth);
             }
         }
         let mut token = Token::new(Kind::TaskItem, "");
@@ -498,12 +572,13 @@ impl Parser {
             }
             Kind::Details => {
                 let body = self.parse_tokens(&tokens, true);
-                let summary = token.summary.borrow();
+                let summary = token.summary.as_ref().map(|summary| summary.borrow());
+                let summary = summary.as_deref().map_or(&[][..], Vec::as_slice);
                 NodeKind::Details {
                     attrs: DetailsAttrs { open: false },
                     content: Some(vec![
                         node(NodeKind::DetailsSummary {
-                            content: Some(self.parse_inline(&summary)),
+                            content: Some(self.parse_inline(summary)),
                         }),
                         node(NodeKind::DetailsContent {
                             content: Some(if body.is_empty() {
@@ -570,6 +645,7 @@ impl Parser {
             Kind::Code => NodeKind::CodeBlock {
                 attrs: CodeBlockAttrs {
                     language: token.lang.clone().filter(|lang| !lang.is_empty()),
+                    source: token.source,
                 },
                 content: Some(if token.text.is_empty() {
                     Vec::new()
@@ -601,13 +677,7 @@ impl Parser {
                 },
                 marks: None,
             },
-            Kind::Wikilink => NodeKind::Wikilink {
-                attrs: WikilinkAttrs {
-                    target: token.target.clone(),
-                    alias: token.alias.clone(),
-                },
-                marks: None,
-            },
+            Kind::Wikilink => return Some(vec![wikilink(token)]),
             // Marks at block level keep their content and lose the mark, as in JS.
             Kind::Strong
             | Kind::Em
@@ -643,9 +713,7 @@ impl Parser {
                     &token.text
                 },
                 token.block,
-            )
-            .into_iter()
-            .collect(),
+            ),
             Kind::Escape => vec![text(token.text.clone())],
             Kind::Space => Vec::new(),
             _ => self.parse_tokens(&tokens, implicit_paragraphs),
@@ -762,6 +830,7 @@ impl Parser {
 
     // `parseInlineTokens`, then adjacent text with equal marks merged.
     fn parse_inline(&mut self, tokens: &[Token]) -> Vec<Node> {
+        let closing = closing_tags(tokens);
         let mut result: Vec<Node> = Vec::new();
         let mut index = 0;
         while index < tokens.len() {
@@ -772,7 +841,7 @@ impl Parser {
                 Kind::Text => result.push(text(decode_entities(&token.text))),
                 Kind::Escape => result.push(text(token.text.clone())),
                 Kind::Html => {
-                    if let Some(close_at) = closing_html(tokens, index) {
+                    if let Some(close_at) = closing[index] {
                         let merged: String = tokens[index..=close_at]
                             .iter()
                             .map(|t| {
@@ -800,7 +869,7 @@ impl Parser {
                     let children = token.tokens.borrow();
                     if let Some(mark) = mark_for(token) {
                         let content = if token.kind == Kind::Codespan {
-                            vec![text(token.text.clone())]
+                            code_span(token)
                         } else {
                             self.parse_inline(&children)
                         };
@@ -815,27 +884,25 @@ impl Parser {
             index += 1;
         }
         let mut merged: Vec<Node> = Vec::with_capacity(result.len());
-        for item in result.into_iter().rev() {
-            if let Some(next) = merged.last_mut()
+        for item in result {
+            if let Some(last) = merged.last_mut()
                 && let (
                     NodeKind::Text {
-                        text: next_text,
-                        marks: next_marks,
+                        text: last_text,
+                        marks: last_marks,
                     },
                     NodeKind::Text { text, marks },
-                ) = (&mut next.kind, &item.kind)
+                ) = (&mut last.kind, &item.kind)
                 && marks_equal(
-                    next_marks.as_deref().unwrap_or(&[]),
+                    last_marks.as_deref().unwrap_or(&[]),
                     marks.as_deref().unwrap_or(&[]),
                 )
             {
-                *next_text = format!("{text}{next_text}");
-                *next_marks = marks.clone();
+                last_text.push_str(text);
                 continue;
             }
             merged.push(item);
         }
-        merged.reverse();
         merged
     }
 }

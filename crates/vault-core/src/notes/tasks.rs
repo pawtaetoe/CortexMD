@@ -1,7 +1,6 @@
 // Task list items and the Obsidian Tasks markers they carry (docs/01 §7): `📅` due, `⏳`
 // scheduled, `🛫` start, a priority emoji and `#tags`, all kept as plain text in the file.
 
-use crate::index::links::code_free_lines;
 use crate::notes::calendar::is_date;
 use crate::notes::envelope::Envelope;
 
@@ -75,11 +74,12 @@ pub struct Task {
     pub tags: Vec<String>,
 }
 
-// Tasks in `body` outside code; `first_line` is the body's first line in the file.
-pub(crate) fn tasks(body: &str, first_line: usize) -> Vec<Task> {
+// Tasks in `lines`, those of `body` outside code; `first_line` is the body's first line in the
+// file.
+pub(crate) fn tasks(body: &str, lines: &[(usize, &str)], first_line: usize) -> Vec<Task> {
     let mut found = Vec::new();
     let (mut line, mut counted) = (first_line, 0);
-    for (offset, text) in code_free_lines(body) {
+    for &(offset, text) in lines {
         line += body[counted..offset].matches('\n').count();
         counted = offset;
         let Some((done, content)) = task_item(text) else {
@@ -247,9 +247,12 @@ fn tags(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::code::code_free_lines;
 
     fn task(text: &str) -> Task {
-        tasks(text, 1).pop().expect("a task")
+        tasks(text, &code_free_lines(text), 1)
+            .pop()
+            .expect("a task")
     }
 
     #[test]
@@ -265,7 +268,7 @@ mod tests {
             + [ ] Bad date 📅 2026-12-40\n\
             -  [ ] Two spaces\n\
             - [/] In progress\n";
-        let found = tasks(body, 5);
+        let found = tasks(body, &code_free_lines(body), 5);
         let found: Vec<_> = found
             .iter()
             .map(|task| {

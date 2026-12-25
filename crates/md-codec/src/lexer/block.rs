@@ -1,16 +1,21 @@
 // marked's block loop (`Lexer.blockTokens`) and block tokenizers.
 
+use std::rc::Rc;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use super::extensions::{BlockStarts, escape_table_cell_pipes};
+use super::extensions::{BlockStarts, starts_container};
 use super::rules::{
-    ANY_LINE, BLOCK_CODE, BLOCKQUOTE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE,
-    PARAGRAPH, TABLE, TABLE_DELIMITER, TEXT,
+    ANY_LINE, BLOCK_CODE, DEF, FENCES, HEADING, HR, HTML, LHEADING, LIST, NEWLINE, PARAGRAPH,
+    TABLE, TABLE_DELIMITER, TEXT,
 };
+use super::table_header::HeaderCells;
 use super::{Align, Cell, Kind, Lexer, LinkDef, SharedUses, Token, shared};
-use crate::js::{self, captures, group, re, test};
+use crate::js::{self, Regex, captures, group, re, test};
+use crate::meter;
+
+// A table that needs more cells than this to fill its rows stays source, as a page of 100 KB
+// can ask for hundreds of millions.
+const MAX_FILLER_CELLS: usize = 100_000;
 
 // `src.substring(n)` for a token raw that is a prefix of `src`.
 pub(super) fn advance(src: &str, n: usize) -> &str {
@@ -21,16 +26,7 @@ pub(super) fn advance(src: &str, n: usize) -> &str {
     &src[n..]
 }
 
-// `s.substring(0, s.length - n)`, kept on a char boundary.
-fn cut_end(s: &str, n: usize) -> &str {
-    let mut end = s.len().saturating_sub(n);
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-fn first_line(s: &str) -> &str {
+pub(super) fn first_line(s: &str) -> &str {
     s.split('\n').next().unwrap_or("")
 }
 
@@ -99,6 +95,11 @@ fn is_hr_line(line: &str, max: usize) -> bool {
     count >= 3
 }
 
+// Whether a quote goes on or starts at `line`.
+pub(super) fn is_quote_line(line: &str) -> bool {
+    starts_after_indent(line, 3, &[">"])
+}
+
 fn starts_after_indent(line: &str, max: usize, prefixes: &[&str]) -> bool {
     after_indent(line, max).is_some_and(|rest| prefixes.iter().any(|p| rest.starts_with(p)))
 }
@@ -122,6 +123,68 @@ fn is_html_begin(line: &str, max: usize) -> bool {
         .find(['\r', '\u{2028}', '\u{2029}'])
         .unwrap_or(tail.len());
     tail[..line_end].contains('>')
+}
+
+// How far one block pass over a source is.
+pub(super) struct BlockPass<'a> {
+    source: &'a str,
+    src: &'a str,
+    starts: BlockStarts<'a>,
+    last_paragraph_clipped: bool,
+    // How much the last container took of what comes after the source.
+    taken: usize,
+}
+
+impl<'a> BlockPass<'a> {
+    pub(super) fn new(source: &'a str, last_paragraph_clipped: bool) -> Self {
+        Self {
+            source,
+            src: source,
+            starts: BlockStarts::new(source),
+            last_paragraph_clipped,
+            taken: 0,
+        }
+    }
+
+    // How many bytes of the source are still to be read.
+    pub(super) fn left(&self) -> usize {
+        self.src.len()
+    }
+
+    fn add_container(&mut self, token: Token, tokens: &mut Vec<Token>) {
+        self.taken = token.raw.len().saturating_sub(self.src.len());
+        self.src = advance(self.src, token.raw.len());
+        tokens.push(token);
+    }
+}
+
+// `src` and the unquoted lines after it as a code block, which keeps as written what is too
+// much to show.
+fn source_block(src: &str, lazy: &str) -> Token {
+    let raw = if lazy.is_empty() {
+        src.to_string()
+    } else {
+        format!("{src}\n{lazy}")
+    };
+    let mut token = Token::new(Kind::Code, raw);
+    token.text = js::trim_end(&token.raw).to_string();
+    token.source = true;
+    token
+}
+
+// The lines of `text` up to the first unquoted one after a quoted one.
+fn quoted_part(text: &str) -> &str {
+    let mut quoted = false;
+    let mut end = 0;
+    for line in text.split('\n') {
+        let is_quoted = is_quote_line(line);
+        if quoted && !is_quoted {
+            return &text[..end - 1];
+        }
+        quoted |= is_quoted;
+        end += line.len() + 1;
+    }
+    text
 }
 
 static LIST_ITEMS: LazyLock<[Regex; 5]> = LazyLock::new(|| {
@@ -266,20 +329,7 @@ pub(super) fn split_cells(row: &str, count: Option<usize>) -> Vec<String> {
 
 // Whether `header` over `delimiter` starts a table, which takes as many cells in both.
 pub(crate) fn opens_table(header: &str, delimiter: &str) -> bool {
-    table_columns(delimiter).is_some_and(|columns| {
-        !js::is_blank(header) && {
-            let cells = |row: &str| split_cells(row, None).len();
-            cells(header) == columns || cells(&escape_table_cell_pipes(header)) == columns
-        }
-    })
-}
-
-pub(super) fn starts_with_table(src: &str) -> bool {
-    let mut lines = src.split('\n');
-    lines
-        .next()
-        .zip(lines.next())
-        .is_some_and(|(header, delimiter)| opens_table(header, delimiter))
+    table_columns(delimiter).is_some_and(|columns| HeaderCells::new(header).has(0, columns))
 }
 
 // How many columns a table's delimiter row has; `None` for any other line.
@@ -311,57 +361,77 @@ impl Lexer {
         &mut self,
         source: &str,
         tokens: &mut Vec<Token>,
-        mut last_paragraph_clipped: bool,
+        last_paragraph_clipped: bool,
     ) {
-        let mut starts = BlockStarts::new(source);
-        let mut src = source;
+        self.block_tokens_before(source, tokens, last_paragraph_clipped, "");
+    }
+
+    // `block_tokens` of a quote's text, with the unquoted lines after it that a quote or list
+    // ending the text may take in. Returns how much of `\n{lazy}` one did.
+    fn block_tokens_before(
+        &mut self,
+        source: &str,
+        tokens: &mut Vec<Token>,
+        last_paragraph_clipped: bool,
+        lazy: &str,
+    ) -> usize {
+        // A copy of the text of what it is in, and what that holds of it.
+        meter::charge(2 * source.len());
+        let mut pass = BlockPass::new(source, last_paragraph_clipped);
         self.depth += 1;
-        let containers = !self.too_deep();
-        // Containers recurse here, so the big leaf frames stay off the stack.
-        while !src.is_empty() {
-            if containers && self.use_extensions && self.extension_block(&mut src, tokens) {
-                continue;
-            }
-            if self.leading_leaf_block(&mut src, tokens) {
-                continue;
-            }
-            if containers && self.container_block(&mut src, tokens) {
-                continue;
-            }
-            if self.trailing_leaf_block(
-                source,
-                &mut src,
-                tokens,
-                &mut starts,
-                &mut last_paragraph_clipped,
-            ) {
-                continue;
-            }
-            // marked throws here; every non-empty source matches `text` or `space`.
-            break;
-        }
+        let only_first = std::mem::take(&mut self.only_first);
+        while !(only_first && !tokens.is_empty()) && self.next_block(&mut pass, tokens, lazy) {}
         self.depth -= 1;
         self.top = true;
+        pass.taken
+    }
+
+    // Reads the block `pass` is at, which may go on with the last of `tokens`. False at the end.
+    pub(super) fn next_block(
+        &mut self,
+        pass: &mut BlockPass<'_>,
+        tokens: &mut Vec<Token>,
+        lazy: &str,
+    ) -> bool {
+        let src = pass.src;
+        if src.is_empty() {
+            return false;
+        }
+        let containers = !self.too_deep();
+        // Containers recurse here, so the big leaf frames stay off the stack.
+        if containers
+            && self.use_extensions
+            && let Some(token) = self.block_extension(src, &mut pass.starts, lazy)
+        {
+            pass.add_container(*token, tokens);
+            return true;
+        }
+        if self.leading_leaf_block(&mut pass.src, tokens) {
+            return true;
+        }
+        if containers && let Some(token) = self.container_block(src, &mut pass.starts, lazy) {
+            pass.add_container(*token, tokens);
+            return true;
+        }
+        if !containers && self.use_extensions && starts_container(src, &mut pass.starts) {
+            pass.add_container(source_block(src, lazy), tokens);
+            return true;
+        }
+        // marked throws where none is found; every non-empty source matches `text` or `space`.
+        self.trailing_leaf_block(pass, tokens)
     }
 
     #[inline(never)]
-    fn extension_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
-        let Some(token) = self.block_extension(src) else {
-            return false;
-        };
-        *src = advance(src, token.raw.len());
-        tokens.push(token);
-        true
-    }
-
-    #[inline(never)]
-    fn container_block(&mut self, src: &mut &str, tokens: &mut Vec<Token>) -> bool {
-        let Some(token) = self.blockquote(src).or_else(|| self.list(src)) else {
-            return false;
-        };
-        *src = advance(src, token.raw.len());
-        tokens.push(token);
-        true
+    fn container_block(
+        &mut self,
+        src: &str,
+        starts: &mut BlockStarts,
+        lazy: &str,
+    ) -> Option<Box<Token>> {
+        match starts.quote(src, lazy) {
+            Some(whole) => Some(self.blockquote(whole)),
+            None => self.list(src, lazy),
+        }
     }
 
     // Space, indented code, fences, heading and hr, in marked's order.
@@ -380,15 +450,11 @@ impl Lexer {
             *src = advance(src, token.raw.len());
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.text);
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.text);
+                }
+                // Links in it are read as links elsewhere, which a fence would end.
+                _ if !Self::wikilinks(&token.raw).is_empty() => {
+                    tokens.push(source_block(&token.raw, ""));
                 }
                 _ => tokens.push(token),
             }
@@ -406,16 +472,34 @@ impl Lexer {
         true
     }
 
+    // Adds lines to the paragraph or text `last`, whose inline tokens the last queue entry fills.
+    fn continue_text(&mut self, last: &mut Token, raw: &str, text: &str) {
+        if !last.raw.ends_with('\n') {
+            last.raw.push('\n');
+        }
+        last.raw.push_str(raw);
+        last.text.push('\n');
+        last.text.push_str(text);
+        if let Some((queued, tokens)) = self.queue.last_mut() {
+            if Rc::ptr_eq(tokens, &last.tokens) {
+                queued.push('\n');
+                queued.push_str(text);
+            } else {
+                queued.clone_from(&last.text);
+            }
+        }
+    }
+
     // Html, def, table, setext heading, paragraph and text, in marked's order.
     #[inline(never)]
-    fn trailing_leaf_block(
-        &mut self,
-        source: &str,
-        src: &mut &str,
-        tokens: &mut Vec<Token>,
-        starts: &mut BlockStarts,
-        last_paragraph_clipped: &mut bool,
-    ) -> bool {
+    fn trailing_leaf_block(&mut self, pass: &mut BlockPass<'_>, tokens: &mut Vec<Token>) -> bool {
+        let BlockPass {
+            source,
+            src,
+            starts,
+            last_paragraph_clipped,
+            ..
+        } = pass;
         if let Some(token) = Self::html(src) {
             *src = advance(src, token.raw.len());
             tokens.push(token);
@@ -425,15 +509,7 @@ impl Lexer {
             *src = advance(src, token.raw.len());
             match tokens.last_mut() {
                 Some(last) if matches!(last.kind, Kind::Paragraph | Kind::Text) => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.raw);
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.raw);
                 }
                 // A one-word footnote, which `[^1]` does not link to.
                 _ if tag.starts_with('^') => tokens.push(token),
@@ -445,14 +521,19 @@ impl Lexer {
                     });
                     // Another address under the same label is never referred to.
                     if link.href == token.href && link.title == token.title {
-                        token.uses = link.uses.clone();
+                        token.uses = Some(link.uses.clone());
                     }
                     tokens.push(token);
                 }
             }
             return true;
         }
-        if let Some(token) = self.builtin_table(src).or_else(|| self.lheading(src)) {
+        if let Some(token) = starts
+            .opens_table(src)
+            .then(|| self.builtin_table(src))
+            .flatten()
+            .or_else(|| starts.try_lheading(src, || self.lheading(src)))
+        {
             *src = advance(src, token.raw.len());
             tokens.push(token);
             return true;
@@ -474,16 +555,8 @@ impl Lexer {
         {
             match tokens.last_mut() {
                 Some(last) if *last_paragraph_clipped && last.kind == Kind::Paragraph => {
-                    if !last.raw.ends_with('\n') {
-                        last.raw.push('\n');
-                    }
-                    last.raw.push_str(&token.raw);
-                    last.text.push('\n');
-                    last.text.push_str(&token.text);
                     self.queue.pop();
-                    if let Some(entry) = self.queue.last_mut() {
-                        entry.0 = last.text.clone();
-                    }
+                    self.continue_text(last, &token.raw, &token.text);
                 }
                 _ => tokens.push(token.clone()),
             }
@@ -498,16 +571,8 @@ impl Lexer {
         *src = advance(src, token.raw.len());
         match tokens.last_mut() {
             Some(last) if last.kind == Kind::Text => {
-                if !last.raw.ends_with('\n') {
-                    last.raw.push('\n');
-                }
-                last.raw.push_str(&token.raw);
-                last.text.push('\n');
-                last.text.push_str(&token.text);
                 self.queue.pop();
-                if let Some(entry) = self.queue.last_mut() {
-                    entry.0 = last.text.clone();
-                }
+                self.continue_text(last, &token.raw, &token.text);
             }
             _ => tokens.push(token),
         }
@@ -560,113 +625,55 @@ impl Lexer {
         Some(Token::new(Kind::Hr, js::rtrim_char(group(&caps, 0)?, '\n')))
     }
 
-    pub(super) fn blockquote(&mut self, src: &str) -> Option<Token> {
-        let caps = captures(&BLOCKQUOTE, src)?;
-        let whole = js::rtrim_char(group(&caps, 0)?, '\n');
-        let mut lines: Vec<String> = whole.split('\n').map(str::to_string).collect();
-        let mut raw = String::new();
-        let mut text = String::new();
-        let mut tokens: Vec<Token> = Vec::new();
-
-        while !lines.is_empty() {
-            let mut in_blockquote = false;
-            let mut current = Vec::new();
-            let mut index = 0;
-            while index < lines.len() {
-                let line = &lines[index];
-                if starts_after_indent(line, 3, &[">"]) {
-                    current.push(line.clone());
-                    in_blockquote = true;
-                } else if !in_blockquote {
-                    current.push(line.clone());
-                } else {
-                    break;
-                }
-                index += 1;
-            }
-            lines.drain(..index);
-
-            let current_raw = current.join("\n");
-            let current_text = SETEXT_IN_QUOTE.replace_all(&current_raw, "\n    $1");
-            let current_text = QUOTE_MARKER.replace_all(&current_text, "").into_owned();
-            raw = if raw.is_empty() {
-                current_raw.clone()
-            } else {
-                format!("{raw}\n{current_raw}")
-            };
-            text = if text.is_empty() {
-                current_text.clone()
-            } else {
-                format!("{text}\n{current_text}")
-            };
+    // As marked, but a line is read once however many quotes it goes on in, and `raw` is the
+    // quote's own source: marked puts markers and text there twice for such lines.
+    fn blockquote(&mut self, whole: &str) -> Box<Token> {
+        let mut tokens = Vec::new();
+        let mut start = 0;
+        let mut end = 0;
+        while start < whole.len() {
+            let part = quoted_part(&whole[start..]);
+            end = start + part.len();
+            let lazy = whole.get(end + 1..).unwrap_or("");
+            let text = SETEXT_IN_QUOTE.replace_all(part, "\n    $1");
+            let text = QUOTE_MARKER.replace_all(&text, "");
 
             let top = self.top;
             self.top = true;
-            self.block_tokens(&current_text, &mut tokens, true);
+            end += self.block_tokens_before(&text, &mut tokens, true, lazy);
             self.top = top;
 
-            if lines.is_empty()
-                || !self.continue_quote(&mut lines, &mut raw, &mut text, &mut tokens)
-            {
-                break;
-            }
-        }
-
-        let mut token = Token::new(Kind::Blockquote, raw);
-        token.text = text;
-        token.tokens = shared(tokens);
-        Some(token)
-    }
-
-    // Lazy continuation of a quote's last nested quote or list; false stops.
-    // Kept apart from `blockquote` so its frame stays small while recursing.
-    #[inline(never)]
-    fn continue_quote(
-        &mut self,
-        lines: &mut Vec<String>,
-        raw: &mut String,
-        text: &mut String,
-        tokens: &mut [Token],
-    ) -> bool {
-        let Some(last) = tokens.last().cloned() else {
-            return false;
-        };
-        match last.kind {
-            Kind::Code => false,
-            Kind::Blockquote => {
-                let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
-                if let Some(new_token) = self.blockquote(&new_text)
-                    && let Some(slot) = tokens.last_mut()
-                {
-                    *raw = format!("{}{}", cut_end(raw, last.raw.len()), new_token.raw);
-                    *text = format!("{}{}", cut_end(text, last.text.len()), new_token.text);
-                    *slot = new_token;
+            start = end + 1;
+            match tokens.last() {
+                None => break,
+                Some(last) if matches!(last.kind, Kind::Code | Kind::Blockquote) => break,
+                // A list only our extension reads ends the quote.
+                Some(last) if last.kind == Kind::List => {
+                    if !test(&LIST, &last.raw) {
+                        break;
+                    }
+                    start = end;
                 }
-                false
+                _ => {}
             }
-            Kind::List => {
-                let new_text = format!("{}\n{}", last.raw, lines.join("\n"));
-                // marked throws when the continuation is no list for its own tokenizer.
-                let Some(new_token) = self.list(&new_text) else {
-                    return false;
-                };
-                let Some(slot) = tokens.last_mut() else {
-                    return false;
-                };
-                *raw = format!("{}{}", cut_end(raw, last.raw.len()), new_token.raw);
-                *text = format!("{}{}", cut_end(text, last.raw.len()), new_token.raw);
-                *lines = advance(&new_text, new_token.raw.len())
-                    .split('\n')
-                    .map(str::to_string)
-                    .collect();
-                *slot = new_token;
-                true
-            }
-            _ => true,
         }
+        let mut token = Token::new(Kind::Blockquote, &whole[..end]);
+        token.tokens = shared(tokens);
+        Box::new(token)
     }
 
-    pub(super) fn list(&mut self, src: &str) -> Option<Token> {
+    pub(super) fn list(&mut self, src: &str, lazy: &str) -> Option<Box<Token>> {
+        let mut list = Self::split_list(src)?;
+        if !lazy.is_empty() && list.raw.len() == src.len() {
+            return self.list(&format!("{src}\n{lazy}"), "");
+        }
+        self.fill_list(&mut list);
+        Some(list)
+    }
+
+    // A list whose items are not lexed yet.
+    #[inline(never)]
+    fn split_list(src: &str) -> Option<Box<Token>> {
         let caps = captures(&LIST, src)?;
         let bull = js::trim(group(&caps, 1)?).to_string();
         let ordered = bull.chars().count() > 1;
@@ -786,64 +793,31 @@ impl Lexer {
         last.raw = js::trim_end(&last.raw).to_string();
         last.text = js::trim_end(&last.text).to_string();
         list.raw = js::trim_end(&list.raw).to_string();
+        Some(Box::new(list))
+    }
 
+    fn fill_list(&mut self, list: &mut Token) {
+        list.depth = self.depth;
+        let rebuilt = self.rereads && list.is_mixed();
         for index in 0..list.items.len() {
+            if rebuilt && list.items[index].is_task_item() {
+                continue;
+            }
             self.top = false;
-            let item_text = list.items[index].text.clone();
+            let item_text = std::mem::take(&mut list.items[index].text);
             let mut item_tokens = Vec::new();
             self.block_tokens(&item_text, &mut item_tokens, false);
-            let item = &mut list.items[index];
-            if item.task {
-                item.text = strip_task_box(&item.text);
-                if let Some(first) = item_tokens.first_mut()
-                    && matches!(first.kind, Kind::Text | Kind::Paragraph)
-                {
-                    first.raw = strip_task_box(&first.raw);
-                    first.text = strip_task_box(&first.text);
-                    if let Some(entry) = self
-                        .queue
-                        .iter_mut()
-                        .rev()
-                        .find(|(src, _)| is_task_text(src))
-                    {
-                        entry.0 = strip_task_box(&entry.0);
-                    }
-                }
-                if let Some(checkbox_raw) = task_checkbox(&item.raw) {
-                    let mut checkbox = Token::new(Kind::Checkbox, format!("{checkbox_raw} "));
-                    checkbox.checked = Some(checkbox_raw != "[ ]");
-                    item.checked = checkbox.checked;
-                    if list.loose {
-                        match item_tokens.first_mut() {
-                            Some(first) if matches!(first.kind, Kind::Paragraph | Kind::Text) => {
-                                first.raw = format!("{}{}", checkbox.raw, first.raw);
-                                first.text = format!("{}{}", checkbox.raw, first.text);
-                                first.tokens.borrow_mut().insert(0, checkbox);
-                            }
-                            _ => {
-                                let mut paragraph =
-                                    Token::new(Kind::Paragraph, checkbox.raw.clone());
-                                paragraph.text = checkbox.raw.clone();
-                                paragraph.tokens = shared(vec![checkbox]);
-                                item_tokens.insert(0, paragraph);
-                            }
-                        }
-                    } else {
-                        item_tokens.insert(0, checkbox);
-                    }
-                }
-            }
-            if !list.loose {
-                list.loose = item_tokens
-                    .iter()
-                    .any(|t| t.kind == Kind::Space && test(&ANY_LINE, &t.raw));
-            }
-            item.tokens = shared(item_tokens);
+            list.items[index].text = item_text;
+            self.finish_item(list, index, item_tokens);
         }
 
         if list.loose {
             for item in &mut list.items {
                 item.loose = true;
+                // The list all tokens without any share may be in use, by a reread of one of them.
+                if item.tokens.borrow().is_empty() {
+                    continue;
+                }
                 for token in item.tokens.borrow_mut().iter_mut() {
                     if token.kind == Kind::Text {
                         token.kind = Kind::Paragraph;
@@ -851,7 +825,57 @@ impl Lexer {
                 }
             }
         }
-        Some(list)
+    }
+
+    #[inline(never)]
+    fn finish_item(&mut self, list: &mut Token, index: usize, mut item_tokens: Vec<Token>) {
+        let loose = list.loose;
+        let item = &mut list.items[index];
+        if item.task {
+            item.text = strip_task_box(&item.text);
+            if let Some(first) = item_tokens.first_mut()
+                && matches!(first.kind, Kind::Text | Kind::Paragraph)
+            {
+                first.raw = strip_task_box(&first.raw);
+                first.text = strip_task_box(&first.text);
+                if let Some(entry) = self
+                    .queue
+                    .iter_mut()
+                    .rev()
+                    .find(|(src, _)| is_task_text(src))
+                {
+                    entry.0 = strip_task_box(&entry.0);
+                }
+            }
+            if let Some(checkbox_raw) = task_checkbox(&item.raw) {
+                let mut checkbox = Token::new(Kind::Checkbox, format!("{checkbox_raw} "));
+                checkbox.checked = Some(checkbox_raw != "[ ]");
+                item.checked = checkbox.checked;
+                if loose {
+                    match item_tokens.first_mut() {
+                        Some(first) if matches!(first.kind, Kind::Paragraph | Kind::Text) => {
+                            first.raw = format!("{}{}", checkbox.raw, first.raw);
+                            first.text = format!("{}{}", checkbox.raw, first.text);
+                            first.lead_with(checkbox);
+                        }
+                        _ => {
+                            let mut paragraph = Token::new(Kind::Paragraph, checkbox.raw.clone());
+                            paragraph.text = checkbox.raw.clone();
+                            paragraph.tokens = shared(vec![checkbox]);
+                            item_tokens.insert(0, paragraph);
+                        }
+                    }
+                } else {
+                    item_tokens.insert(0, checkbox);
+                }
+            }
+        }
+        let parted = !loose
+            && item_tokens
+                .iter()
+                .any(|t| t.kind == Kind::Space && test(&ANY_LINE, &t.raw));
+        item.tokens = shared(item_tokens);
+        list.loose = loose || parted;
     }
 
     fn html(src: &str) -> Option<Token> {
@@ -886,10 +910,6 @@ impl Lexer {
     }
 
     pub(super) fn builtin_table(&mut self, src: &str) -> Option<Token> {
-        // First, as the rule reads every row.
-        if !starts_with_table(src) {
-            return None;
-        }
         let caps = captures(&TABLE, src)?;
         let delimiter = group(&caps, 2)?;
         if !delimiter.contains([':', '|']) {
@@ -920,11 +940,17 @@ impl Lexer {
         let mut token = Token::new(Kind::Table, group(&caps, 0)?);
         token.align = aligns.iter().map(|a| align_of(a)).collect();
         // GFM drops cells past the header's; they get columns of their own, so none is lost.
-        let columns = rows
-            .iter()
-            .map(|row| split_cells(row, None))
-            .filter_map(|cells| cells.iter().rposition(|cell| !cell.is_empty()))
-            .fold(headers.len(), |columns, last| columns.max(last + 1));
+        let mut columns = headers.len();
+        let mut written = 0;
+        for row in &rows {
+            let cells = split_cells(row, None);
+            let last = cells.iter().rposition(|cell| !cell.is_empty());
+            columns = columns.max(last.map_or(0, |last| last + 1));
+            written += cells.len();
+        }
+        if (columns * rows.len()).saturating_sub(written) > MAX_FILLER_CELLS {
+            return Some(source_block(group(&caps, 0)?, ""));
+        }
         headers.resize(columns, String::new());
         token.align.resize(columns, None);
         for header in &headers {

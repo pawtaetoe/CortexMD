@@ -6,6 +6,8 @@ import { ListMarkers, isNumber, markerLine } from './listMarkers.js'
 const TOGGLE_START = /^<details>[ \t]*\n<summary>.*?<\/summary>[ \t]*(?:\n|$)/
 const COLUMN_WIDTHS = /^<!-- column-widths:(?: +(?:[0-9]+|-))+ -->[ \t]*$/
 const FILE_EMBED = /^!\[\[[^\]|\n]+(?:\|[^\]\n]+)?\]\][ \t]*$/
+const TASK_ITEM = /^\s*[-+*]\s+\[[ xX]\]\s+/
+const BLOCK_MATH = /^\$\$[^$]+\$\$/
 // A heading, bullet item, code fence or block math.
 const BLOCK_START = /^(?:#{1,6}(?:\s|$)|[-+*]\s+|```|~~~|\$\$)/
 const DIVIDER = /^(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/
@@ -44,6 +46,17 @@ function startsOtherBlock(lines, at) {
     startsTable(line, next) ||
     startsToggle(line, next?.trimStart()) ||
     (next !== undefined && COLUMN_WIDTHS.test(line))
+  )
+}
+
+// Whether `src` starts with a block past the nesting cap opens none of. `rules` are marked's.
+export function startsContainer(src, { blockquote, list }) {
+  const lines = src.split('\n', 64)
+  return (
+    startsItem(lines, 0) !== false ||
+    [blockquote, list, TASK_ITEM, TOGGLE_START, BLOCK_MATH].some((rule) => rule.test(src)) ||
+    FILE_EMBED.test(lines[0]) ||
+    (lines.length > 1 && COLUMN_WIDTHS.test(lines[0]))
   )
 }
 

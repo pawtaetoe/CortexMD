@@ -14,11 +14,12 @@ export const CanonicalLink = Link.extend({
   },
 
   renderMarkdown(node, h) {
-    const href = node.attrs?.href ?? ''
-    const title = node.attrs?.title
-    const destination = title
-      ? `${linkDestination(href)} ${linkTitle(title)}`
-      : linkDestination(href)
-    return `[${h.renderChildren(node)}](${destination})`
+    return `[${h.renderChildren(node)}${linkEnd(node.attrs ?? {})}`
   },
 })
+
+// What follows the text of a link to `href`.
+export function linkEnd({ href, title }) {
+  const address = linkDestination(href ?? '')
+  return `](${title ? `${address} ${linkTitle(title)}` : address})`
+}

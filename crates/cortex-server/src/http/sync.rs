@@ -153,8 +153,17 @@ pub async fn put_file(
     let base = hash_header(&headers, BASE_HASH_HEADER)?;
     let upload = Upload::receive(&root, body).await?;
     let bytes = blocking(move || upload.verified(&expected)).await?;
+    let directory = Arc::clone(&state.directory);
     let pushed = on_vault(&service, move |vault| {
-        vault.sync_push(&path, &bytes, base.as_ref(), &actor)
+        match vault.sync_push(&path, &bytes, base.as_ref(), &actor) {
+            // No guest can see what it would put in code.
+            Err(VaultError::Conflict { .. })
+                if path.is_note() && !directory.guests_see(&vault_id, vault, &path) =>
+            {
+                vault.sync_push_unshared(&path, &bytes, base.as_ref(), &actor)
+            }
+            pushed => pushed,
+        }
     })
     .await?;
     Ok(Json(PushReply::from(&pushed)))

@@ -8,7 +8,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_norway::{Mapping, Value as Yaml};
-use vault_core::RepoName;
+use vault_core::{RepoName, read_yaml};
 
 use super::{Admin, AdminError, AdminResult, PAGE_SIZE, REPO_SCOPE, segment};
 use crate::api::{ApiRequest, Method};
@@ -143,7 +143,7 @@ impl Admin<'_> {
 // The inputs `workflow_dispatch` takes, or None when the workflow doesn't take it (or its
 // file isn't YAML).
 fn dispatch_inputs(text: &str) -> Option<Vec<WorkflowInput>> {
-    let file: Yaml = serde_norway::from_str(text).ok()?;
+    let file: Yaml = read_yaml(text).ok()?;
     let file = file.as_mapping()?;
     // YAML 1.1 readers turn a bare `on` key into `true`.
     let on = file

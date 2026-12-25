@@ -133,11 +133,17 @@ class PageLinks {
     }
     if (count == 0 || !await ask(count)) return;
     final paths = {for (final page in view.value.mentioning) page.path};
-    await _linking(paths, () async {
-      final changes = await backend.linkAllMentions(path);
-      final pages = changes.length == 1 ? '1 page' : '${changes.length} pages';
-      _done('Linked mentions of “${title.value}” on $pages.', changes);
-    });
+    List<LinkedChange>? linked;
+    await _linking(paths, () async => linked = await backend.linkAllMentions(path));
+    final changes = linked;
+    if (changes == null) return;
+    if (changes.isEmpty) {
+      notices?.say('No mention of “${title.value}” could be linked.');
+      return;
+    }
+    final pages = changes.length == 1 ? '1 page' : '${changes.length} pages';
+    final left = view.value.mentioning.isEmpty ? '' : ' Some are left in the list.';
+    _done('Linked mentions of “${title.value}” on $pages.$left', changes);
   }
 
   Future<void> _linking(Set<String> paths, Future<void> Function() write) async {

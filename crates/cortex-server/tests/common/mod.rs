@@ -492,3 +492,17 @@ pub async fn bytes(response: Response<Body>) -> Vec<u8> {
         .to_bytes()
         .to_vec()
 }
+
+// Frontmatter lines whose parse takes minutes without `read_yaml`'s limits.
+pub fn slow_frontmatter() -> [String; 3] {
+    let aliases = format!(
+        "a: &a [{}]\nb: [{}]\n",
+        "1, ".repeat(9_000),
+        "*a, ".repeat(9_000)
+    );
+    [
+        "x: [[[\n".repeat(15_000),
+        format!("x: {}\n", "[".repeat(100_000)),
+        aliases,
+    ]
+}

@@ -126,10 +126,10 @@ extension EditorBlocks on EditorController {
     return true;
   }
 
-  // Sets code line `lineId`'s language; null for none.
+  // Sets code line `lineId`'s language; null for none. A source block has none.
   void setLanguage(int lineId, String? language) {
     final index = _doc.indexOf(lineId);
-    if (index < 0 || _doc[index].kind != LineKind.code) return;
+    if (index < 0 || _doc[index].kind != LineKind.code || _doc[index].isSource) return;
     final edit = Edit(_doc)..set(index, _doc[index].copyWith(attrs: {'language': language}));
     _commit(edit, EditKind.other, _here, _here);
   }

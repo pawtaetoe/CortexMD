@@ -7,7 +7,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, Annotation, DueFilter, EventDates, ListedTask, Moved, NoteDraft,
+    Actor, ActorKind, Annotation, DueFilter, EventDates, LinkCheck, ListedTask, Moved, NoteDraft,
     ProjectedEdit, RevHash, ReviewMode, SavedView, SearchFilter, SectionMode, SessionLog,
     TaskQuery, TaskStatus, Vault, VaultError, VaultPath, ViewQuery, YamlMapping, is_date,
     view_value,
@@ -16,6 +16,7 @@ use vault_core::{
 use crate::clock::Clock;
 use crate::github_host::GitHubHost;
 use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
+use crate::links::{self, Checked};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
@@ -268,10 +269,13 @@ impl CortexMcp {
                     };
                     let guest = slug_path(path);
                     let owner = lens.new_page(side, guest)?;
-                    draft.body = lens.projection.unproject(&draft.body, &[]);
+                    let sent = draft.body;
+                    draft.body = lens.projection.unproject(&sent, &[])?;
+                    let at = format!("{guest}.md");
+                    vault.check_links(&lens.projection, &at, &sent, &draft.body, &[])?;
                     let (path, _) = vault
                         .create_note(&owner, &draft, actor)
-                        .map_err(|error| error.naming(&format!("{guest}.md")))?;
+                        .map_err(|error| error.naming(&at))?;
                     guest_written(vault, side, lens, &path)
                 },
             )
@@ -308,7 +312,6 @@ impl CortexMcp {
         &self,
         Parameters(params): Parameters<PatchSectionParams>,
     ) -> CallToolResult {
-        let expected = rev_hash(&params.rev_hash);
         let result = self
             .on_parsed(
                 &params.path,
@@ -318,8 +321,11 @@ impl CortexMcp {
                         PatchMode::Replace => SectionMode::Replace,
                         PatchMode::Append => SectionMode::Append,
                     };
-                    let (heading, content, expected) =
-                        (&params.heading, &params.content, &expected?);
+                    let (heading, content, expected) = (
+                        &params.heading,
+                        &params.content,
+                        &rev_hash(&params.rev_hash)?,
+                    );
                     let rev = match lens {
                         Some(lens) => {
                             let edit = ProjectedEdit::PatchSection {
@@ -344,7 +350,6 @@ impl CortexMcp {
         description = "Reviews a note without rewriting it: wraps each annotation's quote in <mark data-c=\"cN\"> and adds its comment (and in suggest mode its suggested replacement) to the review block at the end, as one write, if rev_hash is still current and write_policy allows (not human_locked). A quote matching 0 or several places fails with AMBIGUOUS_QUOTE naming it. Returns the new rev_hash and the comment ids."
     )]
     async fn kb_review_note(&self, Parameters(params): Parameters<ReviewParams>) -> CallToolResult {
-        let expected = rev_hash(&params.rev_hash);
         let result = self
             .on_parsed(
                 &params.path,
@@ -366,6 +371,7 @@ impl CortexMcp {
                             suggestion: annotation.suggestion,
                         })
                         .collect();
+                    let expected = rev_hash(&params.rev_hash)?;
                     let (rev, ids) = match lens {
                         Some(lens) => {
                             let edit = ProjectedEdit::Review {
@@ -373,9 +379,9 @@ impl CortexMcp {
                                 annotations: &annotations,
                             };
                             let owner = lens.commentable(side, &path)?;
-                            vault.guest_edit(&owner, &edit, &expected?, &lens.projection, actor)?
+                            vault.guest_edit(&owner, &edit, &expected, &lens.projection, actor)?
                         }
-                        None => vault.review_note(&path, &expected?, mode, &annotations, actor)?,
+                        None => vault.review_note(&path, &expected, mode, &annotations, actor)?,
                     };
                     Ok(json!({
                         "path": side.name(path.as_str()),
@@ -392,26 +398,25 @@ impl CortexMcp {
         description = "Moves a note with its sub-pages to new_path and rewrites every [[link]] to them, all or nothing. Refused with POLICY_DENIED when the note or a linking note's write_policy forbids it."
     )]
     async fn kb_move_note(&self, Parameters(params): Parameters<MoveNoteParams>) -> CallToolResult {
-        let expected = rev_hash(&params.rev_hash);
         let sides = self.host.sides().await;
-        let to = resolve(&sides, &params.new_path).map(|(side, to)| (side, note_path(to)));
         let result = self
             .on_parsed(
                 &params.path,
                 Access::Write,
                 move |vault, actor, side, from, lens| {
-                    let (to_side, to) = to?;
+                    let (to_side, to) = resolve(&sides, &params.new_path)?;
                     if &to_side != side {
                         let message =
                             "a note moves within its own side; new_path must name the same one";
                         return Err(ToolError::Invalid(message.to_owned()));
                     }
+                    let (to, expected) = (note_path(to)?, rev_hash(&params.rev_hash)?);
                     let Some(lens) = lens else {
-                        let moved = vault.move_note(&from, &to?, &expected?, actor)?;
+                        let moved = vault.move_note(&from, &to, &expected, actor)?;
                         let reply = moved_json(side, &moved, |path| path.to_owned());
                         return Ok((reply, side.clone(), moved));
                     };
-                    let moved = guest_move(vault, actor, side, lens, &from, &to?, &expected?)?;
+                    let moved = guest_move(vault, actor, side, lens, &from, &to, &expected)?;
                     let reply = moved_json(side, &moved, |path| lens.guest(path));
                     // A shared page's moves leave the user's own links as they are.
                     Ok((reply, side.clone(), Vec::new()))
@@ -740,18 +745,18 @@ impl CortexMcp {
         &self,
         Parameters(params): Parameters<MoveEventParams>,
     ) -> CallToolResult {
-        let expected = rev_hash(&params.rev_hash);
         let result = self
             .on_parsed(
                 &params.path,
                 Access::Write,
                 move |vault, actor, side, path, lens| {
+                    let expected = rev_hash(&params.rev_hash)?;
                     let rev = match lens {
                         Some(lens) => {
                             let edit = ProjectedEdit::MoveEvent { date: &params.date };
-                            guest_edit(vault, actor, side, &path, lens, &edit, &expected?)?.0
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected)?.0
                         }
-                        None => vault.move_event(&path, &params.date, &expected?, actor)?,
+                        None => vault.move_event(&path, &params.date, &expected, actor)?,
                     };
                     Ok(written(side, &path, &rev))
                 },
@@ -767,19 +772,19 @@ impl CortexMcp {
         &self,
         Parameters(params): Parameters<SetTaskDoneParams>,
     ) -> CallToolResult {
-        let expected = rev_hash(&params.rev_hash);
         let result = self
             .on_parsed(
                 &params.path,
                 Access::Write,
                 move |vault, actor, side, path, lens| {
                     let (line, done) = (params.line, params.done);
+                    let expected = rev_hash(&params.rev_hash)?;
                     let rev = match lens {
                         Some(lens) => {
                             let edit = ProjectedEdit::SetTaskDone { line, done };
-                            guest_edit(vault, actor, side, &path, lens, &edit, &expected?)?.0
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected)?.0
                         }
-                        None => vault.set_task_done(&path, line, &expected?, done, actor)?,
+                        None => vault.set_task_done(&path, line, &expected, done, actor)?,
                     };
                     Ok(written(side, &path, &rev))
                 },
@@ -829,23 +834,47 @@ impl CortexMcp {
     }
 
     // `on_side` for a tool addressing a page by `path`, on the side its prefix names, with
-    // the path inside that side.
+    // the path inside that side. Done again once a guest's links in what it writes are checked.
     async fn on_addressed<T: Send + 'static>(
         &self,
         path: &str,
         access: Access,
         work: impl FnOnce(&mut Vault, &Actor, &Side, &str, Option<&GuestLens>) -> ToolResult<T>
+        + Clone
         + Send
         + 'static,
     ) -> ToolResult<T> {
         let sides = self.host.sides().await;
         let (side, path) = resolve(&sides, path)?;
-        let path = path.to_owned();
-        let named = side.clone();
-        self.on_side(side, access, move |vault, actor, lens| {
-            work(vault, actor, &named, &path, lens)
-        })
-        .await
+        for _ in 0..links::MAX_TRIES {
+            let (named, inside, work) = (side.clone(), path.to_owned(), work.clone());
+            let result = self
+                .on_side(side.clone(), access, move |vault, actor, lens| {
+                    work(vault, actor, &named, &inside, lens)
+                })
+                .await;
+            let check = match result {
+                Err(ToolError::Vault(VaultError::LinksUnchecked(check))) => *check,
+                result => return result,
+            };
+            let passed = match links::passed(check, &self.identity.user).await {
+                Checked::Passed(id) => id,
+                Checked::Failed => return Err(LinkCheck::refusal(&side.name(path)).into()),
+                Checked::TooLarge => return Err(VaultError::PageTooLarge.into()),
+                Checked::TooSlow => return Err(VaultError::PageTooSlow.into()),
+                Checked::Faulty => return Err(VaultError::LinksUncheckable.into()),
+                Checked::Busy => break,
+            };
+            self.on_side(side.clone(), access, move |vault, _, _| {
+                vault.links_passed(passed);
+                Ok::<_, ToolError>(())
+            })
+            .await?;
+        }
+        Err(ToolError::Invalid(format!(
+            "{} keeps changing; re-read it and retry",
+            side.name(path)
+        )))
     }
 
     // `on_addressed` with the path parsed as a note or attachment.
@@ -854,6 +883,7 @@ impl CortexMcp {
         path: &str,
         access: Access,
         work: impl FnOnce(&mut Vault, &Actor, &Side, VaultPath, Option<&GuestLens>) -> ToolResult<T>
+        + Clone
         + Send
         + 'static,
     ) -> ToolResult<T> {

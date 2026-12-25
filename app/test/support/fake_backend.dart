@@ -684,6 +684,8 @@ class FakeBackend implements Backend {
   // Pages linking to each page; pages naming each without a link, in the index's order.
   final linking = <String, List<LinkingPage>>{};
   final mentioning = <String, List<MentioningPage>>{};
+  // Pages whose mentions Link all leaves, as a link there would be text.
+  final unlinkable = <String>{};
   // Link it and Link all, as (page, rev, start, target) and targets; pages undone.
   final linkedMentions = <(String, String, int, String)>[];
   final linkedAll = <String>[];
@@ -738,8 +740,10 @@ class FakeBackend implements Backend {
     _maybeFail();
     linkedAll.add(target);
     final pages = mentioning.remove(target) ?? const [];
+    final left = pages.where((page) => unlinkable.contains(page.path)).toList();
+    if (left.isNotEmpty) mentioning[target] = left;
     return [
-      for (final page in pages)
+      for (final page in pages.where((page) => !left.contains(page)))
         LinkedChange(path: page.path, before: page.rev, after: '${page.rev}+'),
     ];
   }

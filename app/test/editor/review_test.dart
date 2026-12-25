@@ -154,6 +154,40 @@ void main() {
     expect(find.byType(ThreadCard), findsOneWidget);
   });
 
+  testWidgets('code and page links can not be commented on, as their words may be elsewhere', (
+    tester,
+  ) async {
+    final (editor, _) = await openPage(tester, {
+      'type': 'doc',
+      'content': [
+        {
+          'type': 'paragraph',
+          'content': [
+            _text('The plan: '),
+            {
+              'type': 'text',
+              'text': 'plan',
+              'marks': [
+                {'type': 'code'},
+              ],
+            },
+            _text(' and '),
+            {
+              'type': 'wikilink',
+              'attrs': {'target': 'plan', 'alias': null},
+            },
+            _text(' now.'),
+          ],
+        },
+      ],
+    }, backend: _reviewed());
+    final line = editor.idAt(0);
+    for (final (from, to, passage) in [(4, 8, 'plan'), (10, 14, null), (15, 24, null)]) {
+      editor.setSelection(DocSelection(DocPosition(line, from), DocPosition(line, to)));
+      expect(editor.selectedPassage(), passage);
+    }
+  });
+
   testWidgets('a line with a thread shows its icon in the margin, which opens it', (tester) async {
     await openPage(tester, _body, backend: _reviewed());
     expect(find.byType(ThreadIcon), findsOneWidget);

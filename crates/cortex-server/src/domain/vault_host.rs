@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use tokio::runtime::Handle;
-use tokio::sync::mpsc;
-use vault_core::{Actor, ActorKind, Committed, Vault, VaultError, VaultService};
+use tokio::sync::{Semaphore, mpsc};
+use vault_core::{Actor, ActorKind, Committed, Vault, VaultError, VaultGone, VaultService};
 
 use crate::config::DataDir;
 use crate::db::users::UserRow;
@@ -86,6 +86,25 @@ pub struct HostedVault {
     pub root: PathBuf,
     pub owner: UserRow,
     pub service: Arc<VaultService>,
+    guest_turn: Arc<Semaphore>,
+}
+
+impl HostedVault {
+    // `service.run` for a guest's work: one at a time, so however much guests send, others
+    // wait for one piece of it at most.
+    pub async fn run_for_guest<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Vault) -> T + Send + 'static,
+    ) -> Result<T, VaultGone> {
+        let turn = Arc::clone(&self.guest_turn).acquire_owned().await;
+        let turn = turn.map_err(|_| VaultGone)?;
+        self.service
+            .run(move |vault| {
+                let _turn = turn;
+                work(vault)
+            })
+            .await
+    }
 }
 
 // Background parts, stopped once on shutdown.
@@ -253,6 +272,7 @@ impl VaultHost {
             root,
             owner,
             service,
+            guest_turn: Arc::new(Semaphore::new(1)),
         }))
     }
 
@@ -351,5 +371,58 @@ async fn adopt_since_last_start(service: &VaultService, owner: &str) {
             Ok(Err(error)) => tracing::error!(%error, "Couldn't keep outside changes in history"),
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn others_wait_for_one_piece_of_guest_work_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::open(dir.path(), &dir.path().join("index")).unwrap();
+        let hosted = Arc::new(HostedVault {
+            vault_id: "v-1".to_owned(),
+            root: dir.path().to_owned(),
+            owner: UserRow {
+                id: 1,
+                name: "alice".to_owned(),
+                display_name: "Alice".to_owned(),
+                email: "alice@example.com".to_owned(),
+                vault_id: "v-1".to_owned(),
+                admin: false,
+                guest: false,
+                created_at: 0,
+            },
+            service: Arc::new(VaultService::start(Some(vault)).unwrap()),
+            guest_turn: Arc::new(Semaphore::new(1)),
+        });
+        let done = Arc::new(Mutex::new(0));
+        let guests: Vec<_> = (0..5)
+            .map(|_| {
+                let (hosted, done) = (Arc::clone(&hosted), Arc::clone(&done));
+                tokio::spawn(async move {
+                    let work = move |_: &mut Vault| {
+                        thread::sleep(Duration::from_millis(50));
+                        *done.lock().unwrap() += 1;
+                    };
+                    hosted.run_for_guest(work).await.unwrap();
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let before = Arc::clone(&done);
+        let work = move |_: &mut Vault| *before.lock().unwrap();
+        assert!(hosted.service.run(work).await.unwrap() <= 1);
+        // One whose caller leaves while it waits never runs.
+        guests[4].abort();
+        for guest in guests {
+            let _ = guest.await;
+        }
+        assert_eq!(*done.lock().unwrap(), 4);
     }
 }

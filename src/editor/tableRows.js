@@ -46,6 +46,18 @@ export function unevenTableStart(src) {
   return -1
 }
 
+// Past this many empty cells to fill up short rows, a table is kept as its source.
+const MAX_FILLER_CELLS = 100_000
+
+// `raw` as a code block, which keeps as written what is too much to show.
+export const sourceToken = (raw) => ({
+  type: 'code',
+  raw,
+  source: true,
+  codeBlockStyle: 'indented',
+  text: raw.trimEnd(),
+})
+
 // marked's table tokenizer `upstream`, except that body cells past the header's, which GFM
 // drops, get columns of their own.
 export const tableTokenizer = (upstream) =>
@@ -64,6 +76,8 @@ export const tableTokenizer = (upstream) =>
       table.header.length,
     )
     const { length } = table.header
+    const written = rows.reduce((total, cells) => total + cells.length, 0)
+    if (columns * rows.length - written > MAX_FILLER_CELLS) return sourceToken(table.raw)
     if (columns === length) return table
     const widened = (cells, texts, header) => [
       ...cells,

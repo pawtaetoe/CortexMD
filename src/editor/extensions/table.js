@@ -1,10 +1,40 @@
-import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
+import {
+  Table,
+  TableCell,
+  TableHeader,
+  TableRow,
+  TableView,
+  escapeTableCellPipes,
+} from '@tiptap/extension-table'
 import { unevenTableStart } from '../tableRows.js'
 
 // Column widths live in a comment line just above the table, in pixels, `-` for a column
 // left to share the rest: `<!-- column-widths: 160 - 240 -->` (docs/03 §3).
 const WIDTHS_LINE = /^<!-- column-widths:((?: +(?:\d+|-))+) -->[ \t]*\n/
-const upstream = Table.config.markdownTokenizer
+
+// Past this many spaces, a table is saved without lining up its columns.
+const MAX_TABLE_PADDING = 1_000_000
+
+// The table `src` starts with, when it has bare pipes in code, which marked splits cells at.
+// Upstream's tokenizer took one line too many when more followed the table.
+function tableWithCodePipes(src, helper) {
+  const text = helper.tableText(src)?.replace(/\n{2,}$/, '')
+  const escaped = text?.split('\n').map(escapeTableCellPipes).join('\n')
+  if (escaped === text) return undefined
+  const table = helper.tableToken(escaped)
+  // Escaped pipes add no lines, so its rows are those of `text`.
+  return table && { ...table, raw: text }
+}
+
+// `src` from its first line that sets no widths. Of several such lines the first counts.
+function belowWidths(src) {
+  let rest = src
+  for (let line; (line = WIDTHS_LINE.exec(rest));) rest = rest.slice(line[0].length)
+  return rest
+}
+
+// The widths line above no table that is read next, so that a run of them is searched once.
+let widthsWithoutTable
 
 // Pixel width per column from the comment's values, null where unset.
 export function parseColumnWidths(values) {
@@ -37,6 +67,13 @@ function withWidths(table, widths) {
   }
 }
 
+// `table` without lined up columns, where one long cell pads each row to its length.
+function withoutFiller(table) {
+  const plain = table.replace(/((?<=\|) )? +(?= \|)/g, '$1')
+  if (table.length - plain.length <= MAX_TABLE_PADDING) return table
+  return plain.replace(/\n.*/, (delimiter) => delimiter.replace(/-+/g, '---'))
+}
+
 // Upstream's view never drops a column width once set, so an undone resize would stay.
 class ResizableTableView extends TableView {
   update(node) {
@@ -56,26 +93,27 @@ export const CanonicalTable = Table.extend({
   },
 
   markdownTokenizer: {
-    ...upstream,
+    name: 'table',
+    level: 'block',
     start: (src) => {
       const comment = src.search(/^<!-- column-widths:/m)
       const table = unevenTableStart(src)
       if (comment < 0) return table
       return table < 0 ? comment : Math.min(comment, table)
     },
-    tokenize(src, tokens, helper) {
+    tokenize(src, _tokens, helper) {
       const line = WIDTHS_LINE.exec(src)
-      if (!line) return helper.attempt(() => upstream.tokenize(src, tokens, helper))
-      // Only a table right below the comment takes it; otherwise it stays text. Lexing
-      // just up to the blank line keeps later tables from being lexed again and again.
-      const rest = src.slice(line[0].length)
-      const end = rest.indexOf('\n\n')
-      const body = end < 0 ? rest : rest.slice(0, end + 1)
-      const table = helper.attempt(() => {
-        const [first] = helper.blockTokens(body)
-        return first?.type === 'table' && rest.startsWith(first.raw) ? first : undefined
-      })
-      return table && { ...table, raw: line[0] + table.raw, widths: parseColumnWidths(line[1]) }
+      if (!line) return helper.attempt(() => tableWithCodePipes(src, helper))
+      // Only a table right below the comment takes it; otherwise it stays text.
+      const rest = src === widthsWithoutTable ? '' : belowWidths(src)
+      const text = helper.tableText(rest)?.replace(/\n{2,}$/, '\n')
+      const table = text && helper.attempt(() => helper.tableToken(text))
+      if (!table) {
+        widthsWithoutTable = src.slice(line[0].length)
+        return undefined
+      }
+      const raw = src.slice(0, src.length - rest.length) + table.raw
+      return { ...table, raw, widths: parseColumnWidths(line[1]) }
     },
   },
 
@@ -85,7 +123,7 @@ export const CanonicalTable = Table.extend({
   },
 
   renderMarkdown(node, h, ctx) {
-    const markdown = this.parent(node, h, ctx).replace(/^\n+|\n+$/g, '')
+    const markdown = withoutFiller(this.parent(node, h, ctx).replace(/^\n+|\n+$/g, ''))
     const widths = columnWidths(node)
     if (!widths) return markdown
     const values = widths.map((width) => (width ? Math.round(width) : '-')).join(' ')

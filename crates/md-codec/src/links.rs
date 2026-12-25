@@ -1,17 +1,17 @@
 // Links kept as text with the `plainLink` mark, and saved as written:
 // - links no app opens: any scheme but http, https and mailto (docs/03 §3, Untrusted Markdown);
 // - links with nothing to click, `[](address)`;
+// - links whose address, or one inside them, no text would carry, `[$x$](address)`;
 // - images, which the apps load only when the reader asks: that tells their server the note
 //   was opened;
+// - references to a definition so long and so often used that inline links would fill the note;
 // - definitions, unless every reference to them is written as an inline link.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::js::{self, re, test};
+use crate::js::{self, Regex, re, test};
 use crate::lexer::{self, Kind, Lexer, Token};
 use crate::model::{Mark, Node, NodeKind};
 use crate::parse::decode_entities;
@@ -38,7 +38,12 @@ pub(crate) fn is_safe_href(href: &str) -> bool {
 pub(crate) fn is_plain_link(token: &Token) -> bool {
     match token.kind {
         Kind::Image | Kind::Def => true,
-        Kind::Link => js::is_blank(&token.text) || !is_safe_href(&token.href),
+        Kind::Link => {
+            token.saved_uses().too_long
+                || js::is_blank(&token.text)
+                || !is_safe_href(&token.href)
+                || loses_address(token)
+        }
         // An address without slashes, like `<tel:1>`, also reads as a tag.
         Kind::Html => {
             lexer::autolink_address(&token.raw).is_some_and(|address| !is_safe_href(address))
@@ -47,10 +52,45 @@ pub(crate) fn is_plain_link(token: &Token) -> bool {
     }
 }
 
+// Whether the text of `link` would not carry its address, or that of a link inside it: text
+// keeps one address, and formulas and wikilinks keep none.
+fn loses_address(link: &Token) -> bool {
+    let tokens = link.tokens.borrow();
+    !tokens.iter().any(carries_address) || tokens.iter().any(|token| holds_other_link(token, link))
+}
+
+fn carries_address(token: &Token) -> bool {
+    match token.kind {
+        Kind::Text => !js::is_blank(&token.text),
+        Kind::InlineMath | Kind::Wikilink | Kind::Br => false,
+        Kind::Strong | Kind::Em | Kind::Del | Kind::Underline | Kind::ReviewHighlight => {
+            token.tokens.borrow().iter().any(carries_address)
+        }
+        _ => true,
+    }
+}
+
+// Whether `token` is or holds a link to elsewhere than `link`. An autolink shows its address.
+fn holds_other_link(token: &Token, link: &Token) -> bool {
+    match token.kind {
+        Kind::Link => {
+            token.raw.starts_with('[')
+                && (&token.href, &token.title) != (&link.href, &link.title)
+                && !is_plain_link(token)
+        }
+        Kind::Strong | Kind::Em | Kind::Del | Kind::Underline | Kind::ReviewHighlight => token
+            .tokens
+            .borrow()
+            .iter()
+            .any(|token| holds_other_link(token, link)),
+        _ => false,
+    }
+}
+
 // Whether `token` is a definition the note still needs, or that nothing refers to.
 pub(crate) fn is_kept_definition(token: &Token) -> bool {
     token.kind == Kind::Def && {
-        let uses = token.uses.get();
+        let uses = token.saved_uses();
         uses.as_written || !uses.as_inline_link
     }
 }
@@ -133,10 +173,9 @@ fn collect_definition_labels(nodes: &[Node], labels: &mut HashSet<String>) {
 }
 
 fn text_token(text: &str) -> Token {
-    Token {
-        text: text.to_string(),
-        ..Token::new(Kind::Text, text)
-    }
+    let mut token = Token::new(Kind::Text, text);
+    token.text = text.to_string();
+    token
 }
 
 // Whether `text` right after the reference link `link` would turn it into another link or, at

@@ -121,7 +121,7 @@ class Line {
   final int id;
   final LineKind kind;
   final List<Frame> path;
-  // A heading's `level`, a code block's `language`.
+  // A heading's `level`, a code block's `language` and `source`.
   final Map<String, Object?>? attrs;
   // Empty for an atom.
   final Inline inline;
@@ -131,6 +131,10 @@ class Line {
   final Map<String, Object?>? source;
 
   bool get isText => kind != LineKind.atom;
+
+  // Markdown too much to show, which md-codec saves as it is: as any other text, its links
+  // would be saved as plain text.
+  bool get isSource => attrs?['source'] == true;
 
   String get text => inline.text;
 
@@ -143,7 +147,7 @@ class Line {
   int get itemDepth => path.lastIndexWhere((frame) => frame.isItem);
 
   // This line with new text, type or attributes, as a changed line; a new type takes only
-  // the attributes given, and code keeps no marks.
+  // the attributes given, and code holds links and equations as their Markdown.
   Line copyWith({LineKind? kind, Map<String, Object?>? attrs, Inline? inline}) {
     final to = kind ?? this.kind;
     final text = inline ?? this.inline;
@@ -152,7 +156,7 @@ class Line {
       kind: to,
       path: path,
       attrs: to == this.kind ? attrs ?? this.attrs : attrs,
-      inline: to == LineKind.code ? Inline.plain(text.text) : text,
+      inline: to == LineKind.code ? Inline.plain(text.asCode) : text,
       node: node,
     );
   }

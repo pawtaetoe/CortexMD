@@ -1,7 +1,11 @@
-use diffy::{DiffOptions, Line};
+use std::collections::HashMap;
+
+use diffy::{DiffOptions, Line, Patch};
 
 // Unchanged lines shown around each change.
 const CONTEXT_LINES: usize = 3;
+// Most steps the search for the changes may take: about 14,000 changed lines, or half a second.
+pub(crate) const MAX_STEPS: usize = 100_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffKind {
@@ -31,31 +35,99 @@ pub struct DiffLine {
 
 // Changed regions turning `old` into `new`, each with a little unchanged context; empty when
 // the texts match. Lines are compared whole, so a changed line shows as removed then added.
+// Texts with too many changes to look for are one region, all removed then all added.
 pub fn line_diff(old: &str, new: &str) -> Vec<Vec<DiffLine>> {
-    let patch = DiffOptions::new()
-        .set_context_len(CONTEXT_LINES)
-        .create_patch(old, new);
+    let Some(patch) = patch(old, new, CONTEXT_LINES, MAX_STEPS) else {
+        let removed = old.split_inclusive('\n').map(Line::Delete);
+        let added = new.split_inclusive('\n').map(Line::Insert);
+        return vec![removed.chain(added).map(|line| shown(&line)).collect()];
+    };
     patch
         .hunks()
         .iter()
-        .map(|hunk| {
-            hunk.lines()
-                .iter()
-                .map(|line| {
-                    let (kind, text) = match line {
-                        Line::Context(text) => (DiffKind::Same, text),
-                        Line::Delete(text) => (DiffKind::Removed, text),
-                        Line::Insert(text) => (DiffKind::Added, text),
-                    };
-                    let text = text.strip_suffix('\n').unwrap_or(text);
-                    DiffLine {
-                        kind,
-                        text: text.strip_suffix('\r').unwrap_or(text).to_owned(),
-                    }
-                })
-                .collect()
-        })
+        .map(|hunk| hunk.lines().iter().map(shown).collect())
         .collect()
+}
+
+fn shown(line: &Line<'_, str>) -> DiffLine {
+    let (kind, text) = match line {
+        Line::Context(text) => (DiffKind::Same, text),
+        Line::Delete(text) => (DiffKind::Removed, text),
+        Line::Insert(text) => (DiffKind::Added, text),
+    };
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    DiffLine {
+        kind,
+        text: text.strip_suffix('\r').unwrap_or(text).to_owned(),
+    }
+}
+
+// The changes turning `old` into `new`, each with `context` unchanged lines around it. `None`
+// when finding them takes over `steps`, as it grows with the square of the lines changed.
+pub(crate) fn patch<'a>(
+    old: &'a str,
+    new: &'a str,
+    context: usize,
+    steps: usize,
+) -> Option<Patch<'a, str>> {
+    let mut ids = HashMap::new();
+    let mut lines = |text: &'a str| -> Vec<usize> {
+        let id = |line| {
+            let next = ids.len();
+            *ids.entry(line).or_insert(next)
+        };
+        text.split_inclusive('\n').map(id).collect()
+    };
+    let (old_lines, new_lines) = (lines(old), lines(new));
+    is_quick(&old_lines, &new_lines, steps).then(|| {
+        DiffOptions::new()
+            .set_context_len(context)
+            .create_patch(old, new)
+    })
+}
+
+// Whether the fewest edits from `old` to `new` are found within `max_steps`, by Myers' search
+// from the start alone. diffy's, from both ends and then in each part, takes about as many.
+fn is_quick(old: &[usize], new: &[usize], max_steps: usize) -> bool {
+    let same = |pairs: &mut dyn Iterator<Item = (&usize, &usize)>| {
+        pairs.take_while(|(old, new)| old == new).count()
+    };
+    let before = same(&mut old.iter().zip(new));
+    let (old, new) = (&old[before..], &new[before..]);
+    let after = same(&mut old.iter().rev().zip(new.iter().rev()));
+    let (old, new) = (&old[..old.len() - after], &new[..new.len() - after]);
+    if old.is_empty() || new.is_empty() {
+        return true;
+    }
+    // By diagonal, as lines of `old` less lines of `new`: the furthest line of `old` reached.
+    // Every other one is from the last round.
+    let most = old.len() + new.len();
+    let mut reached = vec![0; 2 * most + 3];
+    let mut steps = 0;
+    for edits in 0..=most {
+        for diagonal in (most + 1 - edits..=most + 1 + edits).step_by(2) {
+            let (fewer, more) = (reached[diagonal - 1], reached[diagonal + 1]);
+            let first = diagonal == most + 1 - edits;
+            let last = diagonal == most + 1 + edits;
+            let mut at = match first || (!last && fewer < more) {
+                true => more,
+                false => fewer + 1,
+            };
+            let mut new_at = at + most + 1 - diagonal;
+            while at < old.len() && new_at < new.len() && old[at] == new[new_at] {
+                (at, new_at, steps) = (at + 1, new_at + 1, steps + 1);
+            }
+            if at >= old.len() && new_at >= new.len() {
+                return true;
+            }
+            reached[diagonal] = at;
+        }
+        steps += edits;
+        if steps > max_steps {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -107,6 +179,27 @@ mod tests {
         let (old, new) = (lines(false), lines(true));
         let hunks = line_diff(&old, &new);
         assert_eq!(hunks.len(), 2);
+    }
+
+    // Looking for the changes takes time with their square, so past a bound nothing is matched.
+    #[test]
+    fn too_many_changes_are_one_region() {
+        let lines =
+            |mark: &str| -> String { (0..8_000).map(|n| format!("{mark}{n}\n=\n")).collect() };
+        let hunks = line_diff(&lines("a"), &lines("b"));
+        let kinds: Vec<DiffKind> = hunks.concat().iter().map(|line| line.kind).collect();
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(kinds[..16_000], [DiffKind::Removed; 16_000]);
+        assert_eq!(kinds[16_000..], [DiffKind::Added; 16_000]);
+    }
+
+    #[test]
+    fn few_changes_in_a_long_text_are_found() {
+        let lines: String = (0..100_000).map(|n| format!("{n}\n")).collect();
+        let edited = format!("first\n{lines}last\n");
+        let hunks = line_diff(&lines, &edited);
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(line_diff("", &lines)[0].len(), 100_000);
     }
 
     #[test]

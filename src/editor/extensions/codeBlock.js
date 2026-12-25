@@ -1,11 +1,36 @@
+import { commands, InputRule, isNodeActive } from '@tiptap/core'
 import { CodeBlockLowlight } from '@tiptap/extension-code-block-lowlight'
+import { joinBackward, joinForward } from '@tiptap/pm/commands'
+import { Plugin, TextSelection } from '@tiptap/pm/state'
+import { joinPoint } from '@tiptap/pm/transform'
 import { common, createLowlight } from 'lowlight'
+import { setBlock, writeAsText } from '../codeText.js'
 import { withoutMissingImages } from '../diagramImages.js'
+import { REPLACED_DOCUMENT } from '../replaceDocument.js'
 
 // Pause after the last keystroke before redrawing a diagram.
 const REDRAW_DELAY_MS = 300
 
-const lowlight = createLowlight(common)
+// Text without a bracket, quote or other break, which highlight.js reads in the square of its
+// length.
+const PLAIN_RUN = /[\p{L}\p{N}\s_*&:<>.$-]+/gu
+// Most the squares of a block's runs may add up to, about half a second of colouring.
+const MAX_RUN_SQUARES = 50_000_000
+
+const colours = createLowlight(common)
+
+function isQuickToColour(code) {
+  const squares = [...code.matchAll(PLAIN_RUN)].map(([run]) => run.length ** 2)
+  return squares.reduce((sum, square) => sum + square, 0) <= MAX_RUN_SQUARES
+}
+
+// Blocks that would freeze the page show without colours.
+const lowlight = {
+  ...colours,
+  highlight: (language, code) =>
+    isQuickToColour(code) ? colours.highlight(language, code) : { children: [] },
+  highlightAuto: (code) => (isQuickToColour(code) ? colours.highlightAuto(code) : { children: [] }),
+}
 
 let mermaidReady = null
 let diagramCount = 0
@@ -193,16 +218,125 @@ function codeBlockFence(code, language) {
   return mark.repeat(Math.max(longest + 1, 3))
 }
 
+// Whether `tr`, an edit of `doc`, leaves the end of a source block in another block, which would
+// save its links as plain text.
+function losesSource(tr, doc) {
+  if (!tr.docChanged || tr.getMeta(REPLACED_DOCUMENT)) return false
+  let loses = false
+  doc.descendants((node, pos) => {
+    if (node.attrs.source && node.content.size) {
+      const end = tr.mapping.mapResult(pos + node.nodeSize - 1, -1)
+      loses ||= !end.deleted && !tr.doc.resolve(end.pos).parent.attrs.source
+    }
+    return !node.isTextblock
+  })
+  return loses
+}
+
+// Marks a source block on the clipboard: made anew for each page load, so no website's HTML can
+// hold it and have its text saved as Markdown.
+const SOURCE_KEY = crypto.getRandomValues(new Uint32Array(4)).join('-')
+
+// `join`, a deletion at the caret with the block boundary at `cutAt($from)`, keeping the links
+// of a text block joined to the code block before it, as their Markdown.
+const joiningCode =
+  (join, cutAt) =>
+  ({ state, tr, dispatch }) => {
+    const { empty, $from } = state.selection
+    const cut = empty && $from.parent.isTextblock ? cutAt($from) : null
+    const { nodeBefore, nodeAfter } = cut === null ? {} : tr.doc.resolve(cut)
+    const takesText = nodeBefore?.type.spec.code && nodeAfter?.isTextblock
+    if (!takesText || !writeAsText(tr, cut + 1)) return join(state, dispatch)
+    tr.clearIncompatible(cut, nodeBefore.type).join(cut)
+    tr.setSelection(TextSelection.create(tr.doc, cut - 1)).scrollIntoView()
+    return true
+  }
+
+// The core's join of a list item with the next, which joins the code ending the one with the text
+// block opening the other, keeping its links as their Markdown.
+const joiningItems = (props) => {
+  const { $from } = props.state.selection
+  const cut = $from.parent.type.spec.code ? joinPoint(props.tr.doc, $from.pos, 1) : null
+  const { nodeBefore, nodeAfter } = cut == null ? {} : props.tr.doc.resolve(cut)
+  const takesText = nodeBefore?.lastChild === $from.parent && nodeAfter?.firstChild?.isTextblock
+  if (takesText) writeAsText(props.tr, cut + 2)
+  return commands.joinItemForward()(props)
+}
+
+// Upstream's input rule for a typed fence, keeping the links after it as their Markdown.
+const keepingLinks = (rule) =>
+  new InputRule({
+    find: rule.find,
+    undoable: rule.undoable,
+    handler: (props) => {
+      writeAsText(props.state.tr, props.range.from)
+      return rule.handler(props)
+    },
+  })
+
 // Code blocks with syntax colours, and Mermaid blocks drawn as diagrams.
 export const HighlightedCodeBlock = CodeBlockLowlight.configure({ lowlight }).extend({
+  // `source`: Markdown too much to show, saved as it is rather than in a fence.
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      source: {
+        default: false,
+        parseHTML: (element) => element.getAttribute('data-source') === SOURCE_KEY,
+        renderHTML: ({ source }) => (source ? { 'data-source': SOURCE_KEY } : {}),
+      },
+    }
+  },
+
+  // Every key that joins blocks runs the core's `joinBackward`, `joinForward` or, in a list,
+  // `joinItemForward`.
+  addCommands() {
+    const { name, parent } = this
+    const upstream = parent()
+    return {
+      ...upstream,
+      setCodeBlock:
+        (attributes) =>
+        ({ state, chain }) => {
+          const set = setBlock(state.schema.nodes[name], attributes)
+          return chain()
+            .command((props) => set({ state: props.state }) || props.commands.clearNodes())
+            .command(set)
+            .run()
+        },
+      toggleCodeBlock: (attributes) => (props) =>
+        isNodeActive(props.state, name, attributes)
+          ? upstream.toggleCodeBlock(attributes)(props)
+          : props.commands.setCodeBlock(attributes),
+      joinBackward: () =>
+        joiningCode(joinBackward, ($from) => ($from.parentOffset ? null : $from.before())),
+      joinForward: () =>
+        joiningCode(joinForward, ($from) => ($from.pos < $from.end() ? null : $from.after())),
+      joinItemForward: () => joiningItems,
+    }
+  },
+
+  addInputRules() {
+    return this.parent().map(keepingLinks)
+  },
+
+  addProseMirrorPlugins() {
+    const keepSource = new Plugin({
+      filterTransaction: (tr, { doc }) => !losesSource(tr, doc),
+    })
+    return [...this.parent(), keepSource]
+  },
+
   // Upstream drops a block whose fence is indented.
   parseMarkdown(token, helpers) {
-    return this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+    const block = this.parent({ ...token, raw: token.raw?.trimStart() }, helpers)
+    return token.source ? { ...block, attrs: { ...block.attrs, source: true } } : block
   },
 
   renderMarkdown(node, h) {
     const language = node.attrs?.language || ''
     const code = node.content ? h.renderChildren(node.content) : ''
+    if (node.attrs?.source) return code
     const fence = codeBlockFence(code, language)
     return `${fence}${language}\n${code}\n${fence}`
   },

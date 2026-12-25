@@ -59,11 +59,13 @@ pub async fn shell(
     };
     let preview = shares::with_view(&state.directory, &hosted, grant, |vault, view| {
         let projection = view.projection();
-        let title = projection.project(&view.title);
         let root = vault_core::VaultPath::parse(&view.scope.root()).ok()?;
         let (bytes, _) = vault.read(&root).ok()?;
         let seen = projection.project(&String::from_utf8_lossy(&bytes));
-        Some((title, opening_words(Envelope::split(&seen).body)))
+        Some((
+            view.title.clone(),
+            opening_words(Envelope::split(&seen).body),
+        ))
     })
     .await;
     match preview {

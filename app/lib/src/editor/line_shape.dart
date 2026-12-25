@@ -32,6 +32,7 @@ class LineShape {
     required this.kind,
     required this.level,
     required this.language,
+    required this.source,
     required this.atom,
     required this.indent,
     required this.marker,
@@ -52,8 +53,9 @@ class LineShape {
   final LineKind kind;
   // A heading's level.
   final int level;
-  // A code block's language.
+  // A code block's language, and whether it shows Markdown too deep or wide to lay out.
   final String language;
+  final bool source;
   // An atom's node.
   final Map<String, Object?>? atom;
   // How many lists hold the line.
@@ -89,6 +91,7 @@ class LineShape {
       other.kind == kind &&
       other.level == level &&
       other.language == language &&
+      other.source == source &&
       identical(other.atom, atom) &&
       other.indent == indent &&
       other.marker == marker &&
@@ -154,6 +157,7 @@ List<LineShape> shapesOf(EditorDocument doc, Set<Frame> open, {Set<int> folded =
         kind: line.kind,
         level: line.level,
         language: (line.attrs?['language'] as String?) ?? '',
+        source: line.isSource,
         atom: line.node,
         indent: line.path.where((frame) => frame.isList || frame.isToggleBody).length,
         marker: switch (list?.type) {

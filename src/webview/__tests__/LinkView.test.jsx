@@ -138,6 +138,15 @@ const treeLink = (name) =>
 const press = (target, key, options = {}) =>
   target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...options }))
 
+// Types `password` into the locked form and submits it.
+async function submitPassword(password) {
+  const field = container.querySelector('input[type="password"]')
+  await act(async () => type(field, password))
+  await act(async () => field.form.requestSubmit())
+  await settle()
+  return field
+}
+
 describe('LinkView', () => {
   it('says only that a link no longer works', async () => {
     routes = {}
@@ -164,15 +173,6 @@ describe('LinkView', () => {
     expect(text()).toContain('Shared by Alice Moreau from CortexMD')
     expect(text()).toContain('Read only')
   })
-
-  // Types `password` into the locked form and submits it.
-  async function submitPassword(password) {
-    const field = container.querySelector('input[type="password"]')
-    await act(async () => type(field, password))
-    await act(async () => field.form.requestSubmit())
-    await settle()
-    return field
-  }
 
   it('a right password that doesn’t open the page says why and can be tried again', async () => {
     serve({ locked: true })
@@ -279,6 +279,325 @@ describe('LinkView', () => {
     expect(decodeURIComponent(window.location.hash)).toBe('#plan/budget.md')
     expect(container.querySelector('h1').textContent).toContain('Budget')
     expect(tree.querySelector('[aria-current="page"]').textContent).toContain('Budget')
+  })
+
+  describe('typing while a save is on its way', () => {
+    const editorOf = () => container.querySelector('.note-content').editor
+    // Types `added` right after `words`.
+    const typeAfter = (words, added) =>
+      act(async () => {
+        const editor = editorOf()
+        editor.state.doc.descendants((node, pos) => {
+          if (node.text !== words) return
+          editor.commands.insertContentAt(pos + words.length, added)
+        })
+      })
+    const sentTexts = () =>
+      calls.filter(({ method }) => method === 'PUT').map(({ init }) => JSON.parse(init.body))
+    const untilSaves = (count) =>
+      act(() => vi.waitFor(() => expect(sentTexts()).toHaveLength(count), { timeout: 3000 }))
+
+    // Opens a page with no id, types `Hel` and stops at its save, whose answer `release` gives.
+    async function saveHeld() {
+      const { promise, resolve } = Promise.withResolvers()
+      serve({ level: 'write' })
+      routes['GET api/page'] = () => json(200, { path: 'plan.md', text: 'One.\n', rev: 'r1' })
+      routes['PUT api/page'] = (_url, init) => {
+        const { text, rev } = JSON.parse(init.body)
+        if (rev !== 'r1') return json(200, { text, rev: 'r3' })
+        return promise.then((change) => json(200, { text: change(text), rev: 'r2' }))
+      }
+      await render()
+      await typeAfter('One.', '<p>Hel</p>')
+      await untilSaves(1)
+      return resolve
+    }
+
+    const answer = (text) =>
+      `---\nid: a1\n---\n${text.replace('One.', 'Zero.\n\n<mark data-c="c1">One</mark>.')}\n${REVIEW}`
+    const stored = `---\nid: a1\n---\nZero.\n\n<mark data-c="c1">One</mark>.\n\nHello\n\n${REVIEW}`
+
+    it('keeps it once, with another person’s edit and comment', async () => {
+      const release = await saveHeld()
+      await typeAfter('Hel', 'lo')
+      await act(async () => release(answer))
+      await untilSaves(2)
+      expect(sentTexts()[1]).toMatchObject({ rev: 'r2', text: stored })
+      expect(button('Comments 1')).toBeTruthy()
+    })
+
+    it('keeps it once when the page is left before the answer', async () => {
+      const release = await saveHeld()
+      await typeAfter('Hel', 'lo')
+      act(() => root.render(null))
+      // Past the delay after which the editor goes.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      await act(async () => release(answer))
+      await untilSaves(2)
+      expect(sentTexts()[1]).toMatchObject({ rev: 'r2', text: stored })
+    })
+  })
+
+  describe('what the server refuses', () => {
+    const refused = (reason) =>
+      json(400, { code: 'PATH_INVALID', message: `invalid path "plan.md": ${reason}` })
+    const editorOf = () => container.querySelector('.note-content').editor
+    const alerts = () => [...container.querySelectorAll('[role="alert"]')]
+    const untilSaves = async (count) => {
+      const saves = () => calls.filter(({ method }) => method === 'PUT')
+      await act(() => vi.waitFor(() => expect(saves()).toHaveLength(count), { timeout: 3000 }))
+      await settle()
+    }
+
+    it.each([
+      [
+        'its owner’s keys',
+        () => refused("only its owner can change a page's id or write policy"),
+        'Only the page’s owner',
+      ],
+      [
+        'its comments hidden',
+        () => refused("the page's text would take in its comments"),
+        'would hide its comments',
+      ],
+      [
+        'a hidden link lost',
+        () => refused("a link to a page its owner hasn't shared would stop being a link there"),
+        'would stop working where you put it. Leave a space',
+      ],
+      [
+        'too large',
+        () => new Response('length limit exceeded', { status: 413 }),
+        'too large to save here',
+      ],
+      [
+        'too slow to check',
+        () => {
+          const message = 'this page took too long to check for a guest to save; its owner can'
+          return json(413, { code: 'TOO_LARGE', message })
+        },
+        'took too long to check this page',
+      ],
+    ])('says why a save can’t go through: %s', async (_name, refusal, words) => {
+      serve({ level: 'write' })
+      let answer = refusal
+      routes['PUT api/page'] = (_url, init) => answer(init)
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await untilSaves(1)
+      expect(text()).toContain('Not saved')
+      expect(alerts()).toHaveLength(1)
+      expect(alerts()[0].textContent).toContain(words)
+      expect(text()).not.toContain('That name can’t be used')
+      expect(button('Retry')).toBeUndefined()
+      expect(editorOf().getText()).toContain('Typed. ')
+
+      // The reason stays while the next try runs, and goes once one is stored.
+      let store
+      answer = (init) =>
+        new Promise((resolve) => {
+          const { text: sent } = JSON.parse(init.body)
+          store = () => resolve(json(200, { text: sent, rev: 'r2' }))
+        })
+      await act(async () => editorOf().commands.insertContentAt(1, 'More. '))
+      await untilSaves(2)
+      expect(alerts()).toHaveLength(1)
+      await act(async () => store())
+      await settle()
+      expect(text()).not.toContain('Not saved')
+      expect(alerts()).toHaveLength(0)
+      expect(editorOf().getText()).toContain('More. Typed. ')
+    })
+
+    it('still offers Retry for a save another try may get through', async () => {
+      serve({ level: 'write' })
+      routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await untilSaves(1)
+      expect(text()).toContain('Couldn’t save.')
+      expect(button('Retry')).toBeDefined()
+    })
+
+    it('keeps the text of a page left before its save failed, until it is dismissed', async () => {
+      const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      serve({ level: 'write' })
+      routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+      await render()
+      await act(async () => editorOf().commands.insertContentAt(1, 'Typed. '))
+      await act(async () => treeLink('Budget').click())
+      await untilSaves(1)
+      expect(text()).toContain('Your last changes to “Q4 plan” weren’t saved')
+      expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+      expect(asks()).toBe(true)
+      await act(async () => button('Dismiss').click())
+      expect(text()).not.toContain('weren’t saved')
+      expect(asks()).toBe(false)
+    })
+
+    describe('text no save stored', () => {
+      const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+      const notices = () => [...container.querySelectorAll('main section h2')]
+      const follow = async (name) => {
+        await act(async () => treeLink(name).click())
+        await act(async () => window.dispatchEvent(new HashChangeEvent('hashchange')))
+        await settle()
+      }
+      const type = (words) => act(async () => editorOf().commands.insertContentAt(1, words))
+      // Saves as the server does without other changes.
+      const store = (_url, init) => json(200, { text: JSON.parse(init.body).text, rev: 'r2' })
+
+      it('stays through other saves until its page is saved with it', async () => {
+        serve({ level: 'write' })
+        routes['PUT api/page'] = () => json(500, { code: 'INTERNAL' })
+        await render()
+        await type('Typed. ')
+        await follow('Budget')
+        await untilSaves(1)
+        expect(notices()).toHaveLength(1)
+
+        // The same page saved without it, and another page with it.
+        routes['PUT api/page'] = store
+        await type('Typed. ')
+        await untilSaves(2)
+        await follow('Q4 plan')
+        await type('Other. ')
+        await untilSaves(3)
+        expect(notices()).toHaveLength(1)
+        expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+
+        await act(async () => editorOf().commands.deleteRange({ from: 1, to: 8 }))
+        await type('Typed. ')
+        await untilSaves(4)
+        expect(notices()).toHaveLength(0)
+        expect(asks()).toBe(false)
+      })
+
+      it('shows once after the link locks and opens again, until it is dismissed', async () => {
+        serve({ level: 'write', locked: true })
+        await render()
+        await submitPassword('correct horse battery')
+        routes['PUT api/page'] = () => json(401)
+        await type('Typed. ')
+        await untilSaves(1)
+        expect(text()).toContain('Enter the password')
+        expect(text()).not.toContain('Typed. ')
+
+        await submitPassword('correct horse battery')
+        expect(notices()).toHaveLength(1)
+        await act(async () => button('Dismiss').click())
+        await type('More. ')
+        // Closing the page tried its save once more.
+        await untilSaves(3)
+        await submitPassword('correct horse battery')
+        // Only the new text is back.
+        expect(notices()).toHaveLength(1)
+        expect(container.querySelector('pre').textContent).toContain('More. This is')
+      })
+
+      it('keeps the text of a conflict when another page is opened', async () => {
+        serve({ level: 'write' })
+        routes['PUT api/page'] = () => json(409, { code: 'CONFLICT', text: 'Theirs.\n', rev: 'r2' })
+        await render()
+        await type('Typed. ')
+        await untilSaves(1)
+        expect(notices()[0].textContent).toContain('Someone else changed this page')
+        expect(editorOf().getText()).toBe('Theirs.')
+
+        await follow('Budget')
+        expect(notices()[0].textContent).toContain('Someone else changed “Q4 plan”')
+        expect(container.querySelector('pre').textContent).toContain('Typed. This is')
+        expect(asks()).toBe(true)
+        await act(async () => button('Dismiss').click())
+        expect(notices()).toHaveLength(0)
+        expect(asks()).toBe(false)
+      })
+    })
+
+    it('sends which of the places showing its words a comment is on', async () => {
+      serve({ level: 'write' })
+      const page = 'The plan is in [the plan](https://x.y).\n'
+      routes['GET api/page'] = () => json(200, { path: 'plan.md', text: page, rev: 'r1' })
+      routes['PUT api/page'] = (_url, init) =>
+        json(200, { text: JSON.parse(init.body).text, rev: 'r2' })
+      Range.prototype.getBoundingClientRect = () => new DOMRect()
+      await render()
+      await act(async () => {
+        const linked = container.querySelector('.note-content a').firstChild
+        document.getSelection().setBaseAndExtent(linked, 4, linked, 8)
+        document.dispatchEvent(new Event('selectionchange'))
+      })
+      await act(async () => button('Comment').click())
+      const field = container.querySelector('textarea[aria-label="New comment"]')
+      await act(async () => type(field, 'This one'))
+      // Typed before it is sent, so the place counts from the page as it is then.
+      await act(async () => editorOf().commands.insertContentAt(1, 'A plan. '))
+      await act(async () => field.form.requestSubmit())
+      await settle()
+      const sent = calls.filter((call) => call.path.endsWith('/api/comments')).at(-1)
+      expect(JSON.parse(sent.init.body)).toMatchObject({
+        anchor: 'plan',
+        place: { nth: 2, of: 3 },
+      })
+      delete Range.prototype.getBoundingClientRect
+    })
+
+    it.each([
+      ['a comment there would break a link', 'That passage cuts a link in two'],
+      [
+        'a link to a page its owner hasn’t shared would stop being a link there'.replace('’', "'"),
+        'a link next to that passage would then stop working',
+      ],
+    ])('keeps a comment refused for another passage: %s', async (reason, message) => {
+      serve({ level: 'comment' })
+      const answers = [refused(reason), json(200, null)]
+      routes['POST api/comments'] = () => answers.shift()
+      Range.prototype.getBoundingClientRect = () => new DOMRect()
+      const select = (words) =>
+        act(async () => {
+          const walker = document.createTreeWalker(container.querySelector('.note-content'), 4)
+          while (!walker.nextNode()?.data?.includes(words)) if (!walker.currentNode) return
+          const at = walker.currentNode.data.indexOf(words)
+          document
+            .getSelection()
+            .setBaseAndExtent(walker.currentNode, at, walker.currentNode, at + words.length)
+          document.dispatchEvent(new Event('selectionchange'))
+        })
+      const field = () => container.querySelector('textarea[aria-label="New comment"]')
+      await render()
+      await select('This is')
+      await act(async () => button('Comment').click())
+      await act(async () => type(field(), 'Which one?'))
+      await act(async () => field().form.requestSubmit())
+      await settle()
+      expect(alerts()[0].textContent).toContain(message)
+      expect(field().value).toBe('Which one?')
+
+      await select('See')
+      await act(async () => button('Comment').click())
+      expect(alerts()).toHaveLength(0)
+      expect(field().value).toBe('Which one?')
+      await act(async () => field().form.requestSubmit())
+      await settle()
+      const sent = calls.filter((call) => call.path.endsWith('/api/comments')).at(-1)
+      expect(JSON.parse(sent.init.body)).toMatchObject({ anchor: 'See', text: 'Which one?' })
+      expect(field()).toBeNull()
+      delete Range.prototype.getBoundingClientRect
+    })
+
+    it('tells a reader who can only comment to ask the owner', async () => {
+      serve({ level: 'comment' })
+      routes['POST api/comments'] = () =>
+        refused("only its owner can change a page's id or write policy")
+      await render()
+      await act(async () => button('Comments 1').click())
+      const reply = () => container.querySelector('aside[aria-label="Comments"] textarea')
+      await act(async () => type(reply(), 'Final now.'))
+      await act(async () => reply().form.requestSubmit())
+      await settle()
+      expect(alerts()[0].textContent).toContain('Ask the owner')
+      expect(reply().value).toBe('Final now.')
+    })
   })
 
   it('lists the comment threads and replies with this browser’s key and name', async () => {

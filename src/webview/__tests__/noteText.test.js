@@ -43,6 +43,15 @@ describe('splitNote', () => {
       '---\nunclosed: frontmatter\n',
       { frontmatter: '', body: '---\nunclosed: frontmatter\n', review: '' },
     ],
+    [
+      '--- \ntitle: Spaced\n---\t \nBody.\n',
+      { frontmatter: '--- \ntitle: Spaced\n---\t \n', body: 'Body.\n', review: '' },
+    ],
+    [
+      '---\t\r\ntitle: CRLF\r\n--- \r\nBody.\r\n',
+      { frontmatter: '---\t\r\ntitle: CRLF\r\n--- \r\n', body: 'Body.\r\n', review: '' },
+    ],
+    [' ---\na: b\n---\n', { frontmatter: '', body: ' ---\na: b\n---\n', review: '' }],
     ['---\n---\nEmpty.\n', { frontmatter: '---\n---\n', body: 'Empty.\n', review: '' }],
   ])('reads %j', (text, parts) => {
     expect(splitNote(text)).toEqual(parts)

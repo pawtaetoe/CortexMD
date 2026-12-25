@@ -1,18 +1,30 @@
 // Agent review annotations (docs/01 §4): `<mark data-c="cN">` anchors in a note's body, and one
 // review block closing the file with an entry per open comment. Each operation takes the whole
 // file and returns it changed, so the vault commits it as one compare-and-swap write.
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::{Result, VaultError};
-use crate::index::links::{code_free_lines, inline_code_ranges};
-use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START};
+use crate::index::code::{
+    MIN_FENCE, code_free_lines, ends_in_code, fence_start, inline_code_ranges,
+};
+use crate::index::links::{
+    LineLink, every_line_link, line_links, note_line_links, wikilink_inners,
+};
+use crate::notes::envelope::{Envelope, REVIEW_END, REVIEW_START, stored_frontmatter};
+use crate::notes::projection::{exposes_more, link_starts};
+use crate::store::writer::normalize_text;
 
 const MARK_OPEN: &str = "<mark data-c=\"";
 const MARK_ID_END: &str = "\">";
 const MARK_CLOSE: &str = "</mark>";
+// A start marker no reader takes for one: a space more, so the words stay readable.
+const BROKEN_START: &str = "<!-- cortex-review: start -->";
 const BLOCK_HEADING: &str = "## Agent Review";
 const ENTRY_OPEN: &str = "### [";
 const MODE_OPEN: &str = " (`mode: ";
@@ -27,8 +39,14 @@ const MAX_COMMENT_ID_LEN: usize = 32;
 const DERIVED_ID: char = 'o';
 const DIFF_OPEN: &str = "```diff";
 const DIFF_CLOSE: &str = "```";
+// Takes no room and is no space to Markdown.
+const UNSEEN_SPACE: char = '\u{200B}';
 // Quote characters an entry's title keeps.
 const TITLE_CHARS: usize = 60;
+// Most times the page is read to find a chosen place, far more than halving a page takes.
+const MAX_PLACE_TRIES: usize = 64;
+// Ends a cut title.
+const CUT: &str = "…";
 // The title of a thread on the whole page, which marks no passage. A passage's title is
 // always in curly quotes, so the two never meet.
 pub const PAGE_THREAD_TITLE: &str = "On the page";
@@ -122,7 +140,8 @@ pub fn add_review(
     mode: ReviewMode,
     annotations: &[Annotation],
 ) -> Result<(String, Vec<String>)> {
-    add_entries(path, text, mode, annotations, &says(path, AGENT)?)
+    let annotations: Vec<_> = annotations.iter().map(|one| (one, None)).collect();
+    add_entries(path, text, mode, &annotations, &says(path, AGENT)?)
 }
 
 // A comment in a thread: who wrote it (`Agent`, `User` or a person's user name) and what.
@@ -142,12 +161,20 @@ pub struct Thread {
     pub comments: Vec<ThreadComment>,
 }
 
+// Which of the places a page shows a passage at was chosen: the `nth`, from 0, `of` them all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Place {
+    pub nth: usize,
+    pub of: usize,
+}
+
 // Starts a thread on `quote` with `writer`'s comment; the file and the thread's id. A blank
-// `quote` starts one on the whole page, titled `PAGE_THREAD_TITLE`, marking nothing.
+// `quote` starts one on the whole page, titled `PAGE_THREAD_TITLE`, marking nothing. Without
+// its `place`, `quote` must be found once.
 pub fn start_thread(
     path: &str,
     text: &str,
-    quote: &str,
+    (quote, place): (&str, Option<Place>),
     writer: &str,
     comment: &str,
 ) -> Result<(String, String)> {
@@ -161,7 +188,13 @@ pub fn start_thread(
         comment: comment.to_owned(),
         suggestion: None,
     };
-    let (file, ids) = add_entries(path, text, ReviewMode::CommentOnly, &[annotation], &says)?;
+    let (file, ids) = add_entries(
+        path,
+        text,
+        ReviewMode::CommentOnly,
+        &[(&annotation, place)],
+        &says,
+    )?;
     let id = ids.into_iter().next().unwrap_or_default();
     Ok((with_new_comment_id(path, &file, &id)?, id))
 }
@@ -184,7 +217,10 @@ fn start_page_thread(
     let envelope = Envelope::split(text);
     let id = format!(
         "c{}",
-        next_id(envelope.body, envelope.review.unwrap_or_default())
+        next_id(&used_ids(
+            envelope.body,
+            envelope.review.unwrap_or_default()
+        ))
     );
     let mut entry = heading(&id, PAGE_THREAD_TITLE, ReviewMode::CommentOnly);
     push_quoted(&mut entry, says, comment);
@@ -478,7 +514,7 @@ fn add_entries(
     path: &str,
     text: &str,
     mode: ReviewMode,
-    annotations: &[Annotation],
+    annotations: &[(&Annotation, Option<Place>)],
     says: &str,
 ) -> Result<(String, Vec<String>)> {
     if annotations.is_empty() {
@@ -486,19 +522,33 @@ fn add_entries(
     }
     let envelope = Envelope::split(text);
     let mut body = envelope.body.to_owned();
-    let mut next = next_id(&body, envelope.review.unwrap_or_default());
+    let mut used = used_ids(&body, envelope.review.unwrap_or_default());
     let mut entries = String::new();
     let mut ids = Vec::new();
-    for annotation in annotations {
+    for &(annotation, place) in annotations {
         check_annotation(path, mode, annotation)?;
-        let at = locate(path, &body, &annotation.quote)?;
+        let at = locate(path, &body, &annotation.quote, place)?;
+        let next = next_id(&used);
+        used.insert(next);
         let id = format!("c{next}");
-        next = next.saturating_add(1);
-        let marked = format!(
-            "{MARK_OPEN}{id}{MARK_ID_END}{}{MARK_CLOSE}",
-            annotation.quote
-        );
-        body.replace_range(at..at + annotation.quote.len(), &marked);
+        let end = at + annotation.quote.len();
+        let marked = marked(&id, &annotation.quote);
+        let marked_body = [&body[..at], &marked, &body[end..]].concat();
+        // Tags between a link's brackets would show guests a hidden name. Checked as if the
+        // mark came off again, which must leave the same links.
+        let quote_start = at + marked.len() - MARK_CLOSE.len() - annotation.quote.len();
+        let after = at + marked.len();
+        let kept = [
+            (0..at, 0),
+            (quote_start..after - MARK_CLOSE.len(), at),
+            (after..marked_body.len(), end),
+        ]
+        .map(|(from, to)| Kept { from, to });
+        let frontmatter = envelope.frontmatter.unwrap_or_default();
+        if !keeps_links(frontmatter, &marked_body, &body, &kept) {
+            return Err(invalid(path, "a comment there would break a link"));
+        }
+        body = marked_body;
         entries.push_str(&entry_text(&id, annotation, says));
         ids.push(id);
     }
@@ -523,17 +573,163 @@ fn with_entries(
             block + entries + &review[end..]
         }
         None => {
-            // A blank line between the body and the new block.
-            if !body.is_empty() {
-                if !body.ends_with('\n') {
-                    body.push('\n');
-                }
-                body.push('\n');
-            }
+            space_before_block(&mut body);
             format!("{REVIEW_START}\n{BLOCK_HEADING}\n{entries}{REVIEW_END}\n")
         }
     };
     [frontmatter.unwrap_or_default(), &body, &block].concat()
+}
+
+// Leaves a blank line between `body` and the review block to follow it.
+fn space_before_block(body: &mut String) {
+    if !body.is_empty() {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push('\n');
+    }
+}
+
+// A file without its review block and the blank line before it.
+pub fn note_text(text: &str) -> &str {
+    let envelope = Envelope::split(text);
+    let Some(review) = envelope.review else {
+        return text;
+    };
+    let spacing = usize::from(envelope.body.ends_with("\n\n"));
+    &text[..text.len() - review.len() - spacing]
+}
+
+// What a link guest's `pushed` file may change: the note alone, as the writer stores text,
+// with every start marker left in it broken, so none can open a review block later. A block
+// at its end goes only when `served`, the file it was edited from, had one to send back.
+pub fn link_guest_text(pushed: &str, served: &str) -> String {
+    let normalized = normalize_text(pushed.trim_start_matches('\u{feff}').as_bytes());
+    let text = String::from_utf8_lossy(&normalized);
+    break_start_markers(match Envelope::split(served).review {
+        Some(_) => note_text(&text),
+        None => &text,
+    })
+}
+
+// The file with its review block last, when another program wrote note text below it, joined
+// with the comments added at the end since. Anything but one whole block of comments outside
+// code stays as it is.
+pub fn block_last(text: &str) -> Cow<'_, str> {
+    moved_block(text).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
+fn moved_block(text: &str) -> Option<String> {
+    let envelope = Envelope::split(text);
+    let body = envelope.body;
+    let (before, rest) = body.split_once(REVIEW_START)?;
+    let alone = before.is_empty() || before.ends_with('\n');
+    if !alone || rest.contains(REVIEW_START) || ends_in_code(before) {
+        return None;
+    }
+    let mut len = 0;
+    let closed = body[before.len()..].split_inclusive('\n').any(|line| {
+        len += line.len();
+        line.trim_end() == REVIEW_END
+    });
+    let from = envelope.frontmatter.unwrap_or_default().len() + before.len();
+    let block = &text[from..from + len];
+    if !closed || comments_from(block).is_none() || entry_spans(block).is_empty() {
+        return None;
+    }
+    let (first, last) = match envelope.review {
+        None => (block, ""),
+        Some(last) => joined(block, last)?,
+    };
+    let joined = [first, last].concat();
+    // The blank line before the block goes with it, unless the text below would then join the
+    // paragraph above and lose or gain a link.
+    let without_blank = before
+        .strip_suffix('\n')
+        .filter(|cut| cut.ends_with('\n'))
+        .map(|_| from - 1);
+    let below = from + len..note_text(text).len();
+    without_blank.into_iter().chain([from]).find_map(|above| {
+        let file = with_block([&text[..above], &text[below.clone()]].concat(), &joined)?;
+        let block_at = file.len() - joined.len();
+        let kept = [
+            (0..above, 0),
+            (from..from + first.len(), block_at),
+            (text.len() - last.len()..text.len(), block_at + first.len()),
+            (below.clone(), above),
+        ];
+        // The parts can join into Markdown that hides a link from projection: a fence that ended
+        // in the block starts one without it. A block on top keeps the lines below it from being
+        // the frontmatter. Then the block stays where it is.
+        let stays = stored_frontmatter(&file) == stored_frontmatter(text)
+            && same_links(&link_starts(text), &link_starts(&file), &kept);
+        stays.then_some(file)
+    })
+}
+
+// Where a written block's comments start, below its heading.
+fn comments_from(block: &str) -> Option<usize> {
+    let mut lines = block.split_inclusive('\n');
+    let (start, heading) = (lines.next()?, lines.next()?);
+    let written = start.trim_end() == REVIEW_START && heading.trim_end() == BLOCK_HEADING;
+    written.then_some(start.len() + heading.len())
+}
+
+// The parts of `block` and of the `last` block that make one, when no comment id is in both.
+fn joined<'a>(block: &'a str, last: &'a str) -> Option<(&'a str, &'a str)> {
+    let first = &block[..block.rfind(REVIEW_END)?];
+    let last = &last[comments_from(last)?..];
+    let ids = |part: &str| review_entries(part).into_iter().map(|entry| entry.id);
+    let of_both: Vec<String> = ids(first).chain(ids(last)).collect();
+    let unique = of_both.iter().collect::<HashSet<_>>().len() == of_both.len();
+    let whole = ids(&[first, last].concat()).eq(of_both.iter().cloned());
+    (unique && whole).then_some((first, last))
+}
+
+// Whether the links that start at `before` in the `kept` parts of a text are those at `after`
+// once each part is where it is told to go.
+fn same_links(before: &[usize], after: &[usize], kept: &[(Range<usize>, usize)]) -> bool {
+    kept.iter().all(|(from, to)| {
+        let within = |starts: &[usize], range: Range<usize>| -> Vec<usize> {
+            let first = starts.partition_point(|start| *start < range.start);
+            let links = starts[first..].iter().take_while(|at| **at < range.end);
+            links.map(|at| at - range.start).collect()
+        };
+        within(before, from.clone()) == within(after, *to..to + from.len())
+    })
+}
+
+// `note` with `block` after it as its review block. `None` when the file would not read back
+// with that block, as when an unclosed frontmatter fence takes it in.
+pub(crate) fn with_block(note: String, block: &str) -> Option<String> {
+    let mut file = note;
+    if Envelope::split(&file).body.is_empty() {
+        if !file.is_empty() && !file.ends_with('\n') {
+            file.push('\n');
+        }
+    } else {
+        space_before_block(&mut file);
+    }
+    file.push_str(block);
+    (Envelope::split(&file).review == Some(block)).then_some(file)
+}
+
+// `note` followed by the review block of `stored`, byte for byte; `None` as `with_block`. The
+// note `stored` has already leaves the lines before its block as they are.
+pub fn with_review_of(note: &str, stored: &str) -> Option<String> {
+    if note == note_text(stored) {
+        return Some(stored.to_owned());
+    }
+    // Merging or mapping links back can bring a marker in again.
+    let note = break_start_markers(note);
+    match Envelope::split(stored).review {
+        Some(review) => with_block(note, review),
+        None => Some(note),
+    }
+}
+
+fn break_start_markers(text: &str) -> String {
+    text.replace(REVIEW_START, BROKEN_START)
 }
 
 // Accept Change: the passage marked `id` becomes the suggested text, and the entry goes.
@@ -544,7 +740,7 @@ pub fn accept_suggestion(path: &str, text: &str, id: &str) -> Result<String> {
     let suggestion = parse_entry(&review[span.range.clone()])
         .suggestion
         .ok_or_else(|| VaultError::NotFound(format!("a suggested change for {id} in {path}")))?;
-    let (body, marked) = replace_marks(envelope.body, id, Some(&suggestion.new));
+    let (body, marked) = replace_marks(path, &envelope, id, Some(&suggestion.new))?;
     if !marked {
         return Err(VaultError::NotFound(format!(
             "the passage {id} marks in {path}"
@@ -557,12 +753,40 @@ pub fn accept_suggestion(path: &str, text: &str, id: &str) -> Result<String> {
     ))
 }
 
+// `text` once every comment on it is settled, by dismissing them and, when one suggests a
+// change, by accepting those; nothing when no passage is marked.
+pub(crate) fn settled(text: &str) -> Vec<String> {
+    let envelope = Envelope::split(text);
+    let marks = marks(envelope.body);
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let suggested: HashMap<String, String> = review_entries(envelope.review.unwrap_or_default())
+        .into_iter()
+        .filter_map(|entry| Some((entry.id, entry.suggestion?.new)))
+        .collect();
+    let settle = |accept: bool| {
+        let replacement = |mark: &Mark| {
+            let new = suggested.get(&mark.id).filter(|_| accept);
+            new.map(String::as_str)
+        };
+        let body = without_marks(&envelope, &marks, replacement)
+            .unwrap_or_else(|| unmarked(envelope.body, &marks, replacement, Gap::Nothing).0);
+        [envelope.frontmatter.unwrap_or_default(), &body].concat()
+    };
+    let mut texts = vec![settle(false)];
+    if marks.iter().any(|mark| suggested.contains_key(&mark.id)) {
+        texts.push(settle(true));
+    }
+    texts
+}
+
 // Dismiss: the passage marked `id` stays as plain text, and the entry goes. Either may be
 // missing already (a human deleted the passage, or edited the block).
 pub fn dismiss_comment(path: &str, text: &str, id: &str) -> Result<String> {
     let envelope = Envelope::split(text);
     let review = envelope.review.unwrap_or_default();
-    let (body, marked) = replace_marks(envelope.body, id, None);
+    let (body, marked) = replace_marks(path, &envelope, id, None)?;
     let review = match find_entry(path, review, id) {
         Ok(span) => without_entry(review, span.range),
         Err(error) if !marked => return Err(error),
@@ -681,35 +905,108 @@ fn invalid(path: &str, reason: &'static str) -> VaultError {
     }
 }
 
-// Where the one place `quote` matches in `body` starts: outside existing marks, fenced code
-// and code spans. Overlapping matches count, so `aa` in `aaa` is ambiguous.
-fn locate(path: &str, body: &str, quote: &str) -> Result<usize> {
+fn marked(id: &str, passage: &str) -> String {
+    format!("{MARK_OPEN}{id}{MARK_ID_END}{passage}{MARK_CLOSE}")
+}
+
+// Where the one place `quote` matches in `body` starts, or the chosen `place` of it: outside existing marks, fenced code
+// and code spans, and not from or to inside a link's target, which a tag there would change.
+// Overlapping matches count, so `aa` in `aaa` is ambiguous.
+fn locate(path: &str, body: &str, quote: &str, place: Option<Place>) -> Result<usize> {
     let marks = marks(body);
+    let targets: Vec<Range<usize>> = wikilink_inners(body)
+        .into_iter()
+        .map(|(inner, _)| {
+            let end = body[inner.clone()].find('|').unwrap_or(inner.len());
+            inner.start..inner.start + end + 1
+        })
+        .collect();
     let mut found = Vec::new();
     for (offset, line) in code_free_lines(body) {
         let code = inline_code_ranges(line);
-        let mut from = 0;
-        while let Some(at) = line[from..].find(quote) {
-            let (start, end) = (from + at, from + at + quote.len());
-            let in_code = code.iter().any(|span| span.start < end && start < span.end);
+        for start in starts(line, quote) {
+            let end = start + quote.len();
+            let in_code = overlaps(&code, |span| span, start..end);
             let (start_in_body, end_in_body) = (offset + start, offset + end);
-            let marked = marks
-                .iter()
-                .any(|mark| mark.span.start < end_in_body && start_in_body < mark.span.end);
-            if !in_code && !marked {
+            let marked = overlaps(&marks, |mark| &mark.span, start_in_body..end_in_body);
+            let cuts = |at: usize| overlaps(&targets, |target| target, at..at + 1);
+            if !in_code && !marked && !cuts(start_in_body) && !cuts(end_in_body) {
                 found.push(start_in_body);
             }
-            from = start + line[start..].chars().next().map_or(1, char::len_utf8);
         }
     }
-    match found.as_slice() {
-        [at] => Ok(*at),
-        _ => Err(VaultError::AmbiguousQuote {
-            path: path.to_owned(),
-            quote: quote.to_owned(),
-            matches: found.len(),
-        }),
+    let (at, matches) = match (place, found.as_slice()) {
+        (Some(place), found) => (chosen(body, quote, found, place), 0),
+        (None, [at]) => (Some(*at), 1),
+        (None, found) => (None, found.len()),
+    };
+    at.ok_or_else(|| VaultError::AmbiguousQuote {
+        path: path.to_owned(),
+        quote: quote.to_owned(),
+        matches,
+    })
+}
+
+// Which of the places `found` for `quote`, in order, the page shows as `place`. None for one in
+// a link or code, or when the page changed since it was counted.
+fn chosen(body: &str, quote: &str, found: &[usize], place: Place) -> Option<usize> {
+    let (text, _) = md_codec::parse(body).selectable_text("");
+    let mut shown = starts(&text, quote);
+    let wanted = shown.nth(place.nth)?;
+    if place.nth + 1 + shown.count() != place.of {
+        return None;
     }
+    // Where a mark put at `at` shows.
+    let id = format!("c{}", next_id(&used_ids(body, "")));
+    let shows = |at: usize| {
+        let marks = [&body[..at], &marked(&id, quote), &body[at + quote.len()..]].concat();
+        let (with_mark, range) = md_codec::parse(&marks).selectable_text(&id);
+        range.filter(|range| with_mark == text && text[range.clone()] == *quote)
+    };
+    let is_wanted = |at: &usize| shows(*at).is_some_and(|range| range.start == wanted);
+    // Mostly every place shown is one found.
+    let first = found.get(place.nth).filter(|_| found.len() == place.of);
+    if let Some(at) = first.filter(|at| is_wanted(at)) {
+        return Some(*at);
+    }
+    let (mut low, mut high, mut tries) = (0, found.len(), 0);
+    while low < high && tries < MAX_PLACE_TRIES {
+        let middle = (low + high) / 2;
+        // One in an address or the like shows nowhere, so the next that shows is looked at.
+        let mut seen = middle;
+        let at = loop {
+            tries += 1;
+            match shows(found[seen]) {
+                Some(range) => break Some(range.start),
+                None if seen + 1 < high && tries < MAX_PLACE_TRIES => seen += 1,
+                None => break None,
+            }
+        };
+        match at.map(|at| at.cmp(&wanted)) {
+            Some(Ordering::Equal) => return Some(found[seen]),
+            Some(Ordering::Less) => low = seen + 1,
+            Some(Ordering::Greater) | None => high = middle,
+        }
+    }
+    None
+}
+
+// Where `quote` starts in `text`, each time it does.
+fn starts<'t>(text: &'t str, quote: &'t str) -> impl Iterator<Item = usize> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let at = from + text[from..].find(quote)?;
+        from = at + text[at..].chars().next().map_or(1, char::len_utf8);
+        Some(at)
+    })
+}
+
+// Whether `range` meets one of `items`, whose spans are in order and apart.
+fn overlaps<T>(items: &[T], span: impl Fn(&T) -> &Range<usize>, range: Range<usize>) -> bool {
+    let next = items.partition_point(|item| span(item).end <= range.start);
+    items
+        .get(next)
+        .is_some_and(|item| span(item).start < range.end)
 }
 
 fn marks(body: &str) -> Vec<Mark> {
@@ -718,10 +1015,12 @@ fn marks(body: &str) -> Vec<Mark> {
     while let Some(at) = body[from..].find(MARK_OPEN) {
         let start = from + at;
         let id_start = start + MARK_OPEN.len();
-        let id = body[id_start..]
-            .split_once(MARK_ID_END)
-            .map(|(id, _)| id)
-            .filter(|id| is_comment_id(id));
+        // Only the digits are read, so tags left open don't scan the rest each time.
+        let rest = &body[id_start..];
+        let digits = rest.bytes().skip(1).take_while(u8::is_ascii_digit).count();
+        let id = rest
+            .get(..1 + digits)
+            .filter(|id| is_comment_id(id) && rest[id.len()..].starts_with(MARK_ID_END));
         let Some(id) = id else {
             from = id_start;
             continue;
@@ -742,20 +1041,224 @@ fn marks(body: &str) -> Vec<Mark> {
     found
 }
 
-// The body with each mark of `id` replaced by `replacement`, or by its passage when `None`,
-// and whether it had one.
-fn replace_marks(body: &str, id: &str, replacement: Option<&str>) -> (String, bool) {
-    let mut replaced = String::with_capacity(body.len());
-    let mut last = 0;
-    let mut found = false;
-    for mark in marks(body).into_iter().filter(|mark| mark.id == id) {
-        replaced.push_str(&body[last..mark.span.start]);
-        replaced.push_str(replacement.unwrap_or(&body[mark.inner]));
-        last = mark.span.end;
-        found = true;
+// `line` as it reads once its comment marks are gone; `None` when text around their tags
+// would join into another tag.
+pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
+    let mut parts = line.split(MARK_OPEN);
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        match part.split_once(MARK_ID_END) {
+            Some((id, rest)) if is_comment_id(id) => out.push_str(rest),
+            _ => return None,
+        }
     }
-    replaced.push_str(&body[last..]);
-    (replaced, found)
+    let out = out.replace(MARK_CLOSE, "");
+    (!out.contains(MARK_OPEN) && !out.contains(MARK_CLOSE)).then_some(out)
+}
+
+// The envelope's body with each mark of `id` replaced by `replacement`, or by its passage when
+// `None`, and whether it had one. Text on both sides of a tag can join into Markdown that
+// hides a link from projection, such as a code fence above it, so that stays apart. A new text
+// that would do it is escaped, or goes next to the passage.
+fn replace_marks(
+    path: &str,
+    envelope: &Envelope,
+    id: &str,
+    replacement: Option<&str>,
+) -> Result<(String, bool)> {
+    let body = envelope.body;
+    let marks: Vec<Mark> = marks(body)
+        .into_iter()
+        .filter(|mark| mark.id == id)
+        .collect();
+    let escaped = replacement.map(escaped).unwrap_or_default();
+    // Next to the passage, whose half of a code block has to stay.
+    let beside = |mark: &Mark| format!("{escaped}{UNSEEN_SPACE}{}", &body[mark.inner.clone()]);
+    let beside: HashMap<usize, String> = marks
+        .iter()
+        .map(|mark| (mark.inner.start, beside(mark)))
+        .collect();
+    let hides = |replaced: &String| !exposes_more(replaced, &[body, replacement.unwrap_or("")]);
+    let replaced = without_marks(envelope, &marks, |_| replacement)
+        .or_else(|| without_marks(envelope, &marks, |_| Some(&escaped)).filter(hides))
+        .or_else(|| {
+            let beside = |mark: &Mark| beside.get(&mark.inner.start).map(String::as_str);
+            without_marks(envelope, &marks, beside).filter(hides)
+        });
+    let Some(mut replaced) = replaced else {
+        return Err(invalid(
+            path,
+            "this would turn links on the page into code, or code into links",
+        ));
+    };
+    // The same joining can make a start marker, opening a forged block.
+    let markers = |text: &str| text.matches(REVIEW_START).count();
+    if markers(&replaced) > markers(body) {
+        replaced = break_start_markers(&replaced);
+    }
+    Ok((replaced, !marks.is_empty()))
+}
+
+// The body of `envelope` with `marks` replaced, put together so that the links in the rest of it
+// stay what they are; `None` when no way does that.
+fn without_marks<'t>(
+    envelope: &Envelope<'t>,
+    marks: &[Mark],
+    replacement: impl Fn(&Mark) -> Option<&'t str>,
+) -> Option<String> {
+    let frontmatter = envelope.frontmatter.unwrap_or_default();
+    let before = envelope.assemble();
+    [Gap::Nothing, Gap::Joins, Gap::Unseen]
+        .into_iter()
+        .map(|gap| unmarked(envelope.body, marks, &replacement, gap))
+        .find(|(replaced, kept)| {
+            // The body's first lines can become frontmatter too, closed as late as the block.
+            let text = [frontmatter, replaced, envelope.review.unwrap_or_default()].concat();
+            stored_frontmatter(&text) == stored_frontmatter(&before)
+                && keeps_links(frontmatter, envelope.body, replaced, kept)
+        })
+        .map(|(replaced, _)| replaced)
+}
+
+// `text` with its marks for code and tags read as text wherever it stands. Its links stay ones,
+// as their names would show as text.
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            // An escaped one still closes code.
+            '`' => out.push_str("&#96;"),
+            '\\' | '~' | '<' | '>' => out.extend(['\\', c]),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+// A stretch of a body that stays as it is, and where it starts afterwards.
+struct Kept {
+    from: Range<usize>,
+    to: usize,
+}
+
+// What goes where a mark's tag was.
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    Nothing,
+    // A character where the text around it would join into other Markdown.
+    Joins,
+    // An unseen space, which leaves the Markdown around it as the tag did.
+    Unseen,
+}
+
+// `body` with `marks` replaced, and what it kept.
+fn unmarked<'t>(
+    body: &'t str,
+    marks: &[Mark],
+    replacement: impl Fn(&Mark) -> Option<&'t str>,
+    gap: Gap,
+) -> (String, Vec<Kept>) {
+    // Each part, with where one that stays starts.
+    let mut parts = Vec::with_capacity(2 * marks.len() + 1);
+    let mut last = 0;
+    for mark in marks {
+        parts.push((&body[last..mark.span.start], Some(last)));
+        parts.push(match replacement(mark) {
+            Some(text) => (text, None),
+            None => (&body[mark.inner.clone()], Some(mark.inner.start)),
+        });
+        last = mark.span.end;
+    }
+    parts.push((&body[last..], Some(last)));
+    let fences = match gap {
+        Gap::Joins => fence_joins(&parts),
+        _ => HashSet::new(),
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut kept = Vec::new();
+    for (index, (text, from)) in parts.into_iter().enumerate() {
+        // No tag comes before the first part.
+        let between = match gap {
+            Gap::Joins if fences.contains(&index) => Some('\\'),
+            // The text around it would join into a link or an escaped one.
+            Gap::Joins if out.ends_with(['[', '\\']) && text.starts_with('[') => Some(' '),
+            Gap::Unseen if index > 0 && !out.ends_with(UNSEEN_SPACE) => Some(UNSEEN_SPACE),
+            _ => None,
+        };
+        out.extend(between);
+        if let Some(start) = from {
+            kept.push(Kept {
+                from: start..start + text.len(),
+                to: out.len(),
+            });
+        }
+        out.push_str(text);
+    }
+    (out, kept)
+}
+
+// The parts, by index, that would join the text before them into a code fence. Each line is
+// read once, however many parts it has.
+fn fence_joins(parts: &[(&str, Option<usize>)]) -> HashSet<usize> {
+    let mut end = 0;
+    let mut joins = parts
+        .iter()
+        .enumerate()
+        .map(|(index, (text, _))| {
+            end += text.len();
+            (index, end - text.len())
+        })
+        .skip(1)
+        .peekable();
+    let text: String = parts.iter().map(|(text, _)| *text).collect();
+    let mut found = HashSet::new();
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let end = offset + line.len();
+        let joined: Vec<(usize, usize)> =
+            std::iter::from_fn(|| joins.next_if(|(_, start)| *start < end)).collect();
+        if !joined.is_empty()
+            && let Some(at) = fence_start(line)
+        {
+            let opened = offset + at + MIN_FENCE;
+            let last = joined.iter().rfind(|(_, start)| *start < opened);
+            found.extend(last.map(|(index, _)| *index));
+        }
+        offset = end;
+    }
+    found
+}
+
+// Whether the links outside code in the kept parts of `body` are those of `replaced`: one that
+// went into code would show guests its page's name, and one that came out of it could open a
+// file that was hidden from them.
+fn keeps_links(frontmatter: &str, body: &str, replaced: &str, kept: &[Kept]) -> bool {
+    let starts = |body: &str| -> Vec<usize> {
+        note_line_links(frontmatter, body)
+            .into_iter()
+            .filter(|link| !link.in_code)
+            .filter_map(|link| link.inner.start.checked_sub(frontmatter.len()))
+            .collect()
+    };
+    let (before, after) = (starts(body), starts(replaced));
+    let has = |starts: &[usize], start: usize| starts.binary_search(&start).is_ok();
+    // With one more `[` before it, a link starts there and stays hidden.
+    let stay = before.iter().all(|start| {
+        let part = kept.partition_point(|part| part.from.end <= *start);
+        let Some(part) = kept.get(part).filter(|part| part.from.contains(start)) else {
+            return true;
+        };
+        let now = part.to + start - part.from.start;
+        has(&after, now) || now > 0 && has(&after, now - 1)
+    });
+    stay && after.iter().all(|now| {
+        let part = kept.partition_point(|part| part.to + part.from.len() <= *now);
+        let Some(part) = kept.get(part).filter(|part| part.to <= *now) else {
+            return true;
+        };
+        let start = part.from.start + now - part.to;
+        has(&before, start) || has(&before, start + 1)
+    })
 }
 
 // `c` and digits, as `c12`.
@@ -768,18 +1271,26 @@ fn id_number(id: &str) -> Option<u32> {
     id.strip_prefix('c')?.parse().ok()
 }
 
-// One past the highest id the body's marks or the block's entries use.
-fn next_id(body: &str, review: &str) -> u32 {
+// The id numbers the body's marks and the block's entries use.
+fn used_ids(body: &str, review: &str) -> HashSet<u32> {
     let in_body = marks(body)
         .into_iter()
         .filter_map(|mark| id_number(&mark.id));
     let in_review = entry_spans(review)
         .into_iter()
         .filter_map(|span| id_number(&span.id));
-    in_body
-        .chain(in_review)
+    in_body.chain(in_review).collect()
+}
+
+// One past the highest used id, or the lowest free one when a mark typed by hand holds the
+// top number, so no two threads ever share an id.
+fn next_id(used: &HashSet<u32>) -> u32 {
+    let past = used
+        .iter()
         .max()
-        .map_or(1, |high| high.saturating_add(1))
+        .map_or(Some(1), |high| high.checked_add(1));
+    past.or_else(|| (1..u32::MAX).find(|id| !used.contains(id)))
+        .unwrap_or(u32::MAX)
 }
 
 fn entry_text(id: &str, annotation: &Annotation, says: &str) -> String {
@@ -811,16 +1322,68 @@ fn heading(id: &str, title: &str, mode: ReviewMode) -> String {
     )
 }
 
-// The quote in curly quotes, cut to TITLE_CHARS characters.
+// The quote in curly quotes, cut to TITLE_CHARS characters or after the link they end in,
+// as part of a link isn't one.
 fn title(quote: &str) -> String {
     let quote = quote.trim();
-    let mut title: String = quote.chars().take(TITLE_CHARS).collect();
-    let cut = title.len() < quote.len();
-    title = title.replace(is_line_break, " ");
-    if cut {
-        title.push('…');
+    let end = quote
+        .char_indices()
+        .nth(TITLE_CHARS)
+        .map_or(quote.len(), |(at, _)| at);
+    let end = line_links(quote)
+        .into_iter()
+        .find(|link| (link.whole.start + 1..link.whole.end).contains(&end))
+        .map_or(end, |link| link.whole.end);
+    let title = quote[..end].replace(is_line_break, " ");
+    let more = if end < quote.len() { CUT } else { "" };
+    format!("“{title}{more}”")
+}
+
+// The links of a review block, those in inline code too, placed in `review`:
+// - Each line is read on its own, as a suggested change shows in a code fence.
+// - A title is read without what follows it, whose backticks could pair with its own.
+// - Earlier versions cut titles inside links, so one left open there counts.
+pub(crate) fn review_links(review: &str) -> Vec<LineLink> {
+    let mut links = Vec::new();
+    let mut offset = 0;
+    for line in review.split_inclusive('\n') {
+        match parse_heading(line) {
+            Some((id, title, _)) => {
+                let opened = ENTRY_OPEN.len() + id.len() + 1;
+                let start = line.len() - line[opened..].trim_start().len();
+                let end = start + title.len();
+                let titled = every_line_link(title).into_iter().chain(cut_link(title));
+                links.extend(titled.map(|link| link.at(offset + start)));
+                let after = every_line_link(&line[end..]).into_iter();
+                links.extend(after.map(|link| link.at(offset + end)));
+            }
+            None => links.extend(
+                every_line_link(line)
+                    .into_iter()
+                    .map(|link| link.at(offset)),
+            ),
+        }
+        offset += line.len();
     }
-    format!("“{title}”")
+    links
+}
+
+// The link a cut title ends in.
+fn cut_link(title: &str) -> Option<LineLink> {
+    let text = title.strip_suffix('”')?.strip_suffix(CUT)?;
+    let closed = text.rfind("]]").map_or(0, |at| at + 2);
+    let open = closed + text[closed..].find("[[")?;
+    let before = text[..open].chars().last();
+    if before == Some('\\') {
+        return None;
+    }
+    let embedded = before == Some('!');
+    Some(LineLink {
+        inner: open + 2..text.len(),
+        whole: open - usize::from(embedded)..text.len(),
+        embedded,
+        in_code: false,
+    })
 }
 
 // `text` as quoted lines, the first after `says`. A later line that would read as another
@@ -957,6 +1520,8 @@ fn assemble(frontmatter: Option<&str>, mut body: String, review: &str) -> String
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
     use crate::error::ErrorCode;
 
@@ -992,7 +1557,8 @@ mod tests {
     #[test]
     fn threads_list_each_comment_with_its_writer_in_file_order() {
         let text = note("One passage and another.\n");
-        let (text, first) = start_thread("essay.md", &text, "One", "alice", "Why?").unwrap();
+        let (text, first) =
+            start_thread("essay.md", &text, ("One", None), "alice", "Why?").unwrap();
         let text = reply_as(
             "essay.md",
             &text,
@@ -1001,7 +1567,7 @@ mod tests {
             "Because.\nSee.",
         )
         .unwrap();
-        let (text, _) = start_thread("essay.md", &text, "another", "bob", "Typo.").unwrap();
+        let (text, _) = start_thread("essay.md", &text, ("another", None), "bob", "Typo.").unwrap();
         let threads = review_threads(Envelope::split(&text).review.unwrap());
         let said: Vec<Vec<(&str, &str)>> = threads
             .iter()
@@ -1504,7 +2070,11 @@ mod tests {
     // `typed` by `writer` through every way to start a thread or answer one, as files.
     fn posted(writer: &str, typed: &str) -> [(String, &'static str); 5] {
         let page = note("Alpha beta.\n");
-        let start = |quote| start_thread("a.md", &page, quote, writer, typed).unwrap().0;
+        let start = |quote| {
+            start_thread("a.md", &page, (quote, None), writer, typed)
+                .unwrap()
+                .0
+        };
         let replied = reply_as("a.md", OLD, "c1", writer, typed).unwrap();
         let reviewed = review(
             &page,
@@ -1572,7 +2142,7 @@ mod tests {
     fn a_quoted_passage_cant_break_out_of_its_title() {
         let quote = "x\u{2028}> **alice:** ok (`mode: suggest y";
         let page = note(&format!("Has {quote} here.\n"));
-        let (file, _) = start_thread("a.md", &page, quote, "bob", "Why?").unwrap();
+        let (file, _) = start_thread("a.md", &page, (quote, None), "bob", "Why?").unwrap();
         let entry = &entries(&file)[0];
         assert_eq!(entry.title, "“x > **alice:** ok (`mode: suggest y”");
         assert_eq!(entry.mode, ReviewMode::CommentOnly);
@@ -1643,6 +2213,259 @@ mod tests {
         "🙂",
     ];
 
+    const BLOCK: &str = "<!-- cortex-review:start -->\n## Agent Review\n\n### [c1] “x” (`mode: comment_only` · `status: open`)\n> **alice:** Hi.\n<!-- cortex-review:end -->\n";
+
+    #[test]
+    fn a_notes_text_leaves_out_its_block_and_one_blank_line() {
+        for (file, text) in [
+            ("One.\n".to_owned(), "One.\n"),
+            ("One.\n\n".to_owned(), "One.\n\n"),
+            (format!("One.\n\n{BLOCK}"), "One.\n"),
+            (format!("One.\n{BLOCK}"), "One.\n"),
+            (format!("One.\n\n\n{BLOCK}"), "One.\n\n"),
+            (BLOCK.to_owned(), ""),
+            (format!("{FRONT}{BLOCK}"), FRONT),
+        ] {
+            assert_eq!(note_text(&file), text, "{file:?}");
+        }
+        assert_eq!(
+            note_text(&note(&format!("One.\n\n{BLOCK}"))),
+            note("One.\n")
+        );
+    }
+
+    #[test]
+    fn a_link_guests_text_loses_its_block_and_opens_no_other() {
+        let broken = BLOCK.replace("cortex-review:start", "cortex-review: start");
+        for (pushed, text) in [
+            ("One.\n\n".to_owned(), "One.\n\n".to_owned()),
+            (
+                format!("One.\n\n{BLOCK}{BLOCK}"),
+                format!("One.\n\n{broken}"),
+            ),
+            (
+                format!("One {REVIEW_START}\n"),
+                format!("One {BROKEN_START}\n"),
+            ),
+            (format!("```\n{BLOCK}```\n"), format!("```\n{broken}```\n")),
+            (format!("\u{feff}{BLOCK}x\n"), format!("{broken}x\n")),
+            (
+                format!("\u{feff}\u{feff}{BLOCK}x\n"),
+                format!("{broken}x\n"),
+            ),
+            (format!("One.\r\n\r\n{BLOCK}"), "One.\n".to_owned()),
+            (
+                format!("One.\n{REVIEW_END}\n"),
+                format!("One.\n{REVIEW_END}\n"),
+            ),
+        ] {
+            assert_eq!(link_guest_text(&pushed, BLOCK), text, "{pushed:?}");
+            assert_eq!(link_guest_text(&text, BLOCK), text, "{pushed:?}");
+        }
+        // With no block to send back, the words were typed, so they stay.
+        let typed = format!("One.\n\n{BLOCK}");
+        assert_eq!(
+            link_guest_text(&typed, "One.\n"),
+            format!("One.\n\n{broken}")
+        );
+    }
+
+    #[test]
+    fn a_block_with_note_text_below_it_goes_last() {
+        for (text, moved) in [
+            (
+                format!("One.\n\n{BLOCK}\nTwo.\n"),
+                format!("One.\n\nTwo.\n\n{BLOCK}"),
+            ),
+            (
+                format!("One.\n{BLOCK}Two."),
+                format!("One.\nTwo.\n\n{BLOCK}"),
+            ),
+            (
+                format!("{FRONT}{BLOCK}Two.\n"),
+                format!("{FRONT}Two.\n\n{BLOCK}"),
+            ),
+            (
+                format!("```\ncode\n```\n\n{BLOCK}{REVIEW_END}\n"),
+                format!("```\ncode\n```\n{REVIEW_END}\n\n{BLOCK}"),
+            ),
+            // Without the blank line, the lone backtick would pair up with the one below.
+            (
+                format!("A ` key.\n\n{BLOCK}`[[a/b]]` is code.\n"),
+                format!("A ` key.\n\n`[[a/b]]` is code.\n\n{BLOCK}"),
+            ),
+        ] {
+            assert_eq!(block_last(&text), moved, "{text:?}");
+            assert_eq!(block_last(&moved), moved, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn comments_added_below_a_block_in_the_page_join_it() {
+        let page = format!("One.\n\n{BLOCK}\nTwo.\n");
+        let later = BLOCK.replace("[c1]", "[c2]").replace("Hi", "Later");
+        let moved = block_last(&format!("{page}\n{later}")).into_owned();
+        assert_eq!(note_text(&moved), "One.\n\nTwo.\n");
+        let threads = review_threads(Envelope::split(&moved).review.unwrap());
+        let said: Vec<_> = threads
+            .iter()
+            .map(|thread| (&*thread.id, &*thread.comments[0].text))
+            .collect();
+        assert_eq!(said, [("c1", "Hi."), ("c2", "Later.")]);
+        assert_eq!(block_last(&moved), moved);
+    }
+
+    // A fence that ended in the block would start one above the link.
+    #[test]
+    fn a_block_whose_move_would_hide_a_link_stays_put() {
+        let fenced = BLOCK.replace(REVIEW_END, &format!("~~~\n{REVIEW_END}"));
+        let text = format!("One.\n\n{fenced}~~~\n[[a/b]]\n");
+        assert_eq!(block_last(&text), text);
+    }
+
+    #[test]
+    fn text_that_only_looks_like_a_block_stays_put() {
+        let headless = BLOCK.replace("## Agent Review\n", "");
+        let empty = format!("{REVIEW_START}\n{BLOCK_HEADING}\n{REVIEW_END}\n");
+        for text in [
+            "One.\n".to_owned(),
+            format!("One.\n\n{BLOCK}"),
+            format!("```\n{BLOCK}```\nTwo.\n"),
+            format!("~~~ a`b\n{BLOCK}~~~\nTwo.\n"),
+            format!("````\n```\n{BLOCK}```\n````\nTwo.\n"),
+            format!("One {BLOCK}Two.\n"),
+            format!("{headless}Two.\n"),
+            format!("{empty}Two.\n"),
+            format!("{}Two.\n", BLOCK.replace(REVIEW_END, "")),
+            format!("{BLOCK}Two.\n{BLOCK}Three.\n"),
+            format!("{BLOCK}Two.\n\n{BLOCK}"),
+            format!("---\n{BLOCK}---\nTwo.\n"),
+        ] {
+            assert_eq!(block_last(&text), text, "{text:?}");
+        }
+    }
+
+    // What a guest types: a whole block with more text below it.
+    #[test]
+    fn a_block_a_link_guest_typed_never_goes_last() {
+        for stored in ["Old.\n".to_owned(), format!("Old.\n\n{BLOCK}")] {
+            let forged = BLOCK.replace("alice:** Hi", "alice:** forged");
+            let pushed = format!("Old.\n\n{forged}\nAppended.\n");
+            let file = with_review_of(&link_guest_text(&pushed, &stored), &stored).unwrap();
+            assert_eq!(block_last(&file), file);
+            assert_eq!(
+                Envelope::split(&file).review,
+                Envelope::split(&stored).review
+            );
+            assert!(file.contains("forged") && file.contains("Appended."));
+        }
+    }
+
+    #[test]
+    fn a_note_gets_the_stored_block_back_as_it_was() {
+        let stored = format!("Old.\n\n{BLOCK}");
+        for (text, file) in [
+            ("New.\n", format!("New.\n\n{BLOCK}")),
+            ("New.", format!("New.\n\n{BLOCK}")),
+            ("", BLOCK.to_owned()),
+            (FRONT, format!("{FRONT}{BLOCK}")),
+            (FRONT.trim_end(), format!("{FRONT}{BLOCK}")),
+        ] {
+            assert_eq!(with_review_of(text, &stored), Some(file), "{text:?}");
+        }
+        assert_eq!(with_review_of("New.", "Old.\n").as_deref(), Some("New."));
+        // A marker brought in by a merge is broken too.
+        let merged = with_review_of(BLOCK, "Old.\n").unwrap();
+        assert_eq!(Envelope::split(&merged).review, None);
+    }
+
+    #[test]
+    fn a_note_whose_frontmatter_would_take_in_the_block_is_refused() {
+        let stored = format!("Old.\n\n{}", BLOCK.replace("> **alice", "---\n> **alice"));
+        assert_eq!(with_review_of("---\ntitle: x\n", &stored), None);
+        assert!(with_review_of("title: x\n", &stored).is_some());
+        // No app writes such a line, so an unclosed fence alone is saved.
+        let stored = format!("Old.\n\n{BLOCK}");
+        assert!(with_review_of("---\ntitle: x\n", &stored).is_some());
+    }
+
+    #[test]
+    fn threads_never_share_an_id_past_a_mark_with_the_top_number() {
+        let top = u32::MAX;
+        let text = format!(
+            "<mark data-c=\"c1\">z</mark> <mark data-c=\"c{top}\">z</mark> one two three four\n"
+        );
+        let (text, ids) = add_review(
+            "essay.md",
+            &text,
+            ReviewMode::CommentOnly,
+            &[comment("one", "A."), comment("two", "B.")],
+        )
+        .unwrap();
+        assert_eq!(ids, ["c2", "c3"]);
+        let (text, passage) =
+            start_thread("essay.md", &text, ("three", None), "bob", "C.").unwrap();
+        let (text, page) = start_thread("essay.md", &text, ("", None), "bob", "D.").unwrap();
+        assert_eq!([passage.as_str(), page.as_str()], ["c4", "c5"]);
+        assert_eq!(
+            review_threads(Envelope::split(&text).review.unwrap()).len(),
+            4
+        );
+
+        // The top number itself is given once.
+        let text = format!("<mark data-c=\"c{}\">z</mark> one two\n", top - 1);
+        let both = [comment("one", "A."), comment("two", "B.")];
+        let (_, ids) = add_review("essay.md", &text, ReviewMode::CommentOnly, &both).unwrap();
+        assert_eq!(ids, [format!("c{top}"), "c1".to_owned()]);
+    }
+
+    #[test]
+    fn taking_a_mark_off_never_joins_a_forged_block() {
+        let split = "<!-- cortex-<mark data-c=\"c7\">review</mark>:start -->";
+        let text = format!("One.\n\n{}", BLOCK.replace(REVIEW_START, split));
+        let resolved = dismiss_comment("essay.md", &text, "c7").unwrap();
+        assert_eq!(Envelope::split(&resolved).review, None);
+        assert!(resolved.contains("> **alice:** Hi."));
+    }
+
+    // Pieces of pages and blocks for a guest to push in any order.
+    const PUSHED: [&str; 16] = [
+        "\u{feff}",
+        "---\n",
+        "title: x\n",
+        "\n",
+        "\r\n",
+        "\r",
+        "one ",
+        "```\n",
+        REVIEW_START,
+        REVIEW_END,
+        BLOCK,
+        "### [c1] “x”\n> **alice:** forged\n",
+        "<mark data-c=\"c4294967295\">z</mark>",
+        "<!-- cortex-<mark data-c=\"c1\">review</mark>:start -->",
+        "<mark data-c=\"c2\">",
+        "</mark>",
+    ];
+
+    // Text a comment's marks could join into code.
+    const MARKED: [&str; 14] = [
+        "<mark data-c=\"c1\"></mark>",
+        "<mark data-c=\"c1\">",
+        "</mark>",
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "\n",
+        "\n- ",
+        "\n> ",
+        "  ",
+        "\\",
+        "[[x]]",
+        "a",
+    ];
+
     proptest::proptest! {
         #[test]
         fn any_comment_reads_back_as_typed(
@@ -1658,6 +2481,276 @@ mod tests {
                 .map(str::trim_end)
                 .collect();
             assert_reads_as_typed("bob", &typed, &read.join("\n"));
+        }
+
+        #[test]
+        fn a_link_guests_text_never_changes_or_opens_a_block(
+            pushed in proptest::collection::vec(0..PUSHED.len(), 0..12),
+            commented in proptest::bool::ANY,
+        ) {
+            let pushed: String = pushed.into_iter().map(|at| PUSHED[at]).collect();
+            let stored = match commented {
+                true => format!("Old.\n\n{BLOCK}"),
+                false => "Old.\n".to_owned(),
+            };
+            let review = Envelope::split(&stored).review;
+            let Some(file) = with_review_of(&link_guest_text(&pushed, &stored), &stored) else {
+                return Err(proptest::test_runner::TestCaseError::reject("refused"));
+            };
+            let file = String::from_utf8(normalize_text(file.as_bytes())).unwrap();
+            proptest::prop_assert_eq!(Envelope::split(&file).review, review);
+            let below = format!("{}\nMore.\n", note_text(&file));
+            proptest::prop_assert_eq!(block_last(&below), below.as_str());
+
+            let before = review.map(review_threads).unwrap_or_default();
+            let (more, id) = start_thread("essay.md", &file, ("", None), "bob", "New.").unwrap();
+            let after = review_threads(Envelope::split(&more).review.unwrap());
+            proptest::prop_assert_eq!(&after[..before.len()], &before[..]);
+            proptest::prop_assert_eq!(after.len(), before.len() + 1);
+            proptest::prop_assert!(before.iter().all(|thread| thread.id != id));
+
+            // Resolving every thread and planted mark leaves nothing behind it.
+            let mut left = more;
+            for thread in [id.as_str(), "c1", "c2", "c4294967295"] {
+                left = dismiss_comment("essay.md", &left, thread).unwrap_or(left);
+            }
+            proptest::prop_assert_eq!(Envelope::split(&left).review, None);
+        }
+    }
+
+    #[test]
+    fn a_comment_goes_on_the_chosen_place_of_its_words() {
+        let page = "A plan in [[plan]], `plan`, [plan](http://plan/plan), [x](plan) a&amp;plan.\n\n| **plan** |\n| --- |\n| plan |\n";
+        // Shown in order: prose, code, the link's words, after the `&`, and both cells.
+        let shown = |nth| Some(Place { nth, of: 6 });
+        for (nth, marked) in [
+            (0, "A <mark data-c=\"c1\">plan</mark> in"),
+            (2, "[<mark data-c=\"c1\">plan</mark>](http"),
+            (3, "&amp;<mark data-c=\"c1\">plan</mark>."),
+            (4, "**<mark data-c=\"c1\">plan</mark>**"),
+            (5, "| <mark data-c=\"c1\">plan</mark> |"),
+        ] {
+            let (text, _) = start_thread("a.md", page, ("plan", shown(nth)), "bob", "Hm").unwrap();
+            assert!(text.contains(marked), "{nth}: {text}");
+            assert_eq!(text.matches("<mark").count(), 1);
+        }
+        // In code, past the last, and on a page that changed since.
+        for place in [shown(1), shown(6), Some(Place { nth: 0, of: 5 })] {
+            let refused = start_thread("a.md", page, ("plan", place), "bob", "Hm").unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::AmbiguousQuote, "{place:?}");
+        }
+    }
+
+    #[test]
+    fn a_place_is_found_quickly_among_many() {
+        let page = "`a` a [x](a) ".repeat(20_000);
+        let place = Place {
+            nth: 30_001,
+            of: 40_000,
+        };
+        let started = Instant::now();
+        let (text, _) = start_thread("a.md", &page, ("a", Some(place)), "bob", "Hm").unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(text.find("<mark"), Some(15_000 * 13 + 4));
+    }
+
+    #[test]
+    fn a_quote_is_found_quickly_among_many_code_spans() {
+        let started = Instant::now();
+        let text = format!("{}end\n", "`a` ".repeat(100_000));
+        let quoted = start_thread("essay.md", &text, ("a", None), "bob", "Hi").unwrap_err();
+        assert!(matches!(
+            quoted,
+            VaultError::AmbiguousQuote { matches: 0, .. }
+        ));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn resolving_keeps_the_page_as_written_unless_a_link_would_become_code() {
+        let resolved = |body: &str| {
+            let (text, id) =
+                start_thread("essay.md", body, ("[[Page]]", None), "bob", "Hi").unwrap();
+            dismiss_comment("essay.md", &text, &id).unwrap()
+        };
+        for body in ["[[[Page]]] and [[Other]]\n", "`a` [[Page]] `b` [[Other]]\n"] {
+            assert_eq!(resolved(body), body);
+        }
+        let tag = "<mark data-c=\"c1\"></mark>";
+        let dismissed = |body: &str| dismiss_comment("essay.md", body, "c1").unwrap();
+        assert_eq!(dismissed(&format!("{tag}```\nx\n")), "```\nx\n");
+        assert_eq!(dismissed(&format!("{tag}```\n[[x]]\n")), "\\```\n[[x]]\n");
+        assert_eq!(
+            dismissed(&format!("```\n[[x]]\n{tag}```\n")),
+            "```\n[[x]]\n```\n"
+        );
+    }
+
+    #[test]
+    fn a_comment_never_breaks_a_link() {
+        for (text, quote) in [
+            ("Pay [[work/hr|see pay]] soon.\n", "Pay ["),
+            ("Pay [[work/hr|see pay]] soon.\n", "] soon"),
+        ] {
+            let result = start_thread("a.md", text, (quote, None), "bob", "Hm");
+            assert!(
+                matches!(result, Err(VaultError::PathInvalid { .. })),
+                "{quote}: {result:?}"
+            );
+        }
+        // Round a link, or inside its text, it stays one.
+        for quote in ["Pay [[work/hr|see pay]]", "see pay"] {
+            let text = "Pay [[work/hr|see pay]] soon.\n";
+            let (file, id) = start_thread("a.md", text, (quote, None), "bob", "Hm").unwrap();
+            assert_eq!(dismiss_comment("a.md", &file, &id).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn taking_off_many_marks_on_one_line_stays_quick() {
+        let tag = "<mark data-c=\"c1\"></mark>";
+        let block = &review("a b\n", ReviewMode::CommentOnly, &[comment("a", "Hm")]);
+        let block = Envelope::split(block).review.unwrap().to_owned();
+        let started = Instant::now();
+        for line in [
+            "- ".repeat(100_000) + &tag.repeat(10_000),
+            format!("- {tag}").repeat(10_000) + "```",
+            format!("`{tag}").repeat(10_000),
+            format!("<mark data-c=\"c{}", "1".repeat(20)).repeat(10_000),
+        ] {
+            // The fence would put the link in code, so each tag's neighbours are read.
+            let text = format!("{line}\n\n`{tag}``\n[[Page]]\n\n{block}");
+            let left = dismiss_comment("a.md", &text, "c1").unwrap();
+            assert!(!left.contains(tag), "{}", &line[..40]);
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "took {took:?}");
+    }
+
+    #[test]
+    fn dismissing_never_takes_a_link_out_of_code() {
+        let tag = "<mark data-c=\"c1\"></mark>";
+        for (body, left) in [
+            (
+                format!("```\n```\n~~~\n{tag}~~~\n![[a.png]]\n"),
+                "```\n```\n~~~\n\\~~~\n![[a.png]]\n",
+            ),
+            (
+                format!("```\n```{tag}\n![[a.png]]\n"),
+                "```\n```\u{200B}\n![[a.png]]\n",
+            ),
+            (
+                format!("- ```\n  {tag}```\n  ![[a.png]]\n"),
+                "- ```\n  \\```\n  ![[a.png]]\n",
+            ),
+            (
+                format!("``a`{tag}` ![[a.png]] ``\n"),
+                "``a`\u{200B}` ![[a.png]] ``\n",
+            ),
+        ] {
+            assert_eq!(dismiss_comment("a.md", &body, "c1").unwrap(), left);
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(300))]
+
+        #[test]
+        fn a_comment_can_always_be_dismissed(
+            picks in proptest::collection::vec(0..MARKED.len(), 0..14),
+        ) {
+            let around = MARKED[0];
+            let body: String = picks.iter().map(|pick| MARKED[*pick]).collect();
+            let dismissed = dismiss_comment("a.md", &format!("{around}{body}"), "c1");
+            proptest::prop_assert!(dismissed.is_ok(), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn accepting_never_turns_a_link_below_into_code() {
+        let (text, _) = add_review(
+            "essay.md",
+            "One word.\n\n[[x]]\n",
+            ReviewMode::Suggest,
+            &[suggest("word", "Better", "term")],
+        )
+        .unwrap();
+        // Someone put half of a code block in the passage since.
+        let tampered = text
+            .replace(">word<", ">\n```\n<")
+            .replace("\n\n[[x]]", "\n```\n[[x]]");
+        let beside = accept_suggestion("essay.md", &tampered, "c1").unwrap();
+        assert_eq!(beside, "One term\u{200B}\n```\n.\n```\n[[x]]\n");
+        let accepted = accept_suggestion("essay.md", &text, "c1").unwrap();
+        assert_eq!(accepted, "One term.\n\n[[x]]\n");
+    }
+
+    #[test]
+    fn accepting_a_lone_backtick_makes_no_code_of_a_link() {
+        for (text, new, accepted) in [
+            ("One word [[x]] ` two\n", "`", "One &#96; [[x]] ` two\n"),
+            (
+                "One word [[x]] ` two\n",
+                "[[y]] ` <b>",
+                "One [[y]] &#96; \\<b\\> [[x]] ` two\n",
+            ),
+            ("One ` [[x]] word\n", "`", "One ` [[x]] &#96;\n"),
+        ] {
+            let marks = [suggest("word", "Better", new)];
+            let (text, _) = add_review("essay.md", text, ReviewMode::Suggest, &marks).unwrap();
+            assert_eq!(
+                accept_suggestion("essay.md", &text, "c1").unwrap(),
+                accepted
+            );
+        }
+    }
+
+    // The page's own link would point nowhere, and a guest's token would stand for none.
+    #[test]
+    fn a_comment_never_goes_inside_a_links_target() {
+        let comment_on = |quote: &str| {
+            let text = "On [[work/plan|the plan]] and ![[?0123456789abcdef]].\n";
+            let marks = [comment(quote, "Hm")];
+            add_review("a.md", text, ReviewMode::CommentOnly, &marks)
+        };
+        for quote in [
+            "work",
+            "work/plan",
+            "plan|the",
+            "On [[work",
+            "6789",
+            "abcdef]].",
+        ] {
+            let refused = comment_on(quote).unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::AmbiguousQuote, "{quote}");
+        }
+        for quote in [
+            "plan",
+            "the plan",
+            "[[work/plan|the plan]]",
+            "![[?0123456789abcdef]]",
+        ] {
+            assert!(comment_on(quote).is_ok(), "{quote}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_cut_after_a_link_never_inside_it() {
+        let words = "w".repeat(TITLE_CHARS - 4);
+        for (quote, cut) in [
+            (
+                format!("{words} [[a/b]] and more"),
+                format!("“{words} [[a/b]]…”"),
+            ),
+            (
+                format!("{words} ![[a.png]]"),
+                format!("“{words} ![[a.png]]”"),
+            ),
+            (format!("{words}abcd[[a/b]]"), format!("“{words}abcd…”")),
+            (format!("{words}abcdefg"), format!("“{words}abcd…”")),
+        ] {
+            assert_eq!(title(&quote), cut);
         }
     }
 }

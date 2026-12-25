@@ -1,6 +1,8 @@
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::panic;
 
+use pdf_extract::{Document, Object, ObjectId, PlainTextOutput, output_doc_page};
 use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
@@ -42,14 +44,45 @@ pub fn attachment_text(bytes: &[u8]) -> Option<String> {
 // One `[page N]` marker per page; malformed PDFs yield no text.
 fn pdf_text(bytes: &[u8]) -> Option<String> {
     // The PDF parser can panic on damaged files.
-    let pages = panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(bytes))
-        .ok()?
-        .ok()?;
-    let mut text = String::new();
-    for (index, page) in pages.iter().enumerate() {
-        text.push_str(&format!("[page {}]\n{}\n", index + 1, page.trim()));
+    panic::catch_unwind(|| {
+        let mut pdf = Document::load_mem(bytes).ok()?;
+        if pdf.is_encrypted() {
+            pdf.decrypt("").ok()?;
+        }
+        end_loops(&mut pdf);
+        let pages = (1..).map_while(|number| {
+            let mut page = String::new();
+            output_doc_page(&pdf, &mut PlainTextOutput::new(&mut page), number).ok()?;
+            Some(format!("[page {number}]\n{}\n", page.trim()))
+        });
+        Some(pages.collect())
+    })
+    .ok()?
+}
+
+// Takes the last parent from a page that has itself among them: the parser follows them without
+// end for a size or fonts none has.
+fn end_loops(pdf: &mut Document) {
+    let mut ends = HashSet::new();
+    let pages: Vec<ObjectId> = pdf.page_iter().collect();
+    for page in pages {
+        let mut above = HashSet::new();
+        let mut next = page;
+        while !ends.contains(&next) && above.insert(next) {
+            let Ok(node) = pdf.get_dictionary_mut(next) else {
+                break;
+            };
+            let Ok(parent) = node.get(b"Parent").and_then(Object::as_reference) else {
+                break;
+            };
+            if above.contains(&parent) {
+                node.remove(b"Parent");
+                break;
+            }
+            next = parent;
+        }
+        ends.extend(above);
     }
-    Some(text)
 }
 
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;

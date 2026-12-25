@@ -300,14 +300,14 @@ jobs:
             echo "Android build of ${GITHUB_SHA::7}. The APK installs directly; the AAB is for Google Play. Desktop builds are in the latest release that has them." > notes.md
           else
             cat > notes.md <<'NOTES'
-          Shared calendars, read-only GitHub repositories, and a desktop app that updates itself.
+          The Android app has a new app ID, so on Android this version installs as a new app. Nothing else changes from 0.5.0.
 
-          ## Updating from 0.4.0
+          ## Updating from 0.5.0
 
-          The app and server work with either version of the other, so update them in any order. Your notes and settings carry over, and nobody is signed out. A calendar's activity needs the <version> server.
-
-          - **Server:** pull `ghcr.io/pawtaetoe/cortex-server:<version>`.
-          - **Coming from 0.3.0 or earlier:** read the 0.4.0 release notes too. Coming from 0.2.0, read 0.3.0's first: the server and app must both move to 0.3.0 or later together, and older accounts need a password.
+          - **Desktop:** the Windows installer and the AppImage offer the update themselves. Your notes and settings carry over.
+          - **Android:** follow the steps under **Android** below, or notes kept only on the phone can be lost.
+          - **Server:** there is no new server version; stay on `ghcr.io/pawtaetoe/cortex-server:0.5.0`.
+          - **Coming from 0.4.0 or earlier:** read the 0.5.0 release notes too.
 
           ### Windows
 
@@ -319,16 +319,12 @@ jobs:
 
           ### Android
 
-          Install the `.apk` over the old app; Android may ask you to allow installs from your browser or file manager first.
+          This version installs beside the old app instead of replacing it, and starts empty:
 
-          ## What's new
-
-          - **Shared calendars:** make a calendar, give it a colour and share it like any page. Its events show in each member's Calendar. Show or hide each calendar, open one on its own, and see its activity. Tap an event for a popover with who added it and its comments.
-          - **Read-only repositories:** repositories you don't own start read-only, so nothing is changed on GitHub by accident. The lock in the sidebar unlocks them for 30 minutes, and **Always editable** in Settings keeps one unlocked. Agents can change a repository only when **Agents can write** is on.
-          - **Settings → About** shows the app's real version; it said 0.1.0 before.
-          - **Automatic updates on desktop:** from this version on, the Windows installer and the AppImage check for new versions, download them in the background and offer **Restart to update**. Each update is checked against the release's signature before it's installed. Turn it off in Settings → About. The Windows `.zip` and the Linux `.tar.gz` tell you when a new version is out.
-
-          The installers aren't signed yet. This is the last version you install by hand from this page; later ones arrive through the app.
+          1. In the old app, make sure your notes have synced to your server. Notes kept only on the phone don't move over.
+          2. Install the `.apk`; Android may ask you to allow installs from your browser or file manager first.
+          3. Sign in, and check that your notes are there.
+          4. Uninstall the old app.
           NOTES
             sed -i "s/<version>/$version/g" notes.md
           fi
@@ -630,7 +626,7 @@ jobs:
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: md.cortex.app
+          packageName: com.fluminaris.cortexmd
           releaseFiles: app.aab
           tracks: ${{ vars.PLAY_TRACK || 'internal' }}
           # Play takes only drafts until the app's first release is rolled out by hand.

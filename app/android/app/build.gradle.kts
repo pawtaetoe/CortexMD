@@ -16,7 +16,7 @@ val keystoreProperties = Properties().apply {
 }
 
 android {
-    // The Tauri app's id, so the Flutter build updates it in place.
+    // Kotlin package only; Google Play and phones know the app by applicationId.
     namespace = "md.cortex.app"
     // receive_sharing_intent compiles against 37, as the Tauri app does.
     compileSdk = 37
@@ -28,7 +28,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "md.cortex.app"
+        applicationId = "com.fluminaris.cortexmd"
         // local_auth needs API 24, as the Tauri app did.
         minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion

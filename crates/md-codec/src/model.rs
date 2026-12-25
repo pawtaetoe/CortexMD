@@ -80,8 +80,13 @@ impl Document {
     }
 
     // Makes each `[[link]]` to `target` the text it shows, joined to text like it on both sides,
-    // and takes all emphasis out, as links hold none. Returns how many there were.
+    // and takes all emphasis out, as links hold none. A callout's title reads as text of its own.
+    // Returns how many there were.
     pub fn unlink(&mut self, target: &str) -> usize {
+        self.unlink_in(target, true)
+    }
+
+    fn unlink_in(&mut self, target: &str, with_titles: bool) -> usize {
         let mut count = 0;
         let mut left = vec![&mut self.content];
         while let Some(nodes) = left.pop() {
@@ -91,9 +96,17 @@ impl Document {
                     && attrs.target == target
                 {
                     let text = attrs.alias.take().unwrap_or_else(|| target.to_owned());
+                    let text = without_emphasis(&text).unwrap_or(text);
                     let marks = marks.take();
                     node.kind = NodeKind::Text { text, marks };
                     count += 1;
+                }
+                if let NodeKind::Callout { attrs, .. } = &mut node.kind
+                    && with_titles
+                {
+                    let mut title = crate::parse(&attrs.title);
+                    count += title.unlink_in(target, false);
+                    attrs.title = crate::serialize(&title).trim_end().to_owned();
                 }
                 if let NodeKind::Text { marks, .. } = &mut node.kind {
                     *marks = marks.take().and_then(|mut marks| {
@@ -197,6 +210,33 @@ impl Document {
             crate::address::keep_end(before);
         }
     }
+}
+
+// `text` as it reads, when nothing but emphasis sets it off.
+fn without_emphasis(text: &str) -> Option<String> {
+    // An `&` before a space stands for itself.
+    let odd = ['\\', '&', '<', '`', '[', '$'];
+    if !text.contains(['*', '_', '~']) || text.replace("& ", "").contains(odd) {
+        return None;
+    }
+    let read = crate::parse(text);
+    let [node] = &read.content[..] else {
+        return None;
+    };
+    let NodeKind::Paragraph { content } = &node.kind else {
+        return None;
+    };
+    let mut plain = String::new();
+    for node in content.iter().flatten() {
+        let NodeKind::Text { text, marks } = &node.kind else {
+            return None;
+        };
+        if !marks.iter().flatten().all(Mark::is_emphasis) {
+            return None;
+        }
+        plain.push_str(text);
+    }
+    Some(plain)
 }
 
 fn links_in(markdown: &str) -> impl Iterator<Item = String> {

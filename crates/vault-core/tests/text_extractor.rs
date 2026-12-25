@@ -67,15 +67,34 @@ fn a_missing_helper_yields_nothing() {
 
 // The parser follows parents without end: in a release build it would run until stopped.
 #[test]
-fn a_page_that_is_its_own_parent_yields_nothing_at_once() {
-    let cyclic = raw_pdf(&[
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 /Parent 2 0 R >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
-        "<< /Length 23 >>\nstream\nBT /F1 12 Tf (x) Tj ET\nendstream",
-    ]);
+fn a_page_below_itself_yields_its_text_when_it_has_a_size() {
+    let looped = |above: &str, page: &str| {
+        raw_pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            &format!("<< /Type /Pages /Kids [3 0 R] /Count 1 {above} >>"),
+            &format!("<< /Type /Page /Parent 2 0 R /Contents 4 0 R {page} >>"),
+            "<< /Length 23 >>\nstream\nBT /F1 12 Tf (x) Tj ET\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Parent 2 0 R >>",
+        ])
+    };
+    let size = "/MediaBox [0 0 612 792]";
+    let fonts = "/Resources << /Font << /F1 5 0 R >> >>";
     let started = Instant::now();
-    assert_eq!(helper().extract(&cyclic), None);
+    for (above, page, text) in [
+        ("/Parent 2 0 R", format!("{size} {fonts}"), true),
+        ("/Parent 6 0 R", format!("{size} {fonts}"), true),
+        (&format!("/Parent 6 0 R {size}"), fonts.to_owned(), true),
+        ("/Parent 2 0 R", fonts.to_owned(), false),
+        ("/Parent 6 0 R", String::new(), false),
+    ] {
+        let found = helper().extract(&looped(above, &page));
+        assert_eq!(
+            found.is_some_and(|found| found.contains('x')),
+            text,
+            "{above} {page}"
+        );
+    }
     assert!(started.elapsed() < Duration::from_secs(60));
 }
 

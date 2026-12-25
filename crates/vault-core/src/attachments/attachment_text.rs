@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::io::{Cursor, Read};
 use std::panic;
 
-use pdf_extract::{Document, ObjectId, PlainTextOutput, output_doc_page};
+use pdf_extract::{Document, Object, ObjectId, PlainTextOutput, output_doc_page};
 use quick_xml::Reader;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
@@ -49,9 +49,7 @@ fn pdf_text(bytes: &[u8]) -> Option<String> {
         if pdf.is_encrypted() {
             pdf.decrypt("").ok()?;
         }
-        if has_looped_pages(&pdf) {
-            return None;
-        }
+        end_loops(&mut pdf);
         let pages = (1..).map_while(|number| {
             let mut page = String::new();
             output_doc_page(&pdf, &mut PlainTextOutput::new(&mut page), number).ok()?;
@@ -62,25 +60,29 @@ fn pdf_text(bytes: &[u8]) -> Option<String> {
     .ok()?
 }
 
-// Whether a page has itself among its parents, which the parser follows without end.
-fn has_looped_pages(pdf: &Document) -> bool {
-    let parent = |id: &ObjectId| {
-        let parent = pdf.get_dictionary(*id).ok()?.get(b"Parent").ok()?;
-        parent.as_reference().ok()
-    };
+// Takes the last parent from a page that has itself among them: the parser follows them without
+// end for a size or fonts none has.
+fn end_loops(pdf: &mut Document) {
     let mut ends = HashSet::new();
-    pdf.page_iter().any(|page| {
+    let pages: Vec<ObjectId> = pdf.page_iter().collect();
+    for page in pages {
         let mut above = HashSet::new();
-        let mut next = Some(page);
-        while let Some(id) = next.filter(|id| !ends.contains(id)) {
-            if !above.insert(id) {
-                return true;
+        let mut next = page;
+        while !ends.contains(&next) && above.insert(next) {
+            let Ok(node) = pdf.get_dictionary_mut(next) else {
+                break;
+            };
+            let Ok(parent) = node.get(b"Parent").and_then(Object::as_reference) else {
+                break;
+            };
+            if above.contains(&parent) {
+                node.remove(b"Parent");
+                break;
             }
-            next = parent(&id);
+            next = parent;
         }
         ends.extend(above);
-        false
-    })
+    }
 }
 
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;

@@ -34,6 +34,11 @@ pub fn parse(markdown: &str) -> Document {
     parse::Parser::parse(markdown)
 }
 
+// Where each block of a note body that is in no other starts, when all stand on their own.
+pub fn block_starts(markdown: &str) -> Option<Vec<usize>> {
+    lexer::Lexer::block_starts(markdown)
+}
+
 // Writes a document as canonical Markdown.
 pub fn serialize(doc: &Document) -> String {
     serialize::serialize(doc.clone())

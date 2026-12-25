@@ -307,6 +307,16 @@ fn queued_size(text: &str) -> usize {
     2 * (size_of::<(String, Shared)>() + text.len())
 }
 
+// Whether `src` may hold a tag that makes what follows it a link.
+fn opens_tag_link(src: &str) -> bool {
+    src.match_indices("<").any(|(at, _)| {
+        matches!(
+            src.as_bytes().get(at + 1..at + 3),
+            Some([b'a' | b'A', b' ' | b'\n' | b'\t'])
+        )
+    })
+}
+
 impl Default for Lexer {
     fn default() -> Self {
         Self::new()
@@ -403,6 +413,35 @@ impl Lexer {
                 return true;
             }
             tokens = last;
+        }
+    }
+
+    // Where each top-level block of `src` starts, without reading the text in them; `None` where
+    // one says how others read.
+    pub(crate) fn block_starts(src: &str) -> Option<Vec<usize>> {
+        if src.contains('\r') || opens_tag_link(src) {
+            return None;
+        }
+        let mut lexer = Self::new();
+        let mut pass = BlockPass::new(src, false);
+        let (mut starts, mut tokens) = (Vec::new(), Vec::new());
+        lexer.depth = 1;
+        loop {
+            let at = src.len() - pass.left();
+            let count = tokens.len();
+            let goes_on = lexer.next_block(&mut pass, &mut tokens, "");
+            if !lexer.links.is_empty() || tokens.last().is_some_and(|t| t.kind == Kind::Def) {
+                return None;
+            }
+            if tokens.get(count).is_some_and(|t| t.kind != Kind::Space) {
+                starts.push(at);
+            }
+            // The last block may still go on.
+            tokens.drain(..tokens.len().saturating_sub(1));
+            lexer.queue.drain(..lexer.queue.len().saturating_sub(1));
+            if !goes_on {
+                return Some(starts);
+            }
         }
     }
 

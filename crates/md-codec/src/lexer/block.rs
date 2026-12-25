@@ -146,6 +146,11 @@ impl<'a> BlockPass<'a> {
         }
     }
 
+    // How many bytes of the source are still to be read.
+    pub(super) fn left(&self) -> usize {
+        self.src.len()
+    }
+
     fn add_container(&mut self, token: Token, tokens: &mut Vec<Token>) {
         self.taken = token.raw.len().saturating_sub(self.src.len());
         self.src = advance(self.src, token.raw.len());

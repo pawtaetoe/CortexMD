@@ -53,6 +53,7 @@ pub fn media_size(file: &Path) -> Option<MediaSize> {
         // Browsers draw a JPEG upright by its EXIF orientation.
         FileKind::Jpeg => Some(raster_size(file)?.turned(jpeg_quarter_turn(&head))),
         FileKind::Svg => svg_size(file),
+        FileKind::Other if head.starts_with(b"BM") => bmp_size(&head),
         _ => None,
     }
 }
@@ -60,6 +61,21 @@ pub fn media_size(file: &Path) -> Option<MediaSize> {
 fn raster_size(file: &Path) -> Option<MediaSize> {
     let size = imagesize::size(file).ok()?;
     MediaSize::new(size.width as f64, size.height as f64)
+}
+
+// Read here, as `imagesize` misreads old short headers and rows that run down.
+fn bmp_size(head: &[u8]) -> Option<MediaSize> {
+    let four_at = |at: usize| <[u8; 4]>::try_from(head.get(at..at + 4)?).ok();
+    let short_header = u32::from_le_bytes(four_at(14)?) == 12;
+    let first = four_at(18)?;
+    if short_header {
+        let [w0, w1, h0, h1] = first;
+        let side = |bytes| u16::from_le_bytes(bytes).into();
+        return MediaSize::new(side([w0, w1]), side([h0, h1]));
+    }
+    let width = i32::from_le_bytes(first);
+    let height = i32::from_le_bytes(four_at(22)?).unsigned_abs();
+    MediaSize::new(width.into(), height.into())
 }
 
 // Whether the JPEG's EXIF orientation (5–8) turns it a quarter, swapping width and height.
@@ -234,6 +250,16 @@ mod tests {
         bytes
     }
 
+    // A BMP's headers claiming `width`×`height`, which is negative when the rows run down.
+    fn bmp(width: i32, height: i32) -> Vec<u8> {
+        let mut bytes = b"BM".to_vec();
+        bytes.extend([0; 12]);
+        bytes.extend(40u32.to_le_bytes());
+        bytes.extend(width.to_le_bytes());
+        bytes.extend(height.to_le_bytes());
+        bytes
+    }
+
     // A one-page A4 PDF.
     fn pdf() -> Vec<u8> {
         let mut document = Document::with_version("1.5");
@@ -255,6 +281,36 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = write(dir.path(), "a.png", &png(1200, 700));
         assert_eq!(media_size(&file), size(1200.0, 700.0));
+    }
+
+    #[test]
+    fn a_bmp_reports_its_size_whichever_way_its_rows_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let up = write(dir.path(), "a.bmp", &bmp(20000, 10000));
+        assert_eq!(media_size(&up), size(20000.0, 10000.0));
+        let down = write(dir.path(), "b.bmp", &bmp(20000, -10000));
+        assert_eq!(media_size(&down), size(20000.0, 10000.0));
+    }
+
+    #[test]
+    fn a_bmp_with_the_old_short_header_reports_its_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = b"BM".to_vec();
+        bytes.extend([0; 12]);
+        bytes.extend(12u32.to_le_bytes());
+        bytes.extend(60000u16.to_le_bytes());
+        bytes.extend(50000u16.to_le_bytes());
+        let file = write(dir.path(), "a.bmp", &bytes);
+        assert_eq!(media_size(&file), size(60000.0, 50000.0));
+    }
+
+    #[test]
+    fn a_bmp_cut_short_or_with_no_width_has_no_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let cut = write(dir.path(), "a.bmp", &bmp(200, 100)[..25]);
+        assert_eq!(media_size(&cut), None);
+        let empty = write(dir.path(), "b.bmp", &bmp(0, 100));
+        assert_eq!(media_size(&empty), None);
     }
 
     #[test]

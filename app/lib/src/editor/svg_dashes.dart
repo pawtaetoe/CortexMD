@@ -10,10 +10,26 @@ import 'package:xml/xml_events.dart';
 const _maxDashes = 100000;
 // Elements looked at, counting what each `<use>` brings in again.
 const _maxVisits = 200000;
+// How many mean dashes from the origin a line may lie, so adding a dash still moves along it.
+const _maxReach = 1e9;
 
-final _number = RegExp(r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?');
+const _units = ['rem', 'em', 'ex', 'px', 'pt', '%'];
+
+// A number in a transform. A unit counts only where the number ends.
+final _argument = RegExp(
+  r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?:(?:rem|em|ex|px|pt|%)(?=[ ,-]|$))?',
+);
 final _function = RegExp(r'([a-zA-Z]+)\s*\(([^)]*)\)');
 final _separator = RegExp(r'[ ,]+');
+
+// One round of dashes and gaps: its length, and how many it has.
+typedef _Round = ({double length, int count});
+
+// The most a transform can stretch a line, and move the origin.
+typedef _Placing = ({double scale, double shift});
+
+// A shape's length, and how far from the origin it goes. Both may be too high.
+typedef _Outline = ({double length, double reach});
 
 class _Element {
   _Element(this.name, this.attributes);
@@ -23,7 +39,9 @@ class _Element {
   final children = <_Element>[];
 }
 
-bool hasTooManyDashes(String svg) => svg.contains('stroke-dasharray') && _Dashes(svg).tooMany;
+// The name may also be written with character codes.
+bool hasTooManyDashes(String svg) =>
+    (svg.contains('stroke-dasharray') || svg.contains('&')) && _Dashes(svg).tooMany;
 
 class _Dashes {
   _Dashes(String svg) {
@@ -45,13 +63,17 @@ class _Dashes {
   final _used = <String>{};
   // What percentages are of, at most.
   var _viewport = 0.0;
+  var _dashed = false;
   var _elements = 0;
   var _filterLayers = 0;
+  // The furthest a filter can move what it draws.
+  var _filterShift = 0.0;
   var _visits = 0;
   var _count = 0.0;
 
   bool get tooMany {
-    _walk(_root, scale: 1, interval: null, times: 1);
+    if (!_dashed) return false;
+    _walk(_root, placing: (scale: 1, shift: 0), round: null, times: 1);
     return _visits > _maxVisits || !(_count <= _maxDashes);
   }
 
@@ -75,7 +97,12 @@ class _Dashes {
 
   void _register(_Element element) {
     _elements++;
+    if (element.attributes.containsKey('stroke-dasharray')) _dashed = true;
     if (element.name == 'feMergeNode') _filterLayers++;
+    if (element.name == 'feOffset') {
+      _filterShift +=
+          _plain(element.attributes['dx']).abs() + _plain(element.attributes['dy']).abs();
+    }
     if (element.attributes['id'] case final id?) (_byId['#$id'] ??= []).add(element);
     final box = element.attributes['viewBox']?.split(_separator) ?? const [];
     for (final size in [
@@ -98,122 +125,163 @@ class _Dashes {
       _ when raw.contains('ex') => 7.0,
       _ => 1.0,
     };
-    final number = [
-      'rem',
-      'em',
-      'ex',
-      'px',
-      'pt',
-      '%',
-    ].fold(raw, (text, suffix) => text.replaceFirst(suffix, ''));
-    return (double.tryParse(number.trim()) ?? 0) * unit;
+    return _plain(raw) * unit;
   }
 
-  // The mean length of a dash or gap: 0 for a solid line, negative for one never done.
-  double _interval(String raw) {
-    if (raw == 'none' || raw.isEmpty) return 0;
+  // A number with its unit left out; 0 for what can't be read.
+  double _plain(String? raw) {
+    if (raw == null) return 0;
+    final number = _units.fold(raw, (text, unit) => text.replaceFirst(unit, ''));
+    return double.tryParse(number.trim()) ?? 0;
+  }
+
+  // Null for a solid line. A round of no length is never done.
+  _Round? _round(String? raw, _Round? inherited) {
+    if (raw == null || raw.isEmpty) return inherited;
+    if (raw == 'none') return null;
     final intervals = [for (final part in raw.split(_separator)) _length(part)];
-    if (intervals.any((each) => each < 0)) return -1;
-    return intervals.fold(0.0, (sum, each) => sum + each) / intervals.length;
+    if (intervals.every((each) => each == 0)) return inherited;
+    if (intervals.any((each) => each < 0)) return (length: 0, count: intervals.length);
+    return (length: intervals.fold(0, (sum, each) => sum + each), count: intervals.length);
   }
 
-  // The most a `transform` can stretch a line.
-  double _stretch(String? transform) {
-    var stretch = 1.0;
+  _Placing _transform(String? transform) {
+    var scale = 1.0;
+    var shift = 0.0;
     for (final function in _function.allMatches(transform ?? '')) {
-      final values = [
-        for (final value in _number.allMatches(function[2]!)) double.parse(value[0]!),
-      ];
+      final arguments = function[2]!.trim();
+      // What isn't read here could be any size.
+      if (arguments.replaceAll(_argument, '').replaceAll(',', '').trim().isNotEmpty) {
+        return (scale: double.infinity, shift: 0);
+      }
+      final values = [for (final value in _argument.allMatches(arguments)) double.parse(value[1]!)];
       if (values.isEmpty) continue;
       switch (function[1]) {
+        case 'translate':
+          shift += scale * values.take(2).fold(0, (sum, each) => sum + each.abs());
+        case 'rotate' when values.length > 1:
+          final y = values.length > 2 ? values[2] : values[1];
+          shift += scale * 2 * (values[1].abs() + y.abs());
         case 'scale':
-          stretch *= math.max(values.first.abs(), values.length > 1 ? values[1].abs() : 0);
+          scale *= math.max(values.first.abs(), values.length > 1 ? values[1].abs() : 0);
         case 'skewX' || 'skewY':
-          stretch *= 1 + math.tan(values.first).abs();
-        case 'matrix' when values.length == 6:
-          final [a, b, c, d, _, _] = values;
+          scale *= 1 + math.tan(values.first).abs();
+        case 'matrix' when values.length >= 6:
+          final [a, b, c, d, e, f, ...] = values;
           final squares = a * a + b * b + c * c + d * d;
           final area = a * d - b * c;
           final spread = math.sqrt(math.max(0, squares * squares - 4 * area * area));
-          stretch *= math.sqrt((squares + spread) / 2);
+          shift += scale * (e.abs() + f.abs());
+          scale *= math.sqrt((squares + spread) / 2);
       }
     }
-    return stretch;
+    return (scale: scale, shift: shift);
   }
 
-  // The length of a shape's outline, or more.
-  double _outline(_Element element) {
+  // Where an element puts what it draws, before any filter.
+  _Placing _place(_Element element) {
+    final attributes = element.attributes;
+    // flutter_svg leaves out a transform on the `<svg>` itself.
+    if (element.name == 'svg') {
+      final corner = attributes['viewBox']?.split(_separator).take(2) ?? const [];
+      return (scale: 1, shift: corner.fold(0, (sum, each) => sum + _plain(each).abs()));
+    }
+    final own = _transform(attributes['transform']);
+    if (element.name != 'use') return own;
+    final moved = _length(attributes['x']).abs() + _length(attributes['y']).abs();
+    final shift = own.shift + own.scale * moved;
+    // flutter_svg may apply a `<use>`'s transform twice.
+    return (scale: own.scale * math.max(1, own.scale), shift: shift * (1 + own.scale));
+  }
+
+  _Outline _outline(_Element element) {
     double of(String name) => _length(element.attributes[name]).abs();
+    double all(List<String> names) => names.fold(0, (sum, name) => sum + of(name));
     final points = element.attributes['points'];
     return switch (element.name) {
-      'path' => _pathLength(element.attributes['d']),
-      'polyline' => _pathLength(points == null ? null : 'M$points'),
-      'polygon' => _pathLength(points == null ? null : 'M${points}z'),
-      'rect' => 2 * (of('width') + of('height')) + 8 * (of('rx') + of('ry')),
-      'circle' => 8 * of('r'),
-      'ellipse' => 4 * (of('rx') + of('ry')),
-      'line' =>
-        (_length(element.attributes['x2']) - _length(element.attributes['x1'])).abs() +
+      'path' => _pathOutline(element.attributes['d']),
+      'polyline' => _pathOutline(points == null ? null : 'M$points'),
+      'polygon' => _pathOutline(points == null ? null : 'M${points}z'),
+      'rect' => (
+        length: 2 * all(['width', 'height']) + 8 * all(['rx', 'ry']),
+        reach: all(['x', 'y', 'width', 'height', 'rx', 'ry']),
+      ),
+      'circle' => (length: 8 * of('r'), reach: all(['cx', 'cy', 'r', 'r'])),
+      'ellipse' => (length: 4 * all(['rx', 'ry']), reach: all(['cx', 'cy', 'rx', 'ry'])),
+      'line' => (
+        length:
+            (_length(element.attributes['x2']) - _length(element.attributes['x1'])).abs() +
             (_length(element.attributes['y2']) - _length(element.attributes['y1'])).abs(),
-      _ => 0,
+        reach: all(['x1', 'y1', 'x2', 'y2']),
+      ),
+      _ => (length: 0, reach: 0),
     };
   }
 
-  double _pathLength(String? data) {
-    if (data == null || data.isEmpty) return 0;
-    final path = _PathLength();
+  _Outline _pathOutline(String? data) {
+    if (data == null || data.isEmpty) return (length: 0, reach: 0);
+    final path = _PathOutline();
     writeSvgPathDataToPath(data, path);
-    return path.length;
+    return (length: path.length, reach: path.reach);
+  }
+
+  // The most dashes and gaps along a shape, or infinity when they never end.
+  double _pieces(_Outline outline, _Placing placing, _Round round) {
+    final length = outline.length * placing.scale;
+    if (length == 0) return 0;
+    final reach = outline.reach * placing.scale + placing.shift;
+    if (!(reach * round.count <= _maxReach * round.length)) return double.infinity;
+    // The last round may stop just before its longest dash.
+    return length / round.length * round.count + round.count - 1;
   }
 
   void _walk(
     _Element element, {
-    required double scale,
-    required double? interval,
+    required _Placing placing,
+    required _Round? round,
     required double times,
   }) {
     if (++_visits > _maxVisits || !(_count <= _maxDashes)) return;
     final attributes = element.attributes;
-    final used = element.name == 'use';
-    var stretch = _stretch(attributes['transform']);
-    // flutter_svg may apply a `<use>`'s transform twice.
-    if (used) stretch *= math.max(1, stretch);
-    final inner = scale * stretch;
-    final dashes = switch (attributes['stroke-dasharray']) {
-      final raw? => _interval(raw),
-      null => interval,
-    };
+    final own = _place(element);
     var repeats = times;
     // Drawn again for each element that points at it.
     if (element.name == 'pattern' || element.name == 'mask') repeats *= _elements;
-    if (attributes.containsKey('filter')) repeats *= math.max(1, _filterLayers);
+    var moved = own.shift;
+    if (attributes.containsKey('filter')) {
+      repeats *= math.max(1, _filterLayers);
+      moved += own.scale * _filterShift;
+    }
+    final inner = (scale: placing.scale * own.scale, shift: placing.shift + placing.scale * moved);
+    final dashes = _round(attributes['stroke-dasharray'], round);
 
-    if (dashes != null && dashes != 0) {
-      final length = _outline(element) * inner * repeats;
-      if (length != 0) _count += dashes < 0 ? double.infinity : length / dashes;
-    }
+    if (dashes != null) _count += _pieces(_outline(element), inner, dashes) * repeats;
     for (final child in element.children) {
-      _walk(child, scale: inner, interval: dashes, times: repeats);
+      _walk(child, placing: inner, round: dashes, times: repeats);
     }
-    final target = used ? attributes['href'] : null;
+    final target = element.name == 'use' ? attributes['href'] : null;
     // A reference back to itself draws nothing.
     if (target == null || !_used.add(target)) return;
     for (final each in _byId[target] ?? const <_Element>[]) {
-      _walk(each, scale: inner, interval: dashes, times: repeats);
+      _walk(each, placing: inner, round: dashes, times: repeats);
     }
     _used.remove(target);
   }
 }
 
 // Adds up the lines through each curve's control points, never shorter than the curve.
-class _PathLength extends PathProxy {
+class _PathOutline extends PathProxy {
   var length = 0.0;
+  var reach = 0.0;
   var _x = 0.0;
   var _y = 0.0;
   var _startX = 0.0;
   var _startY = 0.0;
 
+  void _touch(double x, double y) => reach = math.max(reach, x.abs() + y.abs());
+
   void _to(double x, double y) {
+    _touch(x, y);
     final dx = x - _x;
     final dy = y - _y;
     length += math.sqrt(dx * dx + dy * dy);
@@ -225,6 +293,7 @@ class _PathLength extends PathProxy {
   void moveTo(double x, double y) {
     _x = _startX = x;
     _y = _startY = y;
+    _touch(x, y);
   }
 
   @override

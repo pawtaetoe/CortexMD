@@ -8,7 +8,9 @@ import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import java.io.File
+import java.io.FileNotFoundException
 
 // The vault's limit on one attachment (vault-core MAX_ATTACHMENT_BYTES).
 private const val MAX_SHARED_BYTES = 100L * 1024 * 1024
@@ -46,12 +48,19 @@ class ShareIntents(private val context: Context) {
         // Another app's provider can throw anything.
         return try {
             val name = shownName(displayName(uri)) ?: madeUpName(uri, type)
-            context.contentResolver.openInputStream(uri)?.use { files.copy(it, name) }
+            val source = context.contentResolver.openInputStream(uri) ?: throw FileNotFoundException()
+            val copy = source.use { files.copy(it, name) }
+            if (copy == null) say("The shared file is larger than 100 MB, the most a file can be.")
+            copy
         } catch (error: Exception) {
             Log.w(TAG, "Couldn't copy what was shared: ${error.javaClass.simpleName}")
+            say("Couldn’t save what was shared. Try sharing it again.")
             null
         }
     }
+
+    // Shown by Android, as this may run before Flutter draws anything.
+    private fun say(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 
     private fun displayName(uri: Uri): String? {
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME)

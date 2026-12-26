@@ -10,12 +10,13 @@ use crate::error::{ApiError, Error, Result};
 use crate::mirror::{Mirror, keep, remote};
 use crate::ops::{
     FieldConflict, FieldEdit, FieldValue, IssueDraft, IssueField, Keep, OpPayload, OpStatus,
-    ReplayReport,
+    OutboxFilter, ReplayReport,
 };
 use crate::outbox::{self, ConflictRecord, OpRow};
 use crate::reads::FieldOption;
 use crate::remote::{
-    FIELD_VALUE_NODES, FieldValueNode, Nodes, Remote, RemoteComment, RemoteIssue, decode,
+    EarlierComments, FIELD_VALUE_NODES, FieldValueNode, Nodes, Remote, RemoteComment, RemoteIssue,
+    decode,
 };
 use crate::tables;
 
@@ -313,6 +314,7 @@ fn create(conn: &Connection, remote: &Remote, row: &OpRow, draft: &IssueDraft) -
 
 // Sends a comment by `post`. If an earlier attempt may have reached GitHub, the comments
 // made since are searched for it first, so a lost answer never posts it twice.
+// Comments of ops already sent don't count, as the same text may be sent again.
 fn comment_once(
     conn: &Connection,
     remote: &Remote,
@@ -323,7 +325,9 @@ fn comment_once(
 ) -> Result<RemoteComment> {
     if row.maybe_sent {
         let since = iso(row.op.created_at - CLOCK_DRIFT_SECS);
-        if let Some(found) = remote.find_comment(&row.op.target.repo, number, body, &since)? {
+        let earlier = earlier_comments(conn, &row.op.target)?;
+        let repo = &row.op.target.repo;
+        if let Some(found) = remote.find_comment(repo, number, body, &since, &earlier)? {
             return Ok(found);
         }
     }
@@ -335,6 +339,44 @@ fn comment_once(
         outbox::set_maybe_sent(conn, row.seq, row.maybe_sent)?;
     }
     Ok(posted?)
+}
+
+// The comment ops sent to `target`, and the comments mirrored there.
+fn earlier_comments(conn: &Connection, target: &IssueRef) -> Result<EarlierComments> {
+    let filter = OutboxFilter {
+        status: Some(OpStatus::Sent),
+        target: Some(target),
+    };
+    let sent = outbox::list(conn, &filter)?
+        .into_iter()
+        .filter_map(|op| match op.payload {
+            OpPayload::Comment { body } | OpPayload::CommentOnPull { body } => {
+                Some((body, iso(op.created_at - CLOCK_DRIFT_SECS)))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut statement = conn.prepare(
+        "SELECT id, author, body, created_at FROM comments WHERE repo = ?1 AND number = ?2
+         UNION ALL
+         SELECT id, author, body, created_at FROM pr_comments WHERE repo = ?1 AND number = ?3",
+    )?;
+    let params = params![
+        target.repo.as_str(),
+        target.number.to_string(),
+        tables::pull_number(target),
+    ];
+    let mirrored = statement
+        .query_map(params, |row| {
+            Ok(RemoteComment {
+                id: row.get(0)?,
+                author: row.get(1)?,
+                body: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(EarlierComments { sent, mirrored })
 }
 
 // Applies field edits unless GitHub changed one of them since its base was read; one it

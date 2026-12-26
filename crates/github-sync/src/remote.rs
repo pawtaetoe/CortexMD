@@ -111,6 +111,13 @@ pub(crate) struct RemoteComment {
     pub created_at: String,
 }
 
+// What is known of the comments already sent to one issue or pull request.
+pub(crate) struct EarlierComments {
+    // Each sent op's text, and the earliest its comment can have been made.
+    pub sent: Vec<(String, String)>,
+    pub mirrored: Vec<RemoteComment>,
+}
+
 // A comment as GraphQL lists it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -372,16 +379,36 @@ impl<'a> Remote<'a> {
     }
 
     // The first comment by the token's user saying `body`, among those on an issue or pull
-    // request updated at `since` or later.
+    // request made at `since` or later. Mirrored ones are passed over, one for each sent op
+    // with that text whose comment isn't mirrored from before `since`.
     pub fn find_comment(
         &self,
         repo: &RepoName,
         number: u64,
         body: &str,
         since: &str,
+        earlier: &EarlierComments,
     ) -> Result<Option<RemoteComment>, ApiError> {
         let login = self.login()?;
         let text = comparable(body);
+        let same = |comment: &RemoteComment| {
+            let author = comment.author.as_deref().unwrap_or_default();
+            author.eq_ignore_ascii_case(&login) && comparable(&comment.body) == text
+        };
+        let sent: Vec<&str> = earlier
+            .sent
+            .iter()
+            .filter(|(body, _)| comparable(body) == text)
+            .map(|(_, from)| from.as_str())
+            .collect();
+        let older = sent.iter().min().map_or(0, |from| {
+            let before = |comment: &&RemoteComment| {
+                let at = comment.created_at.as_str();
+                same(comment) && at >= *from && at < since
+            };
+            earlier.mirrored.iter().filter(before).count()
+        });
+        let mut skip = sent.len().saturating_sub(older);
         let mut page = 1;
         loop {
             let listed: Vec<RestComment> = self.get(format!(
@@ -392,8 +419,14 @@ impl<'a> Remote<'a> {
                 .into_iter()
                 .map(RestComment::into_comment)
                 .find(|comment| {
-                    let author = comment.author.as_deref().unwrap_or_default();
-                    author.eq_ignore_ascii_case(&login) && comparable(&comment.body) == text
+                    // GitHub's `since` also lists older comments edited lately.
+                    if !same(comment) || comment.created_at.as_str() < since {
+                        return false;
+                    }
+                    let passed =
+                        skip > 0 && earlier.mirrored.iter().any(|known| known.id == comment.id);
+                    skip -= usize::from(passed);
+                    !passed
                 });
             if found.is_some() || !full {
                 return Ok(found);

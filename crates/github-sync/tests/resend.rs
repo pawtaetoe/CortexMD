@@ -69,18 +69,26 @@ fn graphql_errors(api: &FixtureApi, errors: Value) {
 }
 
 fn listed(id: &str, login: &str, body: &str) -> Value {
+    listed_at(id, login, body, now())
+}
+
+fn listed_at(id: &str, login: &str, body: &str, created_at: i64) -> Value {
     json!({
         "node_id": id, "user": { "login": login }, "body": body,
-        "created_at": "2026-12-08T10:01:00Z",
+        "created_at": iso(created_at),
     })
+}
+
+fn iso(secs: i64) -> String {
+    OffsetDateTime::from_unix_timestamp(secs)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap()
 }
 
 // GitHub's `page` of the comments made since shortly before the queued op.
 fn search_page(api: &FixtureApi, op: &OutboxOp, path: &str, page: usize, found: &[Value]) {
-    let since = OffsetDateTime::from_unix_timestamp(op.created_at - CLOCK_DRIFT_SECS)
-        .unwrap()
-        .format(&Rfc3339)
-        .unwrap();
+    let since = iso(op.created_at - CLOCK_DRIFT_SECS);
     let path = format!("{path}?since={since}&per_page=100&page={page}");
     answer(api, "GET", &path, 200, json!(found));
 }
@@ -265,6 +273,93 @@ fn a_comment_that_never_arrived_is_posted_again() {
     answer(&api, "POST", COMMENTS, 201, listed("IC_12", "o", "Shipped"));
     assert_eq!(mirror.replay(start + 30).unwrap().sent, [op.op_id]);
     assert_eq!(api.pending(), 0);
+}
+
+#[test]
+fn a_comment_repeated_on_purpose_is_not_taken_for_the_one_already_sent() {
+    let (_dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    answer(&api, "POST", COMMENTS, 201, listed("IC_12", "o", "/retest"));
+    let start = now();
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    search(&api, &ops[1], COMMENTS, &[listed("IC_12", "o", "/retest")]);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_13", "o", "/retest"));
+    let report = mirror.replay(start + 30).unwrap();
+    assert_eq!(report.sent, [ops[1].op_id.as_str()]);
+    assert_eq!(posts(&api, COMMENTS), 3);
+}
+
+// Moves every op queued so far an hour back.
+fn age_ops(dir: &tempfile::TempDir) {
+    let db = Connection::open(dir.path().join("github.db")).unwrap();
+    db.execute("UPDATE outbox SET created_at = created_at - 3600", [])
+        .unwrap();
+}
+
+#[test]
+fn an_equal_comment_queued_long_before_and_just_sent_is_not_taken_for_the_next() {
+    let (dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    age_ops(&dir);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_12", "o", "/retest"));
+    let start = now();
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    search(&api, &ops[1], COMMENTS, &[listed("IC_12", "o", "/retest")]);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_13", "o", "/retest"));
+    mirror.replay(start + 30).unwrap();
+    assert_eq!(posts(&api, COMMENTS), 3);
+}
+
+// The old one is counted out, so it doesn't hide the retried comment a refresh mirrored.
+#[test]
+fn a_comment_sent_before_the_window_does_not_get_the_lost_one_posted_twice() {
+    let (dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    age_ops(&dir);
+    let start = now();
+    let old = listed_at("IC_12", "o", "/retest", start - 3600);
+    answer(&api, "POST", COMMENTS, 201, old.clone());
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    let db = Connection::open(dir.path().join("github.db")).unwrap();
+    db.execute(
+        "INSERT INTO comments (id, repo, number, author, body, created_at)
+         VALUES ('IC_13', 'o/r', '1', 'o', '/retest', ?1)",
+        [iso(start)],
+    )
+    .unwrap();
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    let found = [old, listed("IC_13", "o", "/retest")];
+    search(&api, &ops[1], COMMENTS, &found);
+    let report = mirror.replay(start + 30).unwrap();
+    assert_eq!(report.sent, [ops[1].op_id.as_str()]);
+    assert_eq!(posts(&api, COMMENTS), 2);
+}
+
+// GitHub's `since` goes by the last update, so it lists old comments edited lately.
+#[test]
+fn an_old_comment_with_the_same_text_is_not_taken_for_the_new_one() {
+    let (_dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "Done");
+    dropped(&api, COMMENTS);
+    let start = now();
+    mirror.replay(start).unwrap();
+    let op = only_op(&mirror);
+    let month_old = listed_at("IC_10", "o", "Done", start - 30 * 24 * 3600);
+    search(&api, &op, COMMENTS, &[month_old]);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_12", "o", "Done"));
+    assert_eq!(mirror.replay(start + 30).unwrap().sent, [op.op_id]);
+    assert_eq!(posts(&api, COMMENTS), 2);
 }
 
 // A rate limit proves only its own attempt did nothing, not the lost one before it.

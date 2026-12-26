@@ -47,7 +47,12 @@ class _PathOutline extends PathProxy {
     final dy = y - _y;
     _x = x;
     _y = y;
-    return math.sqrt(dx * dx + dy * dy);
+    final largest = math.max(dx.abs(), dy.abs());
+    if (largest == 0) return 0;
+    // Divided first, as squaring a tiny number gives 0.
+    final across = dx / largest;
+    final down = dy / largest;
+    return largest * math.sqrt(across * across + down * down);
   }
 
   @override

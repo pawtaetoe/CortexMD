@@ -19,6 +19,22 @@ const _units = ['rem', 'em', 'ex', 'px', 'pt', '%'];
 
 final _separator = RegExp(r'[ ,]+');
 
+// What is inside these, flutter_svg gives to the group around them.
+const _leaves = {
+  'path',
+  'line',
+  'polyline',
+  'polygon',
+  'rect',
+  'circle',
+  'ellipse',
+  'use',
+  'image',
+};
+
+// Written empty, these take in what follows them in flutter_svg.
+const _swallowing = {'symbol', 'mask', 'clipPath'};
+
 class _Element {
   _Element(this.name, this.attributes);
 
@@ -33,15 +49,26 @@ bool hasTooManyDashes(String svg) =>
 
 class _Dashes {
   _Dashes(String svg) {
-    final open = [_root];
+    // Each open tag, and what takes in the elements inside it.
+    final open = [(tag: '', parent: _root)];
     for (final event in parseEvents(svg)) {
       if (event is XmlStartElementEvent) {
         final element = _Element(event.localName, _attributes(event));
-        open.last.children.add(element);
-        if (!event.isSelfClosing) open.add(element);
+        final parent = open.last.parent;
+        parent.children.add(element);
+        if (!event.isSelfClosing) {
+          open.add((tag: event.name, parent: _leaves.contains(event.name) ? parent : element));
+        } else if (_swallowing.contains(event.name)) {
+          _unreadable = true;
+        }
         _register(element);
-      } else if (event is XmlEndElementEvent && open.length > 1) {
-        open.removeLast();
+      } else if (event is XmlEndElementEvent) {
+        // flutter_svg counts or ignores a stray end tag, depending on where it is.
+        if (open.length > 1 && open.last.tag == event.name) {
+          open.removeLast();
+        } else {
+          _unreadable = true;
+        }
       }
     }
   }
@@ -52,18 +79,23 @@ class _Dashes {
   // What percentages are of, at most.
   var _viewport = 0.0;
   var _dashed = false;
+  // Nested in a way that can't be followed; only matters if dashed.
+  var _unreadable = false;
   var _elements = 0;
   var _filterLayers = 0;
   // The furthest a filter can move what it draws.
   var _filterShift = 0.0;
   // Read once each, as every use of an element asks for them again.
   final _rounds = <String, SvgDashRound?>{};
+  final _placings = <_Element, SvgPlacing>{};
+  final _outlines = <_Element, SvgOutline>{};
   var _visits = 0;
   var _count = 0.0;
   var _measuring = 0.0;
 
   bool get tooMany {
     if (!_dashed) return false;
+    if (_unreadable) return true;
     _walk(_root, placing: (scale: 1, shift: 0), round: null, times: 1);
     return _isOver;
   }
@@ -202,7 +234,7 @@ class _Dashes {
 
   // Adds a shape as drawn with whichever of its dashes cut it into more pieces.
   void _add(_Element shape, SvgPlacing placing, Set<SvgDashRound> rounds, double times) {
-    final outline = _outline(shape);
+    final outline = _outlines.putIfAbsent(shape, () => _outline(shape));
     if (outline.length == 0) return;
     final length = outline.length * placing.scale;
     final reach = outline.reach * placing.scale + placing.shift;
@@ -228,7 +260,7 @@ class _Dashes {
     _visits++;
     if (_isOver) return;
     final attributes = element.attributes;
-    final own = _place(element);
+    final own = _placings.putIfAbsent(element, () => _place(element));
     var repeats = times;
     // Drawn again for each element that points at it.
     if (element.name == 'pattern' || element.name == 'mask') repeats *= _elements;
@@ -237,7 +269,10 @@ class _Dashes {
       repeats *= math.max(1, _filterLayers);
       moved += own.scale * _filterShift;
     }
-    final inner = (scale: placing.scale * own.scale, shift: placing.shift + placing.scale * moved);
+    final inner = (
+      scale: svgScales(placing.scale, own.scale),
+      shift: placing.shift + placing.scale * moved,
+    );
     final dashes = _round(attributes['stroke-dasharray'], round);
 
     final rounds = {?dashes, ?replacing};

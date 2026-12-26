@@ -202,6 +202,76 @@ void main() {
     expect(hasTooManyDashes('$svg${_line(200000)}</svg>'), isTrue);
   });
 
+  group('a size too small to square is not rounded to nothing', () {
+    final tiny = '0.${'0' * 169}3';
+    for (final (name, body) in [
+      ('a path', '<path transform="scale(1e176)" d="M0 0H$tiny" stroke-dasharray="1"/>'),
+      (
+        'scales one after another',
+        '<line transform="scale(1e-200) scale(1e-130) scale(1e40)" x2="3e296" '
+            'stroke-dasharray="1"/>',
+      ),
+      (
+        'scales on nested groups',
+        '<g transform="scale(1e-200)"><g transform="scale(1e-130)"><g transform="scale(1e40)">'
+            '<line x2="3e296" stroke-dasharray="1"/></g></g></g>',
+      ),
+      (
+        'a matrix',
+        '<line transform="matrix(1e-170 0 0 1e-170 0 0)" x2="3e176" stroke-dasharray="1"/>',
+      ),
+    ]) {
+      test(name, () => expect(_tooMany(body), isTrue));
+    }
+
+    test('but scale(0) still hides', () {
+      expect(_tooMany('<g transform="scale(0)">${_line(900000)}</g>'), isFalse);
+    });
+  });
+
+  group('elements are nested as flutter_svg nests them', () {
+    final long = _line(3000000, '');
+    for (final (name, body) in [
+      ('past an end tag of another name', '<g stroke-dasharray="1"></x>$long'),
+      ('past an end tag that opened nothing', '<g transform="scale(1000)"></x>${_line(3000)}'),
+      (
+        'past an end tag inside an unknown element',
+        '<g stroke-dasharray="1"><a:b><c></g></a:b>$long',
+      ),
+      (
+        'with a shape inside a shape',
+        '<g stroke-dasharray="1"><path stroke-dasharray="none" d="M0 0H1">$long</path></g>',
+      ),
+      (
+        'with a shape inside a use',
+        '<g stroke-dasharray="1"><use href="#a" transform="scale(0)">$long</use></g>',
+      ),
+      ('after an empty symbol', '<use href="#s"/><symbol id="s" stroke-dasharray="1"/>$long'),
+      ('after an empty mask', '<use href="#s"/><mask id="s" stroke-dasharray="1"/>$long'),
+      ('after an empty clip path', '<g stroke-dasharray="1"><clipPath/></g>$long'),
+    ]) {
+      test(name, () => expect(_tooMany(body), isTrue));
+    }
+
+    test('and badly nested drawings without dashes are shown', () {
+      expect(_tooMany('<g></x><text>a &amp; b</text><symbol/>${_line(3, '')}'), isFalse);
+    });
+  });
+
+  group('an element used many times is read once', () {
+    // Read at every use, either takes well over the limit.
+    for (final (name, element) in [
+      ('its transform', '<g id="a" transform="${'scale(1)' * 20000}"/>'),
+      ('its outline', '<path id="a" d="M0 0${'h0' * 200000}" stroke-dasharray="1"/>'),
+    ]) {
+      test(name, () {
+        final watch = Stopwatch()..start();
+        expect(_tooMany('$element${'<use href="#a"/>' * 990}${_line(3)}'), isFalse);
+        expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      });
+    }
+  });
+
   group('a dashed line too far away for its dashes to add up is refused', () {
     const far = '100000000000000000';
     final line = _line(100);

@@ -14,6 +14,12 @@ final _argument = RegExp(
   r'([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?:(?:rem|em|ex|px|pt|%)(?=[ ,-]|$))?',
 );
 
+// One scale inside another; only a scale of 0 gives 0.
+double svgScales(double outer, double inner) {
+  final both = outer * inner;
+  return outer == 0 || inner == 0 ? both : math.max(both, 1e-100);
+}
+
 // What isn't read here could be any size.
 SvgPlacing readSvgTransform(String transform) {
   var placing = (scale: 1.0, shift: 0.0);
@@ -24,7 +30,10 @@ SvgPlacing readSvgTransform(String transform) {
     at = function.end;
     final name = function[1]!.trim();
     final own = _place(name.startsWith(',') ? name.substring(1).trim() : name, function[2]!.trim());
-    placing = (scale: placing.scale * own.scale, shift: placing.shift + placing.scale * own.shift);
+    placing = (
+      scale: svgScales(placing.scale, own.scale),
+      shift: placing.shift + placing.scale * own.shift,
+    );
   }
   return placing;
 }
@@ -56,8 +65,12 @@ SvgPlacing _place(String name, String arguments) {
 }
 
 double _stretch(double a, double b, double c, double d) {
-  final squares = a * a + b * b + c * c + d * d;
-  final area = a * d - b * c;
+  final largest = [a.abs(), b.abs(), c.abs(), d.abs()].reduce(math.max);
+  if (largest == 0) return 0;
+  // Divided first, as squaring a tiny number gives 0.
+  final [p, q, r, s] = [a / largest, b / largest, c / largest, d / largest];
+  final squares = p * p + q * q + r * r + s * s;
+  final area = p * s - q * r;
   final spread = math.sqrt(math.max(0, squares * squares - 4 * area * area));
-  return math.sqrt((squares + spread) / 2);
+  return largest * math.sqrt((squares + spread) / 2);
 }

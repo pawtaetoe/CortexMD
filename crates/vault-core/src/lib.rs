@@ -65,6 +65,7 @@ pub use store::writer::{Change, CommitListener, Committed, VaultWriter};
 pub use sync::client::{
     RemoteError, SyncDevice, SyncError, SyncReport, SyncStep, SyncTransport, SyncVault, sync_once,
 };
+pub use sync::client_state::is_copy_of;
 pub use sync::direct::DirectTransport;
 pub use sync::effects::Base;
 pub use sync::protocol::{

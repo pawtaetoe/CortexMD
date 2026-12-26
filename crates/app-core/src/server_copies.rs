@@ -1,7 +1,7 @@
 // The folders of the synced copies on this device, all in `<app data>/server-vaults/`: each
 // user's own vault in `u-<hash>` (docs/02 §4), and spaces and share roots (`spaces`). Up to
 // 0.5.0 a user's copy was named by the server's address alone; `move_old_copies` gives each
-// of those to the user it belongs to.
+// of those to the user it belongs to, or moves it aside until they sign in (`take_back`).
 
 use std::fs;
 use std::io;
@@ -11,13 +11,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use vault_core::RevHash;
+use vault_core::{Manifest, RevHash, is_copy_of};
 
 use crate::server_link::{SETTINGS_FILE, ServerSettings};
 use crate::space_record::RECORD_FILE;
 
 const SERVER_VAULTS_FOLDER: &str = "server-vaults";
 const USER_FOLDER_PREFIX: &str = "u-";
+// Between the name of a folder moved aside and when that was, in Unix seconds.
+const ASIDE_MARK: &str = ".old-";
 // Hex chars of the hash naming a user's copy.
 const HASH_LEN: usize = 16;
 // Waits between tries while another app, such as a virus scanner, holds a folder on Windows.
@@ -59,7 +61,7 @@ pub fn move_aside(folder: &Path) -> io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     let mut aside = folder.as_os_str().to_owned();
-    aside.push(format!(".old-{now}"));
+    aside.push(format!("{ASIDE_MARK}{now}"));
     eprintln!(
         "Moved an unknown copy aside to {}",
         Path::new(&aside).display()
@@ -88,22 +90,51 @@ pub fn move_old_copies(data_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// The copies of the server at `url` that `move_old_copies` moved aside, newest first.
+pub fn copies_aside(data_dir: &Path, url: &str) -> io::Result<Vec<PathBuf>> {
+    let old_name = short_hash(url) + ASIDE_MARK;
+    let mut aside: Vec<(u64, PathBuf)> = folder_names(data_dir)?
+        .into_iter()
+        .filter_map(|name| {
+            let moved_at = name.strip_prefix(&old_name)?.parse().ok()?;
+            Some((moved_at, root_folder(data_dir, &name)))
+        })
+        .collect();
+    aside.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(aside.into_iter().map(|(_, folder)| folder).collect())
+}
+
+// Moves the first of `aside` that is `user`'s, going by `manifest`, to `own`, their folder,
+// which mustn't exist yet. The others stay aside.
+pub fn take_back(aside: &[PathBuf], own: &Path, user: &str, manifest: &Manifest) -> io::Result<()> {
+    for copy in aside {
+        match is_copy_of(copy, user, manifest) {
+            Ok(true) => return rename(copy, own),
+            Ok(false) => {}
+            Err(error) => eprintln!("Couldn't tell whose {} is: {error}", copy.display()),
+        }
+    }
+    Ok(())
+}
+
 // The names of the folders named by an address alone.
 fn old_copies(data_dir: &Path) -> io::Result<Vec<String>> {
+    let hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+    let mut old = folder_names(data_dir)?;
+    old.retain(|name| name.len() == HASH_LEN && name.bytes().all(hex));
+    Ok(old)
+}
+
+// The name of every folder among the copies.
+fn folder_names(data_dir: &Path) -> io::Result<Vec<String>> {
     let entries = match fs::read_dir(data_dir.join(SERVER_VAULTS_FOLDER)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let mut old = Vec::new();
-    for entry in entries {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        let hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
-        if name.len() == HASH_LEN && name.bytes().all(hex) {
-            old.push(name);
-        }
-    }
-    Ok(old)
+    entries
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect()
 }
 
 // Who the list of spaces was last read for, at which server; it outlives a sign-out.
@@ -439,7 +470,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_servers_copies_aside_are_found_newest_first() {
+        let data = Data::new().with_copy(URL);
+        let [old, other] = [URL, OTHER_URL].map(short_hash);
+        let folder = |name: String| root_folder(data.path(), &name);
+        let [older, newer] = [9, 10].map(|secs| folder(format!("{old}.old-{secs}")));
+        let others = folder(format!("{other}.old-11"));
+        for copy in [&older, &newer, &others] {
+            fs::create_dir(copy).unwrap();
+        }
+        assert_eq!(copies_aside(data.path(), URL).unwrap(), [newer, older]);
+    }
+
+    #[test]
     fn a_device_with_no_copies_has_nothing_to_move() {
         move_old_copies(Data::new().path()).unwrap();
+        assert!(copies_aside(Data::new().path(), URL).unwrap().is_empty());
     }
 }

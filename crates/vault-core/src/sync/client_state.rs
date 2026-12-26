@@ -1,14 +1,18 @@
 // A client's sync state in its `state.db` (docs/02 §4, Client State): bases per path,
 // queued moves, and how far it has read the server's log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OpenFlags, Transaction, params};
 
 use crate::error::Result;
+use crate::notes::actor::ActorKind;
+use crate::notes::folder::CORTEX_DIR;
 use crate::store::hash::RevHash;
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log::{meta, set_meta};
+use crate::sync::protocol::Manifest;
 
 // `sync_meta` keys: the epoch of the server last synced with, and the `seq` read up to.
 const SERVER_EPOCH: &str = "server_epoch";
@@ -27,6 +31,43 @@ pub(crate) struct PendingMove {
 pub(crate) struct Cursor {
     pub since: i64,
     pub epoch: Option<String>,
+}
+
+// Whether the closed copy at `root` is `user`'s, going by `manifest`, the full one of their
+// vault:
+// - The last vault it synced with to the end is that one.
+// - No one else synced it, as far as its history tells.
+// - Sync left no page in it that the vault never had.
+// Read-only, as the copy may be someone else's.
+pub fn is_copy_of(root: &Path, user: &str, manifest: &Manifest) -> Result<bool> {
+    let file = root.join(CORTEX_DIR).join("state.db");
+    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if cursor(&conn)?.epoch.as_deref() != Some(manifest.epoch.as_str()) {
+        return Ok(false);
+    }
+    let sync = ActorKind::Sync.as_str();
+    let shared: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM history WHERE actor = ?1 AND user <> ?2)",
+        [sync, user],
+        |row| row.get(0),
+    )?;
+    if shared {
+        return Ok(false);
+    }
+    let known: HashSet<&str> = manifest.entries.iter().map(|entry| &*entry.path).collect();
+    // A page moved here has its base at the new path, which the server hears of later.
+    let mut statement = conn.prepare(
+        "SELECT path FROM sync_bases
+         UNION SELECT path FROM history WHERE actor = ?1
+         EXCEPT SELECT to_path FROM sync_moves",
+    )?;
+    let synced = statement.query_map([sync], |row| row.get::<_, String>(0))?;
+    for path in synced {
+        if !known.contains(path?.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // A commit's client effects, in its transaction. A queued move takes its base along; a
@@ -156,4 +197,152 @@ pub(crate) fn set_cursor(conn: &mut Connection, cursor: &Cursor) -> Result<()> {
     }
     tx.commit()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::store::state_db::StateDb;
+    use crate::sync::protocol::{MIN_CLIENT_VERSION, ManifestEntry, SYNC_VERSION};
+
+    const ALICE: &str = "alice";
+    const EPOCH: &str = "alices";
+
+    // A copy last synced with the vault of `epoch`, having `page` from there.
+    struct Copy {
+        root: tempfile::TempDir,
+        state: StateDb,
+    }
+
+    impl Copy {
+        fn synced(epoch: Option<&str>, page: &str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let cortex = root.path().join(CORTEX_DIR);
+            fs::create_dir(&cortex).unwrap();
+            let mut state = StateDb::open(&cortex.join("state.db")).unwrap();
+            let base = Base {
+                hash: RevHash::of(b"text"),
+                seq: 1,
+            };
+            set_base(state.conn(), page, Some(&base)).unwrap();
+            let cursor = Cursor {
+                since: 1,
+                epoch: epoch.map(str::to_owned),
+            };
+            set_cursor(state.conn_mut(), &cursor).unwrap();
+            Self { root, state }
+        }
+
+        // A version of `page` that `actor` replaced for `user`.
+        fn replaced(self, page: &str, user: &str, actor: ActorKind) -> Self {
+            self.state
+                .conn()
+                .execute(
+                    "INSERT INTO history (path, hash, replaced_at, user, actor)
+                     VALUES (?1, 'h', 1, ?2, ?3)",
+                    [page, user, actor.as_str()],
+                )
+                .unwrap();
+            self
+        }
+
+        fn moved(self, from: &str, to: &str) -> Self {
+            self.state
+                .conn()
+                .execute(
+                    "INSERT INTO sync_moves (from_path, to_path) VALUES (?1, ?2)",
+                    [from, to],
+                )
+                .unwrap();
+            self
+        }
+
+        // Going by Alice's vault, which has `a.md` and had `gone.md`.
+        fn goes_to_alice(self) -> bool {
+            let Self { root, state } = self;
+            drop(state);
+            let entry = |path: &str, hash: Option<&str>| ManifestEntry {
+                path: path.to_owned(),
+                hash: hash.map(str::to_owned),
+                deleted: hash.is_none(),
+                seq: 2,
+            };
+            let manifest = Manifest {
+                server_version: SYNC_VERSION.to_owned(),
+                min_client_version: MIN_CLIENT_VERSION.to_owned(),
+                epoch: EPOCH.to_owned(),
+                seq: 2,
+                full: true,
+                entries: vec![entry("a.md", Some("h")), entry("gone.md", None)],
+                moves: Vec::new(),
+            };
+            is_copy_of(root.path(), ALICE, &manifest).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_copy_only_its_user_synced_is_theirs() {
+        let copy = Copy::synced(Some(EPOCH), "a.md")
+            .replaced("a.md", ALICE, ActorKind::Sync)
+            .replaced("typed.md", "local", ActorKind::Human);
+        assert!(copy.goes_to_alice());
+    }
+
+    #[test]
+    fn a_page_deleted_on_the_server_since_leaves_the_copy_theirs() {
+        assert!(Copy::synced(Some(EPOCH), "gone.md").goes_to_alice());
+    }
+
+    #[test]
+    fn a_page_moved_offline_leaves_the_copy_theirs() {
+        let copy = Copy::synced(Some(EPOCH), "new.md").moved("a.md", "new.md");
+        assert!(copy.goes_to_alice());
+    }
+
+    #[test]
+    fn a_copy_last_synced_with_another_vault_isnt_theirs() {
+        assert!(!Copy::synced(Some("bobs"), "a.md").goes_to_alice());
+    }
+
+    #[test]
+    fn a_copy_never_synced_to_the_end_is_no_ones() {
+        assert!(!Copy::synced(None, "a.md").goes_to_alice());
+    }
+
+    #[test]
+    fn a_copy_someone_else_synced_too_isnt_theirs() {
+        let copy = Copy::synced(Some(EPOCH), "a.md").replaced("a.md", "bob", ActorKind::Sync);
+        assert!(!copy.goes_to_alice());
+    }
+
+    // Left by a round of Bob's that was cut off.
+    #[test]
+    fn a_copy_with_a_page_from_another_vault_isnt_theirs() {
+        assert!(!Copy::synced(Some(EPOCH), "bobs.md").goes_to_alice());
+    }
+
+    // Left by Alice's sync removing a page that came from another vault.
+    #[test]
+    fn a_copy_sync_removed_a_strange_page_from_isnt_theirs() {
+        let copy = Copy::synced(Some(EPOCH), "a.md").replaced("bobs.md", ALICE, ActorKind::Sync);
+        assert!(!copy.goes_to_alice());
+    }
+
+    #[test]
+    fn a_folder_without_its_state_tells_nothing_and_stays_as_it_is() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = Manifest {
+            server_version: SYNC_VERSION.to_owned(),
+            min_client_version: MIN_CLIENT_VERSION.to_owned(),
+            epoch: EPOCH.to_owned(),
+            seq: 0,
+            full: true,
+            entries: Vec::new(),
+            moves: Vec::new(),
+        };
+        assert!(is_copy_of(root.path(), ALICE, &manifest).is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 }

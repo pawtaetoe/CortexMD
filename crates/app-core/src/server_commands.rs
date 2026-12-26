@@ -76,6 +76,7 @@ fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
             "Too many tries. Wait a few minutes, then try again.",
         ),
         SignInError::Rejected(message) => CommandError::new(ErrorCode::PolicyDenied, message),
+        SignInError::CopyInUse => CommandError::new(ErrorCode::Busy, COPY_IN_USE),
         SignInError::Unexpected(error) => {
             eprintln!("Signing in failed: {error}");
             CommandError::new(

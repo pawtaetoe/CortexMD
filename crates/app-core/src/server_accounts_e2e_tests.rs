@@ -4,14 +4,22 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware::{Next, from_fn};
+use axum::response::IntoResponse;
+use cortex_server::config::DataDir;
+use cortex_server::db::ServerDb;
+use cortex_server::db::users::{self, NewUser};
 use tokio::runtime::Runtime;
 
 use crate::commands::CommandResult;
 use crate::events::EventSink;
 use crate::server_commands::ServerInfo;
 use crate::server_copies::tests::old_folder;
-use crate::server_copies::{root_folder, user_folder};
+use crate::server_copies::{copies_aside, root_folder, user_folder};
 use crate::server_link::tests::{PASSWORD, Running, serve_with};
 use crate::sides::Side;
 use crate::sync_runner::tests::{put, text};
@@ -132,6 +140,30 @@ impl Shared {
         fs::rename(self.copy_of(ALICE), old).unwrap();
     }
 
+    // Alice's copy with unsent edits and a page binned offline, after `use_it` and then a
+    // switch to `next`, where 0.5.0 kept it. The next launch finds no record of whose it is.
+    fn left_for(&self, next: &Shared, use_it: impl AsyncFnOnce(&App)) {
+        {
+            let Launched { app, runtime } = &self.launch();
+            runtime.block_on(async {
+                self.sign_in(app, ALICE).await;
+                put(&app.sides.server, "kept.md", "kept\n").await;
+                self.leave_alices_edits_unsent(app).await;
+                put(&app.sides.server, "gone.md", "binned offline\n").await;
+                bin(app, "gone.md").await;
+                use_it(app).await;
+                next.sign_in(app, ALICE).await;
+            });
+        }
+        let old = old_folder(&self.data_dir(), &self.server.url);
+        fs::rename(self.copy_of(ALICE), old).unwrap();
+    }
+
+    // The copies moved aside.
+    fn aside(&self) -> Vec<PathBuf> {
+        copies_aside(&self.data_dir(), &self.server.url).unwrap()
+    }
+
     // The page at `at` in `user`'s vault on the server.
     async fn on_server(&self, user: &str, at: &str) -> Option<String> {
         let vault_id = self.server.directory.user(user).unwrap().vault_id;
@@ -152,6 +184,12 @@ impl Shared {
         let private = self.on_server(ALICE, "private.md").await;
         assert_eq!(private.as_deref(), Some(NEW));
     }
+}
+
+async fn bin(app: &App, at: &str) {
+    let page = Side::Server.qualify(at);
+    let base = app.read_note(page.clone()).await.unwrap();
+    app.bin_page(page, base).await.unwrap();
 }
 
 async fn assert_alices_edits_open(app: &App) {
@@ -182,9 +220,7 @@ fn another_user_never_sees_the_first_users_bin() {
     runtime.block_on(async {
         shared.sign_in(app, ALICE).await;
         put(&app.sides.server, "secret.md", "binned\n").await;
-        let page = Side::Server.qualify("secret.md");
-        let base = app.read_note(page.clone()).await.unwrap();
-        app.bin_page(page, base).await.unwrap();
+        bin(app, "secret.md").await;
         app.sync_now().await.unwrap();
         assert_eq!(app.list_bin(Some(Side::Server)).await.unwrap().len(), 1);
 
@@ -239,6 +275,157 @@ fn a_copy_left_after_signing_out_still_goes_to_its_user() {
         shared.sign_in(app, BOB).await;
         shared.assert_bob_has_nothing_of_alices(app).await;
 
+        shared.sign_in(app, ALICE).await;
+        shared.assert_alices_edits_arrived().await;
+    });
+}
+
+#[test]
+fn unsent_edits_and_the_bin_come_back_with_an_earlier_server() {
+    let (shared, next) = (Shared::new(), Shared::new());
+    shared.left_for(&next, async |_| {});
+    let Launched { app, runtime } = &shared.launch();
+    runtime.block_on(async {
+        shared.sign_in(app, ALICE).await;
+        shared.assert_alices_edits_arrived().await;
+        assert_alices_edits_open(app).await;
+        let binned = app.list_bin(Some(Side::Server)).await.unwrap();
+        assert_eq!(binned.len(), 1);
+    });
+}
+
+#[test]
+fn at_an_earlier_server_another_user_never_gets_the_copy() {
+    let (shared, next) = (Shared::new(), Shared::new());
+    shared.left_for(&next, async |_| {});
+    let Launched { app, runtime } = &shared.launch();
+    runtime.block_on(async {
+        shared.sign_in(app, BOB).await;
+        shared.assert_bob_has_nothing_of_alices(app).await;
+        assert!(app.list_bin(Some(Side::Server)).await.unwrap().is_empty());
+        assert_eq!(shared.aside().len(), 1);
+
+        shared.sign_in(app, ALICE).await;
+        shared.assert_alices_edits_arrived().await;
+    });
+}
+
+// A guest has no vault of their own to tell by, and can still sign in.
+#[test]
+fn at_an_earlier_server_a_guest_never_gets_the_copy() {
+    let (shared, next) = (Shared::new(), Shared::new());
+    let server = DataDir::new(shared.server.dir.path());
+    let db = ServerDb::open(&server.server_db()).unwrap();
+    let guest = NewUser {
+        name: "gail",
+        display_name: "Gail",
+        email: "gail@example.com",
+        vault_id: None,
+        admin: false,
+    };
+    users::insert(db.conn(), &guest).unwrap();
+    shared.left_for(&next, async |_| {});
+    let Launched { app, runtime } = &shared.launch();
+    runtime.block_on(async {
+        shared.server.login("gail").await;
+        shared.sign_in(app, "gail").await;
+        assert_eq!(text(&app.sides.server, "private.md").await, None);
+        assert_eq!(shared.aside().len(), 1);
+    });
+}
+
+// 0.5.0 opened and synced the same copy for both.
+#[test]
+fn a_copy_two_users_synced_goes_to_neither() {
+    let (shared, next) = (Shared::new(), Shared::new());
+    shared.left_for(&next, async |app| {
+        app.server.sign_out().await.unwrap();
+        app.sides
+            .server
+            .with_slot(|slot| *slot = None)
+            .await
+            .unwrap();
+        fs::rename(shared.copy_of(ALICE), shared.copy_of(BOB)).unwrap();
+        shared.sign_in(app, BOB).await;
+        app.server.sign_out().await.unwrap();
+        app.sides
+            .server
+            .with_slot(|slot| *slot = None)
+            .await
+            .unwrap();
+        fs::rename(shared.copy_of(BOB), shared.copy_of(ALICE)).unwrap();
+    });
+    let Launched { app, runtime } = &shared.launch();
+    runtime.block_on(async {
+        for user in [BOB, ALICE] {
+            shared.sign_in(app, user).await;
+            assert!(app.list_bin(Some(Side::Server)).await.unwrap().is_empty());
+        }
+    });
+    let aside = shared.aside();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(
+        fs::read_to_string(aside[0].join("private.md")).unwrap(),
+        NEW
+    );
+}
+
+// Else a fresh copy would take the place of the one that couldn't be told yet.
+#[test]
+fn a_sign_in_that_cant_tell_whose_a_copy_is_changes_nothing() {
+    let failing = Arc::new(AtomicBool::new(false));
+    let fails = Arc::clone(&failing);
+    let shared = Shared::with_routes(|router| {
+        router.layer(from_fn(move |request: Request, next: Next| {
+            let refused =
+                fails.load(Ordering::Relaxed) && request.uri().path().ends_with("/sync/manifest");
+            async move {
+                match refused {
+                    true => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                    false => next.run(request).await,
+                }
+            }
+        }))
+    });
+    let next = Shared::new();
+    shared.left_for(&next, async |_| {});
+    let Launched { app, runtime } = &shared.launch();
+    runtime.block_on(async {
+        let before = app.server.settings().await;
+        failing.store(true, Ordering::Relaxed);
+        assert!(shared.try_sign_in(app, ALICE).await.is_err());
+        assert_eq!(app.server.settings().await, before);
+        assert!(!shared.copy_of(ALICE).exists());
+        assert_eq!(shared.aside().len(), 1);
+
+        failing.store(false, Ordering::Relaxed);
+        shared.sign_in(app, ALICE).await;
+        shared.assert_alices_edits_arrived().await;
+    });
+}
+
+// Windows and root ignore the folder's mode.
+#[cfg(unix)]
+#[test]
+fn an_earlier_servers_copy_that_cant_move_yet_waits_for_the_next_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (shared, next) = (Shared::new(), Shared::new());
+    shared.left_for(&next, async |_| {});
+    let Launched { app, runtime } = &shared.launch();
+    let copies = root_folder(&shared.data_dir(), "");
+    let allow = |mode| fs::set_permissions(&copies, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    if fs::create_dir(copies.join("probe")).is_ok() {
+        return;
+    }
+    runtime.block_on(async {
+        let before = app.server.settings().await;
+        assert!(shared.try_sign_in(app, ALICE).await.is_err());
+        assert_eq!(app.server.settings().await, before);
+        assert_eq!(shared.aside().len(), 1);
+
+        allow(0o755);
         shared.sign_in(app, ALICE).await;
         shared.assert_alices_edits_arrived().await;
     });

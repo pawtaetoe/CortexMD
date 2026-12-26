@@ -7,15 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cortex_sync_client::{install_tls, is_private_tunnel};
+use cortex_sync_client::{HttpTransport, install_tls, is_private_tunnel};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use url::Url;
+use vault_core::{RemoteError, SyncTransport};
 
 use crate::secret_store::{self, SecretStore};
 use crate::server_api::ServerApi;
-use crate::server_copies::user_folder;
+use crate::server_copies::{copies_aside, take_back, user_folder};
 use crate::vault_place::write_data;
 
 pub(crate) const SETTINGS_FILE: &str = "server.json";
@@ -119,6 +120,8 @@ pub enum SignInError {
     TooManyTries,
     // The server refused in words for people, such as a password too easy to guess.
     Rejected(String),
+    // The user's copy on this device couldn't be reached or moved, as while another app holds it.
+    CopyInUse,
     // The server answered in a way this build doesn't understand.
     Unexpected(String),
 }
@@ -308,6 +311,14 @@ impl ServerClient {
 
     // The id of the user's own vault on the server, which the Server side syncs with.
     pub async fn owner_vault(&self, url: &str, token: &str) -> Result<String, Reach> {
+        self.personal_vault(url, token).await?.ok_or_else(|| {
+            eprintln!("The server has no vault of this user's own to sync with.");
+            Reach::Offline
+        })
+    }
+
+    // As `owner_vault`; None for a guest, who has none.
+    async fn personal_vault(&self, url: &str, token: &str) -> Result<Option<String>, Reach> {
         let list: VaultList = self
             .vaults(url, token)
             .await?
@@ -319,10 +330,7 @@ impl ServerClient {
             })?;
         // A space the user owns is listed as theirs too, so its kind decides.
         let owned = list.vaults.into_iter().find(VaultEntry::is_personal);
-        owned.map(|vault| vault.vault_id).ok_or_else(|| {
-            eprintln!("The server has no vault of this user's own to sync with.");
-            Reach::Offline
-        })
+        Ok(owned.map(|vault| vault.vault_id))
     }
 
     // `GET /api/v1/vaults`: the answer, or how far the server got.
@@ -363,6 +371,11 @@ impl ServerClient {
 fn unreachable(error: reqwest::Error) -> SignInError {
     eprintln!("Couldn't reach the server to sign in: {error}");
     SignInError::Unreachable
+}
+
+fn copy_in_use(error: io::Error) -> SignInError {
+    eprintln!("Couldn't give the user their copy of the server back: {error}");
+    SignInError::CopyInUse
 }
 
 // A sign-in answer when it succeeded, else why not.
@@ -497,6 +510,8 @@ impl ServerLink {
     ) -> Result<ServerSettings, SignInError> {
         let mut state = self.state.lock().await;
         let paired = self.client.sign_in(url, credentials, device_name).await?;
+        // Before the sign-in is kept: after it, a fresh copy would take that one's place.
+        self.take_back_copy(url, &paired).await?;
         let store = Arc::clone(&self.store);
         let token = paired.token.clone();
         let saved =
@@ -526,6 +541,33 @@ impl ServerLink {
             saved,
         };
         Ok(settings)
+    }
+
+    // Gives `paired`'s user their copy of the server at `url` if an update moved it aside and
+    // they have none since. One that may be someone else's stays aside.
+    async fn take_back_copy(&self, url: &str, paired: &Paired) -> Result<(), SignInError> {
+        let own = user_folder(&self.data_dir, url, &paired.user);
+        let aside = copies_aside(&self.data_dir, url).map_err(copy_in_use)?;
+        if aside.is_empty() || own.try_exists().map_err(copy_in_use)? {
+            return Ok(());
+        }
+        let vault_id = self.client.personal_vault(url, &paired.token).await;
+        // A guest has no vault, so nothing tells which copy is theirs.
+        let Some(vault_id) = vault_id.map_err(|_| SignInError::Unreachable)? else {
+            return Ok(());
+        };
+        let (url, paired) = (url.to_owned(), paired.clone());
+        tokio::task::spawn_blocking(move || {
+            let manifest = HttpTransport::new(&url, &vault_id, &paired.token)
+                .and_then(|server| server.manifest(0, None))
+                .map_err(|error| match error {
+                    RemoteError::Unreachable(_) => SignInError::Unreachable,
+                    error => SignInError::Unexpected(error.to_string()),
+                })?;
+            take_back(&aside, &own, &paired.user, &manifest).map_err(copy_in_use)
+        })
+        .await
+        .map_err(|error| SignInError::Unexpected(error.to_string()))?
     }
 
     // Whether the server answers; None while it is off or this device isn't signed in.
@@ -746,7 +788,7 @@ pub(crate) mod tests {
         pub(crate) directory: Arc<Directory>,
         pub(crate) vaults: Arc<VaultHost>,
         passwords: Arc<Passwords>,
-        dir: tempfile::TempDir,
+        pub(crate) dir: tempfile::TempDir,
     }
 
     impl Running {

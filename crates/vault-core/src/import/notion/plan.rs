@@ -11,7 +11,7 @@ use super::csv::Table;
 use super::markdown::{full_title, property_values};
 use super::rows::{Entry, Values, match_rows};
 use crate::error::{Result, VaultError};
-use crate::notes::path::{MAX_PATH_CHARS, VaultPath, fold};
+use crate::notes::path::{MAX_PATH_CHARS, VaultPath, fold, portable_stem};
 use crate::vault::slugify;
 
 // Hex digits of a Notion page id, as export file names end with it.
@@ -392,11 +392,12 @@ fn free_path(folder: &str, title: &str, used: &mut HashSet<String>) -> Option<Va
     }
     let slug = slugify(title);
     let base: String = slug.chars().take(room).collect();
-    let base = base.trim_end_matches('-');
+    // A name Windows reserves, such as `con`, gets a `_`.
+    let base = portable_stem(base.trim_end_matches('-'), room);
     let mut attempt = 1;
     loop {
         let name = match attempt {
-            1 => base.to_owned(),
+            1 => base.clone(),
             n => format!("{base}-{n}"),
         };
         if used.insert(fold(&name)) {

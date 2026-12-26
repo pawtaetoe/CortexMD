@@ -1,4 +1,6 @@
+mod pictures;
 mod rows;
+mod values;
 
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};

@@ -189,11 +189,18 @@ fn number(cell: &str) -> Option<Number> {
     if whole.is_empty() || !all_digits(whole) || !all_digits(fraction) {
         return None;
     }
+    // A number would lose a leading zero.
+    if whole.len() > 1 && whole.starts_with('0') {
+        return None;
+    }
     if digits.contains('.') {
         if fraction.is_empty() {
             return None;
         }
-        return cell.parse::<f64>().ok().map(Number::from);
+        let value = cell.parse::<f64>().ok()?;
+        // Text when a digit would be lost; trailing zeros don't count.
+        let written = cell.trim_end_matches('0').trim_end_matches('.');
+        return (value.to_string() == written).then(|| Number::from(value));
     }
     cell.parse::<i64>().ok().map(Number::from)
 }

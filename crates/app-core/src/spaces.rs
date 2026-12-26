@@ -11,7 +11,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
@@ -24,14 +23,14 @@ use crate::lock;
 use crate::orphans::Orphans;
 use crate::server_api::{ApiError, ApiResult};
 use crate::server_commands::open_copy;
+use crate::server_copies::{move_aside, root_folder};
 use crate::server_link::{ServerLink, Session};
 use crate::sides::{Side, SyncedRoot, SyncedRoots, valid_root_slug, valid_slug};
 use crate::space_sync::{SpaceSync, synced_file, unsynced};
 use crate::sync_runner::{RunOutcome, SyncEvent, Syncer, UnsavedPage};
 use crate::vault_place::write_data;
 
-const RECORD_FILE: &str = "spaces.json";
-const SERVER_VAULTS_FOLDER: &str = "server-vaults";
+pub(crate) const RECORD_FILE: &str = "spaces.json";
 // A space's vault id on the server, and its folder here, is `s-<slug>`.
 const SPACE_FOLDER_PREFIX: &str = "s-";
 // A share root's vault id, and its folder here, is `p-<page_id>`, the id 12 hex digits.
@@ -861,28 +860,6 @@ fn shared_of(record: &SpaceRecord) -> Vec<SharedRoot> {
     record.shared.iter().map(|kept| kept.root.clone()).collect()
 }
 
-// The folder of a root named `folder` (`s-<slug>` or `p-<page_id>`).
-pub fn root_folder(data_dir: &Path, folder: &str) -> PathBuf {
-    data_dir.join(SERVER_VAULTS_FOLDER).join(folder)
-}
-
-// Moves a folder this device can't tell is the root's out of its way, kept as it is.
-fn move_aside(folder: &Path) -> io::Result<()> {
-    if !folder.exists() {
-        return Ok(());
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let mut aside = folder.as_os_str().to_owned();
-    aside.push(format!(".old-{now}"));
-    eprintln!(
-        "Moved an unknown copy of a space aside to {}",
-        Path::new(&aside).display()
-    );
-    fs::rename(folder, aside)
-}
-
 fn remove_folder(folder: &Path) -> io::Result<()> {
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -1236,7 +1213,7 @@ pub(crate) mod tests {
         std::fs::write(fake.folder("team").join("old.md"), "Another server's\n").unwrap();
         fake.manager.refresh().await.unwrap();
         assert!(!fake.folder("team").join("old.md").exists());
-        let aside: Vec<_> = std::fs::read_dir(fake.dir.path().join(SERVER_VAULTS_FOLDER))
+        let aside: Vec<_> = std::fs::read_dir(root_folder(fake.dir.path(), ""))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with("s-team.old-"))

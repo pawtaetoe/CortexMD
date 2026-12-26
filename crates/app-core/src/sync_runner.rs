@@ -22,6 +22,7 @@ use vault_core::{
 };
 
 use crate::lock;
+use crate::server_copies::{same_copy, user_folder};
 use crate::server_link::{Reach, ServerLink, SyncTarget};
 use crate::sides::Side;
 use crate::space_sync::SpaceSync;
@@ -283,6 +284,12 @@ impl Syncer {
         let Ok(root) = self.vault.run(|vault| vault.root().to_path_buf()).await else {
             return self.settle(RunOutcome::NotPaired);
         };
+        // A sign-in changes the target before the open copy, so the earlier user's copy may
+        // still be open; it never syncs with the new user's vault.
+        let theirs = user_folder(self.link.data_dir(), &target.url, &target.user);
+        if self.space.is_none() && !same_copy(&root, &theirs) {
+            return self.settle(RunOutcome::NotPaired);
+        }
         let edits_at_start = self.edits.load(Ordering::Relaxed);
         let mut copy = QueuedVault {
             queue: self.vault.clone(),
@@ -503,7 +510,8 @@ pub(crate) mod tests {
         let link = ServerLink::new(dir.path().to_path_buf(), store.clone());
         let alice = server.login("alice").await;
         link.connect(&server.url, &alice, "Laptop").await.unwrap();
-        let copy = open_copy(&dir.path().join("copy"), &dir.path().join("cache")).unwrap();
+        let folder = user_folder(dir.path(), &server.url, "alice");
+        let copy = open_copy(&folder, &dir.path().join("cache")).unwrap();
         let copy = VaultService::start(Some(copy)).unwrap();
         let link = Arc::new(link);
         let (syncer, heard) = syncer_for(Arc::clone(&link), &copy);
@@ -684,16 +692,41 @@ pub(crate) mod tests {
     async fn a_server_that_doesnt_answer_is_offline_and_nothing_changes() {
         let paired = paired().await;
         paired.syncer.sync_and_wait().await;
-        put(&paired.copy, "plan.md", "# Plan\n").await;
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let gone = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
-        let (syncer, _) = syncer_for(paired.moved_to(&gone).await, &paired.copy);
+        let folder = user_folder(paired.dir.path(), &gone, "alice");
+        let copy = open_copy(&folder, &paired.dir.path().join("cache")).unwrap();
+        let copy = VaultService::start(Some(copy)).unwrap();
+        put(&copy, "plan.md", "# Plan\n").await;
+        let (syncer, _) = syncer_for(paired.moved_to(&gone).await, &copy);
         assert_eq!(syncer.sync_and_wait().await, RunOutcome::Offline);
         let status = syncer.status();
         assert_eq!(status.reach, Some(Reach::Offline));
         assert_eq!(status.last_synced, None);
-        assert_eq!(text(&paired.copy, "plan.md").await.unwrap(), "# Plan\n");
+        assert_eq!(text(&copy, "plan.md").await.unwrap(), "# Plan\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_still_open_after_someone_else_signed_in_is_not_synced() {
+        let paired = paired().await;
+        paired.syncer.sync_and_wait().await;
+        put(&paired.copy, "diary.md", "Alice's own\n").await;
+        let bob = paired.server.add_user("Bob", "bob@example.com");
+        let credentials = paired.server.login(&bob).await;
+        let url = &paired.server.url;
+        paired
+            .link
+            .connect(url, &credentials, "Laptop")
+            .await
+            .unwrap();
+
+        assert_eq!(paired.syncer.sync_and_wait().await, RunOutcome::NotPaired);
+        let bobs = paired.server.directory.user(&bob).unwrap().vault_id;
+        let bobs = paired.server.vaults.get_or_open(&bobs).await.unwrap();
+        assert_eq!(text(&bobs.service, "diary.md").await, None);
+        let kept = text(&paired.copy, "diary.md").await;
+        assert_eq!(kept.as_deref(), Some("Alice's own\n"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -33,8 +33,9 @@ use crate::peers::PeerBook;
 use crate::presence::{Editing, Presence};
 use crate::public_links::LinkAddresses;
 use crate::secret_store::SecretStore;
+use crate::server_copies::move_old_copies;
 use crate::server_events::ServerEvents;
-use crate::server_link::{ServerLink, ServerSettings, copy_folder};
+use crate::server_link::{ServerLink, ServerSettings};
 use crate::sides::{Side, Sides};
 use crate::spaces::{Space, SpaceEvent, SpaceManager, SpaceSetup};
 use crate::sync_runner::{SyncEvent, Syncer, UnsavedPage};
@@ -305,13 +306,16 @@ fn adopt_chunk(
 }
 
 // The Server side's copy, when a server is on and paired; with none, or if the copy won't
-// open, the app starts with the Local side alone and says why in the log.
+// open, the app starts with the Local side alone and says why in the log. Copies kept as up
+// to 0.5.0 are moved first, whether or not one opens.
 fn open_server_at_launch(data_dir: &Path, index_cache: &Path) -> Option<Vault> {
-    let settings = ServerSettings::load(data_dir);
-    let url = settings
-        .url
-        .filter(|_| settings.enabled && settings.device_id.is_some())?;
-    server_commands::open_copy(&copy_folder(data_dir, &url), index_cache)
+    move_old_copies(data_dir)
+        .inspect_err(|error| {
+            eprintln!("The Server side didn't open, as a copy couldn't be moved: {error}");
+        })
+        .ok()?;
+    let folder = ServerSettings::load(data_dir).copy_folder(data_dir)?;
+    server_commands::open_copy(&folder, index_cache)
         .inspect_err(|error| eprintln!("The Server side didn't open: {error:?}"))
         .ok()
 }

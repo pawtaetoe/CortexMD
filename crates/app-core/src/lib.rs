@@ -49,8 +49,11 @@ pub mod peers;
 pub mod presence;
 pub mod public_links;
 pub mod secret_store;
+#[cfg(test)]
+mod server_accounts_e2e_tests;
 mod server_api;
 pub mod server_commands;
+mod server_copies;
 mod server_events;
 mod server_link;
 pub mod share_commands;

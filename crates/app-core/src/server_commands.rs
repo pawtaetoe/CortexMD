@@ -13,9 +13,8 @@ use crate::account_commands::{failed, invalid};
 use crate::commands::{CommandError, CommandResult};
 use crate::peers::checked_email;
 use crate::server_api::ApiError;
-use crate::server_link::{
-    Credentials, Reach, ServerSettings, SignInError, checked_url, copy_folder,
-};
+use crate::server_copies::{move_old_copies, same_copy};
+use crate::server_link::{Credentials, Reach, ServerSettings, SignInError, checked_url};
 use crate::sync_runner::{RunOutcome, SyncStatus};
 
 // What Settings shows without asking the server.
@@ -61,6 +60,8 @@ const USED_LINK: &str =
     "That link isn’t valid anymore: it was used or has expired. Ask for a new one.";
 const USED_DEVICE_CODE: &str = "That code isn’t valid anymore: it was used, has expired or was \
      mistyped. On your other device, choose Add a device again for a new one.";
+const COPY_IN_USE: &str = "CortexMD couldn’t get your server pages on this device ready. Close \
+     other apps that may be using them, then try again.";
 
 // Words for a failed sign-in; `refused` says what a refusal means for this kind of try.
 fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
@@ -143,12 +144,20 @@ pub async fn server_answers(state: &App) -> CommandResult<()> {
 }
 
 // Opens the copy of the server `settings` name as the Server side when it is on and signed in,
-// else closes the Server side. Its folder is made and marked on first use.
+// else closes the Server side. Its folder is made and marked on first use. A copy of another
+// user's or server closes first, so it isn't left open if the new one won't open.
 pub async fn open_server_side(state: &App, settings: &ServerSettings) -> CommandResult<()> {
-    let root = match (&settings.url, &settings.device_id) {
-        (Some(url), Some(_)) if settings.enabled => Some(copy_folder(state.server.data_dir(), url)),
-        _ => None,
-    };
+    let root = settings.copy_folder(state.server.data_dir());
+    let wanted = root.clone();
+    let is_other =
+        move |vault: &mut Vault| !wanted.is_some_and(|folder| same_copy(vault.root(), &folder));
+    let other = state
+        .sides
+        .server
+        .with_slot(move |slot| slot.take_if(is_other))
+        .await?;
+    // Closing joins a copy's attachment worker, off the async workers.
+    state.runtime.spawn_blocking(move || drop(other));
     let opened = match root {
         Some(root) => {
             let index_cache = state.server_index_cache.clone();
@@ -169,7 +178,6 @@ pub async fn open_server_side(state: &App, settings: &ServerSettings) -> Command
         .server
         .with_slot(move |slot| std::mem::replace(slot, opened))
         .await?;
-    // Closing joins the old copy's attachment worker, off the async workers.
     state.runtime.spawn_blocking(move || drop(old));
     if open {
         state.syncer.opened().await;
@@ -180,6 +188,21 @@ pub async fn open_server_side(state: &App, settings: &ServerSettings) -> Command
     state.events.relinked();
     state.spaces.refresh_soon();
     Ok(())
+}
+
+// Moves the copies kept as up to 0.5.0, had that failed at launch. Changing who is signed in
+// would lose whose they are, so a sign-in waits until they have moved.
+async fn finish_moving_copies(state: &App) -> CommandResult<()> {
+    let data_dir = state.server.data_dir().to_path_buf();
+    state
+        .runtime
+        .spawn_blocking(move || move_old_copies(&data_dir))
+        .await
+        .map_err(CommandError::internal)?
+        .map_err(|error| {
+            eprintln!("Couldn't move the server's copies to their own folders: {error}");
+            CommandError::new(ErrorCode::Busy, COPY_IN_USE)
+        })
 }
 
 // The Server side's copy at `root`, made and marked as one if new.
@@ -208,6 +231,10 @@ impl App {
         if enabled && url.is_none() {
             let message = "Enter the server’s address first.";
             return Err(CommandError::new(ErrorCode::PathInvalid, message));
+        }
+        // Turning the server off opens no copy and forgets no user.
+        if enabled || self.server.settings().await.url != url {
+            finish_moving_copies(self).await?;
         }
         let settings = self
             .server
@@ -303,6 +330,7 @@ impl App {
     ) -> CommandResult<ServerInfo> {
         let url = server_url(url)?;
         let device_name = required(device_name, "Enter a name for this device.")?;
+        finish_moving_copies(self).await?;
         let settings = self
             .server
             .connect(&url, &credentials, &device_name)

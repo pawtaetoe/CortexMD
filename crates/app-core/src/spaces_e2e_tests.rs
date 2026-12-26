@@ -11,11 +11,12 @@ use vault_core::{Vault, VaultService};
 use crate::agent_token::tests::MemoryStore;
 use crate::lock;
 use crate::orphans::Orphans;
+use crate::server_copies::root_folder;
 use crate::server_link::tests::{Running, serve};
 use crate::server_link::{ServerLink, Session};
 use crate::sides::{Side, SyncedRoot, SyncedRoots};
 use crate::space_moves::create_space;
-use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup, root_folder};
+use crate::spaces::{SpaceEvent, SpaceManager, SpaceSetup};
 use crate::sync_runner::RunOutcome;
 use crate::sync_runner::tests::{put, text};
 

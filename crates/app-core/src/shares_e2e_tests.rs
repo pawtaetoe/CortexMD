@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, VaultPath};
 
 use crate::lock;
+use crate::server_copies::root_folder;
 use crate::server_link::tests::{Running, serve};
 use crate::sides::{Side, SyncedRoot};
-use crate::spaces::{SpaceEvent, root_folder};
+use crate::spaces::SpaceEvent;
 use crate::spaces_e2e_tests::{Device, device};
 use crate::sync_runner::UnsavedPage;
 use crate::sync_runner::tests::{put, text};

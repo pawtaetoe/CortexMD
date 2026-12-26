@@ -12,17 +12,13 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use url::Url;
-use vault_core::RevHash;
 
 use crate::secret_store::{self, SecretStore};
 use crate::server_api::ServerApi;
+use crate::server_copies::user_folder;
 use crate::vault_place::write_data;
 
-const SETTINGS_FILE: &str = "server.json";
-// Each server's copy lives in its own folder under this one in the app's data folder.
-const SERVER_VAULTS_FOLDER: &str = "server-vaults";
-// Hex chars of the address's hash naming its copy's folder.
-const COPY_NAME_LEN: usize = 16;
+pub(crate) const SETTINGS_FILE: &str = "server.json";
 // Sign-in and status checks give up after this; a server that slow counts as offline.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const TOKEN_PREFIX: &str = "cxd_";
@@ -71,6 +67,15 @@ impl ServerSettings {
     fn paired(&self) -> bool {
         self.url.is_some() && self.device_id.is_some()
     }
+
+    // Where the signed-in user's copy is kept; None while the server is off or signed out.
+    pub fn copy_folder(&self, data_dir: &Path) -> Option<PathBuf> {
+        if !self.enabled || !self.paired() {
+            return None;
+        }
+        let (url, user) = (self.url.as_deref()?, self.user.as_deref()?);
+        Some(user_folder(data_dir, url, user))
+    }
 }
 
 // The address as typed, checked and tidied: https, or http to a private tunnel address
@@ -92,14 +97,6 @@ pub fn checked_url(input: &str) -> Result<String, &'static str> {
         return Err(NOT_AN_ADDRESS);
     }
     Ok(url.as_str().trim_end_matches('/').to_owned())
-}
-
-// Where the copy of the server at `url` is kept, so a copy is never synced with another.
-pub fn copy_folder(data_dir: &Path, url: &str) -> PathBuf {
-    let hash = RevHash::of(url.as_bytes());
-    data_dir
-        .join(SERVER_VAULTS_FOLDER)
-        .join(&hash.as_str()[..COPY_NAME_LEN])
 }
 
 // Whether the server answers this device.
@@ -709,12 +706,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_server_keeps_its_own_copy() {
+    fn only_a_signed_in_user_of_a_server_that_is_on_has_a_copy_to_open() {
         let dir = Path::new("/data");
-        let one = copy_folder(dir, "https://a.example.com");
-        assert_ne!(one, copy_folder(dir, "https://b.example.com"));
-        assert_eq!(one, copy_folder(dir, "https://a.example.com"));
-        assert!(one.starts_with("/data/server-vaults"));
+        let on = ServerSettings {
+            enabled: true,
+            url: Some("https://a.example.com".to_owned()),
+            user: Some("alice".to_owned()),
+            device_id: Some("alice-laptop".to_owned()),
+            vault_id: None,
+        };
+        let folder = user_folder(dir, "https://a.example.com", "alice");
+        assert_eq!(on.copy_folder(dir), Some(folder));
+        let off = ServerSettings {
+            enabled: false,
+            ..on.clone()
+        };
+        assert_eq!(off.copy_folder(dir), None);
+        let signed_out = ServerSettings {
+            user: None,
+            device_id: None,
+            ..on
+        };
+        assert_eq!(signed_out.copy_folder(dir), None);
     }
 
     // A password the account rules take, which `Running::login` gives each user.

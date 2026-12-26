@@ -7,6 +7,7 @@ mod csv;
 mod markdown;
 mod plan;
 mod report;
+mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -135,15 +136,10 @@ fn prepare(
         Some(md) => String::from_utf8_lossy(&archive.read(md)?).into_owned(),
         None => String::new(),
     };
-    let columns = node
-        .parent
-        .map(|parent| &plan.nodes[parent])
-        .filter(|parent| parent.is_database)
-        .map_or(&[][..], |parent| &parent.columns[..]);
     let page = Page {
         entry: node.md.as_deref().unwrap_or_default(),
         title: &node.title,
-        columns,
+        cells: &node.cells,
     };
     let mut reader = Reader {
         archive,

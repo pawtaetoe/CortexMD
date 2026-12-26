@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde_norway::{Mapping, Number, Value};
 
+use super::rows::Values;
 use crate::vault::slugify;
 
 // Keys docs/01 §2 gives a meaning, or the importer writes itself: a column by one of these
@@ -37,6 +38,8 @@ pub(crate) struct Table {
 pub(crate) struct Row {
     pub(crate) title: String,
     pub(crate) properties: Mapping,
+    // Non-empty values by column name, as a page's property lines show them.
+    pub(crate) cells: Values,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,8 +66,15 @@ impl Table {
             .iter()
             .map(|row| {
                 let mut properties = Mapping::new();
+                let mut shown = Values::new();
                 for (column, key) in keys.iter().enumerate().skip(1) {
                     let cell = row.get(column).map_or("", |cell| cell.trim());
+                    // A property line holds only a value's first line.
+                    if let Some(line) = cell.lines().next() {
+                        shown
+                            .entry(columns[column].clone())
+                            .or_insert_with(|| line.trim_end().to_owned());
+                    }
                     if let Some(value) = typed(cell, kinds[column]) {
                         properties.insert(Value::String(key.clone()), value);
                     }
@@ -72,6 +82,7 @@ impl Table {
                 Row {
                     title: row.first().map_or("", |cell| cell.trim()).to_owned(),
                     properties,
+                    cells: shown,
                 }
             })
             .collect();

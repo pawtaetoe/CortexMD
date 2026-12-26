@@ -1,3 +1,5 @@
+mod rows;
+
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 

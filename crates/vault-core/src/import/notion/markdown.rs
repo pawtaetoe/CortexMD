@@ -3,6 +3,7 @@
 // `<details>`, and the title and repeated property lines go, as frontmatter holds them.
 
 use super::plan::{Plan, parent_dir};
+use super::rows::Values;
 use crate::attachments::attachment::{MAX_ATTACHMENT_BYTES, embed_line};
 use crate::notes::projection::Tables;
 
@@ -38,11 +39,11 @@ pub(crate) struct Converted {
 }
 
 // What the page being converted is: its file in the export, title and, for a database row,
-// its database's columns.
+// its row's values.
 pub(crate) struct Page<'a> {
     pub(crate) entry: &'a str,
     pub(crate) title: &'a str,
-    pub(crate) columns: &'a [String],
+    pub(crate) cells: &'a Values,
 }
 
 pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn Files) -> Converted {
@@ -53,7 +54,7 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
     let mut converted = Converted::default();
     let lines: Vec<&str> = text.lines().collect();
     let rest = without_title(&lines, page.title, &mut converted.icon);
-    let rest = without_properties(rest, page.columns);
+    let rest = without_properties(rest, page.cells);
     let mut linked = Vec::new();
     let mut fence = None;
     let joined = rest.join("\n");
@@ -101,10 +102,7 @@ pub(crate) fn full_title(text: &str, file_title: &str) -> String {
 
 // The index of the first line that isn't blank, and its text if it is a `# Title`.
 fn heading<'a>(lines: &[&'a str]) -> (usize, Option<&'a str>) {
-    let start = lines
-        .iter()
-        .take_while(|line| line.trim().is_empty())
-        .count();
+    let start = blank_count(lines);
     let heading = lines
         .get(start)
         .and_then(|line| line.strip_prefix("# "))
@@ -140,27 +138,44 @@ fn is_emoji(text: &str) -> bool {
             .all(|c| !c.is_alphanumeric() && !c.is_ascii() && !c.is_whitespace())
 }
 
-// The lines after the `Column: value` lines Notion repeats at the top of a database row.
-fn without_properties<'a, 'b>(lines: &'b [&'a str], columns: &[String]) -> &'b [&'a str] {
-    if columns.is_empty() {
-        return lines;
-    }
-    let is_property = |line: &&&str| {
-        line.split_once(": ")
-            .is_some_and(|(key, _)| columns.iter().any(|column| column == key))
-            || columns
-                .iter()
-                .any(|column| line.trim_end() == format!("{column}:"))
-    };
-    let blank = lines
+// The lines after the `Column: value` lines Notion repeats at the top of a database row. It
+// writes none for an empty value, so a line like one is then the page's own.
+fn without_properties<'a, 'b>(lines: &'b [&'a str], cells: &Values) -> &'b [&'a str] {
+    let blank = blank_count(lines);
+    let properties = lines[blank..]
         .iter()
-        .take_while(|line| line.trim().is_empty())
+        .take_while(|line| property_line(line).is_some_and(|(key, _)| cells.contains_key(key)))
         .count();
-    let properties = lines[blank..].iter().take_while(is_property).count();
     if properties == 0 {
         return lines;
     }
     &lines[blank + properties..]
+}
+
+// The values a page's leading property lines show for `columns`, the first being the title's.
+pub(crate) fn property_values(text: &str, columns: &[String]) -> Values {
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+    let (start, heading) = heading(&lines);
+    let rest = &lines[start + usize::from(heading.is_some())..];
+    let columns = columns.get(1..).unwrap_or_default();
+    rest[blank_count(rest)..]
+        .iter()
+        .map_while(|line| property_line(line))
+        .take_while(|(key, _)| columns.iter().any(|column| column == key))
+        .map(|(key, value)| (key.to_owned(), value.trim_end().to_owned()))
+        .collect()
+}
+
+fn property_line(line: &str) -> Option<(&str, &str)> {
+    line.split_once(": ")
+        .or_else(|| line.trim_end().strip_suffix(':').map(|key| (key, "")))
+}
+
+fn blank_count(lines: &[&str]) -> usize {
+    lines
+        .iter()
+        .take_while(|line| line.trim().is_empty())
+        .count()
 }
 
 fn fence_marker(line: &str) -> Option<&'static str> {

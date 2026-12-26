@@ -8,7 +8,8 @@ use serde_norway::Mapping;
 
 use super::archive::Archive;
 use super::csv::Table;
-use super::markdown::full_title;
+use super::markdown::{full_title, property_values};
+use super::rows::{Entry, Values, match_rows};
 use crate::error::{Result, VaultError};
 use crate::notes::path::{MAX_PATH_CHARS, VaultPath, fold};
 use crate::vault::slugify;
@@ -29,11 +30,10 @@ pub(crate) struct Node {
     // The page's Markdown file in the export; None for a database with no page of its own, or a
     // row with no page file.
     pub(crate) md: Option<String>,
-    // For a database: the columns of its CSV, so its rows' repeated property lines can go.
-    pub(crate) columns: Vec<String>,
     pub(crate) is_database: bool,
-    // A database row's CSV values.
+    // A database row's CSV values, typed, and as its repeated property lines show them.
     pub(crate) properties: Mapping,
+    pub(crate) cells: Values,
     pub(crate) parent: Option<usize>,
     pub(crate) children: Vec<usize>,
     // None when the page is nested too deeply for a vault path.
@@ -93,9 +93,9 @@ impl Plan {
             plan.nodes.push(Node {
                 title: full,
                 md: files.md.clone(),
-                columns: Vec::new(),
                 is_database,
                 properties: Mapping::new(),
+                cells: Values::new(),
                 parent: None,
                 children: Vec::new(),
                 path: None,
@@ -137,31 +137,53 @@ impl Plan {
         for (stem, files) in &stems {
             if let Some(csv) = files.all_csv.as_ref().or(files.csv.as_ref()) {
                 let text = String::from_utf8_lossy(&archive.read(csv)?).into_owned();
-                plan.add_rows(folders.by_stem[stem.as_str()], Table::parse(&text));
+                plan.add_rows(archive, folders.by_stem[stem.as_str()], Table::parse(&text))?;
             }
         }
         Ok(plan)
     }
 
-    // Matches the CSV's rows to the database's row pages by title, in order; a row without a
-    // page becomes one.
-    fn add_rows(&mut self, database: usize, table: Table) {
-        let mut unmatched: Vec<usize> = self.nodes[database].children.clone();
-        for row in table.rows {
-            let title = title_or_untitled(&row.title);
-            let found = unmatched
-                .iter()
-                .position(|&child| self.nodes[child].title == title);
+    // Matches the CSV's rows to the database's row pages; a row without a page becomes one.
+    fn add_rows(&mut self, archive: &mut Archive, database: usize, table: Table) -> Result<()> {
+        let children = self.nodes[database].children.clone();
+        let mut shown = Vec::with_capacity(children.len());
+        for &child in &children {
+            let text = match &self.nodes[child].md {
+                Some(md) => archive.read(md)?,
+                None => Vec::new(),
+            };
+            shown.push(property_values(
+                &String::from_utf8_lossy(&text),
+                &table.columns,
+            ));
+        }
+        let titles: Vec<String> = table
+            .rows
+            .iter()
+            .map(|row| title_or_untitled(&row.title))
+            .collect();
+        let rows: Vec<Entry> = titles
+            .iter()
+            .zip(&table.rows)
+            .map(|(title, row)| (title.as_str(), &row.cells))
+            .collect();
+        let pages: Vec<Entry> = children
+            .iter()
+            .zip(&shown)
+            .map(|(&child, values)| (self.nodes[child].title.as_str(), values))
+            .collect();
+        let matched = match_rows(&rows, &pages);
+        for ((row, title), found) in table.rows.into_iter().zip(titles).zip(matched) {
             let index = match found {
-                Some(at) => unmatched.remove(at),
+                Some(page) => children[page],
                 None => {
                     let index = self.nodes.len();
                     self.nodes.push(Node {
-                        title: title.clone(),
+                        title,
                         md: None,
-                        columns: Vec::new(),
                         is_database: false,
                         properties: Mapping::new(),
+                        cells: Values::new(),
                         parent: Some(database),
                         children: Vec::new(),
                         path: None,
@@ -171,8 +193,9 @@ impl Plan {
                 }
             };
             self.nodes[index].properties = row.properties;
+            self.nodes[index].cells = row.cells;
         }
-        self.nodes[database].columns = table.columns;
+        Ok(())
     }
 
     // Gives every page its path under `folder`, the import page's sub-page folder: a slug of

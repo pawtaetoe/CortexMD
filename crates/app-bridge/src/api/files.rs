@@ -3,8 +3,8 @@
 // page drawn by hayro for its preview. No WebView and no PDFium: everything here is Rust.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 use tokio::sync::{Mutex, oneshot};
@@ -23,6 +23,8 @@ const MAX_SIDE: u32 = 4096;
 const DRAW_LIMIT: Duration = Duration::from_secs(10);
 // Drawings left running past the limit before previews stop until a restart.
 const MAX_ABANDONED: usize = 2;
+// Given-up files remembered; finished ones are forgotten oldest first.
+const MAX_REMEMBERED: usize = 32;
 static PREVIEWS: Previews = Previews::new(DRAW_LIMIT);
 
 // A stored file as its embed names it (`src`), and the page now holding the embed.
@@ -132,49 +134,92 @@ fn png_of(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, png::Encoding
 // wide on white; refused for files over 100 MB, ones that aren't PDFs, empty ones, and ones
 // that take too long to draw.
 pub async fn pdf_first_page(file: String, width: u32) -> Result<PdfPage, BridgeError> {
-    on_runtime(async move { PREVIEWS.draw(move || draw_first_page(&file, width)).await }).await
+    on_runtime(async move {
+        let stamp = FileStamp::of(&file);
+        PREVIEWS
+            .draw(stamp, move || draw_first_page(&file, width))
+            .await
+    })
+    .await
+}
+
+// A file as it was when asked for, so a changed one is tried again.
+#[derive(PartialEq)]
+struct FileStamp {
+    path: String,
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    // A missing file gets an empty stamp; drawing it then fails.
+    fn of(path: &str) -> Self {
+        let metadata = std::fs::metadata(path).ok();
+        Self {
+            path: path.to_owned(),
+            size: metadata.as_ref().map_or(0, std::fs::Metadata::len),
+            modified: metadata.and_then(|metadata| metadata.modified().ok()),
+        }
+    }
+}
+
+// A drawing past the limit; its thread can't be stopped.
+struct GivenUp {
+    file: FileStamp,
+    thread: JoinHandle<()>,
 }
 
 // Draws previews one at a time, each on a thread of its own, so a drawing that never ends
 // holds up nothing else.
 struct Previews {
-    turn: Mutex<()>,
-    // Threads given up on; they can't be stopped, so too many end previews.
-    abandoned: AtomicUsize,
+    // Held while drawing; too many threads still running end previews.
+    given_up: Mutex<Vec<GivenUp>>,
     limit: Duration,
 }
 
 impl Previews {
     const fn new(limit: Duration) -> Self {
         Self {
-            turn: Mutex::const_new(()),
-            abandoned: AtomicUsize::new(0),
+            given_up: Mutex::const_new(Vec::new()),
             limit,
         }
     }
 
     async fn draw<T: Send + 'static>(
         &self,
+        file: FileStamp,
         drawing: impl FnOnce() -> Result<T, BridgeError> + Send + 'static,
     ) -> Result<T, BridgeError> {
-        let _turn = self.turn.lock().await;
-        if self.abandoned.load(Ordering::Relaxed) >= MAX_ABANDONED {
+        let too_long = || invalid("This PDF takes too long to preview. Open it to read it.");
+        let mut given_up = self.given_up.lock().await;
+        if given_up.iter().any(|given| given.file == file) {
+            return Err(too_long());
+        }
+        let running = given_up.iter().filter(|given| !given.thread.is_finished());
+        if running.count() >= MAX_ABANDONED {
             return Err(invalid(
                 "PDF previews are off until CortexMD restarts. Open this one to read it.",
             ));
         }
         let (done, drawn) = oneshot::channel();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("cortex-preview".to_owned())
-            .spawn(move || done.send(drawing()))
+            .spawn(move || {
+                // Nobody listens once given up on.
+                let _ = done.send(drawing());
+            })
             .map_err(BridgeError::internal)?;
         match timeout(self.limit, drawn).await {
             Ok(result) => result.map_err(BridgeError::internal)?,
             Err(_) => {
-                self.abandoned.fetch_add(1, Ordering::Relaxed);
-                Err(invalid(
-                    "This PDF takes too long to preview. Open it to read it.",
-                ))
+                given_up.push(GivenUp { file, thread });
+                if given_up.len() > MAX_REMEMBERED
+                    && let Some(oldest) =
+                        given_up.iter().position(|given| given.thread.is_finished())
+                {
+                    given_up.remove(oldest);
+                }
+                Err(too_long())
             }
         }
     }
@@ -217,7 +262,30 @@ fn draw_first_page(file: &str, width: u32) -> Result<PdfPage, BridgeError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
     use super::*;
+
+    type Drawing = Box<dyn FnOnce() -> Result<u8, BridgeError> + Send>;
+
+    fn drawn(previews: &Previews, file: &str, drawing: Drawing) -> Result<u8, BridgeError> {
+        crate::runtime::runtime().block_on(previews.draw(FileStamp::of(file), drawing))
+    }
+
+    // A drawing that runs until its sender is dropped.
+    fn stuck() -> (mpsc::Sender<()>, Drawing) {
+        let (release, wait) = mpsc::channel::<()>();
+        let drawing = move || {
+            let _ = wait.recv();
+            Ok(0)
+        };
+        (release, Box::new(drawing))
+    }
+
+    fn refusal(result: Result<u8, BridgeError>) -> String {
+        result.expect_err("refused").message
+    }
 
     // A one-page PDF, 200 by 100 points, with a black square at its lower left.
     fn square_pdf() -> Vec<u8> {
@@ -336,24 +404,57 @@ mod tests {
     #[test]
     fn previews_stop_after_two_drawings_are_given_up_on() {
         let previews = Previews::new(Duration::from_millis(200));
-        let drawn = |drawing: Box<dyn FnOnce() -> Result<u8, BridgeError> + Send>| {
-            crate::runtime::runtime().block_on(previews.draw(drawing))
-        };
         // Held until the test ends, so these drawings never finish.
-        let mut held = Vec::new();
-        let mut stuck = || {
-            let (release, wait) = std::sync::mpsc::channel::<()>();
-            held.push(release);
-            Box::new(move || {
-                let _ = wait.recv();
-                Ok(0)
-            })
-        };
-        let refusal = |result: Result<u8, BridgeError>| result.expect_err("refused").message;
-        assert!(refusal(drawn(stuck())).contains("too long"));
-        assert_eq!(drawn(Box::new(|| Ok(1))).ok(), Some(1));
-        assert!(refusal(drawn(stuck())).contains("too long"));
-        assert!(refusal(drawn(Box::new(|| Ok(2)))).contains("until CortexMD restarts"));
+        let (_first, first) = stuck();
+        let (_second, second) = stuck();
+        assert!(refusal(drawn(&previews, "a.pdf", first)).contains("too long"));
+        let between = drawn(&previews, "b.pdf", Box::new(|| Ok(1)));
+        assert_eq!(between.ok(), Some(1));
+        assert!(refusal(drawn(&previews, "c.pdf", second)).contains("too long"));
+        let after = drawn(&previews, "d.pdf", Box::new(|| Ok(2)));
+        assert!(refusal(after).contains("until CortexMD restarts"));
+    }
+
+    #[test]
+    fn one_slow_file_asked_for_twice_leaves_previews_on() {
+        let previews = Previews::new(Duration::from_millis(200));
+        let (_release, slow) = stuck();
+        assert!(refusal(drawn(&previews, "slow.pdf", slow)).contains("too long"));
+        let again = drawn(&previews, "slow.pdf", Box::new(|| panic!("drawn again")));
+        assert!(refusal(again).contains("too long"));
+        let other = drawn(&previews, "plain.pdf", Box::new(|| Ok(1)));
+        assert_eq!(other.ok(), Some(1));
+    }
+
+    #[test]
+    fn a_thread_that_finishes_no_longer_counts_as_stuck() {
+        let previews = Previews::new(Duration::from_millis(200));
+        let (release, first) = stuck();
+        let (_second, second) = stuck();
+        assert!(drawn(&previews, "a.pdf", first).is_err());
+        assert!(drawn(&previews, "b.pdf", second).is_err());
+        drop(release);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while drawn(&previews, "c.pdf", Box::new(|| Ok(1))).is_err() {
+            assert!(std::time::Instant::now() < deadline, "previews stayed off");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The file itself stays given up on.
+        let slow = drawn(&previews, "a.pdf", Box::new(|| Ok(1)));
+        assert!(refusal(slow).contains("too long"));
+    }
+
+    #[test]
+    fn a_changed_file_is_drawn_again() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, b"slow").expect("written");
+        let file = path.to_string_lossy().into_owned();
+        let previews = Previews::new(Duration::from_millis(200));
+        let (_release, slow) = stuck();
+        assert!(drawn(&previews, &file, slow).is_err());
+        std::fs::write(&path, b"rewritten").expect("written");
+        assert_eq!(drawn(&previews, &file, Box::new(|| Ok(1))).ok(), Some(1));
     }
 
     #[test]
@@ -361,7 +462,7 @@ mod tests {
         static DRAWING: AtomicUsize = AtomicUsize::new(0);
         let previews = Previews::new(DRAW_LIMIT);
         let drawing = || {
-            previews.draw(|| {
+            previews.draw(FileStamp::of("a.pdf"), || {
                 let others = DRAWING.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(50));
                 DRAWING.fetch_sub(1, Ordering::SeqCst);

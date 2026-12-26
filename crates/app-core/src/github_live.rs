@@ -390,7 +390,7 @@ pub(crate) fn command_error(failure: LiveFailure) -> CommandError {
         ),
         LiveFailure::Mirror(error) => CommandError::internal(error),
         LiveFailure::Api { error, repo, write } => match error {
-            ApiError::Network(_) | ApiError::Server { .. } => {
+            ApiError::Network(_) | ApiError::Server { .. } | ApiError::Unfinished => {
                 CommandError::new(ErrorCode::ServerOffline, "GitHub can’t be reached.")
             }
             ApiError::RateLimited { .. } => CommandError::new(
@@ -726,13 +726,18 @@ mod tests {
 
     #[test]
     fn offline_writes_and_refusals_before_github_have_their_codes() {
-        let offline = command_error(LiveFailure::Api {
-            error: ApiError::Network(NetworkError("timed out".to_owned())),
-            repo: repo("o/r"),
-            write: Some(MERGE_PULL),
-        });
-        assert_eq!(offline.code(), ErrorCode::ServerOffline);
-        assert_eq!(offline.message(), Some("GitHub can’t be reached."));
+        for error in [
+            ApiError::Network(NetworkError("timed out".to_owned())),
+            ApiError::Unfinished,
+        ] {
+            let offline = command_error(LiveFailure::Api {
+                error,
+                repo: repo("o/r"),
+                write: Some(MERGE_PULL),
+            });
+            assert_eq!(offline.code(), ErrorCode::ServerOffline);
+            assert_eq!(offline.message(), Some("GitHub can’t be reached."));
+        }
 
         let declined = command_error(LiveFailure::Declined(
             "The default branch can’t be deleted.".to_owned(),

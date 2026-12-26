@@ -29,6 +29,9 @@ pub enum ApiError {
     Network(#[from] NetworkError),
     #[error("GitHub answered {status}")]
     Server { status: u16 },
+    // GraphQL gave up on its side; the change may still have been made.
+    #[error("GitHub couldn't finish the request")]
+    Unfinished,
     // Unix seconds when requests may start again.
     #[error("GitHub's rate limit holds requests until {until}")]
     RateLimited { until: i64 },
@@ -45,7 +48,11 @@ impl ApiError {
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Network(_) | Self::Server { .. } | Self::RateLimited { .. } | Self::Invalid(_),
+            Self::Network(_)
+                | Self::Server { .. }
+                | Self::Unfinished
+                | Self::RateLimited { .. }
+                | Self::Invalid(_),
         )
     }
 }

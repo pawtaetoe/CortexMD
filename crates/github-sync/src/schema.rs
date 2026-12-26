@@ -13,7 +13,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 // - `labels` and `assignees` on an issue are JSON arrays of names, as GitHub lists them.
 // - `meta`: `blocked_until` (rate limit, Unix seconds) and the token's `oauth_scopes`.
 // - `outbox.conflict_json`: the remote `updated_at` and each conflicting field.
-// - `outbox.maybe_sent`: a create whose last attempt may have reached GitHub.
+// - `outbox.maybe_sent`: a create or comment an earlier attempt may have sent.
 // - `pull_requests.review`, `.checks`: GitHub's review decision and head commit checks, if any.
 pub(crate) const MIGRATIONS: &[&str] = &[
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;

@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use vault_core::{IssueNumber, IssueRef, RepoName};
 
+use crate::clock::iso;
 use crate::error::{ApiError, Error, Result};
 use crate::mirror::{Mirror, keep, remote};
 use crate::ops::{
@@ -21,6 +22,10 @@ use crate::tables;
 // Waits between attempts double from this, up to an hour.
 const FIRST_RETRY_SECS: i64 = 30;
 const MAX_RETRY_SECS: i64 = 3600;
+// Times in a row GitHub may leave an op unfinished before it fails and frees the queue.
+const MAX_UNFINISHED: u32 = 8;
+// How far this device's clock may run ahead of GitHub's when a lost comment is looked for.
+const CLOCK_DRIFT_SECS: i64 = 300;
 const NEVER_CREATED: &str = "its issue was never created on GitHub";
 
 const ADD_SUB_ISSUE: &str = "mutation AddSubIssue($issue: ID!, $child: ID!) {
@@ -108,6 +113,11 @@ fn run(conn: &mut Connection, remote: &Remote, now: i64) -> Result<ReplayReport>
         }
         let outcome = match send(conn, remote, &row) {
             Ok(outcome) => outcome,
+            Err(Error::Api(error @ ApiError::Unfinished))
+                if attempts(&row, &error) >= MAX_UNFINISHED =>
+            {
+                Outcome::Failed(error.to_string())
+            }
             // A refused token would fail every op alike, so they wait for a new one.
             Err(Error::Api(error)) if error.is_transient() || error == ApiError::Unauthorized => {
                 wait(conn, &row, &error, now)?;
@@ -133,13 +143,21 @@ fn send(conn: &Connection, remote: &Remote, row: &OpRow) -> Result<Outcome> {
         // Sent above.
         OpPayload::CreateIssue { .. } => Ok(Outcome::Done),
         OpPayload::EditIssue { fields } => edit(conn, remote, row, number, fields),
-        OpPayload::Comment { body } => Ok(Outcome::Commented(remote.comment(repo, number, body)?)),
-        OpPayload::CommentOnPull { body } => match pull_node_id(conn, target)? {
-            Some(id) => Ok(Outcome::CommentedOnPull(remote.add_comment(&id, body)?)),
-            None => Ok(Outcome::Failed(format!(
-                "{target} isn't a mirrored pull request"
-            ))),
-        },
+        OpPayload::Comment { body } => {
+            let post = || remote.comment(repo, number, body);
+            let comment = comment_once(conn, remote, row, number, body, post)?;
+            Ok(Outcome::Commented(comment))
+        }
+        OpPayload::CommentOnPull { body } => {
+            let Some(id) = pull_node_id(conn, target)? else {
+                return Ok(Outcome::Failed(format!(
+                    "{target} isn't a mirrored pull request"
+                )));
+            };
+            let post = || remote.add_comment(&id, body);
+            let comment = comment_once(conn, remote, row, number, body, post)?;
+            Ok(Outcome::CommentedOnPull(comment))
+        }
         OpPayload::SubIssueAdd { child } | OpPayload::SubIssueRemove { child } => {
             let IssueNumber::Real(child_number) = child.number else {
                 return Ok(Outcome::Failed(NEVER_CREATED.to_owned()));
@@ -232,12 +250,38 @@ fn create(conn: &Connection, remote: &Remote, row: &OpRow, draft: &IssueDraft) -
         return Ok(Outcome::Created(found));
     }
     // Kept before sending, so even a crash mid-request searches next time.
-    outbox::set_maybe_sent(conn, row.seq)?;
+    outbox::set_maybe_sent(conn, row.seq, true)?;
     let body = match draft.body.trim_end() {
         "" => marker,
         text => format!("{text}\n\n{marker}"),
     };
     Ok(Outcome::Created(remote.create_issue(repo, draft, &body)?))
+}
+
+// Sends a comment by `post`. If an earlier attempt may have reached GitHub, the comments
+// made since are searched for it first, so a lost answer never posts it twice.
+fn comment_once(
+    conn: &Connection,
+    remote: &Remote,
+    row: &OpRow,
+    number: u64,
+    body: &str,
+    post: impl FnOnce() -> std::result::Result<RemoteComment, ApiError>,
+) -> Result<RemoteComment> {
+    if row.maybe_sent {
+        let since = iso(row.op.created_at - CLOCK_DRIFT_SECS);
+        if let Some(found) = remote.find_comment(&row.op.target.repo, number, body, &since)? {
+            return Ok(found);
+        }
+    }
+    // Kept before sending, so even a crash mid-request searches next time.
+    outbox::set_maybe_sent(conn, row.seq, true)?;
+    let posted = post();
+    // GitHub did nothing, which leaves only the earlier attempts in doubt.
+    if let Err(ApiError::RateLimited { .. } | ApiError::Unauthorized) = posted {
+        outbox::set_maybe_sent(conn, row.seq, row.maybe_sent)?;
+    }
+    Ok(posted?)
 }
 
 // Applies field edits unless GitHub changed one of them since its base was read; one it
@@ -365,7 +409,7 @@ fn record(
 // Leaves the op queued until its next attempt: twice the last wait, at most an hour, and
 // never before a rate limit lifts.
 fn wait(conn: &Connection, row: &OpRow, error: &ApiError, now: i64) -> Result<()> {
-    let attempts = row.op.attempts.saturating_add(1);
+    let attempts = attempts(row, error);
     let doublings = attempts.saturating_sub(1).min(20);
     let delay = (FIRST_RETRY_SECS << doublings).min(MAX_RETRY_SECS);
     let mut next = now + delay;
@@ -373,6 +417,16 @@ fn wait(conn: &Connection, row: &OpRow, error: &ApiError, now: i64) -> Result<()
         next = next.max(*until);
     }
     outbox::retry_later(conn, row.seq, attempts, next, &error.to_string())
+}
+
+// Attempts so far, counting the one that ended in `error`. Unfinished ones count from the
+// first in a row, so attempts made offline don't use up `MAX_UNFINISHED`.
+fn attempts(row: &OpRow, error: &ApiError) -> u32 {
+    let repeated = row.op.error.as_deref() == Some(error.to_string().as_str());
+    match error {
+        ApiError::Unfinished if !repeated => 1,
+        _ => row.op.attempts.saturating_add(1),
+    }
 }
 
 // The op over GitHub's values for its conflicting fields, to be applied as mine.

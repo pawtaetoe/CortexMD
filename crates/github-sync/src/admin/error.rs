@@ -65,7 +65,9 @@ impl AdminError {
         scope: &str,
     ) -> Self {
         match error {
-            ApiError::Network(_) | ApiError::Server { .. } => Self::Unreachable,
+            ApiError::Network(_) | ApiError::Server { .. } | ApiError::Unfinished => {
+                Self::Unreachable
+            }
             ApiError::RateLimited { until } => Self::RateLimited { until },
             ApiError::Unauthorized => Self::BadToken,
             ApiError::Invalid(why) => Self::Invalid(why),

@@ -15,7 +15,7 @@ pub(crate) struct OpRow {
     pub seq: i64,
     pub op: OutboxOp,
     pub base_updated_at: Option<String>,
-    // A create whose last attempt may have reached GitHub.
+    // A create or comment an earlier attempt may have sent.
     pub maybe_sent: bool,
     pub conflict: Option<ConflictRecord>,
 }
@@ -168,8 +168,11 @@ pub(crate) fn retry_later(
     Ok(())
 }
 
-pub(crate) fn set_maybe_sent(conn: &Connection, seq: i64) -> Result<()> {
-    conn.execute("UPDATE outbox SET maybe_sent = 1 WHERE seq = ?1", [seq])?;
+pub(crate) fn set_maybe_sent(conn: &Connection, seq: i64, maybe_sent: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE outbox SET maybe_sent = ?2 WHERE seq = ?1",
+        params![seq, maybe_sent],
+    )?;
     Ok(())
 }
 

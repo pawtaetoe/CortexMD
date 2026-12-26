@@ -17,6 +17,10 @@ use crate::ops::{FieldValue, IssueDraft, IssueField};
 const DEFAULT_RATE_WAIT_SECS: i64 = 60;
 // Newest issues searched for a create's marker before sending it again.
 const MARKER_SEARCH_COUNT: usize = 50;
+// GitHub's largest page.
+const COMMENTS_PAGE_SIZE: usize = 100;
+// How GraphQL words giving up on its side; it doesn't always give the error a type.
+const GAVE_UP: &str = "Something went wrong while executing your query";
 const ADD_COMMENT: &str = "mutation AddComment($subject: ID!, $body: String!) {
   addComment(input: {subjectId: $subject, body: $body}) {
     commentEdge { node { id body createdAt author { login } } }
@@ -208,6 +212,17 @@ struct RestComment {
     created_at: String,
 }
 
+impl RestComment {
+    fn into_comment(self) -> RemoteComment {
+        RemoteComment {
+            id: self.node_id,
+            author: self.user.map(|user| user.login),
+            body: self.body,
+            created_at: self.created_at,
+        }
+    }
+}
+
 pub(crate) struct Remote<'a> {
     api: &'a dyn GitHubApi,
     now: i64,
@@ -242,7 +257,8 @@ impl<'a> Remote<'a> {
         self.scopes.borrow().clone()
     }
 
-    // GraphQL `data`; errors in the answer refuse it, or wait out a rate limit.
+    // GraphQL `data`; errors in the answer refuse it, unless they are a rate limit or GitHub
+    // giving up, which pass.
     pub fn graphql(&self, query: &str, variables: Value) -> Result<Value, ApiError> {
         let body = json!({ "query": query, "variables": variables });
         let answer = self.call(&ApiRequest::with_body(
@@ -254,6 +270,9 @@ impl<'a> Remote<'a> {
         if let Some(errors) = errors.filter(|errors| !errors.is_empty()) {
             if errors.iter().any(|error| error["type"] == "RATE_LIMITED") {
                 return Err(self.block(self.now + DEFAULT_RATE_WAIT_SECS));
+            }
+            if errors.iter().all(gave_up) {
+                return Err(ApiError::Unfinished);
             }
             let messages: Vec<&str> = errors
                 .iter()
@@ -322,12 +341,7 @@ impl<'a> Remote<'a> {
             json!({ "body": body }),
         ))?;
         let comment: RestComment = decode(answer)?;
-        Ok(RemoteComment {
-            id: comment.node_id,
-            author: comment.user.map(|user| user.login),
-            body: comment.body,
-            created_at: comment.created_at,
-        })
+        Ok(comment.into_comment())
     }
 
     // A comment on any commentable node, such as a pull request, by its GraphQL id.
@@ -355,6 +369,43 @@ impl<'a> Remote<'a> {
                     .is_some_and(|body| body.contains(marker))
         });
         marked.map(|issue| rest_issue(repo, issue)).transpose()
+    }
+
+    // The first comment by the token's user saying `body`, among those on an issue or pull
+    // request updated at `since` or later.
+    pub fn find_comment(
+        &self,
+        repo: &RepoName,
+        number: u64,
+        body: &str,
+        since: &str,
+    ) -> Result<Option<RemoteComment>, ApiError> {
+        let login = self.login()?;
+        let text = comparable(body);
+        let mut page = 1;
+        loop {
+            let listed: Vec<RestComment> = self.get(format!(
+                "/repos/{repo}/issues/{number}/comments?since={since}&per_page={COMMENTS_PAGE_SIZE}&page={page}",
+            ))?;
+            let full = listed.len() == COMMENTS_PAGE_SIZE;
+            let found = listed
+                .into_iter()
+                .map(RestComment::into_comment)
+                .find(|comment| {
+                    let author = comment.author.as_deref().unwrap_or_default();
+                    author.eq_ignore_ascii_case(&login) && comparable(&comment.body) == text
+                });
+            if found.is_some() || !full {
+                return Ok(found);
+            }
+            page += 1;
+        }
+    }
+
+    // The login of the token's user.
+    pub fn login(&self) -> Result<String, ApiError> {
+        let user: Login = self.get("/user".to_owned())?;
+        Ok(user.login)
     }
 
     // A REST GET's answer, decoded.
@@ -418,6 +469,17 @@ impl<'a> Remote<'a> {
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> Result<T, ApiError> {
     serde_json::from_value(value).map_err(|error| ApiError::Invalid(error.to_string()))
+}
+
+// Whether a GraphQL error is GitHub failing, not refusing.
+fn gave_up(error: &Value) -> bool {
+    let message = error["message"].as_str().unwrap_or_default();
+    error["type"] == "INTERNAL" || message.starts_with(GAVE_UP)
+}
+
+// A comment's text without what GitHub may store differently: line endings and trailing space.
+fn comparable(text: &str) -> String {
+    text.replace("\r\n", "\n").trim_end().to_owned()
 }
 
 fn rest_issue(repo: &RepoName, issue: RestIssue) -> Result<RemoteIssue, ApiError> {

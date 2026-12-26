@@ -47,15 +47,9 @@ pub(crate) struct Permissions {
     pub admin: bool,
 }
 
-#[derive(Deserialize)]
-struct Viewer {
-    login: String,
-}
-
 // The token's GitHub login, which decides the repositories that start editable.
 pub fn viewer_login(api: &dyn GitHubApi, now: i64) -> Result<String> {
-    let viewer: Viewer = Remote::new(api, now, None).get("/user".to_owned())?;
-    Ok(viewer.login)
+    Ok(Remote::new(api, now, None).login()?)
 }
 
 // Every repository the token's user owns, collaborates on or reaches through an organisation.

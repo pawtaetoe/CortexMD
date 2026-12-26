@@ -1179,6 +1179,30 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_no_longer_listed_keeps_unsynced_views() {
+        let fake = fake(&[("team", "editor", false)]).await;
+        fake.manager.refresh().await.unwrap();
+        let team = fake.space("team").unwrap();
+        put(&team.service, "synced.views.yaml", "views: []\n").await;
+        put(&team.service, "edited.views.yaml", "views: []\n").await;
+        let root = fs::canonicalize(fake.folder("team")).unwrap();
+        let synced = synced_file(fake.dir.path(), "s-team");
+        record_synced(&team.service.queue(), &root, &synced, || true)
+            .await
+            .unwrap();
+        let mine = "views:\n- name: Mine\n";
+        put(&team.service, "edited.views.yaml", mine).await;
+        drop(team);
+
+        fake.list(&[]);
+        fake.manager.refresh().await.unwrap();
+        assert_eq!(fake.removed(), [("space:team".to_owned(), 1)]);
+        let kept = text(&fake.personal, "orphaned/team/edited.views.yaml").await;
+        assert_eq!(kept.as_deref(), Some(mine));
+        fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_space_never_synced_keeps_every_file() {
         let fake = fake(&[("team", "editor", false)]).await;
         fake.manager.refresh().await.unwrap();

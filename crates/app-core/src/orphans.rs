@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use vault_core::{VaultError, VaultPath, VaultQueue};
+use vault_core::{VIEWS_SUFFIX, VaultError, VaultPath, VaultQueue};
 
 use crate::commands::human;
 
@@ -92,8 +92,9 @@ impl Orphans {
 
 // `path`, then `-2`, `-3`, … before its extension.
 fn numbered(path: &str) -> Vec<String> {
-    let (stem, extension) = match path.rsplit_once('.') {
-        Some((stem, extension)) if !stem.ends_with('/') && !extension.contains('/') => {
+    let (stem, extension) = match (path.strip_suffix(VIEWS_SUFFIX), path.rsplit_once('.')) {
+        (Some(stem), _) => (stem, VIEWS_SUFFIX.to_owned()),
+        (None, Some((stem, extension))) if !stem.ends_with('/') && !extension.contains('/') => {
             (stem, format!(".{extension}"))
         }
         _ => (path, String::new()),
@@ -147,6 +148,7 @@ mod tests {
         assert_eq!(numbered("a/b.md")[..3], ["a/b.md", "a/b-2.md", "a/b-3.md"]);
         assert_eq!(numbered("a.b/c")[1], "a.b/c-2");
         assert_eq!(numbered(".attachments/x.png")[1], ".attachments/x-2.png");
+        assert_eq!(numbered("a/b.views.yaml")[1], "a/b-2.views.yaml");
     }
 
     #[tokio::test(flavor = "multi_thread")]

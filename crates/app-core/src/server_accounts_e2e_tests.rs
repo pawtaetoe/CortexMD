@@ -12,12 +12,12 @@ use crate::events::EventSink;
 use crate::server_commands::ServerInfo;
 use crate::server_copies::tests::old_folder;
 use crate::server_copies::{root_folder, user_folder};
-use crate::server_link::tests::{PASSWORD, Running, serve};
+use crate::server_link::tests::{PASSWORD, Running, serve_with};
 use crate::sides::Side;
 use crate::sync_runner::tests::{put, text};
 use crate::{App, AppPaths, Platform, StartOptions, Stores};
 
-const ALICE: &str = "alice";
+pub(crate) const ALICE: &str = "alice";
 const BOB: &str = "bob";
 const EDITED: &str = "first day\nedited offline\n";
 const NEW: &str = "never synced\n";
@@ -29,24 +29,29 @@ impl EventSink for NoWindow {
 }
 
 // The server, with Alice and Bob, and the device they share.
-struct Shared {
-    server: Running,
+pub(crate) struct Shared {
+    pub(crate) server: Running,
     device: tempfile::TempDir,
     // Outlives each launch of the app; the server runs on it.
     _runtime: Runtime,
 }
 
 // The app while it runs. Dropped in this order, so its background work ends with it.
-struct Launched {
-    app: App,
-    runtime: Runtime,
+pub(crate) struct Launched {
+    pub(crate) app: App,
+    pub(crate) runtime: Runtime,
 }
 
 impl Shared {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        Self::with_routes(|router| router)
+    }
+
+    // As `new`, the server's router changed by `wrap` first.
+    pub(crate) fn with_routes(wrap: impl FnOnce(axum::Router) -> axum::Router) -> Self {
         let runtime = Runtime::new().unwrap();
         let server = runtime.block_on(async {
-            let server = serve().await;
+            let server = serve_with(wrap).await;
             assert_eq!(server.add_user("Bob", "bob@example.com"), BOB);
             server.login(ALICE).await;
             server.login(BOB).await;
@@ -67,7 +72,7 @@ impl Shared {
         user_folder(&self.data_dir(), &self.server.url, user)
     }
 
-    fn launch(&self) -> Launched {
+    pub(crate) fn launch(&self) -> Launched {
         let runtime = Runtime::new().unwrap();
         let home = self.device.path();
         let paths = AppPaths {
@@ -99,7 +104,7 @@ impl Shared {
     }
 
     // Signs `user` in and syncs.
-    async fn sign_in(&self, app: &App, user: &str) {
+    pub(crate) async fn sign_in(&self, app: &App, user: &str) {
         self.try_sign_in(app, user).await.unwrap();
         app.sync_now().await.unwrap();
     }

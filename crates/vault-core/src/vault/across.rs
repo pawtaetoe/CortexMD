@@ -10,13 +10,15 @@ use super::{sub_page_folder, utf8};
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::Envelope;
-use crate::notes::path::VaultPath;
+use crate::notes::path::{VIEWS_SUFFIX, VaultPath};
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, is_free, read_file};
 
-// A page with its sub-pages and the files they embed or use as cover, as read on one side.
+// A page with its sub-pages, their views files, and the files they embed or use as cover, as
+// read on one side.
 struct Bundle {
     pages: Vec<(VaultPath, Vec<u8>)>,
+    views: Vec<(VaultPath, Vec<u8>)>,
     files: Vec<(VaultPath, Vec<u8>)>,
 }
 
@@ -28,8 +30,9 @@ struct Received {
 }
 
 impl Vault {
-    // Moves the page at `path`, still at `expected`, with its sub-pages and the attachments
-    // they embed or use as cover, into `target` inside `parent` (`None`: its top level).
+    // Moves the page at `path`, still at `expected`, with its sub-pages, their views files and
+    // the attachments they embed or use as cover, into `target` inside `parent` (`None`: its
+    // top level).
     // - The page keeps its file name there, with `-2`, `-3`, … if taken; links among the
     //   moved pages follow it.
     // - The copy is one commit in `target`; only then does the page go to this vault's Bin.
@@ -69,11 +72,17 @@ impl Vault {
         }
         let slug = slug_of(path);
         let mut pages = Vec::new();
+        let mut views = Vec::new();
         let mut used = Vec::new();
         for page in self.moved_pages(slug, slug)? {
             let bytes = self.read(&page.from)?.0;
             used.extend(self.indexer.embedded_attachments(&page.from)?);
             used.extend(cover_of(&bytes));
+            if let Some(file) = page.from.views_file()
+                && let Some((bytes, _)) = self.read_if_there(&file)?
+            {
+                views.push((file, bytes));
+            }
             pages.push((page.from, bytes));
         }
         let mut seen = HashSet::new();
@@ -89,7 +98,11 @@ impl Vault {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Bundle { pages, files })
+        Ok(Bundle {
+            pages,
+            views,
+            files,
+        })
     }
 
     // Writes `bundle`, read from `from_slug` on the other side, inside `parent` in one commit.
@@ -111,10 +124,23 @@ impl Vault {
             None => "",
         };
         let name = from_slug.rsplit('/').next().unwrap_or(from_slug);
+        let own_views = format!("{from_slug}{VIEWS_SUFFIX}");
+        let has_views = bundle
+            .views
+            .iter()
+            .any(|(file, _)| file.as_str() == own_views);
         let mut to = None;
         for candidate in numbered_paths(folder, name.to_owned()) {
             let candidate = candidate?;
-            if is_free(&self.root, &candidate)? && !self.has_folder(slug_of(&candidate))? {
+            // A views file left there without its page is kept.
+            let views_free = match candidate.views_file().filter(|_| has_views) {
+                Some(file) => is_free(&self.root, &file)?,
+                None => true,
+            };
+            if views_free
+                && is_free(&self.root, &candidate)?
+                && !self.has_folder(slug_of(&candidate))?
+            {
                 to = Some(candidate);
                 break;
             }
@@ -138,11 +164,23 @@ impl Vault {
                 });
             }
         }
+        // Where a page or views file read under `from_slug` lands.
+        let landing = |from: &VaultPath| {
+            let rest = &from.as_str()[from_slug.len()..];
+            VaultPath::parse(&format!("{to_slug}{rest}"))
+        };
+        for (from, bytes) in &bundle.views {
+            changes.push(Change::Write {
+                path: landing(from)?,
+                bytes: bytes.clone(),
+                expected: None,
+                op: None,
+            });
+        }
         let rename = |slug: &str| renamed_slug(slug, from_slug, &to_slug);
         let mut moves = Vec::new();
         for (from, bytes) in &bundle.pages {
-            let rest = &from.as_str()[from_slug.len()..];
-            let page = VaultPath::parse(&format!("{to_slug}{rest}"))?;
+            let page = landing(from)?;
             let bytes = match utf8(bytes) {
                 Ok(text) => {
                     let mut text = rewrite_body(text, rename).unwrap_or_else(|| text.to_owned());
@@ -335,6 +373,53 @@ mod tests {
         assert!(!exists(&server, "trip.md"));
     }
 
+    const VIEWS: &str = "properties:\n- name: Priority\n  type: text\nviews:\n- name: Board\n";
+    const STEP_VIEWS: &str = "views:\n- name: Steps\n";
+
+    // `plan`, its page and step each with a views file; returns the plan's rev.
+    fn plan_with_views(vault: &mut Vault) -> RevHash {
+        let (rev, _) = plan(vault);
+        put(vault, "plan.views.yaml", VIEWS);
+        put(vault, "plan/step.views.yaml", STEP_VIEWS);
+        rev
+    }
+
+    #[test]
+    fn a_page_and_its_sub_pages_take_their_views_files_along() {
+        let (_dir, mut local, mut server) = sides();
+        let rev = plan_with_views(&mut local);
+        put(&mut server, "plan.md", "Theirs\n");
+        put(&mut server, "plan.views.yaml", "views:\n- name: Theirs\n");
+
+        let moves = local
+            .move_across(&note("plan.md"), &rev, &mut server, None, &me())
+            .unwrap();
+        // Only pages count as moved.
+        assert_eq!(moves.len(), 2);
+        assert_eq!(text(&server, "plan-2.views.yaml"), VIEWS);
+        assert_eq!(text(&server, "plan-2/step.views.yaml"), STEP_VIEWS);
+        assert_eq!(text(&server, "plan.views.yaml"), "views:\n- name: Theirs\n");
+        assert!(!exists(&local, "plan.views.yaml"));
+        assert!(!exists(&local, "plan/step.views.yaml"));
+
+        let batch = local.bin_entries().unwrap()[0].batch;
+        local.restore_binned(batch, &me()).unwrap();
+        assert_eq!(text(&local, "plan.views.yaml"), VIEWS);
+    }
+
+    #[test]
+    fn a_views_file_left_without_its_page_is_not_replaced() {
+        let (_dir, mut local, mut server) = sides();
+        let rev = plan_with_views(&mut local);
+        put(&mut server, "Plan.views.yaml", "views:\n- name: Left\n");
+
+        local
+            .move_across(&note("plan.md"), &rev, &mut server, None, &me())
+            .unwrap();
+        assert_eq!(text(&server, "plan-2.views.yaml"), VIEWS);
+        assert_eq!(text(&server, "Plan.views.yaml"), "views:\n- name: Left\n");
+    }
+
     #[test]
     fn a_file_name_held_by_other_bytes_is_renamed_in_the_moved_pages() {
         let (_dir, mut local, mut server) = sides();
@@ -406,6 +491,7 @@ mod tests {
     fn a_source_that_cant_be_binned_takes_the_copy_back() {
         let (dir, mut local, mut server) = sides();
         let (rev, image) = plan(&mut local);
+        put(&mut local, "plan.views.yaml", VIEWS);
         drop(local);
         let root = dir.path().join("local");
         fs::write(root.join(".cortex/vault.json"), "{ \"format\": 99 }").unwrap();
@@ -417,7 +503,8 @@ mod tests {
         assert!(matches!(error, VaultError::ReadOnly));
         assert!(!exists(&server, "plan.md") && !exists(&server, "plan/step.md"));
         assert!(!exists(&server, &format!(".attachments/{image}")));
+        assert!(!exists(&server, "plan.views.yaml"));
         assert!(server.notes().unwrap().is_empty());
-        assert!(exists(&local, "plan/step.md"));
+        assert!(exists(&local, "plan/step.md") && exists(&local, "plan.views.yaml"));
     }
 }

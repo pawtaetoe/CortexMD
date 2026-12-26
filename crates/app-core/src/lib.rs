@@ -65,6 +65,8 @@ pub mod space_commands;
 pub mod space_history;
 mod space_links;
 mod space_moves;
+#[cfg(test)]
+mod space_moves_e2e_tests;
 mod space_sync;
 pub mod spaces;
 #[cfg(test)]

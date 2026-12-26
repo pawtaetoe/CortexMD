@@ -258,8 +258,8 @@ pub fn copy_synced(root: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// The files of the copy at `root` that sync compares: notes outside hidden folders, and
-// files directly inside `.attachments`.
+// The files of the copy at `root` that sync compares: notes and views files outside hidden
+// folders, and files directly inside `.attachments`.
 fn synced_paths(root: &Path) -> io::Result<Vec<VaultPath>> {
     let mut found = Vec::new();
     let mut folders = vec![PathBuf::new()];
@@ -283,7 +283,8 @@ fn synced_paths(root: &Path) -> io::Result<Vec<VaultPath>> {
                 }
                 false
             } else {
-                kind.is_file() && name.ends_with(".md") && !name.starts_with('.')
+                // `VaultPath` takes only notes and views files here.
+                kind.is_file()
             };
             let path = inside.to_string_lossy().replace('\\', "/");
             if synced && let Ok(path) = VaultPath::parse(&path) {

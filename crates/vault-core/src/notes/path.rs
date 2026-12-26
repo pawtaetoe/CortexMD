@@ -8,7 +8,7 @@ pub(crate) const MAX_SEGMENT_BYTES: usize = 120;
 pub(crate) const MAX_PATH_CHARS: usize = 240;
 const ATTACHMENTS_DIR: &str = ".attachments";
 // A page's saved views sit beside it: `projects.md` keeps them in `projects.views.yaml`.
-pub(crate) const VIEWS_SUFFIX: &str = ".views.yaml";
+pub const VIEWS_SUFFIX: &str = ".views.yaml";
 const NOTE_SUFFIX: &str = ".md";
 // The longest numbering and extension a renamed note may get.
 const NUMBERED_NOTE_SUFFIX: &str = "-100.md";

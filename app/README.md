@@ -24,7 +24,7 @@ Upgrading means moving all three pins at once. Codegen reads every type in `crat
 
 ## Release builds
 
-- **Data:** the app uses the Tauri app's data folder (`md.cortex.app` under `$XDG_DATA_HOME` or `~/.local/share`, `%APPDATA%`, or the Android app's data folder; `lib/src/core/start_paths.dart`) and its keyring entries (service `CortexMD`), so an update keeps every setting. Shares the Tauri Android app left uncaptured are captured on first start.
+- **Data:** the app uses the Tauri app's data folder (`md.cortex.app` under `$XDG_DATA_HOME` or `~/.local/share`, `%APPDATA%`, or the Android app's data folder; `lib/src/core/start_paths.dart`) and its keyring entries (service `CortexMD`), so a desktop update keeps every setting. So does an Android update from 0.5.1 on; up to 0.5.0 the Android app had another app ID, so a newer one installs beside it and starts empty. Shares the Tauri Android app left uncaptured are captured on first start.
 - **Links:** `cortexmd://` links reach `lib/src/core/os_links.dart` over the `cortexmd/links` channel. Release builds keep one app per user: on Linux through GApplication (`linux/runner/my_application.cc`), which also registers `cortexmd-handler.desktop` on start; on Windows through a named mutex and `WM_COPYDATA` (`windows/runner/os_links.cpp`), which points `HKCU\Software\Classes\cortexmd` at the app on start. Android takes them through an intent filter and `MainActivity.kt`.
 - **Packages:** `tool/package-linux.sh` packs the Linux build with `cortex-extract` as a tar.gz and an AppImage; `windows/installer.iss` is the per-user Windows installer. CI builds both (`docs/agent/05-operations.md` §1).
 

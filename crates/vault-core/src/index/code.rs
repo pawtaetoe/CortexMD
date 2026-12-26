@@ -172,11 +172,7 @@ impl Reading {
         let rest = start.rest;
         match self.open {
             Some(Open::Fence(mark, len, indent)) => {
-                let after = rest.text.trim_start_matches(mark);
-                let closes = rest.spaces < indent
-                    && rest.text.len() - after.len() >= len
-                    && after.trim().is_empty();
-                if closes {
+                if rest.spaces < indent && closes_fence(rest.text, (mark, len)) {
                     self.open = None;
                 }
                 return true;
@@ -377,7 +373,7 @@ pub(crate) fn fence_start(line: &str) -> Option<usize> {
 
 // The mark and length of the code fence `text` opens. A backtick after a run of them makes it
 // inline code.
-fn opened_fence(text: &str) -> Option<(char, usize)> {
+pub(crate) fn opened_fence(text: &str) -> Option<(char, usize)> {
     let mark = text
         .chars()
         .next()
@@ -385,6 +381,12 @@ fn opened_fence(text: &str) -> Option<(char, usize)> {
     let info = text.trim_start_matches(mark);
     let len = text.len() - info.len();
     (len >= MIN_FENCE && !(mark == '`' && info.contains('`'))).then_some((mark, len))
+}
+
+// Whether `text` ends the code fence of `mark` and `len`: a run at least as long, alone.
+pub(crate) fn closes_fence(text: &str, (mark, len): (char, usize)) -> bool {
+    let after = text.trim_start_matches(mark);
+    text.len() - after.len() >= len && after.trim().is_empty()
 }
 
 // Byte ranges of the code spans of `text`, one line or paragraph, in order: from a run of

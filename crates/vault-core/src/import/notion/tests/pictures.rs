@@ -216,6 +216,42 @@ fn fenced_code_keeps_its_tabs() {
     }
 }
 
+// The picture below each shows that the code ends where it should.
+#[test]
+fn code_that_shows_a_fence_keeps_its_tabs() {
+    for (code, kept) in [
+        (
+            "````md\n```js\n\tone\n```\n\ttwo\n````",
+            "````md\n```js\n\tone\n```\n\ttwo\n````",
+        ),
+        (
+            "~~~~md\n~~~\n\tone\n~~~\n\ttwo\n~~~~",
+            "~~~~md\n~~~\n\tone\n~~~\n\ttwo\n~~~~",
+        ),
+        ("```md\n```js\n\tone\n```", "```md\n```js\n\tone\n```"),
+        ("```\n``` text\n\tone\n```", "```\n``` text\n\tone\n```"),
+        ("```\n```x```\n\tone\n```", "```\n```x```\n\tone\n```"),
+        ("```\n\tone\n`````  ", "```\n\tone\n`````"),
+        // Inline code opens no fence.
+        (
+            "```x``` text\n\n- One\n\n\t```\n\t\tone\n\t```",
+            "```x``` text\n\n- One\n\n    ```\n    \tone\n    ```",
+        ),
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{code}\n\n![a](x.png)\n"));
+        assert!(body.contains(kept), "{body:?}");
+        let json = md_codec::parse_to_json(&body);
+        assert!(json.contains("\"fileEmbed\""), "no picture:\n{body}");
+    }
+}
+
+#[test]
+fn code_that_never_ends_keeps_its_tabs_and_pictures_as_written() {
+    let code = "````\n```\n\tone\n![a](x.png)";
+    let body = body_with_a_picture(&format!("# Home\n\n{code}\n"));
+    assert!(body.contains(code), "{body:?}");
+}
+
 #[test]
 fn an_image_near_a_fence_in_a_block_indented_by_tabs_stays_a_picture() {
     const FENCE: &str = "\t```\n\tif a:\n\t\tb\n\t```\n";

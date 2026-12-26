@@ -8,6 +8,7 @@ use super::links::Links;
 use super::list_items::ListItems;
 use super::plan::Plan;
 use super::rows::Values;
+use crate::index::code::{closes_fence, opened_fence};
 use crate::notes::projection::Tables;
 
 const CALLOUT_HEADER: &str = "> [!INFO]";
@@ -195,23 +196,16 @@ fn blank_count(lines: &[&str]) -> usize {
         .count()
 }
 
-fn fence_marker(line: &str) -> Option<&'static str> {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("```") {
-        Some("```")
-    } else if trimmed.starts_with("~~~") {
-        Some("~~~")
-    } else {
-        None
-    }
+// The mark and length of the code fence `line` opens, however far it is set in.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
+    opened_fence(line.trim_start())
 }
 
 // The code fence open after `line`, given the one open before it.
-fn after_fence(open: Option<&'static str>, line: &str) -> Option<&'static str> {
-    match (open, fence_marker(line)) {
-        (Some(open), Some(marker)) if marker == open => None,
-        (None, Some(marker)) => Some(marker),
-        (open, _) => open,
+fn after_fence(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
+    match open {
+        Some(fence) => (!closes_fence(line.trim_start(), fence)).then_some(fence),
+        None => fence_marker(line),
     }
 }
 

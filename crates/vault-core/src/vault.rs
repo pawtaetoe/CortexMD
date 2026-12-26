@@ -4670,10 +4670,10 @@ mod tests {
         vault
             .keep_copy(&path, &rev, &copy, &copy_rev, &human())
             .unwrap();
-        assert_eq!(
-            text(&vault, "notes/a.md"),
-            format!("---\nid: {id}\n---\na\nY\n"),
-        );
+        // The id is quoted when it reads as a number.
+        let kept = text(&vault, "notes/a.md");
+        assert_eq!(page_id(&kept).as_deref(), Some(id.as_str()));
+        assert_eq!(without_page_id(&kept), "a\nY\n");
         assert_eq!(vault.pages_with_id(&id).unwrap(), vec![path]);
     }
 

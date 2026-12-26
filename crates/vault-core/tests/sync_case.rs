@@ -6,7 +6,7 @@ mod sync_common;
 
 use std::fs;
 
-use sync_common::{Cluster, USER, human, open, path, put, rev, text};
+use sync_common::{Cluster, USER, files, human, open, path, put, rev, text};
 use vault_core::{DirectTransport, SyncDevice, SyncReport, Vault, sync_once};
 
 // Pairs in both orders, as paths sync in order and capitals sort first.
@@ -275,6 +275,90 @@ fn a_case_only_move_on_a_device_reaches_the_others() {
         move_on(cluster.device(0), from, to);
         cluster.settle();
         assert_everywhere(&cluster, &[(to, "# Plan\n")]);
+    }
+}
+
+// The cursor is still before the device's own push, so the manifest names the page again.
+#[test]
+fn a_case_only_move_right_after_a_pushed_edit_is_kept() {
+    for (from, to) in RENAMES {
+        let (mut cluster, _dir) = cluster_with_device_ignoring_case(2);
+        let steps = [from, to].map(|page| page.replace(".md", "/step.md"));
+        put(cluster.device(0), from, "# Plan\n");
+        put(cluster.device(0), &steps[0], "# Step\n");
+        cluster.settle();
+        put(cluster.device(0), from, "# Plan\nmore\n");
+        put(cluster.device(0), &steps[0], "# Step\nmore\n");
+        cluster.sync(0);
+        move_on(cluster.device(0), from, to);
+        assert_eq!(cluster.sync(0).moved_here, []);
+        cluster.settle();
+        assert_everywhere(
+            &cluster,
+            &[(to, "# Plan\nmore\n"), (&steps[1], "# Step\nmore\n")],
+        );
+    }
+}
+
+// A page that keeps failing holds the cursor back for good.
+#[test]
+fn a_case_only_move_is_kept_while_another_page_keeps_failing() {
+    for (from, to) in RENAMES {
+        let (mut cluster, _dir) = cluster_with_device_ignoring_case(2);
+        // Its path has no room for a conflict copy's name.
+        let stuck = format!("{}/{}/plan.md", "x".repeat(110), "y".repeat(110));
+        put(cluster.device(0), &stuck, "base\n");
+        put(cluster.device(0), from, "# Plan\n");
+        cluster.settle();
+        put(cluster.device(1), &stuck, "theirs\n");
+        cluster.sync(1);
+        put(cluster.device(0), &stuck, "mine\n");
+        put(cluster.device(0), from, "# Plan\nmore\n");
+        cluster.sync(0);
+        move_on(cluster.device(0), from, to);
+        // One round to delete the old name on the server, one to create the new.
+        for _ in 0..2 {
+            let report = cluster.sync(0);
+            assert_eq!(report.moved_here, []);
+            assert!(report.failed.iter().any(|(path, _)| *path == stuck));
+        }
+        cluster.sync(1);
+        let mut page_only = cluster.server_files();
+        assert_eq!(files(cluster.device(1)), page_only);
+        page_only.remove(&stuck);
+        assert_eq!(
+            page_only,
+            [(to.to_owned(), b"# Plan\nmore\n".to_vec())].into(),
+        );
+        // The server's own rename still arrives.
+        move_on_server(&cluster, to, from);
+        let report = cluster.sync(0);
+        assert_eq!(report.moved_here, [(to.to_owned(), from.to_owned())]);
+        assert_eq!(text(cluster.device(0), &stuck).unwrap(), "mine\n");
+    }
+}
+
+#[test]
+fn case_only_moves_on_two_devices_settle_on_one_name_with_both_texts() {
+    for (first, second) in [("Plan.md", "PLAN.md"), ("PLAN.md", "Plan.md")] {
+        let (mut cluster, _dir) = cluster_with_device_ignoring_case(2);
+        put(cluster.device(0), "plan.md", "# Plan\n");
+        cluster.settle();
+        put(cluster.device(0), "plan.md", "# Plan\nmore\n");
+        cluster.sync(0);
+        cluster.sync(1);
+        move_on(cluster.device(0), "plan.md", first);
+        move_on(cluster.device(1), "plan.md", second);
+        put(cluster.device(0), first, "# Plan\nmore\nfirst\n");
+        put(cluster.device(1), second, "# Plan\nmore\nsecond\n");
+        cluster.settle();
+        cluster.assert_converged();
+        let server = cluster.server_files();
+        let is_page = |path: &&String| path.eq_ignore_ascii_case("plan.md");
+        assert_eq!(server.keys().filter(is_page).count(), 1);
+        let texts = String::from_utf8(server.into_values().flatten().collect()).unwrap();
+        assert!(texts.contains("first\n"), "{texts}");
+        assert!(texts.contains("second\n"), "{texts}");
     }
 }
 

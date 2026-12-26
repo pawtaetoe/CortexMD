@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Applied, Round, ServerSides, SyncError, landed, local};
+use super::{Applied, Remote, Round, ServerSides, SyncError, landed, local};
 use crate::error::VaultError;
 use crate::notes::actor::Actor;
 use crate::notes::path::{VaultPath, fold};
@@ -13,7 +13,7 @@ use crate::vault::{Vault, slug_of};
 
 impl Round<'_> {
     // Follows the server's spelling where no server move told of it: another app renamed the
-    // file there, a full manifest lists no moves, or this device chose another spelling.
+    // file there, a full manifest lists no moves, or an edit there met a case rename here.
     // `files` and `bases` are as listed now; returns whether any path here changed.
     pub(super) fn follow_spellings(
         &mut self,
@@ -24,6 +24,11 @@ impl Round<'_> {
         let mut strays: Vec<&str> = sides
             .live()
             .filter(|path| !files.contains(*path) || !bases.contains_key(*path))
+            // Still at its base there, so the rename was made here.
+            .filter(|path| match (sides.get(path), bases.get(*path)) {
+                (Some(Remote::Live { hash, .. }), Some(base)) => hash != base.hash,
+                _ => true,
+            })
             .collect();
         if strays.is_empty() {
             return Ok(false);

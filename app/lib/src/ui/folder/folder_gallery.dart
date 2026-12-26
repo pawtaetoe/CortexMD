@@ -1,14 +1,12 @@
 // The Gallery: a card per sub-page with its first image (or its cover), or the start of its
 // text when it has none, then its title and the properties the view shows. A card opens its
 // page; a relation's chips open theirs.
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../editor/editor_backend.dart';
 import '../../editor/image_files.dart';
 import '../../editor/widgets/embed_block.dart';
+import '../../editor/widgets/stored_picture.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/app.dart';
@@ -211,19 +209,15 @@ class _Picture extends StatelessWidget {
         if (file == null) {
           return found.hasError ? _Excerpt(text: row.excerpt) : const SizedBox.shrink();
         }
-        if (isSvgFile(image)) {
-          return SvgPicture.file(
-            File(file.path),
-            fit: BoxFit.cover,
-            errorBuilder: (context, _, _) => _Excerpt(text: row.excerpt),
-          );
-        }
+        Widget excerpt(BuildContext context) => _Excerpt(text: row.excerpt);
         final ratio = MediaQuery.devicePixelRatioOf(context);
-        return Image.file(
-          File(file.path),
+        return StoredPicture(
+          file: file,
+          svg: isSvgFile(image),
           fit: BoxFit.cover,
           cacheWidth: (_cardWidth * 1.5 * ratio).round(),
-          errorBuilder: (context, _, _) => _Excerpt(text: row.excerpt),
+          broken: excerpt,
+          svgBroken: excerpt,
         );
       },
     );

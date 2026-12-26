@@ -2,15 +2,14 @@
 // in its frontmatter as React keeps them: `icon` an emoji, `cover` the stored image's
 // `<id>.<ext>`. Add icon and Add cover stay quiet until the header is hovered or they have
 // the focus; on a phone they always show.
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/backend.dart';
 import '../../core/pick_cover.dart';
+import '../../editor/image_files.dart';
 import '../../editor/note_saver.dart';
+import '../../editor/widgets/stored_picture.dart';
 import '../../rust/api/app.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -290,7 +289,14 @@ class _PageCoverState extends State<PageCover> {
                 future: _file,
                 builder: (context, file) => switch (file) {
                   AsyncSnapshot(hasError: true) => _Missing(),
-                  AsyncSnapshot(:final data?) => _image(data.path),
+                  AsyncSnapshot(:final data?) => StoredPicture(
+                    file: data,
+                    svg: isSvgFile(data.path),
+                    fit: BoxFit.cover,
+                    // Shown as it decodes, never a flash of nothing.
+                    gaplessPlayback: true,
+                    broken: (context) => _Missing(),
+                  ),
                   _ => const SizedBox.shrink(),
                 },
               ),
@@ -321,16 +327,6 @@ class _PageCoverState extends State<PageCover> {
       ),
     );
   }
-
-  Widget _image(String file) => file.toLowerCase().endsWith('.svg')
-      ? SvgPicture.file(File(file), fit: BoxFit.cover)
-      : Image.file(
-          File(file),
-          fit: BoxFit.cover,
-          // Shown as it decodes, never a flash of nothing.
-          gaplessPlayback: true,
-          errorBuilder: (context, _, _) => _Missing(),
-        );
 }
 
 class _Missing extends StatelessWidget {

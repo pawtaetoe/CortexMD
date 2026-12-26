@@ -3,11 +3,9 @@
 // card. A PDF shows its first page, drawn natively by hayro in Rust, over its name and
 // size; any other file is a card with its name and size. Each file is looked up once per
 // page and name, and a missing one again once the vault's files change.
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
 import '../../rust/api/files.dart';
@@ -16,6 +14,7 @@ import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
 import '../editor_controller.dart';
 import '../image_files.dart';
+import 'stored_picture.dart';
 
 const _maxHeight = 480.0;
 // A PDF's first page shows this wide at most, and this tall before it is drawn (A4).
@@ -123,7 +122,7 @@ class EmbedBlock extends StatelessWidget {
           ? file.width! / file.height!
           : null;
       final height = aspect == null ? null : (width / aspect).clamp(0.0, _maxHeight);
-      Widget broken(BuildContext context, Object _, StackTrace? _) => _type == 'avif'
+      Widget broken(BuildContext context) => _type == 'avif'
           ? card
           : _Card(name: shown, note: 'This image can’t be shown', palette: palette, missing: true);
       return Semantics(
@@ -133,24 +132,18 @@ class EmbedBlock extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radius),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: _maxHeight),
-            child: isSvgFile(src)
-                ? SvgPicture.file(
-                    File(file.path),
-                    height: height,
-                    fit: BoxFit.contain,
-                    alignment: Alignment.centerLeft,
-                    excludeFromSemantics: true,
-                    placeholderBuilder: (context) => SizedBox(width: width, height: height),
-                    errorBuilder: broken,
-                  )
-                : Image.file(
-                    File(file.path),
-                    height: height,
-                    fit: BoxFit.contain,
-                    alignment: Alignment.centerLeft,
-                    cacheWidth: (width * ratio).round(),
-                    errorBuilder: broken,
-                  ),
+            child: StoredPicture(
+              file: file,
+              svg: isSvgFile(src),
+              height: height,
+              fit: BoxFit.contain,
+              alignment: Alignment.centerLeft,
+              cacheWidth: (width * ratio).round(),
+              excludeSvgFromSemantics: true,
+              svgPlaceholder: (context) => SizedBox(width: width, height: height),
+              broken: broken,
+              svgBroken: broken,
+            ),
           ),
         ),
       );

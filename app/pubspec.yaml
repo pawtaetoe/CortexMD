@@ -20,8 +20,11 @@ dependencies:
   # Draws the Mermaid SVGs app-bridge renders (paths only, no text or images).
   flutter_svg: ^2.5.1
   local_auth: ^3.0.2
+  # Read stored SVGs as flutter_svg does, to count their dashes.
+  path_parsing: ^1.1.0
   path_provider: ^2.1.6
   receive_sharing_intent: ^1.9.0
+  xml: ^7.0.1
 
 dev_dependencies:
   flutter_test:

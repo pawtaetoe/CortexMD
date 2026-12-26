@@ -28,7 +28,10 @@ class ShareIntents(private val context: Context) {
         if (!isText && !type.startsWith("image/")) return nothing
 
         val text = if (isText) intent.getStringExtra(Intent.EXTRA_TEXT) else null
-        val copy = streamOf(intent)?.let { copyOf(it, type) }
+        // Any text still opens the share sheet, so the share as a whole didn't fail.
+        val copy = streamOf(intent)?.let { uri ->
+            copyOf(uri, type, onFailure = { if (text.isNullOrBlank()) say(it) })
+        }
         if (text == null && copy == null) return nothing
         return Intent(Intent.ACTION_SEND).setType(type).apply {
             text?.let { putExtra(Intent.EXTRA_TEXT, it) }
@@ -43,18 +46,18 @@ class ShareIntents(private val context: Context) {
         intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
     }
 
-    private fun copyOf(uri: Uri, type: String): File? {
+    private fun copyOf(uri: Uri, type: String, onFailure: (String) -> Unit): File? {
         if (!isFromAnotherApp(uri.scheme, uri.authority, ownAuthorities())) return null
         // Another app's provider can throw anything.
         return try {
             val name = shownName(displayName(uri)) ?: madeUpName(uri, type)
             val source = context.contentResolver.openInputStream(uri) ?: throw FileNotFoundException()
             val copy = source.use { files.copy(it, name) }
-            if (copy == null) say("The shared file is larger than 100 MB, the most a file can be.")
+            if (copy == null) onFailure("The shared file is larger than 100 MB, the most a file can be.")
             copy
         } catch (error: Exception) {
             Log.w(TAG, "Couldn't copy what was shared: ${error.javaClass.simpleName}")
-            say("Couldn’t save what was shared. Try sharing it again.")
+            onFailure("Couldn’t save what was shared. Try sharing it again.")
             null
         }
     }

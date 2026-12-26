@@ -71,6 +71,8 @@ void main() {
     expect(_tooMany('<circle r="100000" stroke-dasharray="1"/>'), isTrue);
     expect(_tooMany('<rect width="90000" height="90000" stroke-dasharray="1"/>'), isTrue);
     expect(_tooMany('<rect width="100%" height="100%" stroke-dasharray="4 2"/>'), isFalse);
+    // About 143,000 long: four sides of 20,000 back over its corners, and a circle of 10,000.
+    expect(_tooMany('<rect rx="10000" stroke-dasharray="1"/>'), isTrue);
   });
 
   test('a style written with character codes is counted', () {
@@ -90,6 +92,72 @@ void main() {
     expect(_tooMany(_line(2000, dashes) * 60), isTrue);
   });
 
+  test('only the dashes that fit in the last round are counted', () {
+    // Dashes end at 10, 12, 14 and 16, and a fifth is cut short at 17.
+    final line = _line(17, 'stroke-dasharray="10 2 2 2 2 2"');
+    expect(_tooMany(line * 20000), isFalse);
+    expect(_tooMany(line * 20001), isTrue);
+  });
+
+  test('empty dashes where a line ends are counted', () {
+    final line = _line(10, 'stroke-dasharray="10 0 0 0 5"');
+    expect(_tooMany(line * 25000), isFalse);
+    expect(_tooMany(line * 25001), isTrue);
+  });
+
+  test('a curve that starts slowly is counted by the dashes it is cut into', () {
+    // 60 long, but its dashes move little at first and add up to more than that.
+    final dashes = '${'1 ' * 60}${'0.001 ' * 10000}1000000000 1';
+    final curves = '<path d="M0 0C0 0 0 0 60 0"/>' * 20;
+    expect(_tooMany('<g stroke-dasharray="$dashes">$curves</g>'), isTrue);
+  });
+
+  group('a use replaces the dashes of the shape it points at', () {
+    final shape = _line(200000, 'id="a" stroke-dasharray="200000"');
+    for (final (name, use) in [
+      ('with its own', '<use href="#a" stroke-dasharray="1"/>'),
+      ('with those it inherits', '<g stroke-dasharray="1"><use href="#a"/></g>'),
+    ]) {
+      test(name, () => expect(_tooMany('$shape$use'), isTrue));
+    }
+
+    test('but not those inside a group it points at', () {
+      expect(_tooMany('<g id="b">$shape</g><use href="#b" stroke-dasharray="1"/>'), isFalse);
+    });
+
+    test('and one without dashes leaves them', () {
+      expect(_tooMany('$shape<use href="#a"/>'), isFalse);
+      expect(
+        _tooMany(
+          '<defs>${_line(60000, 'id="a" stroke-dasharray="1"')}</defs>${'<use href="#a"/>' * 2}',
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('long curves are limited by the work of measuring them', () {
+    test('as each dash measures the rest of its curve again', () {
+      expect(_tooMany('<circle r="10000000" stroke-dasharray="1000"/>'), isTrue);
+      expect(_tooMany('<path d="M0 0H60000000" stroke-dasharray="1000"/>'), isFalse);
+    });
+
+    test('even where one dash covers them', () {
+      const curve = '<path d="M0 0C0 1e18 1e18 1e18 1e18 0" stroke-dasharray="1e19"/>';
+      expect(_tooMany(curve), isTrue);
+    });
+
+    test('but not in a finely dashed drawing of a usual size', () {
+      expect(_tooMany('<circle r="1000" stroke-dasharray="0.1"/>'), isFalse);
+    });
+
+    test('up to 20 million lines', () {
+      // At most 460,000 around, each dash measuring up to 316 lines.
+      expect(_tooMany('<circle r="50000" stroke-dasharray="8"/>'), isFalse);
+      expect(_tooMany('<circle r="50000" stroke-dasharray="7"/>'), isTrue);
+    });
+  });
+
   test('dashes that are all zero leave the ones around them', () {
     expect(
       _tooMany('<g stroke-dasharray="1">${_line(200000, 'stroke-dasharray="0"')}</g>'),
@@ -104,6 +172,29 @@ void main() {
     expect(_tooMany(scaled('100000px, 1')), isTrue);
     expect(_tooMany(scaled('1px0em0ex0pt0%0')), isTrue);
     expect(_tooMany(scaled('Infinity')), isTrue);
+  });
+
+  group('a transform reads its names as flutter_svg does', () {
+    String moved(String transform) => '<g transform="$transform">${_line(4)}</g>';
+
+    test('with any space around them', () {
+      for (final space in ['', ' ', '&#10;', '&#x85;', '&#xa0;']) {
+        expect(_tooMany(moved('scale$space(100000)')), isTrue);
+        expect(_tooMany(moved('scale(2) ,${space}scale$space(100000)')), isTrue);
+        expect(_tooMany(moved('translate$space(100000000000000000)')), isTrue);
+        expect(_tooMany(moved('scale$space(2)')), isFalse);
+      }
+    });
+
+    test('and refuses one it does not know', () {
+      for (final transform in ['grow(2)', 'Scale(2)', 'scale', 'scale(2) 5', 'scale()']) {
+        expect(_tooMany(moved(transform)), isTrue);
+      }
+    });
+
+    test('unless nothing dashed is in it', () {
+      expect(_tooMany('<g transform="grow(2)" stroke-dasharray="1"/>${_line(9)}'), isFalse);
+    });
   });
 
   test('a transform on the svg itself shrinks nothing', () {

@@ -247,9 +247,43 @@ fn code_that_shows_a_fence_keeps_its_tabs() {
 
 #[test]
 fn code_that_never_ends_keeps_its_tabs_and_pictures_as_written() {
-    let code = "````\n```\n\tone\n![a](x.png)";
+    let code = "````\n```\n\tone\n```\n![a](x.png)";
     let body = body_with_a_picture(&format!("# Home\n\n{code}\n"));
     assert!(body.contains(code), "{body:?}");
+}
+
+// Its fences are equally long, so where it ends is unclear.
+const CODE_SHOWING_CODE: &str = "```md\n```js\n\tone\n```\n```\n";
+
+#[test]
+fn a_picture_and_link_after_code_that_shows_a_code_block_are_imported() {
+    let part = format!("{CODE_SHOWING_CODE}\n![a](x.png)\n\n[Top](Home%20{HOME_ID}.md)\n");
+    let in_item = part.replace('\n', "\n    ");
+    for page in [
+        part.clone(),
+        format!("- One\n\n    {in_item}\n"),
+        format!("<aside>\nTip.\n\n{part}</aside>\n"),
+        format!("<details>\n<summary>A</summary>\n\n{part}</details>\n"),
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{page}"));
+        assert!(body.contains("\tone\n"), "{body:?}");
+        assert!(body.contains("|x.png]]"), "no picture:\n{body}");
+        assert!(body.contains("/home|Top]]"), "no link:\n{body}");
+    }
+}
+
+#[test]
+fn a_picture_after_a_block_with_code_that_shows_a_code_block_is_shown() {
+    let in_item = CODE_SHOWING_CODE.replace('\n', "\n    ");
+    for block in [
+        format!("- One\n\n    {in_item}\n- Two\n"),
+        format!("<aside>\nTip.\n\n{CODE_SHOWING_CODE}</aside>\n"),
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{block}\n![a](x.png)\n"));
+        let json = md_codec::parse_to_json(&body);
+        assert!(json.contains("\"fileEmbed\""), "no picture:\n{body}");
+        assert!(!body.contains("<aside>"), "no callout:\n{body}");
+    }
 }
 
 #[test]

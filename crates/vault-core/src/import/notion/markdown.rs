@@ -61,7 +61,7 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
     let rest = without_title(&lines, page.title, &mut converted.icon);
     let rest = without_properties(rest, page.cells);
     let mut linked = Vec::new();
-    let mut fence = None;
+    let mut fences = Fences::default();
     let joined = rest.join("\n");
     let tables = Tables::of(&joined);
     let mut items = ListItems::default();
@@ -70,13 +70,11 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
         let start = at;
         at += line.len() + 1;
         // A fenced block's own lines don't end a list item.
-        let indent = match fence {
-            Some(_) => 0,
-            None => items.embed_indent(line),
+        let indent = match fences.are_open() {
+            true => 0,
+            false => items.embed_indent(line),
         };
-        let in_code = fence.is_some() || fence_marker(line).is_some();
-        fence = after_fence(fence, line);
-        if in_code {
+        if fences.next_is_code(line) {
             linked.push(line.to_string());
             continue;
         }
@@ -209,6 +207,38 @@ fn after_fence(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)>
     }
 }
 
+// The code fence open so far, read two ways: code showing a code block may end at either.
+#[derive(Default)]
+struct Fences {
+    // Ended by a proper closing fence.
+    proper: Option<(char, usize)>,
+    // Ended by the next line starting with the same mark.
+    paired: Option<&'static str>,
+}
+
+impl Fences {
+    fn are_open(&self) -> bool {
+        self.proper.is_some() && self.paired.is_some()
+    }
+
+    // Whether `line`, the next one, is code or a fence both ways. In doubt it is text, as a
+    // picture taken for code is lost.
+    fn next_is_code(&mut self, line: &str) -> bool {
+        let text = line.trim_start();
+        let marker = ["```", "~~~"]
+            .into_iter()
+            .find(|marker| text.starts_with(marker));
+        let proper = self.proper.is_some() || fence_marker(line).is_some();
+        let paired = self.paired.is_some() || marker.is_some();
+        self.proper = after_fence(self.proper, line);
+        self.paired = match (self.paired, marker) {
+            (Some(open), Some(marker)) if marker == open => None,
+            (open, marker) => open.or(marker),
+        };
+        proper && paired
+    }
+}
+
 // Leading tabs as spaces, as md-codec's numbered items would count a tab as one column.
 // Fenced code keeps the tabs past its fence's own indent.
 fn spaced_indents(text: &str) -> String {
@@ -257,13 +287,11 @@ fn split_indent(line: &str, limit: usize) -> (usize, &str) {
 // blocks nothing turns into one.
 fn blocks(lines: &[String], out: &mut Vec<String>, unsupported: &mut Vec<String>) {
     let mut index = 0;
-    let mut fence = None;
+    let mut fences = Fences::default();
     while index < lines.len() {
         let line = &lines[index];
         let trimmed = line.trim();
-        let in_code = fence.is_some() || fence_marker(line).is_some();
-        fence = after_fence(fence, line);
-        if !in_code {
+        if !fences.next_is_code(line) {
             if trimmed.starts_with("<aside")
                 && let Some(end) = closing(lines, index, "aside")
             {
@@ -297,11 +325,9 @@ fn blocks(lines: &[String], out: &mut Vec<String>, unsupported: &mut Vec<String>
 fn closing(lines: &[String], start: usize, tag: &str) -> Option<usize> {
     let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
     let mut depth = 0;
-    let mut fence = None;
+    let mut fences = Fences::default();
     for (index, line) in lines.iter().enumerate().skip(start) {
-        let in_code = fence.is_some() || fence_marker(line).is_some();
-        fence = after_fence(fence, line);
-        if in_code {
+        if fences.next_is_code(line) {
             continue;
         }
         let trimmed = line.trim();

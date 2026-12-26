@@ -90,7 +90,7 @@ impl SpaceSync {
             .filter_map(|(path, _)| VaultPath::parse(path).ok());
         for path in refused {
             let at = path.clone();
-            let Ok(Ok(local)) = vault.run(move |vault| local_file(vault, &at)).await else {
+            let Ok(Ok(local)) = vault.run(move |vault| vault.read_if_there(&at)).await else {
                 continue;
             };
             if let Some((bytes, _)) = &local
@@ -146,7 +146,7 @@ fn put_back_server_copy(
             Err(error) => Err(error),
         },
         None => {
-            let current = local_file(vault, path)?.map(|(_, hash)| hash);
+            let current = vault.read_if_there(path)?.map(|(_, hash)| hash);
             if current != expected {
                 return Ok(false);
             }
@@ -156,18 +156,6 @@ fn put_back_server_copy(
             }
             Ok(true)
         }
-    }
-}
-
-// The file at `path` and its hash, None if there is none.
-fn local_file(
-    vault: &vault_core::Vault,
-    path: &VaultPath,
-) -> vault_core::Result<Option<(Vec<u8>, RevHash)>> {
-    match vault.read(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(vault_core::VaultError::NotFound(_)) => Ok(None),
-        Err(error) => Err(error),
     }
 }
 

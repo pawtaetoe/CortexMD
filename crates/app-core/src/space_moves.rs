@@ -43,8 +43,17 @@ enum Job {
 }
 
 fn load_job(data_dir: &Path) -> Option<Job> {
-    let text = fs::read_to_string(data_dir.join(JOB_FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+    match fs::read_to_string(data_dir.join(JOB_FILE)) {
+        // The parser's words aren't logged, as they can quote page names.
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|_| eprintln!("The unfinished move is damaged, so it is ignored."))
+            .ok(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            eprintln!("Couldn't read the unfinished move, so it is ignored: {error}");
+            None
+        }
+    }
 }
 
 fn keep_job(data_dir: &Path, job: &Job) -> CommandResult<()> {
@@ -360,6 +369,21 @@ mod tests {
         );
         let plan = vault.read(&note("team/plan.md")).unwrap().0;
         assert_eq!(String::from_utf8(plan).unwrap(), "See [[team/notes]].\n");
+    }
+
+    #[test]
+    fn a_damaged_job_is_no_job() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(JOB_FILE), "{\"kind\":").unwrap();
+        assert_eq!(load_job(dir.path()), None);
+    }
+
+    #[test]
+    fn an_unreadable_job_is_no_job() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be can't be read as one.
+        fs::create_dir(dir.path().join(JOB_FILE)).unwrap();
+        assert_eq!(load_job(dir.path()), None);
     }
 
     #[test]

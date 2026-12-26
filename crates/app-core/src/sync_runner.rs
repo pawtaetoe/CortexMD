@@ -119,45 +119,26 @@ pub struct Syncer {
     stop: CancellationToken,
 }
 
+// What a root's syncer is built from.
+pub struct SyncerSetup {
+    pub link: Arc<ServerLink>,
+    pub vault: VaultQueue,
+    pub device_id: String,
+    pub notify: SyncNotify,
+    pub runtime: Handle,
+    // The space this syncs, None for the Server side.
+    pub space: Option<SpaceSync>,
+}
+
 impl Syncer {
-    // Syncs the Server side.
-    pub fn new(
-        link: Arc<ServerLink>,
-        vault: VaultQueue,
-        device_id: String,
-        notify: SyncNotify,
-        runtime: Handle,
-    ) -> Arc<Self> {
-        Self::with_root(link, vault, device_id, notify, runtime, None)
-    }
-
-    // Syncs a space.
-    pub fn for_space(
-        link: Arc<ServerLink>,
-        vault: VaultQueue,
-        device_id: String,
-        notify: SyncNotify,
-        runtime: Handle,
-        space: SpaceSync,
-    ) -> Arc<Self> {
-        Self::with_root(link, vault, device_id, notify, runtime, Some(space))
-    }
-
-    fn with_root(
-        link: Arc<ServerLink>,
-        vault: VaultQueue,
-        device_id: String,
-        notify: SyncNotify,
-        runtime: Handle,
-        space: Option<SpaceSync>,
-    ) -> Arc<Self> {
+    pub fn new(setup: SyncerSetup) -> Arc<Self> {
         Arc::new(Self {
-            link,
-            vault,
-            device_id,
-            notify,
-            runtime,
-            space,
+            link: setup.link,
+            vault: setup.vault,
+            device_id: setup.device_id,
+            notify: setup.notify,
+            runtime: setup.runtime,
+            space: setup.space,
             runs: Mutex::new(Runs::default()),
             finished: watch::Sender::new(0),
             unsaved: Mutex::default(),
@@ -534,13 +515,14 @@ pub(crate) mod tests {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&heard);
         let notify: SyncNotify = Arc::new(move |event| lock(&into).push(event));
-        let syncer = Syncer::new(
+        let syncer = Syncer::new(SyncerSetup {
             link,
-            copy.queue(),
-            DEVICE.to_owned(),
+            vault: copy.queue(),
+            device_id: DEVICE.to_owned(),
             notify,
-            Handle::current(),
-        );
+            runtime: Handle::current(),
+            space: None,
+        });
         (syncer, heard)
     }
 
@@ -824,14 +806,14 @@ pub(crate) mod tests {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&heard);
         let notify: SyncNotify = Arc::new(move |event| lock(&into).push(event));
-        let syncer = Syncer::for_space(
-            Arc::clone(&paired.link),
-            copy.queue(),
-            DEVICE.to_owned(),
+        let syncer = Syncer::new(SyncerSetup {
+            link: Arc::clone(&paired.link),
+            vault: copy.queue(),
+            device_id: DEVICE.to_owned(),
             notify,
-            Handle::current(),
-            space,
-        );
+            runtime: Handle::current(),
+            space: Some(space),
+        });
         SpaceCopy {
             copy,
             root,

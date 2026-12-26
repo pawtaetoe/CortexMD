@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use vault_core::RevHash;
 
 use crate::server_link::{SETTINGS_FILE, ServerSettings};
-use crate::spaces::RECORD_FILE;
+use crate::space_record::RECORD_FILE;
 
 const SERVER_VAULTS_FOLDER: &str = "server-vaults";
 const USER_FOLDER_PREFIX: &str = "u-";

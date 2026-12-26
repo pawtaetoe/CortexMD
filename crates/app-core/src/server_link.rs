@@ -224,10 +224,15 @@ struct VaultEntry {
 
 impl VaultEntry {
     fn is_personal(&self) -> bool {
-        match self.kind.as_deref() {
-            Some(kind) => kind == "personal",
-            None => self.role == "owner",
-        }
+        is_personal(self.kind.as_deref(), &self.role)
+    }
+}
+
+// Whether a listed vault is the user's own, by its `kind` and the user's `role` in it.
+pub fn is_personal(kind: Option<&str>, role: &str) -> bool {
+    match kind {
+        Some(kind) => kind == "personal",
+        None => role == "owner",
     }
 }
 
@@ -884,6 +889,21 @@ pub(crate) mod tests {
     pub(crate) async fn stub_sign_in(link: &ServerLink, url: &str) {
         let alice = login("alice@example.com", PASSWORD);
         link.connect(url, &alice, "Laptop").await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_servers_owned_vault_is_the_users_own() {
+        let listed = serde_json::json!({ "vaults": [
+            { "vault_id": "u-bea", "role": "editor" },
+            { "vault_id": "u-alice", "role": "owner" },
+        ] });
+        let routes = axum::Router::new().route(
+            "/api/v1/vaults",
+            axum::routing::get(move || async move { axum::Json(listed) }),
+        );
+        let (url, _) = crate::server_api::tests::serve(routes).await;
+        let own = ServerClient::new().owner_vault(&url, "cxd_a_b").await;
+        assert_eq!(own, Ok("u-alice".to_owned()));
     }
 
     #[tokio::test(flavor = "multi_thread")]

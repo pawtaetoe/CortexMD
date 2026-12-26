@@ -1748,7 +1748,7 @@ impl Vault {
     }
 
     // The file at `path` and its rev, or None when there is none.
-    fn read_if_there(&self, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>> {
+    pub fn read_if_there(&self, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>> {
         match self.read(path) {
             Ok(file) => Ok(Some(file)),
             Err(VaultError::NotFound(_)) => Ok(None),

@@ -38,7 +38,7 @@ use crate::server_events::ServerEvents;
 use crate::server_link::{ServerLink, ServerSettings};
 use crate::sides::{Side, Sides};
 use crate::spaces::{Space, SpaceEvent, SpaceManager, SpaceSetup};
-use crate::sync_runner::{SyncEvent, Syncer, UnsavedPage};
+use crate::sync_runner::{SyncEvent, Syncer, SyncerSetup, UnsavedPage};
 #[cfg(feature = "desktop")]
 use crate::watcher::VaultWatcher;
 use crate::{LOCAL_USER, open_renaming, server_commands, vault_place};
@@ -411,13 +411,14 @@ fn syncer(
         SyncEvent::Unsaved { side, pages } => emit_unsaved(sink.as_ref(), &side, &pages),
         SyncEvent::Finished(_) => spaces.refresh_soon(),
     });
-    Syncer::new(
-        Arc::clone(link),
-        sides.server.queue(),
-        device_id.to_owned(),
+    Syncer::new(SyncerSetup {
+        link: Arc::clone(link),
+        vault: sides.server.queue(),
+        device_id: device_id.to_owned(),
         notify,
-        runtime.clone(),
-    )
+        runtime: runtime.clone(),
+        space: None,
+    })
 }
 
 fn emit_unsaved(sink: &dyn EventSink, side: &Side, pages: &[UnsavedPage]) {

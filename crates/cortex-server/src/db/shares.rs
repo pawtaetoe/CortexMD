@@ -107,6 +107,12 @@ pub fn delete_page(conn: &Connection, vault_id: &str, page_id: &str) -> DbResult
     Ok(())
 }
 
+// Ends every share made from `vault_id`.
+pub fn delete_vault(conn: &Connection, vault_id: &str) -> DbResult<()> {
+    conn.execute("DELETE FROM shares WHERE vault_id = ?1", [vault_id])?;
+    Ok(())
+}
+
 // Suspends (`active` false, as of now) or resumes every share of `page_id` in `vault_id`.
 pub fn set_active(conn: &Connection, vault_id: &str, page_id: &str, active: bool) -> DbResult<()> {
     conn.execute(

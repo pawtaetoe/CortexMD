@@ -16,7 +16,7 @@ use crate::db::devices::{self, DeviceRow, NewDevice};
 use crate::db::login_codes::{self, CodeUse, LoginKind};
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
-use crate::db::{ServerDb, backup_remotes, links, now};
+use crate::db::{ServerDb, backup_remotes, links, now, shares};
 use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
     IssuedToken, PresentedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
@@ -475,8 +475,9 @@ impl Directory {
                     None => {}
                 }
             }
-            // Their public links end with them; no one is left to own them.
+            // The shares and public links they made end with them; no one is left to own them.
             if let Some(vault_id) = user.vault() {
+                shares::delete_vault(tx, vault_id)?;
                 links::delete_vault(tx, vault_id)?;
             }
             users::delete(tx, user.id)?;

@@ -92,7 +92,7 @@ pub struct AddedShare {
 
 impl Directory {
     // The grant behind share root `vault_id` for `user`; `None` when no share (active or
-    // suspended) makes it. Shares suspended too long end here first.
+    // suspended) makes it. Shares suspended too long, or whose owner is gone, end here.
     pub fn grant(&self, user: &UserRow, vault_id: &str) -> DirectoryResult<Option<Grant>> {
         let Some(page_id) = vault_id.strip_prefix(SHARE_VAULT_PREFIX) else {
             return Ok(None);
@@ -104,8 +104,10 @@ impl Directory {
             let Some(share) = shares::get(tx, page_id, user.id)? else {
                 return Ok(None);
             };
-            let owner = users::by_vault(tx, &share.vault_id)?
-                .ok_or_else(|| DirectoryError::UnknownVault(share.vault_id.clone()))?;
+            let Some(owner) = users::by_vault(tx, &share.vault_id)? else {
+                shares::delete_vault(tx, &share.vault_id)?;
+                return Ok(None);
+            };
             let mut others = Vec::new();
             for other in shares::of_user(tx, user.id)? {
                 if other.vault_id == share.vault_id

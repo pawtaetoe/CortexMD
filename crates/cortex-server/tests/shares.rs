@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json, slow_frontmatter};
+use cortex_server::db::ServerDb;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -1303,6 +1304,84 @@ async fn removing_a_person_ends_their_shares() {
             .unwrap()
             .is_empty()
     );
+}
+
+// Bob and carol have each shared a page of their own with alice; bob's vault id and root.
+async fn two_share_with_alice(server: &TestServer) -> (String, String) {
+    let mut shared = Vec::new();
+    for (user, at, text) in [
+        ("carol", "recipe.md", "# Recipe\n"),
+        ("bob", "trip.md", "# Trip\n"),
+    ] {
+        let token = server.paired_token(user, "Phone").await;
+        let owner = server.directory.user(user).unwrap();
+        let vault = owner.vault().unwrap().to_owned();
+        let (status, _) = push(server, &token, &vault, at, text.as_bytes(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let uri = format!("{VAULTS}/{vault}/shares?path={at}");
+        let body = json!({ "user": ADMIN, "level": "view" });
+        let (status, body) = call(server, Method::PUT, &uri, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let page = &server.directory.vault_shares(&vault).unwrap()[0].page_id;
+        shared.push((vault.clone(), format!("p-{page}")));
+    }
+    shared.pop().unwrap()
+}
+
+// The names of the pages shared with `token`'s user, sorted.
+async fn shared_names(server: &TestServer, token: &str) -> Vec<String> {
+    let (status, body) = call(server, Method::GET, VAULTS, token, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut names: Vec<String> = body["vaults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|vault| vault["kind"] == "shared")
+        .map(|vault| vault["name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// Alice still has carol's page, and bob's has ended with his page left on disk.
+async fn assert_only_bobs_share_ended(server: &TestServer, alice: &str, vault: &str, root: &str) {
+    assert_eq!(shared_names(server, alice).await, ["Recipe"]);
+    let events = server.get("/api/v1/events", Some(alice)).await;
+    assert_eq!(events.status(), StatusCode::OK);
+    let uri = format!("{VAULTS}/{root}/sync/manifest?since=0");
+    let (status, _) = call(server, Method::GET, &uri, alice, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(server.directory.vault_shares(vault).unwrap().is_empty());
+    let page = server.data.vault_root(vault).join("trip.md");
+    assert!(std::fs::read_to_string(page).unwrap().contains("# Trip"));
+}
+
+#[tokio::test]
+async fn removing_a_person_ends_only_the_shares_they_made() {
+    let server = TestServer::start(&["bob", "carol"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let (vault, root) = two_share_with_alice(&server).await;
+    assert_eq!(shared_names(&server, &alice).await, ["Recipe", "Trip"]);
+    let remove = "/api/v1/admin/people/bob";
+    let (status, _) = call(&server, Method::DELETE, remove, &alice, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Ended with the removal, before anyone lists their vaults.
+    assert!(server.directory.vault_shares(&vault).unwrap().is_empty());
+    assert_only_bobs_share_ended(&server, &alice, &vault, &root).await;
+}
+
+// Older servers kept a removed person's shares.
+#[tokio::test]
+async fn a_share_left_without_its_owner_ends_and_the_others_stay() {
+    let server = TestServer::start(&["bob", "carol"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let (vault, root) = two_share_with_alice(&server).await;
+    let db = ServerDb::open(&server.data.server_db()).unwrap();
+    db.conn()
+        .execute("DELETE FROM users WHERE name = 'bob'", [])
+        .unwrap();
+    assert_eq!(server.directory.vault_shares(&vault).unwrap().len(), 1);
+    assert_only_bobs_share_ended(&server, &alice, &vault, &root).await;
 }
 
 #[tokio::test]

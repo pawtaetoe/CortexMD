@@ -188,6 +188,37 @@ fn the_row_agreeing_most_with_a_page_takes_it_from_an_earlier_row() {
     assert_eq!(f.property(STANDUP_2, "owner"), Some(value("Ann")));
 }
 
+// Links are written from each file's own folder, so a row and its page differ in them.
+#[test]
+fn a_row_with_more_links_than_another_keeps_its_own_page() {
+    for (ann, bob) in [(HOME_ID, CHILD_ID), (CHILD_ID, HOME_ID)] {
+        let mut f = fixture();
+        f.import_log(
+            "Name,Status,Project,Spec\n\
+             Standup,Done,Site (Projects/Site.md),Plan (Docs/Plan.md)\n\
+             Standup,Done,App (Projects/App.md),\n",
+            &[
+                (
+                    "Standup",
+                    ann,
+                    "# Standup\n\nStatus: Done\nProject: Site (../Projects/Site.md)\nSpec: Plan (../Docs/Plan.md)\n\nAnn's notes.\n",
+                ),
+                (
+                    "Standup",
+                    bob,
+                    "# Standup\n\nStatus: Done\nProject: App (../Projects/App.md)\n\nBob's notes.\n",
+                ),
+            ],
+        );
+
+        for page in [STANDUP, STANDUP_2] {
+            let is_ann = f.body(page).contains("Ann's notes");
+            let spec = f.property(page, "spec");
+            assert_eq!(spec.is_some(), is_ann, "{page}: {spec:?}");
+        }
+    }
+}
+
 // Notion writes no line for an empty cell, nor for the title, so these are the page's own.
 #[test]
 fn a_first_line_like_a_property_the_row_hasnt_got_stays_in_the_page() {

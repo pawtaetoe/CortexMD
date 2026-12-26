@@ -1,5 +1,5 @@
 // Which exported page each row of a database's CSV belongs to (docs/03 §6, Databases): one of
-// its title, whose property lines agree best with the row's values.
+// its title, whose property lines fit the row's columns and values best.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -58,12 +58,16 @@ pub(crate) fn match_rows(rows: &[Entry], pages: &[Entry]) -> Vec<Option<usize>> 
     matched
 }
 
-// The page's lines that agree with the row, less those that contradict it.
-fn score(row: &Values, page: &Values) -> isize {
-    page.iter()
-        .map(|(column, value)| match row.get(column) == Some(value) {
-            true => 1,
-            false => -1,
-        })
-        .sum()
+// Higher for fewer columns only one side has, then for more equal values. Values such as
+// links are written differently on each side.
+fn score(row: &Values, page: &Values) -> (Reverse<usize>, usize) {
+    let shared = page
+        .keys()
+        .filter(|&column| row.contains_key(column))
+        .count();
+    let equal = page
+        .iter()
+        .filter(|&(column, value)| row.get(column) == Some(value))
+        .count();
+    (Reverse(row.len() + page.len() - 2 * shared), equal)
 }

@@ -29,6 +29,61 @@ fn text_beside_an_image_in_a_toggle_stays_text() {
     assert!(body.contains("\nAfter.\n"), "{body}");
 }
 
+// Notion indents what is nested under any block.
+#[test]
+fn an_image_nested_under_a_block_that_is_no_list_item_stays_a_picture() {
+    for above in ["Intro.", "## Part", "- Item\n\nAfter the list."] {
+        let body = body_with_a_picture(&format!("# Home\n\n{above}\n\n    ![a](x.png)\n"));
+        assert_reads_well(&body);
+    }
+}
+
+#[test]
+fn an_image_nested_under_a_paragraph_in_a_toggle_stays_a_picture() {
+    let body = body_with_a_picture(
+        "# Home\n\n<details>\n<summary>More</summary>\n    Intro.\n    \n        ![a](x.png)\n</details>\n",
+    );
+    assert_reads_well(&body);
+    assert!(body.contains("\nIntro.\n"), "{body}");
+}
+
+// The toggle or callout moves to the left edge, which ends the list.
+#[test]
+fn an_image_after_a_toggle_or_callout_in_a_list_item_stays_a_picture() {
+    for block in [
+        "<details>\n    <summary>A</summary>\n        Text.\n    </details>",
+        "<aside>\n    Tip.\n    </aside>",
+    ] {
+        let body = body_with_a_picture(&format!(
+            "# Home\n\n- One\n    {block}\n    \n    ![a](x.png)\n"
+        ));
+        assert_reads_well(&body);
+    }
+}
+
+// Wider than a format width can be.
+#[test]
+fn an_image_in_a_very_deep_list_item_is_imported() {
+    let page = format!("# Home\n\n{}- See ![a](x.png)\n", " ".repeat(70_000));
+    assert!(body_with_a_picture(&page).contains("![["));
+}
+
+#[test]
+fn many_images_on_a_deep_line_do_not_multiply_the_page() {
+    let page = format!(
+        "# Home\n\n{}- See {}\n",
+        " ".repeat(60_000),
+        "![a](x.png)".repeat(200),
+    );
+    let body = body_with_a_picture(&page);
+    assert!(
+        body.len() < page.len() * 2,
+        "{} from {}",
+        body.len(),
+        page.len(),
+    );
+}
+
 #[test]
 fn an_image_below_a_list_items_line_stays_in_the_list() {
     let body = body_with_a_picture(

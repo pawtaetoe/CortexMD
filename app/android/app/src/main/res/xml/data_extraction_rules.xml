@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. Sign-ins, link addresses and the device id stay here. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="github-work-token" />
+        <exclude domain="root" path="github-work-token.tmp" />
+        <exclude domain="root" path="github-admin-token" />
+        <exclude domain="root" path="github-admin-token.tmp" />
+        <exclude domain="root" path="server-device-token" />
+        <exclude domain="root" path="server-device-token.tmp" />
+        <exclude domain="root" path="public-links" />
+        <exclude domain="root" path="device-id" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="github-work-token" />
+        <exclude domain="root" path="github-work-token.tmp" />
+        <exclude domain="root" path="github-admin-token" />
+        <exclude domain="root" path="github-admin-token.tmp" />
+        <exclude domain="root" path="server-device-token" />
+        <exclude domain="root" path="server-device-token.tmp" />
+        <exclude domain="root" path="public-links" />
+        <exclude domain="root" path="device-id" />
+    </device-transfer>
+</data-extraction-rules>

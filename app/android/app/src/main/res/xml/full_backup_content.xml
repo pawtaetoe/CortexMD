@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Keep in step with data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="root" path="github-work-token" />
+    <exclude domain="root" path="github-work-token.tmp" />
+    <exclude domain="root" path="github-admin-token" />
+    <exclude domain="root" path="github-admin-token.tmp" />
+    <exclude domain="root" path="server-device-token" />
+    <exclude domain="root" path="server-device-token.tmp" />
+    <exclude domain="root" path="public-links" />
+    <exclude domain="root" path="device-id" />
+</full-backup-content>

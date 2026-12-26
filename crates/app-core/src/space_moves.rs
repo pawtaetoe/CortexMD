@@ -162,11 +162,12 @@ impl SpaceMoves<'_> {
             Err(error) => return Err(error.into()),
         };
         relink(self.sides, &slug, Relink::Into(moves)).await;
+        // Ended before the upload, which the space's sync retries by itself: a kept job would
+        // send a later page of this name into this space.
+        end_job(self.data_dir);
         self.step(3, MAKE_STEPS);
-        if let Some(syncer) = self.spaces.syncer(&space)
-            && syncer.sync_and_wait().await == (RunOutcome::Synced { settled: true })
-        {
-            end_job(self.data_dir);
+        if let Some(syncer) = self.spaces.syncer(&space) {
+            syncer.sync_and_wait().await;
         }
         self.personal.request();
         self.step(4, MAKE_STEPS);

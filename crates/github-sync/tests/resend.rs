@@ -86,7 +86,7 @@ fn iso(secs: i64) -> String {
         .unwrap()
 }
 
-// GitHub's `page` of the comments made since shortly before the queued op.
+// GitHub's `page` of the comments made since shortly before `op`, the earliest with its text.
 fn search_page(api: &FixtureApi, op: &OutboxOp, path: &str, page: usize, found: &[Value]) {
     let since = iso(op.created_at - CLOCK_DRIFT_SECS);
     let path = format!("{path}?since={since}&per_page=100&page={page}");
@@ -286,7 +286,7 @@ fn a_comment_repeated_on_purpose_is_not_taken_for_the_one_already_sent() {
     dropped(&api, COMMENTS);
     mirror.replay(start).unwrap();
     let ops = mirror.outbox(OutboxFilter::default()).unwrap();
-    search(&api, &ops[1], COMMENTS, &[listed("IC_12", "o", "/retest")]);
+    search(&api, &ops[0], COMMENTS, &[listed("IC_12", "o", "/retest")]);
     answer(&api, "POST", COMMENTS, 201, listed("IC_13", "o", "/retest"));
     let report = mirror.replay(start + 30).unwrap();
     assert_eq!(report.sent, [ops[1].op_id.as_str()]);
@@ -312,10 +312,95 @@ fn an_equal_comment_queued_long_before_and_just_sent_is_not_taken_for_the_next()
     dropped(&api, COMMENTS);
     mirror.replay(start).unwrap();
     let ops = mirror.outbox(OutboxFilter::default()).unwrap();
-    search(&api, &ops[1], COMMENTS, &[listed("IC_12", "o", "/retest")]);
+    search(&api, &ops[0], COMMENTS, &[listed("IC_12", "o", "/retest")]);
     answer(&api, "POST", COMMENTS, 201, listed("IC_13", "o", "/retest"));
     mirror.replay(start + 30).unwrap();
     assert_eq!(posts(&api, COMMENTS), 3);
+}
+
+// Stands in for a refresh that mirrored a comment on issue #1.
+fn mirror_comment(dir: &tempfile::TempDir, id: &str, created_at: i64) {
+    let db = Connection::open(dir.path().join("github.db")).unwrap();
+    db.execute(
+        "INSERT INTO comments (id, repo, number, author, body, created_at)
+         VALUES (?1, 'o/r', '1', 'o', '/retest', ?2)",
+        [id, &iso(created_at)],
+    )
+    .unwrap();
+}
+
+// Stands in for later comments pushing one out of the last few the mirror keeps.
+fn unmirror_comment(dir: &tempfile::TempDir, id: &str) {
+    let db = Connection::open(dir.path().join("github.db")).unwrap();
+    db.execute("DELETE FROM comments WHERE id = ?1", [id])
+        .unwrap();
+}
+
+#[test]
+fn a_lost_comment_is_not_posted_twice_once_an_old_equal_one_left_the_mirror() {
+    let (dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    age_ops(&dir);
+    let start = now();
+    let old = listed_at("IC_12", "o", "/retest", start - 3600);
+    answer(&api, "POST", COMMENTS, 201, old.clone());
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    unmirror_comment(&dir, "IC_12");
+    mirror_comment(&dir, "IC_13", start);
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    let found = [old, listed("IC_13", "o", "/retest")];
+    search(&api, &ops[0], COMMENTS, &found);
+    let report = mirror.replay(start + 30).unwrap();
+    assert_eq!(report.sent, [ops[1].op_id.as_str()]);
+    assert_eq!(posts(&api, COMMENTS), 2);
+}
+
+#[test]
+fn a_repeat_that_never_arrived_is_posted_once_the_first_left_the_mirror() {
+    let (dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    answer(&api, "POST", COMMENTS, 201, listed("IC_12", "o", "/retest"));
+    let start = now();
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    unmirror_comment(&dir, "IC_12");
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    search(&api, &ops[0], COMMENTS, &[listed("IC_12", "o", "/retest")]);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_13", "o", "/retest"));
+    let report = mirror.replay(start + 30).unwrap();
+    assert_eq!(report.sent, [ops[1].op_id.as_str()]);
+    assert_eq!(posts(&api, COMMENTS), 3);
+}
+
+#[test]
+fn an_equal_comment_written_elsewhere_does_not_get_a_repeat_taken_for_the_last_one() {
+    let (dir, mut mirror, api) = seeded();
+    queue_comment(&mut mirror, "/retest");
+    age_ops(&dir);
+    let start = now();
+    let old = listed_at("IC_12", "o", "/retest", start - 3600);
+    answer(&api, "POST", COMMENTS, 201, old.clone());
+    mirror.replay(start).unwrap();
+    let elsewhere = listed_at("IC_13", "o", "/retest", start - 1800);
+    mirror_comment(&dir, "IC_13", start - 1800);
+    queue_comment(&mut mirror, "/retest");
+    answer(&api, "POST", COMMENTS, 201, listed("IC_14", "o", "/retest"));
+    mirror.replay(start).unwrap();
+    queue_comment(&mut mirror, "/retest");
+    dropped(&api, COMMENTS);
+    mirror.replay(start).unwrap();
+    let ops = mirror.outbox(OutboxFilter::default()).unwrap();
+    let found = [old, elsewhere, listed("IC_14", "o", "/retest")];
+    search(&api, &ops[0], COMMENTS, &found);
+    answer(&api, "POST", COMMENTS, 201, listed("IC_15", "o", "/retest"));
+    let report = mirror.replay(start + 30).unwrap();
+    assert_eq!(report.sent, [ops[2].op_id.as_str()]);
+    assert_eq!(posts(&api, COMMENTS), 4);
 }
 
 // The old one is counted out, so it doesn't hide the retried comment a refresh mirrored.
@@ -331,16 +416,10 @@ fn a_comment_sent_before_the_window_does_not_get_the_lost_one_posted_twice() {
     queue_comment(&mut mirror, "/retest");
     dropped(&api, COMMENTS);
     mirror.replay(start).unwrap();
-    let db = Connection::open(dir.path().join("github.db")).unwrap();
-    db.execute(
-        "INSERT INTO comments (id, repo, number, author, body, created_at)
-         VALUES ('IC_13', 'o/r', '1', 'o', '/retest', ?1)",
-        [iso(start)],
-    )
-    .unwrap();
+    mirror_comment(&dir, "IC_13", start);
     let ops = mirror.outbox(OutboxFilter::default()).unwrap();
     let found = [old, listed("IC_13", "o", "/retest")];
-    search(&api, &ops[1], COMMENTS, &found);
+    search(&api, &ops[0], COMMENTS, &found);
     let report = mirror.replay(start + 30).unwrap();
     assert_eq!(report.sent, [ops[1].op_id.as_str()]);
     assert_eq!(posts(&api, COMMENTS), 2);

@@ -111,13 +111,6 @@ pub(crate) struct RemoteComment {
     pub created_at: String,
 }
 
-// What is known of the comments already sent to one issue or pull request.
-pub(crate) struct EarlierComments {
-    // Each sent op's text, and the earliest its comment can have been made.
-    pub sent: Vec<(String, String)>,
-    pub mirrored: Vec<RemoteComment>,
-}
-
 // A comment as GraphQL lists it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,15 +372,15 @@ impl<'a> Remote<'a> {
     }
 
     // The first comment by the token's user saying `body`, among those on an issue or pull
-    // request made at `since` or later. Mirrored ones are passed over, one for each sent op
-    // with that text whose comment isn't mirrored from before `since`.
+    // request made at `since` or later. `sent` holds each sent comment's text and the earliest
+    // it can have been made; each claims the oldest such comment from then on.
     pub fn find_comment(
         &self,
         repo: &RepoName,
         number: u64,
         body: &str,
         since: &str,
-        earlier: &EarlierComments,
+        sent: &[(String, String)],
     ) -> Result<Option<RemoteComment>, ApiError> {
         let login = self.login()?;
         let text = comparable(body);
@@ -395,38 +388,32 @@ impl<'a> Remote<'a> {
             let author = comment.author.as_deref().unwrap_or_default();
             author.eq_ignore_ascii_case(&login) && comparable(&comment.body) == text
         };
-        let sent: Vec<&str> = earlier
-            .sent
+        let sent: Vec<&str> = sent
             .iter()
             .filter(|(body, _)| comparable(body) == text)
             .map(|(_, from)| from.as_str())
             .collect();
-        let older = sent.iter().min().map_or(0, |from| {
-            let before = |comment: &&RemoteComment| {
-                let at = comment.created_at.as_str();
-                same(comment) && at >= *from && at < since
-            };
-            earlier.mirrored.iter().filter(before).count()
-        });
-        let mut skip = sent.len().saturating_sub(older);
+        let start = sent.iter().copied().fold(since, Ord::min);
+        let mut claimed = 0;
         let mut page = 1;
+        // GitHub lists them oldest first.
         loop {
             let listed: Vec<RestComment> = self.get(format!(
-                "/repos/{repo}/issues/{number}/comments?since={since}&per_page={COMMENTS_PAGE_SIZE}&page={page}",
+                "/repos/{repo}/issues/{number}/comments?since={start}&per_page={COMMENTS_PAGE_SIZE}&page={page}",
             ))?;
             let full = listed.len() == COMMENTS_PAGE_SIZE;
             let found = listed
                 .into_iter()
                 .map(RestComment::into_comment)
                 .find(|comment| {
-                    // GitHub's `since` also lists older comments edited lately.
-                    if !same(comment) || comment.created_at.as_str() < since {
+                    if !same(comment) {
                         return false;
                     }
-                    let passed =
-                        skip > 0 && earlier.mirrored.iter().any(|known| known.id == comment.id);
-                    skip -= usize::from(passed);
-                    !passed
+                    let at = comment.created_at.as_str();
+                    let of_sent = sent.iter().filter(|from| **from <= at).count() > claimed;
+                    claimed += usize::from(of_sent);
+                    // GitHub's `since` also lists older comments edited lately.
+                    !of_sent && at >= since
                 });
             if found.is_some() || !full {
                 return Ok(found);

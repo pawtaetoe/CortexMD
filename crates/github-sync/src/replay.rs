@@ -15,8 +15,7 @@ use crate::ops::{
 use crate::outbox::{self, ConflictRecord, OpRow};
 use crate::reads::FieldOption;
 use crate::remote::{
-    EarlierComments, FIELD_VALUE_NODES, FieldValueNode, Nodes, Remote, RemoteComment, RemoteIssue,
-    decode,
+    FIELD_VALUE_NODES, FieldValueNode, Nodes, Remote, RemoteComment, RemoteIssue, decode,
 };
 use crate::tables;
 
@@ -325,9 +324,9 @@ fn comment_once(
 ) -> Result<RemoteComment> {
     if row.maybe_sent {
         let since = iso(row.op.created_at - CLOCK_DRIFT_SECS);
-        let earlier = earlier_comments(conn, &row.op.target)?;
+        let sent = sent_comments(conn, &row.op.target)?;
         let repo = &row.op.target.repo;
-        if let Some(found) = remote.find_comment(repo, number, body, &since, &earlier)? {
+        if let Some(found) = remote.find_comment(repo, number, body, &since, &sent)? {
             return Ok(found);
         }
     }
@@ -341,8 +340,8 @@ fn comment_once(
     Ok(posted?)
 }
 
-// The comment ops sent to `target`, and the comments mirrored there.
-fn earlier_comments(conn: &Connection, target: &IssueRef) -> Result<EarlierComments> {
+// The text of each comment op sent to `target`, and the earliest its comment can have been made.
+fn sent_comments(conn: &Connection, target: &IssueRef) -> Result<Vec<(String, String)>> {
     let filter = OutboxFilter {
         status: Some(OpStatus::Sent),
         target: Some(target),
@@ -356,27 +355,7 @@ fn earlier_comments(conn: &Connection, target: &IssueRef) -> Result<EarlierComme
             _ => None,
         })
         .collect();
-    let mut statement = conn.prepare(
-        "SELECT id, author, body, created_at FROM comments WHERE repo = ?1 AND number = ?2
-         UNION ALL
-         SELECT id, author, body, created_at FROM pr_comments WHERE repo = ?1 AND number = ?3",
-    )?;
-    let params = params![
-        target.repo.as_str(),
-        target.number.to_string(),
-        tables::pull_number(target),
-    ];
-    let mirrored = statement
-        .query_map(params, |row| {
-            Ok(RemoteComment {
-                id: row.get(0)?,
-                author: row.get(1)?,
-                body: row.get(2)?,
-                created_at: row.get(3)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(EarlierComments { sent, mirrored })
+    Ok(sent)
 }
 
 // Applies field edits unless GitHub changed one of them since its base was read; one it

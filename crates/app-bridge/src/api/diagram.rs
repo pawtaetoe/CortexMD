@@ -9,6 +9,9 @@ use crate::api::app::BridgeError;
 // Longer sources are refused rather than laid out, as note text is untrusted.
 const MAX_SOURCE: usize = 64 * 1024;
 
+// Largest SVG handed to flutter_svg; 500 commits take about 5 MB.
+const MAX_SVG: usize = 8 * 1024 * 1024;
+
 // The app's UI font, so labels look the same on every machine.
 const INTER: &[u8] = include_bytes!("../../../../app/fonts/Inter-Regular.ttf");
 
@@ -45,10 +48,14 @@ pub fn render_mermaid(source: String, dark: bool) -> Result<String, BridgeError>
     };
     let tree = usvg::Tree::from_str(svg.svg(), &usvg::Options::default(), &resolvers)
         .map_err(|error| diagram_error(&error.to_string()))?;
-    Ok(tree.to_string(&usvg::WriteOptions {
+    let drawing = tree.to_string(&usvg::WriteOptions {
         preserve_text: false,
         ..usvg::WriteOptions::default()
-    }))
+    });
+    if drawing.len() > MAX_SVG {
+        return Err(diagram_error("This diagram is too large to draw."));
+    }
+    Ok(drawing)
 }
 
 fn diagram_error(words: &str) -> BridgeError {
@@ -100,6 +107,26 @@ mod tests {
             .unwrap();
         assert_eq!(error.code, "DIAGRAM_INVALID");
         assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn a_drawing_too_large_to_show_is_refused_in_words() {
+        let source = format!("gitGraph\n{}", "commit\n".repeat(1000));
+        assert!(source.len() < MAX_SOURCE);
+        let error = render_mermaid(source, false).err().unwrap();
+        assert_eq!(error.code, "DIAGRAM_INVALID");
+        assert_eq!(error.message, "This diagram is too large to draw.");
+    }
+
+    #[test]
+    fn a_busy_diagram_still_draws() {
+        let commits = format!("gitGraph\n{}", "commit\n".repeat(500));
+        let steps: String = (0..200)
+            .map(|step| format!("s{step} --> s{}\n", step + 1))
+            .collect();
+        for source in [commits, format!("flowchart TD\n{steps}")] {
+            assert!(render_mermaid(source, false).is_ok());
+        }
     }
 
     #[test]

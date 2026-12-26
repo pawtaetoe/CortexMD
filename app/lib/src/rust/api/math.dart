@@ -8,7 +8,7 @@ import 'app.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `color_of`, `command_ops`, `glyph_ops`, `math_error`, `paths_of`, `rect_ops`
+// These functions are ignored because they are not marked as `pub`: `color_of`, `command_ops`, `dash_count`, `glyph_ops`, `is_drawable`, `math_error`, `paths_of`, `rect_ops`
 
 MathLayout mathLayout({required String tex, required bool display}) =>
     RustLib.instance.api.crateApiMathMathLayout(tex: tex, display: display);

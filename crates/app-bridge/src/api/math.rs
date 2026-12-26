@@ -20,6 +20,12 @@ use crate::api::app::BridgeError;
 // Longer TeX is refused rather than laid out, as note text is untrusted.
 const MAX_TEX: usize = 8 * 1024;
 
+// Most dashes in one formula's row lines.
+const MAX_DASHES: f64 = 50_000.0;
+
+// Largest size in ems; leaves room to scale it to pixels in `f32`.
+const MAX_SIZE: f64 = 1e30;
+
 // Path operations, each followed by its points in ems, y down from the formula's top.
 pub const OP_MOVE: f32 = 0.0;
 pub const OP_LINE: f32 = 1.0;
@@ -57,7 +63,40 @@ pub fn math_layout(tex: String, display: bool) -> Result<MathLayout, BridgeError
     };
     let laid_out = layout(&ast, &LayoutOptions::default().with_style(style));
     validate_layout(&laid_out).map_err(|error| math_error(&error))?;
-    Ok(paths_of(&to_display_list(&laid_out)))
+    let list = to_display_list(&laid_out);
+    if !is_drawable(&list) {
+        return Err(math_error("This formula is too large to show."));
+    }
+    Ok(paths_of(&list))
+}
+
+// Whether the size and the dashes are within their limits; NaN never is.
+fn is_drawable(list: &DisplayList) -> bool {
+    let dashes: f64 = list
+        .items
+        .iter()
+        .map(|item| match item {
+            DisplayItem::Line {
+                width,
+                thickness,
+                dashed: true,
+                ..
+            } => dash_count(*width, *thickness),
+            _ => 0.0,
+        })
+        .sum();
+    dashes <= MAX_DASHES
+        && [list.width, list.height, list.depth]
+            .iter()
+            .all(|size| size.abs() <= MAX_SIZE)
+}
+
+// A dash is 3 thicknesses long, as is the gap after it.
+fn dash_count(width: f64, thickness: f64) -> f64 {
+    if width <= 0.0 {
+        return 0.0;
+    }
+    (width / (thickness * 6.0)).ceil()
 }
 
 fn math_error(words: &str) -> BridgeError {
@@ -155,24 +194,19 @@ fn paths_of(list: &DisplayList) -> MathLayout {
                 color,
                 dashed,
             } => {
-                let (x, y, width, thickness) =
-                    (*x as f32, *y as f32, *width as f32, *thickness as f32);
+                let height = *thickness as f32;
+                let top = *y as f32 - height / 2.0;
                 let mut ops = Vec::new();
                 if *dashed {
                     let dash = thickness * 3.0;
-                    let mut at = x;
-                    while at < x + width {
-                        rect_ops(
-                            &mut ops,
-                            at,
-                            y - thickness / 2.0,
-                            dash.min(x + width - at),
-                            thickness,
-                        );
-                        at += dash * 2.0;
+                    // Placed by index, so dashes stay even wherever the line starts.
+                    for index in 0..dash_count(*width, *thickness) as usize {
+                        let offset = index as f64 * dash * 2.0;
+                        let length = dash.min(width - offset);
+                        rect_ops(&mut ops, (x + offset) as f32, top, length as f32, height);
                     }
                 } else {
-                    rect_ops(&mut ops, x, y - thickness / 2.0, width, thickness);
+                    rect_ops(&mut ops, *x as f32, top, *width as f32, height);
                 }
                 paths.push(MathPath {
                     ops,
@@ -395,5 +429,125 @@ mod tests {
         assert!(!error.message.is_empty());
         let long = "x".repeat(MAX_TEX + 1);
         assert_eq!(math_layout(long, false).err().unwrap().code, "MATH_INVALID");
+    }
+
+    // Numbers `rect_ops` writes per rectangle.
+    const RECT: usize = 13;
+
+    fn dashed_table(first_row: &str) -> String {
+        format!(r"\begin{{array}}{{c}}{first_row}\\ \hdashline b\end{{array}}")
+    }
+
+    // Dashes in the formula's row lines, which are the paths that hold several rectangles.
+    fn dashes(layout: &MathLayout) -> usize {
+        layout
+            .paths
+            .iter()
+            .filter(|path| path.ops.len() > RECT && path.ops[RECT - 1] == OP_CLOSE)
+            .filter(|path| path.ops.len().is_multiple_of(RECT) && path.ops[RECT] == OP_MOVE)
+            .map(|path| path.ops.len() / RECT)
+            .sum()
+    }
+
+    fn assert_refused(tex: &str) {
+        for display in [true, false] {
+            let refused = math_layout(tex.to_owned(), display).err();
+            let error = refused.unwrap_or_else(|| panic!("laid out: {tex}"));
+            assert_eq!(error.code, "MATH_INVALID", "{tex}");
+            assert!(!error.message.is_empty(), "{tex}");
+        }
+    }
+
+    // A row line is the content plus 1em wide, with a dash every 0.24em.
+    #[test]
+    fn a_dashed_line_has_a_dash_every_six_thicknesses() {
+        for (rule, expected) in [("0.5em", 7), ("23.1em", 101), ("899.1em", 3751)] {
+            let tex = dashed_table(&format!(r"\rule{{{rule}}}{{1em}}"));
+            let layout = math_layout(tex, true).unwrap();
+            assert_eq!(dashes(&layout), expected, "{rule}");
+        }
+    }
+
+    #[test]
+    fn dashed_lines_are_drawn_up_to_the_limit_and_refused_above_it() {
+        let widest = dashed_table(r"\rule{11990em}{1em}");
+        assert_eq!(dashes(&math_layout(widest, true).unwrap()), 49_963);
+        assert_refused(&dashed_table(r"\rule{12010em}{1em}"));
+    }
+
+    #[test]
+    fn a_dashed_line_too_long_to_draw_is_refused_however_it_gets_its_length() {
+        let wide_table = dashed_table(r"\rule{20000em}{1em}");
+        let macros = format!(r"\def\w{{\rule{{999em}}{{1em}}}}{}", r"\w".repeat(20));
+        let columns = format!(
+            r"\begin{{array}}{{{}}}{}\\ \hdashline b\end{{array}}",
+            "c".repeat(20),
+            [r"\rule{999em}{1em}"; 20].join("&"),
+        );
+        for tex in [
+            wide_table.clone(),
+            format!(r"{{\tiny {wide_table}}}"),
+            format!(r"{{\Huge {wide_table}}}"),
+            format!(r"x^{{y^{{{wide_table}}}}}"),
+            format!(r"\begin{{pmatrix}}{wide_table}&c\end{{pmatrix}}"),
+            dashed_table(r"a\hspace{20000em}b"),
+            dashed_table(r"a\kern20000em b"),
+            dashed_table(&macros),
+            columns,
+            r"\begin{prooftree}\AxiomC{$\rule{40000em}{1em}$}\dashedLine\UnaryInfC{R}\end{prooftree}"
+                .to_owned(),
+        ] {
+            assert_refused(&tex);
+        }
+    }
+
+    #[test]
+    fn dashed_lines_count_together() {
+        let lines = r"\hdashline ".repeat(100);
+        assert_refused(&format!(
+            r"\begin{{array}}{{c}}\rule{{999em}}{{1em}}\\ {lines}b\end{{array}}",
+        ));
+        assert_refused(&dashed_table(r"\rule{999em}{1em}").repeat(20));
+    }
+
+    #[test]
+    fn a_dashed_line_is_the_same_wherever_it_stands() {
+        let table = dashed_table(r"\rule{99.1em}{1em}");
+        let near = math_layout(table.clone(), true).unwrap();
+        let far = math_layout(format!(r"\kern3500000em{table}"), true).unwrap();
+        assert_eq!(dashes(&near), 418);
+        assert_eq!(dashes(&far), 418);
+    }
+
+    #[test]
+    fn a_formula_without_a_usable_size_is_refused() {
+        let digits = "9".repeat(400);
+        for tex in [
+            format!(r"\rule{{1em}}{{{}em}}", "9".repeat(38)),
+            format!(r"\rule{{{digits}em}}{{1em}}"),
+            format!(r"\rule{{1em}}{{{digits}em}}"),
+            format!(r"\kern{digits}em\kern-{digits}em b"),
+            r"\def\arraystretch{inf}\begin{array}{c}a\\b\end{array}".to_owned(),
+        ] {
+            assert_refused(&tex);
+        }
+    }
+
+    #[test]
+    fn a_wide_formula_without_dashes_still_lays_out() {
+        let layout = math_layout(r"\rule{100000em}{1em}".to_owned(), true).unwrap();
+        assert_eq!(layout.width, 100_000.0);
+        assert_eq!(layout.paths.len(), 1);
+    }
+
+    #[test]
+    fn a_large_dashed_table_still_lays_out() {
+        let row = ["a"; 20].join("&");
+        let tex = format!(
+            r"\begin{{array}}{{{}}}{}\end{{array}}",
+            "c:".repeat(20),
+            [row.as_str(); 30].join(r"\\ \hdashline "),
+        );
+        assert!(math_layout(tex, true).is_ok());
     }
 }

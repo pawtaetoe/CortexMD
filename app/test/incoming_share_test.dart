@@ -72,6 +72,12 @@ void main() {
     expect([for (final image in share.images) image.name], ['My photo.jpg']);
   });
 
+  test('a web address is a share, and a link into CortexMD is not', () {
+    SharedMediaFile url(String path) => SharedMediaFile(path: path, type: SharedMediaType.url);
+    expect(shareOf([url('https://example.com/a')])?.text, 'https://example.com/a');
+    expect(shareOf([url('cortexmd://join?server=https%3A%2F%2Fnotes.example.com')]), isNull);
+  });
+
   test('a new page is titled by the subject, the first line or the picture', () {
     expect(const IncomingShare(text: 'Line one\nLine two').title, 'Line one');
     expect(const IncomingShare(text: 'Body', subject: 'Post').title, 'Post');

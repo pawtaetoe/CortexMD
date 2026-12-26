@@ -14,8 +14,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var launchLink: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
         launchLink = linkIn(intent)
+        // Before the plugins register: the share plugin reads the intent then.
+        intent = ShareIntents(applicationContext).safe(intent)
+        super.configureFlutterEngine(flutterEngine)
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cortexmd/links").apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "launchLink") {
@@ -30,7 +32,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     // One window (singleTask): a link opened while it runs comes here.
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+        super.onNewIntent(ShareIntents(applicationContext).safe(intent))
         linkIn(intent)?.let { links?.invokeMethod("open", it) }
     }
 

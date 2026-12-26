@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../editor/file_import.dart';
+import 'os_links.dart';
 
 class IncomingShare {
   const IncomingShare({required this.text, this.subject, this.images = const []});
@@ -25,10 +26,13 @@ class IncomingShare {
 }
 
 // One share from what the plugin hands over; null when it holds nothing CortexMD takes.
+// Links into CortexMD are opened (os_links.dart), not saved.
 IncomingShare? shareOf(List<SharedMediaFile> files) {
   final text = [
     for (final file in files)
-      if (file.type == SharedMediaType.text || file.type == SharedMediaType.url) file.path.trim(),
+      if (file.type == SharedMediaType.text ||
+          file.type == SharedMediaType.url && !file.path.startsWith(linkScheme))
+        file.path.trim(),
   ].where((part) => part.isNotEmpty).join('\n\n');
   final images = [
     for (final file in files)

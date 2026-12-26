@@ -91,6 +91,45 @@ fn an_image_in_a_block_kept_as_written_stays_a_picture() {
     }
 }
 
+// A tab reaches the next multiple of 4 columns.
+#[test]
+fn an_image_beside_an_item_indented_by_tabs_stays_a_picture() {
+    for page in [
+        "One\n\t- Two ![a](x.png)\n",
+        "- One\n\t- Two\n\t\t- Three ![a](x.png)\n",
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{page}"));
+        assert_reads_well(&body);
+    }
+}
+
+// A toggle or callout loses its tabs as characters, not as columns.
+#[test]
+fn an_image_in_a_block_indented_by_tabs_stays_a_picture() {
+    for page in [
+        "<details>\n<summary>A</summary>\n\t\tText.\n\t\t\n\t\t![a](x.png)\n</details>\n",
+        "<details>\n<summary>A</summary>\n\t- One\n\t\t- Two ![a](x.png)\n</details>\n",
+        "<aside>\n\t\tTip.\n\t\t\n\t\t![a](x.png)\n</aside>\n",
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{page}"));
+        assert_reads_well(&body);
+    }
+}
+
+// Real nesting, 2 spaces a level, each item's text 2 further in.
+#[test]
+fn an_embed_in_a_list_nested_too_deep_gets_a_capped_indent() {
+    let items: String = (0..300)
+        .map(|level| format!("{}- Item\n", "  ".repeat(level)))
+        .collect();
+    let body = body_with_a_picture(&format!(
+        "# Home\n\n{items}{}![a](x.png)\n",
+        "  ".repeat(300),
+    ));
+    let embed = body.lines().find(|line| line.contains("![[")).unwrap();
+    assert_eq!(embed.len() - embed.trim_start().len(), 256);
+}
+
 // Wider than a format width can be.
 #[test]
 fn an_image_in_a_very_deep_list_item_is_imported() {

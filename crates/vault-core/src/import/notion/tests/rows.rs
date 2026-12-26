@@ -313,6 +313,43 @@ fn rows_differing_only_in_a_link_keep_their_own_pages() {
     }
 }
 
+// Zed's row has no page and looks most like Ann's, which Ann takes first.
+#[test]
+fn a_row_whose_best_page_is_taken_leaves_another_rows_page_alone() {
+    let ann = "Standup,Done,Site (Docs/Site.md),";
+    let bob = "Standup,,App (Docs/App.md),";
+    let zed = "Standup,Done,Site (Docs/Site.md),Red";
+    for (rows, ann_id, bob_id) in [
+        ([ann, bob, zed], CHILD_ID, HOME_ID),
+        ([zed, bob, ann], HOME_ID, CHILD_ID),
+    ] {
+        let mut f = fixture();
+        f.import_log(
+            &format!("Name,Status,Project,Room\n{}\n", rows.join("\n")),
+            &[
+                (
+                    "Standup",
+                    ann_id,
+                    "# Standup\n\nStatus: Done\nProject: Site (../Docs/Site.md)\n\nAnn's notes.\n",
+                ),
+                (
+                    "Standup",
+                    bob_id,
+                    "# Standup\n\nProject: App (../Docs/App.md)\n\nBob's notes.\n",
+                ),
+            ],
+        );
+
+        for page in [STANDUP, STANDUP_2] {
+            let project = match f.body(page).contains("Ann's notes") {
+                true => "Site (Docs/Site.md)",
+                false => "App (Docs/App.md)",
+            };
+            assert_eq!(f.property(page, "project"), Some(value(project)), "{page}");
+        }
+    }
+}
+
 // Notion writes no line for an empty cell, nor for the title, so these are the page's own.
 #[test]
 fn a_first_line_like_a_property_the_row_hasnt_got_stays_in_the_page() {

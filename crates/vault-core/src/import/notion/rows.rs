@@ -2,7 +2,7 @@
 // its title, whose property lines fit the row's columns and values best.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 
 // Values by column name, without the empty ones.
 pub(crate) type Values = BTreeMap<String, String>;
@@ -37,22 +37,26 @@ pub(crate) fn match_rows(rows: &[Entry], pages: &[Entry]) -> Vec<Option<usize>> 
         }
         open_rows.retain(|&row| matched[row].is_none());
         open_pages.retain(|page| !taken.contains(page));
-        // Then the rows some page suits best choose first.
-        open_rows.sort_by_cached_key(|&row| {
-            Reverse(
-                open_pages
-                    .iter()
-                    .map(|&page| score(rows[row].1, pages[page].1))
-                    .max(),
-            )
-        });
-        for row in open_rows {
-            let best = (0..open_pages.len())
-                .max_by_key(|&at| (score(rows[row].1, pages[open_pages[at]].1), Reverse(at)));
-            let Some(at) = best else {
+        // Then the rows some page left suits best choose first.
+        let best = |row: usize, open_pages: &[usize]| {
+            (0..open_pages.len())
+                .map(|at| (score(rows[row].1, pages[open_pages[at]].1), Reverse(at)))
+                .max()
+        };
+        let mut waiting: BinaryHeap<_> = open_rows
+            .iter()
+            .filter_map(|&row| Some((best(row, &open_pages)?.0, Reverse(row))))
+            .collect();
+        while let Some((expected, Reverse(row))) = waiting.pop() {
+            let Some((found, Reverse(at))) = best(row, &open_pages) else {
                 break;
             };
-            matched[row] = Some(open_pages.remove(at));
+            // A row whose best page was taken waits again with its next best.
+            if found < expected {
+                waiting.push((found, Reverse(row)));
+            } else {
+                matched[row] = Some(open_pages.remove(at));
+            }
         }
     }
     matched

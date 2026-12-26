@@ -15,6 +15,7 @@ use crate::commands::{CommandError, CommandResult, human, page_title};
 use crate::github::{GitHubInfo, GitHubStatus, NoMirror, Problem};
 use crate::github_locks::RepoLock;
 use crate::github_settings::parse_repos;
+use crate::invalid::invalid;
 
 // Most issues a list shows; rows are virtualized, so this is about the mirror's reads.
 const LIST_LIMIT: usize = 1000;
@@ -150,21 +151,19 @@ fn parse_section(section: &str) -> CommandResult<Section<'_>> {
 }
 
 fn parse_issue(text: &str) -> CommandResult<IssueRef> {
-    IssueRef::parse(text.trim()).ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::PathInvalid,
-            "That isn’t an issue. Write it as owner/name#number.",
-        )
-    })
+    parse_ref(text, "That isn’t an issue. Write it as owner/name#number.")
 }
 
 pub(crate) fn parse_pull(text: &str) -> CommandResult<IssueRef> {
-    IssueRef::parse(text.trim()).ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::PathInvalid,
-            "That isn’t a pull request. Write it as owner/name#number.",
-        )
-    })
+    parse_ref(
+        text,
+        "That isn’t a pull request. Write it as owner/name#number.",
+    )
+}
+
+// `owner/name#number`, or `refusal` in the window's words.
+fn parse_ref(text: &str, refusal: &str) -> CommandResult<IssueRef> {
+    IssueRef::parse(text.trim()).ok_or_else(|| invalid(refusal))
 }
 
 impl App {
@@ -510,5 +509,26 @@ impl App {
             path: side.qualify(path.as_str()),
             title,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ref_that_cant_be_read_is_refused_as_what_was_asked_for() {
+        let words = |refused: CommandResult<IssueRef>| {
+            serde_json::to_value(refused.unwrap_err()).unwrap()["message"].clone()
+        };
+        assert_eq!(
+            words(parse_issue("o/r")),
+            "That isn’t an issue. Write it as owner/name#number."
+        );
+        assert_eq!(
+            words(parse_pull("o/r")),
+            "That isn’t a pull request. Write it as owner/name#number."
+        );
+        assert_eq!(parse_pull(" o/r#1 ").unwrap().to_string(), "o/r#1");
     }
 }

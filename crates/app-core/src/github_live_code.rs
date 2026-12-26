@@ -5,17 +5,13 @@
 use github_sync::{
     BranchDelete, CodeTree, CommitDetail, CommitPage, FileContent, ReleaseInfo, TagInfo,
 };
-use vault_core::ErrorCode;
 
 use crate::App;
-use crate::commands::{CommandError, CommandResult};
+use crate::commands::CommandResult;
 use crate::github_commands::parse_repo;
 use crate::github_live::{BranchInfo, CREATE_BRANCH, DELETE_BRANCH, LiveFailure};
 use crate::github_live_pulls::check_branch;
-
-fn invalid(words: &str) -> CommandError {
-    CommandError::new(ErrorCode::PathInvalid, words)
-}
+use crate::invalid::invalid;
 
 // A branch name or sha to read at.
 fn check_ref(text: &str) -> CommandResult<()> {

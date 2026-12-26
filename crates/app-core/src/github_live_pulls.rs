@@ -19,6 +19,7 @@ use crate::github_live::{
     COMMENT_ON_LINES, DELETE_BRANCH, EDIT_PULL, Live, LiveFailure, MERGE_PULL, OPEN_PULL,
     REVIEW_PULL, RunInfo, command_error, run_infos,
 };
+use crate::invalid::invalid;
 
 const SIDES: &[&str] = &["LEFT", "RIGHT"];
 
@@ -29,10 +30,6 @@ pub struct PullEditInput {
     pub body: Option<String>,
     pub state: Option<String>,
     pub base: Option<String>,
-}
-
-fn invalid(words: impl Into<String>) -> CommandError {
-    CommandError::new(ErrorCode::PathInvalid, words)
 }
 
 // `owner/repo#12` as the repository and a number GitHub gave.

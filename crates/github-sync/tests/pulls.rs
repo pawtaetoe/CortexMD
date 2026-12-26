@@ -246,7 +246,10 @@ fn a_rate_limit_holds_pull_requests_too() {
     .unwrap();
     let report = mirror.refresh_pulls(&[repo(), repo()]).unwrap();
     assert_eq!(report.failed.len(), 2);
-    assert!(report.failed[0].1.contains("rate limit"), "{report:?}");
+    assert!(
+        report.failed[0].1.to_string().contains("rate limit"),
+        "{report:?}"
+    );
     assert_eq!(api.requests().len(), 1);
     // Issues wait for the same limit.
     let report = mirror.refresh(&[repo()]).unwrap();

@@ -3,10 +3,11 @@
 // note or a chosen page. Ticking one is `set_task_done`, as in the Calendar.
 
 use cortex_mcp::{Clock, SystemClock};
-use vault_core::{DueFilter, ErrorCode, ListedTask, TaskQuery, TaskStatus, Vault, is_date};
+use vault_core::{DueFilter, ListedTask, TaskQuery, TaskStatus, Vault, is_date};
 
 use crate::App;
-use crate::commands::{CommandError, CommandResult, each_side, human, side_note, writing};
+use crate::commands::{CommandResult, each_side, human, side_note, writing};
+use crate::invalid::invalid;
 use crate::sides::{Side, Sides};
 
 // Most tasks the view lists, across every side.
@@ -68,10 +69,6 @@ impl TaskItem {
 pub struct TaskList {
     pub tasks: Vec<TaskItem>,
     pub more: bool,
-}
-
-fn invalid(message: &str) -> CommandError {
-    CommandError::new(ErrorCode::PathInvalid, message)
 }
 
 impl App {
@@ -186,7 +183,7 @@ async fn add_task_on(
 
 #[cfg(test)]
 mod tests {
-    use vault_core::VaultService;
+    use vault_core::{ErrorCode, VaultService};
 
     use super::*;
 

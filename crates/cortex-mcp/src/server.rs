@@ -1064,12 +1064,12 @@ fn rev_hash(input: &str) -> ToolResult<RevHash> {
     })
 }
 
-// A listed task; dates, priority and tags only when it has them.
 // A reply entry's text field, None when absent or not text.
 fn text_field(entry: &Value, key: &str) -> Option<String> {
     entry[key].as_str().map(str::to_owned)
 }
 
+// A listed task; dates, priority and tags only when it has them.
 fn task_json(side: &Side, listed: &ListedTask) -> Value {
     let task = &listed.task;
     let mut entry = json!({

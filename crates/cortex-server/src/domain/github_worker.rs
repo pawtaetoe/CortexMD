@@ -81,6 +81,7 @@ async fn sync(context: &GitHubWorkerContext) {
             match mirror.refresh(&repos) {
                 Ok(report) => {
                     for (repo, error) in &report.failed {
+                        let error = error.to_string();
                         tracing::warn!(%repo, error, "GitHub refresh left a repository behind");
                     }
                 }

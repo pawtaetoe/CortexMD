@@ -350,7 +350,10 @@ fn a_rate_limit_stops_refresh_and_holds_every_request_until_it_lifts() {
     .unwrap();
     let report = mirror.refresh(&[repo(), repo()]).unwrap();
     assert_eq!(report.failed.len(), 2);
-    assert!(report.failed[0].1.contains("rate limit"), "{report:?}");
+    assert!(
+        report.failed[0].1.to_string().contains("rate limit"),
+        "{report:?}"
+    );
     // The second repo was held without sending anything.
     assert_eq!(api.requests().len(), 1);
 

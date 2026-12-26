@@ -63,6 +63,16 @@ enum Theirs {
     },
 }
 
+// A queued `SetField` op's values.
+struct FieldWrite<'a> {
+    project_id: &'a str,
+    item_id: &'a str,
+    field_id: &'a str,
+    field: &'a str,
+    base: &'a FieldValue,
+    value: &'a FieldValue,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ItemFields {
@@ -133,109 +143,152 @@ fn run(conn: &mut Connection, remote: &Remote, now: i64) -> Result<ReplayReport>
 
 fn send(conn: &Connection, remote: &Remote, row: &OpRow) -> Result<Outcome> {
     let target = &row.op.target;
-    let number = match (&row.op.payload, target.number) {
-        (OpPayload::CreateIssue { draft }, _) => return create(conn, remote, row, draft),
-        (_, IssueNumber::Real(number)) => number,
-        (_, IssueNumber::Local(_)) => return Ok(Outcome::Failed(NEVER_CREATED.to_owned())),
-    };
     let repo = &target.repo;
-    match &row.op.payload {
-        // Sent above.
-        OpPayload::CreateIssue { .. } => Ok(Outcome::Done),
-        OpPayload::EditIssue { fields } => edit(conn, remote, row, number, fields),
-        OpPayload::Comment { body } => {
+    match (&row.op.payload, target.number) {
+        (OpPayload::CreateIssue { draft }, _) => create(conn, remote, row, draft),
+        (_, IssueNumber::Local(_)) => Ok(Outcome::Failed(NEVER_CREATED.to_owned())),
+        (OpPayload::EditIssue { fields }, IssueNumber::Real(number)) => {
+            edit(conn, remote, row, number, fields)
+        }
+        (OpPayload::Comment { body }, IssueNumber::Real(number)) => {
             let post = || remote.comment(repo, number, body);
             let comment = comment_once(conn, remote, row, number, body, post)?;
             Ok(Outcome::Commented(comment))
         }
-        OpPayload::CommentOnPull { body } => {
-            let Some(id) = pull_node_id(conn, target)? else {
-                return Ok(Outcome::Failed(format!(
-                    "{target} isn't a mirrored pull request"
-                )));
-            };
-            let post = || remote.add_comment(&id, body);
-            let comment = comment_once(conn, remote, row, number, body, post)?;
-            Ok(Outcome::CommentedOnPull(comment))
+        (OpPayload::CommentOnPull { body }, IssueNumber::Real(number)) => {
+            comment_on_pull(conn, remote, row, number, body)
         }
-        OpPayload::SubIssueAdd { child } | OpPayload::SubIssueRemove { child } => {
-            let IssueNumber::Real(child_number) = child.number else {
-                return Ok(Outcome::Failed(NEVER_CREATED.to_owned()));
-            };
-            let mutation = match row.op.payload {
-                OpPayload::SubIssueAdd { .. } => ADD_SUB_ISSUE,
-                _ => REMOVE_SUB_ISSUE,
-            };
-            let variables = json!({
-                "issue": node_id(conn, remote, repo, number)?,
-                "child": node_id(conn, remote, &child.repo, child_number)?,
-            });
-            remote.graphql(mutation, variables)?;
-            Ok(Outcome::Done)
+        (OpPayload::SubIssueAdd { child }, IssueNumber::Real(number)) => {
+            link_sub_issue(conn, remote, repo, number, child, ADD_SUB_ISSUE)
         }
-        OpPayload::SetField {
-            project_id,
-            item_id,
-            field_id,
-            field,
-            base,
-            value,
-        } => {
-            let query = format!(
-                "query ItemFields($item: ID!) {{
+        (OpPayload::SubIssueRemove { child }, IssueNumber::Real(number)) => {
+            link_sub_issue(conn, remote, repo, number, child, REMOVE_SUB_ISSUE)
+        }
+        (
+            OpPayload::SetField {
+                project_id,
+                item_id,
+                field_id,
+                field,
+                base,
+                value,
+            },
+            IssueNumber::Real(_),
+        ) => set_field(
+            conn,
+            remote,
+            FieldWrite {
+                project_id,
+                item_id,
+                field_id,
+                field,
+                base,
+                value,
+            },
+        ),
+    }
+}
+
+fn comment_on_pull(
+    conn: &Connection,
+    remote: &Remote,
+    row: &OpRow,
+    number: u64,
+    body: &str,
+) -> Result<Outcome> {
+    let target = &row.op.target;
+    let Some(id) = pull_node_id(conn, target)? else {
+        return Ok(Outcome::Failed(format!(
+            "{target} isn't a mirrored pull request"
+        )));
+    };
+    let post = || remote.add_comment(&id, body);
+    let comment = comment_once(conn, remote, row, number, body, post)?;
+    Ok(Outcome::CommentedOnPull(comment))
+}
+
+// Adds or removes `child` under issue `number`, as `mutation` says.
+fn link_sub_issue(
+    conn: &Connection,
+    remote: &Remote,
+    repo: &RepoName,
+    number: u64,
+    child: &IssueRef,
+    mutation: &str,
+) -> Result<Outcome> {
+    let IssueNumber::Real(child_number) = child.number else {
+        return Ok(Outcome::Failed(NEVER_CREATED.to_owned()));
+    };
+    let variables = json!({
+        "issue": node_id(conn, remote, repo, number)?,
+        "child": node_id(conn, remote, &child.repo, child_number)?,
+    });
+    remote.graphql(mutation, variables)?;
+    Ok(Outcome::Done)
+}
+
+// Sets one project field, unless GitHub moved it since `base` was read.
+fn set_field(conn: &Connection, remote: &Remote, write: FieldWrite) -> Result<Outcome> {
+    let FieldWrite {
+        project_id,
+        item_id,
+        field_id,
+        field,
+        base,
+        value,
+    } = write;
+    let query = format!(
+        "query ItemFields($item: ID!) {{
   node(id: $item) {{ ... on ProjectV2Item {{ updatedAt {FIELD_VALUE_NODES} }} }}
 }}"
-            );
-            let data = remote.graphql(&query, json!({ "item": item_id }))?;
-            let item: ItemFields = decode(data["node"].clone())?;
-            let theirs = item
-                .field_values
-                .nodes
-                .into_iter()
-                .filter_map(FieldValueNode::into_value)
-                .find(|(id, _)| id == field_id)
-                .map_or(FieldValue::Clear, |(_, value)| value);
-            if theirs != *base && theirs != *value {
-                let conflict = FieldConflict {
-                    field: field.clone(),
-                    base: serde_json::to_value(base)?,
-                    mine: serde_json::to_value(value)?,
-                    theirs: serde_json::to_value(&theirs)?,
-                };
-                let record = ConflictRecord {
-                    updated_at: item.updated_at,
-                    fields: vec![conflict],
-                };
-                let theirs = Theirs::Field {
-                    item_id: item_id.clone(),
-                    field_id: field_id.clone(),
-                    value: theirs,
-                };
-                return Ok(Outcome::Conflict(record, theirs));
-            }
-            let field_value = match value {
-                FieldValue::Clear => None,
-                FieldValue::Option(name) => match option_id(conn, field_id, name)? {
-                    Some(id) => Some(json!({ "singleSelectOptionId": id })),
-                    None => return Ok(Outcome::Failed(format!("{field} has no option {name}"))),
-                },
-                FieldValue::Text(text) => Some(json!({ "text": text })),
-                FieldValue::Number(number) => Some(json!({ "number": number })),
-                FieldValue::Date(date) => Some(json!({ "date": date })),
-            };
-            let mut variables =
-                json!({ "project": project_id, "item": item_id, "field": field_id });
-            let mutation = match field_value {
-                Some(field_value) => {
-                    variables["value"] = field_value;
-                    SET_FIELD
-                }
-                None => CLEAR_FIELD,
-            };
-            remote.graphql(mutation, variables)?;
-            Ok(Outcome::Done)
-        }
+    );
+    let data = remote.graphql(&query, json!({ "item": item_id }))?;
+    let item: ItemFields = decode(data["node"].clone())?;
+    let theirs = item
+        .field_values
+        .nodes
+        .into_iter()
+        .filter_map(FieldValueNode::into_value)
+        .find(|(id, _)| id == field_id)
+        .map_or(FieldValue::Clear, |(_, value)| value);
+    if theirs != *base && theirs != *value {
+        let conflict = FieldConflict {
+            field: field.to_owned(),
+            base: serde_json::to_value(base)?,
+            mine: serde_json::to_value(value)?,
+            theirs: serde_json::to_value(&theirs)?,
+        };
+        let record = ConflictRecord {
+            updated_at: item.updated_at,
+            fields: vec![conflict],
+        };
+        let theirs = Theirs::Field {
+            item_id: item_id.to_owned(),
+            field_id: field_id.to_owned(),
+            value: theirs,
+        };
+        return Ok(Outcome::Conflict(record, theirs));
     }
+    let field_value = match value {
+        FieldValue::Clear => None,
+        FieldValue::Option(name) => match option_id(conn, field_id, name)? {
+            Some(id) => Some(json!({ "singleSelectOptionId": id })),
+            None => return Ok(Outcome::Failed(format!("{field} has no option {name}"))),
+        },
+        FieldValue::Text(text) => Some(json!({ "text": text })),
+        FieldValue::Number(number) => Some(json!({ "number": number })),
+        FieldValue::Date(date) => Some(json!({ "date": date })),
+    };
+    let mut variables = json!({ "project": project_id, "item": item_id, "field": field_id });
+    let mutation = match field_value {
+        Some(field_value) => {
+            variables["value"] = field_value;
+            SET_FIELD
+        }
+        None => CLEAR_FIELD,
+    };
+    remote.graphql(mutation, variables)?;
+    Ok(Outcome::Done)
 }
 
 // Opens the issue with its op's marker in the body. If an earlier attempt may have reached

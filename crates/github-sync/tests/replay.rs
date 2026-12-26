@@ -530,6 +530,42 @@ fn status_moves_check_their_base_and_conflict_when_github_moved_it() {
 }
 
 #[test]
+fn removing_a_sub_issue_and_clearing_a_field_send_their_mutations() {
+    let (_dir, mut mirror, api) = seeded();
+    let one = issue("o/r#1");
+    let unlinked = mirror
+        .sub_issue_remove(&one, &issue("o/r#2"), Origin::Human)
+        .unwrap();
+    let cleared = mirror
+        .set_field(&one, "P_1", "Status", FieldValue::Clear, Origin::Human)
+        .unwrap();
+    let mutation = |holds: serde_json::Value| {
+        let exchange = json!([{
+            "method": "POST", "path": "/graphql", "body_contains": holds,
+            "response": { "status": 200, "body": { "data": {} } },
+        }]);
+        api.push_json(&exchange.to_string()).unwrap();
+    };
+
+    mutation(json!([
+        "mutation RemoveSubIssue",
+        "\"issue\":\"I_1\"",
+        "\"child\":\"I_2\""
+    ]));
+    let todo = r#"{"name": "Todo", "field": {"id": "F_status"}}"#;
+    let at = "2026-12-01T10:05:00Z";
+    push(&api, "item_fields", &[("updated_at", at), ("values", todo)]);
+    mutation(json!(["mutation ClearField"]));
+    let report = mirror.replay(now()).unwrap();
+
+    assert_eq!(
+        report.sent,
+        [unlinked.op_id.as_str(), cleared.op_id.as_str()]
+    );
+    assert_eq!(api.pending(), 0);
+}
+
+#[test]
 fn writes_refuse_what_they_cant_queue_and_queue_nothing() {
     let (_dir, mut mirror, _api) = seeded();
     let one = issue("o/r#1");

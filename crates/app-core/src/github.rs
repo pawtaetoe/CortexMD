@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use github_sync::{
-    ApiError, AvailableRepos, Error, GitHubApi, IssueRef, Mirror, NetworkError, RefreshReport,
-    ReplayReport, RepoName, available_repos, viewer_login,
+    ApiError, AvailableRepos, Error, GitHubApi, IssueRef, Mirror, RefreshReport, ReplayReport,
+    RepoName, available_repos, viewer_login,
 };
 use serde::Serialize;
 use subtle::ConstantTimeEq;
@@ -755,13 +755,13 @@ fn problem_of(
     match refreshed {
         Err(error) => Some(problem_from(error)),
         Ok(report) => match report.failed.first() {
-            Some((repo, text)) => Some(problem_in(repo, text)),
+            Some((repo, error)) => Some(problem_in(repo, error)),
             None => replayed.as_ref().err().map(problem_from),
         },
     }
 }
 
-// A failure of the whole call; GitHub's answers about one repository come as text instead.
+// A failure of the whole call; `problem_in` reads one repository's.
 fn problem_from(error: &Error) -> Problem {
     match error {
         Error::NoToken => Problem::NoToken,
@@ -775,33 +775,23 @@ fn problem_from(error: &Error) -> Problem {
     }
 }
 
-// A repository refresh reports its failure as text: read back as github-sync words it.
-fn problem_in(repo: &RepoName, text: &str) -> Problem {
-    let prefix = |error: ApiError| error.to_string();
-    let unreachable = prefix(ApiError::Network(NetworkError(String::new())));
-    let limited = prefix(ApiError::RateLimited { until: 0 });
-    let refused = |status| {
-        prefix(ApiError::Refused {
-            status,
-            message: String::new(),
-        })
+// GitHub's answer about one repository.
+fn problem_in(repo: &RepoName, error: &ApiError) -> Problem {
+    let missing_scope = || Problem::MissingScope {
+        repo: repo.to_string(),
     };
-    if text == ApiError::Unauthorized.to_string() {
-        Problem::BadToken
-    } else if text.starts_with(unreachable.trim_end()) {
-        Problem::Offline
-    } else if text.starts_with(limited.trim_end_matches('0')) {
-        Problem::RateLimited
-    } else if text.starts_with(refused(403).trim_end())
-        || text.starts_with(refused(404).trim_end())
-        || text.to_ascii_lowercase().contains("scope")
-    {
-        Problem::MissingScope {
-            repo: repo.to_string(),
+    match error {
+        ApiError::Unauthorized => Problem::BadToken,
+        ApiError::Network(_) => Problem::Offline,
+        ApiError::RateLimited { .. } => Problem::RateLimited,
+        ApiError::Refused {
+            status: 403 | 404, ..
+        } => missing_scope(),
+        error if error.to_string().to_ascii_lowercase().contains("scope") => missing_scope(),
+        error => {
+            eprintln!("Refreshing {repo} from GitHub failed: {error}");
+            Problem::failed()
         }
-    } else {
-        eprintln!("Refreshing {repo} from GitHub failed: {text}");
-        Problem::failed()
     }
 }
 
@@ -815,7 +805,7 @@ pub(crate) fn now() -> i64 {
 mod tests {
     use std::fs;
 
-    use github_sync::{FixtureApi, IssueDraft, Origin};
+    use github_sync::{FixtureApi, IssueDraft, NetworkError, Origin};
     use vault_core::{VaultPath, VaultService};
 
     use std::sync::atomic::Ordering::SeqCst;
@@ -1246,28 +1236,35 @@ mod tests {
     #[test]
     fn refresh_failures_read_as_plain_problems() {
         let repo = repo();
-        let text = |error: ApiError| error.to_string();
         assert_eq!(
-            problem_in(&repo, &text(ApiError::Unauthorized)),
+            problem_in(&repo, &ApiError::Unauthorized),
             Problem::BadToken
         );
         let offline = ApiError::Network(NetworkError("timed out".to_owned()));
-        assert_eq!(problem_in(&repo, &text(offline)), Problem::Offline);
+        assert_eq!(problem_in(&repo, &offline), Problem::Offline);
         let limited = ApiError::RateLimited {
             until: 1_800_000_000,
         };
-        assert_eq!(problem_in(&repo, &text(limited)), Problem::RateLimited);
+        assert_eq!(problem_in(&repo, &limited), Problem::RateLimited);
         let refused = ApiError::Refused {
             status: 404,
             message: "Not Found".to_owned(),
         };
         assert_eq!(
-            problem_in(&repo, &text(refused)),
+            problem_in(&repo, &refused),
             Problem::MissingScope {
                 repo: "o/r".to_owned()
             }
         );
-        let server = text(ApiError::Server { status: 502 });
+        // GraphQL names a missing scope only in words.
+        let worded = ApiError::Invalid("needs the read:project Scope".to_owned());
+        assert_eq!(
+            problem_in(&repo, &worded),
+            Problem::MissingScope {
+                repo: "o/r".to_owned()
+            }
+        );
+        let server = ApiError::Server { status: 502 };
         assert_eq!(
             problem_in(&repo, &server),
             Problem::Failed {

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use vault_core::{IssueRef, RepoName};
 
+use crate::error::ApiError;
 use crate::ops::OutboxOp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,12 +260,12 @@ pub struct Capabilities {
     pub status_moves: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RefreshReport {
     // Issues, project items and pull requests written to the mirror.
     pub issues: usize,
     pub items: usize,
     pub pulls: usize,
     // Repositories not brought fully up to date, and why; their cursors keep what was done.
-    pub failed: Vec<(RepoName, String)>,
+    pub failed: Vec<(RepoName, ApiError)>,
 }

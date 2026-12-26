@@ -285,6 +285,7 @@ impl CortexMcp {
                 match mirror.refresh(&fetch) {
                     Ok(report) => {
                         for (repo, error) in report.failed {
+                            let error = error.to_string();
                             tracing::warn!(%repo, error, "Couldn't fetch a repository a briefing names");
                         }
                     }

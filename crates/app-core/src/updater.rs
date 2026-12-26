@@ -19,6 +19,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
+use crate::hex::hex;
 use crate::lock;
 
 // The version this build is, from app/pubspec.yaml (build.rs).
@@ -430,10 +431,6 @@ fn verified(body: &[u8], signature: &[u8], key: &[u8; 32]) -> Result<Manifest, U
 
 fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 // Earlier downloads and half-finished ones, from a version since replaced.

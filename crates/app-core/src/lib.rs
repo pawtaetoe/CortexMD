@@ -35,6 +35,8 @@ pub mod github_live_pulls;
 mod github_lock_tests;
 pub mod github_locks;
 mod github_settings;
+mod hex;
+mod invalid;
 mod invitee;
 pub mod join_link;
 pub mod link_commands;

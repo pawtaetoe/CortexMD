@@ -1,11 +1,11 @@
 // The local MCP endpoint's bearer token (docs/02 §6): 256 random bits, kept in the OS
 // credential store, or in memory for the session when there is none.
 
-use std::fmt::Write;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 use subtle::ConstantTimeEq;
 
+use crate::hex::hex;
 use crate::secret_store::{SecretStore, replace};
 
 const TOKEN_BYTES: usize = 32;
@@ -113,10 +113,7 @@ fn fresh(store: &dyn SecretStore) -> (Token, Result<(), String>) {
 fn random_token() -> String {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::fill(&mut bytes).expect("the OS random source failed");
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
+    hex(&bytes)
 }
 
 fn is_token(value: &str) -> bool {

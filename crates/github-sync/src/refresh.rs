@@ -273,7 +273,7 @@ impl Mirror {
         for repo in repos {
             match step(&mut self.conn, &remote, repo, &mut report) {
                 Ok(()) => {}
-                Err(Error::Api(error)) => report.failed.push((repo.clone(), error.to_string())),
+                Err(Error::Api(error)) => report.failed.push((repo.clone(), error)),
                 Err(error) => {
                     result = Err(error);
                     break;

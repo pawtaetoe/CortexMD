@@ -117,6 +117,20 @@ pub(crate) fn pending_moves(conn: &Connection) -> Result<Vec<PendingMove>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+// The newest queued move's id; 0 with none queued.
+pub(crate) fn last_move(conn: &Connection) -> Result<i64> {
+    let id = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM sync_moves", [], |row| {
+        row.get(0)
+    })?;
+    Ok(id)
+}
+
+// Unqueues the moves queued after `id`.
+pub(crate) fn drop_moves_after(tx: &Transaction, id: i64) -> Result<()> {
+    tx.execute("DELETE FROM sync_moves WHERE id > ?1", [id])?;
+    Ok(())
+}
+
 pub(crate) fn drop_move(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM sync_moves WHERE id = ?1", [id])?;
     Ok(())

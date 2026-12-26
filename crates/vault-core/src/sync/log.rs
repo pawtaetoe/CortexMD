@@ -53,6 +53,12 @@ pub(crate) fn max_seq(conn: &Connection) -> Result<i64> {
     Ok(seq)
 }
 
+// Drops the rows after `seq`, of a commit undone before any client could read them.
+pub(crate) fn drop_after(tx: &Transaction, seq: i64) -> Result<()> {
+    tx.execute("DELETE FROM changes WHERE seq > ?1", [seq])?;
+    Ok(())
+}
+
 // The newest row of `path`: its hash (`None` for a tombstone) and `seq`.
 pub(crate) fn latest(conn: &Connection, path: &str) -> Result<Option<(Option<RevHash>, i64)>> {
     let row = conn

@@ -9,7 +9,7 @@ use crate::notes::path::VaultPath;
 use crate::notes::portable::SlugRename;
 use crate::store::hash::RevHash;
 use crate::sync::client_state;
-use crate::sync::effects::{Logged, SyncEffects};
+use crate::sync::effects::{Base, Logged, SyncEffects};
 use crate::sync::log;
 
 // Forward-only; index = target user_version - 1. Never edit a shipped entry.
@@ -171,6 +171,18 @@ pub struct OpRecord<'a> {
     pub sync: &'a SyncEffects,
 }
 
+// What an op's commit point replaces that the op itself doesn't tell, kept so it can be
+// undone; `None` where the op leaves it alone.
+#[derive(Default)]
+pub(crate) struct Before {
+    bases: Vec<(VaultPath, Option<Base>)>,
+    // The newest queued move and `changes` row.
+    last_move: Option<i64>,
+    last_change: Option<i64>,
+    // The Bin batch it restores.
+    binned: Option<BinEntry>,
+}
+
 // A startup rename whose links are still to be pointed at its new name.
 #[derive(Debug)]
 pub struct LinkRename {
@@ -258,6 +270,66 @@ impl StateDb {
         client_state::record(&tx, op.sync)?;
         tx.commit()?;
         Ok(op_id)
+    }
+
+    // What `begin_op` is about to replace, read under the same write lock.
+    pub(crate) fn before(&self, op: &OpRecord) -> Result<Before> {
+        let mut before = Before::default();
+        let mut based: Vec<&VaultPath> = op.sync.bases.iter().map(|(path, _)| path).collect();
+        if op.sync.queue_moves {
+            based.extend(op.sync.moves.iter().flat_map(|(from, to)| [from, to]));
+            before.last_move = Some(client_state::last_move(&self.conn)?);
+        }
+        for path in based {
+            let base = client_state::base(&self.conn, path.as_str())?;
+            before.bases.push((path.clone(), base));
+        }
+        if !op.log.is_empty() {
+            before.last_change = Some(log::max_seq(&self.conn)?);
+        }
+        if let BinChange::Restore(batch, _) = op.bin {
+            before.binned = self.bin()?.into_iter().find(|entry| entry.batch == *batch);
+        }
+        Ok(before)
+    }
+
+    // Takes back what `begin_op` last recorded, `bin` its Bin change, and journals
+    // `steps_json` in place of its steps. Its history rows stay, as in `undo_op`.
+    pub(crate) fn begin_undo(
+        &mut self,
+        op_id: i64,
+        steps_json: &str,
+        heads: &[Head],
+        bin: &BinChange,
+        before: &Before,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE journal SET steps = ?2 WHERE op_id = ?1",
+            params![op_id, steps_json],
+        )?;
+        record_heads(&tx, heads)?;
+        settle_flags(&tx, heads)?;
+        if let BinChange::Add(_) = bin {
+            tx.execute(
+                "DELETE FROM bin WHERE batch = (SELECT MAX(id) FROM bin_batches)",
+                [],
+            )?;
+        }
+        if let Some(entry) = &before.binned {
+            insert_binned(&tx, entry.batch, &entry.pages, entry.binned_at)?;
+        }
+        if let Some(last) = before.last_change {
+            log::drop_after(&tx, last)?;
+        }
+        if let Some(last) = before.last_move {
+            client_state::drop_moves_after(&tx, last)?;
+        }
+        for (path, base) in &before.bases {
+            client_state::set_base(&tx, path.as_str(), base.as_ref())?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     // A client's sync effects for a commit that changed no file.
@@ -615,7 +687,10 @@ impl StateDb {
 // A new Bin batch of `pages`.
 fn add_bin_batch(tx: &Transaction, pages: &[Binned], binned_at: i64) -> Result<()> {
     tx.execute("INSERT INTO bin_batches DEFAULT VALUES", [])?;
-    let batch = tx.last_insert_rowid();
+    insert_binned(tx, tx.last_insert_rowid(), pages, binned_at)
+}
+
+fn insert_binned(tx: &Transaction, batch: i64, pages: &[Binned], binned_at: i64) -> Result<()> {
     for page in pages {
         tx.execute(
             "INSERT INTO bin (batch, path, hash, title, top, binned_at)

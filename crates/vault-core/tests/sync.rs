@@ -599,6 +599,44 @@ fn a_pull_never_overwrites_typing_that_landed_meanwhile() {
     assert_eq!(cluster.server_files()["note.md"], b"zero\none\ntwo\n");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_pull_that_cannot_be_written_never_pushes_the_old_text() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "work/plan.md", "old\n");
+    cluster.settle();
+    put(cluster.device(0), "work/plan.md", "new, from device 0\n");
+    cluster.sync(0);
+    let folder = cluster.device(1).root().join("work");
+    let set = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o555);
+    // Root may write anyway, so there is nothing to test.
+    let writable = fs::write(folder.join("probe"), "").is_ok();
+    let failed = !writable && {
+        let device = &mut cluster.devices[1];
+        let who = SyncDevice {
+            device_id: &device.id,
+            user: USER,
+        };
+        let transport = DirectTransport::new(&cluster.server, USER);
+        sync_once(&mut device.vault, &transport, who).is_err()
+    };
+    set(0o755);
+    if writable {
+        return;
+    }
+    assert!(failed);
+    assert_eq!(text(cluster.device(1), "work/plan.md").unwrap(), "old\n");
+    cluster.settle();
+    cluster.assert_converged();
+    assert_eq!(
+        cluster.server_files()["work/plan.md"],
+        b"new, from device 0\n"
+    );
+}
+
 // What the user does on the device while a round waits on the server.
 type Typing = Box<dyn FnOnce(&mut Vault)>;
 

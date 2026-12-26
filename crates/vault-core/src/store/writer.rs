@@ -22,7 +22,7 @@ use crate::store::atomic_fs::{
 use crate::store::hash::RevHash;
 use crate::store::journal::{Move, Step, is_listed};
 use crate::store::state_db::{
-    Archived, BinChange, BinEntry, Binned, Head, HistoryEntry, OpRecord, StateDb,
+    Archived, Before, BinChange, BinEntry, Binned, Head, HistoryEntry, OpRecord, StateDb,
 };
 use crate::sync::effects::{Logged, SyncEffects};
 use crate::sync::log;
@@ -440,13 +440,23 @@ struct Planned {
     path: VaultPath,
     // `None` deletes.
     new_bytes: Option<Vec<u8>>,
+    // The hash of `new_bytes`.
+    new_rev: Option<RevHash>,
     replaced: Option<Vec<u8>>,
+}
+
+// A file a commit changes, by its versions before and after; `None` is no file.
+struct Changed {
+    path: VaultPath,
+    old: Option<RevHash>,
+    new: Option<RevHash>,
 }
 
 // Disk effects of an op before its commit point, undone if the op fails.
 #[derive(Default)]
 struct Staged {
     steps: Vec<Step>,
+    changed: Vec<Changed>,
     archived: Vec<Archived>,
     heads: Vec<Head>,
     created_blobs: Vec<PathBuf>,
@@ -460,6 +470,9 @@ struct Staged {
 struct Prepared {
     op_id: i64,
     steps: Vec<Step>,
+    // For `begin_undo`; empty for a rename or a replayed op.
+    changed: Vec<Changed>,
+    before: Before,
 }
 
 impl Store {
@@ -476,7 +489,7 @@ impl Store {
         self.adopt_first(&paths, actor)?;
         let (results, prepared) = self.prepare(changes, bin, effects, actor)?;
         if let Some(prepared) = prepared {
-            self.apply(&prepared)?;
+            self.apply_or_undo(&prepared, bin)?;
             self.committed.push(Committed {
                 paths: paths.iter().map(|path| path.as_str().to_owned()).collect(),
                 actor: actor.clone(),
@@ -497,6 +510,66 @@ impl Store {
         let mut staged = Staged::default();
         let staging = self.stage(planned, effects, &mut staged);
         Ok((results, self.journal(staged, staging, bin, effects, actor)?))
+    }
+
+    // An op that fails here changed nothing, rather than wait for the next open to replay it.
+    fn apply_or_undo(&mut self, prepared: &Prepared, bin: &BinChange) -> Result<()> {
+        self.apply(prepared).or_else(|error| {
+            self.begin_undo(prepared, bin)
+                .and_then(|undo| self.finish_undo(prepared, &undo))?;
+            Err(error)
+        })
+    }
+
+    // Takes back a failed commit's records, and journals the steps putting its files back in
+    // place of its own, so a crash from here on finishes the undo.
+    fn begin_undo(&mut self, prepared: &Prepared, bin: &BinChange) -> Result<Vec<Step>> {
+        let mut steps = Vec::new();
+        for changed in prepared.changed.iter().rev() {
+            match self.undo_step(changed) {
+                Ok(step) => steps.extend(step),
+                // Stop: a file the commit made may hold the only copy of this one's text.
+                Err(_) => break,
+            }
+        }
+        let heads: Vec<Head> = prepared
+            .changed
+            .iter()
+            .filter(|changed| changed.path.is_note())
+            .map(|changed| (changed.path.clone(), changed.old.clone()))
+            .collect();
+        let json = steps_json(&steps)?;
+        self.state
+            .begin_undo(prepared.op_id, &json, &heads, bin, &prepared.before)?;
+        Ok(steps)
+    }
+
+    // A file that can't be put back ends the op too: its text counts as an outside edit.
+    fn finish_undo(&mut self, prepared: &Prepared, undo: &[Step]) -> Result<()> {
+        let _ = undo.iter().try_for_each(|step| step.apply(&self.root));
+        self.drop_temps(&prepared.steps);
+        self.drop_temps(undo);
+        self.state.finish_op(prepared.op_id)
+    }
+
+    // The step putting a file back; `None` if the commit never got to it, or it has changed
+    // or can't be read since.
+    fn undo_step(&self, changed: &Changed) -> Result<Option<Step>> {
+        let now = resolve(&self.root, &changed.path).and_then(|file| read_existing(&file));
+        if !now.is_ok_and(|bytes| bytes.as_deref().map(RevHash::of) == changed.new) {
+            return Ok(None);
+        }
+        let target = changed.path.as_str().to_owned();
+        Ok(Some(match &changed.old {
+            Some(old) => {
+                let bytes = fs::read(self.history_dir.join(old.as_str()))?;
+                Step::Publish {
+                    temp: self.relative(&stage(&self.staging, &bytes)?)?,
+                    target,
+                }
+            }
+            None => Step::Remove { target },
+        }))
     }
 
     // See `Locked::rename`.
@@ -663,9 +736,11 @@ impl Store {
         actor: &Actor,
     ) -> Result<Option<Prepared>> {
         match staging.and_then(|()| self.begin(&staged, bin, effects, actor)) {
-            Ok(op_id) => Ok(op_id.map(|op_id| Prepared {
+            Ok(begun) => Ok(begun.map(|(op_id, before)| Prepared {
                 op_id,
                 steps: staged.steps,
+                changed: staged.changed,
+                before,
             })),
             Err(error) => {
                 self.discard(&staged);
@@ -733,11 +808,13 @@ impl Store {
                             check_frontmatter(&path, &text, replaced.as_deref())?;
                         }
                     }
-                    results.push(Some(RevHash::of(&bytes)));
+                    let new_rev = Some(RevHash::of(&bytes));
+                    results.push(new_rev.clone());
                     if current.as_deref() != Some(bytes.as_slice()) {
                         planned.push(Planned {
                             path,
                             new_bytes: Some(bytes),
+                            new_rev,
                             replaced: current,
                         });
                     }
@@ -749,6 +826,7 @@ impl Store {
                     planned.push(Planned {
                         path,
                         new_bytes: None,
+                        new_rev: None,
                         replaced: Some(current),
                     });
                 }
@@ -766,7 +844,6 @@ impl Store {
     ) -> Result<()> {
         for change in planned {
             if self.serving {
-                let hash = change.new_bytes.as_deref().map(RevHash::of);
                 if let Some(bytes) = change
                     .new_bytes
                     .as_deref()
@@ -776,17 +853,19 @@ impl Store {
                 }
                 staged.log.push(Logged {
                     path: change.path.as_str().to_owned(),
-                    hash,
+                    hash: change.new_rev.clone(),
                     renamed_from: effects
                         .moved_from(&change.path)
                         .map(|from| from.as_str().to_owned()),
                 });
             }
+            let mut old = None;
             if let Some(replaced) = &change.replaced {
                 // Past the commit point a held file would leave the op half-applied.
                 check_free(&change.path.to_fs_path(&self.root))?;
-                let replaced_by = change.new_bytes.as_deref().map(RevHash::of);
+                let replaced_by = change.new_rev.clone();
                 let archived = self.archive(&change.path, replaced, replaced_by, staged)?;
+                old = Some(archived.hash.clone());
                 staged.archived.push(archived);
             }
             // A note's new version is kept too, so another app's edit to it can be undone.
@@ -805,6 +884,11 @@ impl Store {
                 },
                 None => Step::Remove { target },
             });
+            staged.changed.push(Changed {
+                path: change.path,
+                old,
+                new: change.new_rev,
+            });
         }
         Ok(())
     }
@@ -817,12 +901,12 @@ impl Store {
         bin: &BinChange,
         effects: &SyncEffects,
         actor: &Actor,
-    ) -> Result<Option<i64>> {
+    ) -> Result<Option<(i64, Before)>> {
         if staged.steps.is_empty() {
             self.state.record_sync(effects)?;
             return Ok(None);
         }
-        let steps = serde_json::to_string(&staged.steps).map_err(io::Error::other)?;
+        let steps = steps_json(&staged.steps)?;
         let op = OpRecord {
             archived: &staged.archived,
             heads: &staged.heads,
@@ -832,7 +916,8 @@ impl Store {
             log: &staged.log,
             sync: effects,
         };
-        Ok(Some(self.state.begin_op(&steps, &op, actor)?))
+        let before = self.state.before(&op)?;
+        Ok(Some((self.state.begin_op(&steps, &op, actor)?, before)))
     }
 
     fn apply(&mut self, prepared: &Prepared) -> Result<()> {
@@ -844,12 +929,23 @@ impl Store {
 
     // Finishes ops interrupted by a crash, then drops temp files of uncommitted ones. A
     // rename op refused now goes back rather than keep the vault shut; the next startup pass
-    // tries it again and logs it.
+    // tries it again and logs it. Steps a later write took the place of are left out.
     fn recover(&mut self) -> Result<()> {
         for (op_id, steps) in self.state.pending_ops()? {
-            let steps: Vec<Step> = serde_json::from_str(&steps)
+            let journaled: Vec<Step> = serde_json::from_str(&steps)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            let prepared = Prepared { op_id, steps };
+            let mut steps = Vec::new();
+            for step in journaled {
+                if !self.is_superseded(&step)? {
+                    steps.push(step);
+                }
+            }
+            let prepared = Prepared {
+                op_id,
+                steps,
+                changed: Vec::new(),
+                before: Before::default(),
+            };
             match self.apply(&prepared) {
                 Err(_) if prepared.steps.iter().all(Step::is_rename) => {
                     self.undo_renames(&prepared)?;
@@ -859,6 +955,23 @@ impl Store {
         }
         clear_dir(&self.staging)?;
         Ok(())
+    }
+
+    // Whether a note's head is no longer what a journaled step leaves there, as the note was
+    // written since. Other files have no head to tell by.
+    fn is_superseded(&self, step: &Step) -> Result<bool> {
+        let left = match step {
+            Step::Publish { temp, .. } => match read_existing(&self.root.join(temp))? {
+                Some(bytes) => Some(RevHash::of(&bytes)),
+                None => return Ok(false),
+            },
+            Step::Remove { .. } => None,
+            Step::Rename(_) => return Ok(false),
+        };
+        match exact(step.target()).filter(VaultPath::is_note) {
+            Some(path) => Ok(self.state.head(&path)? != left),
+            None => Ok(false),
+        }
     }
 
     // Drops history and Bin batches past retention as of `now`, then their unused blobs.
@@ -1062,13 +1175,18 @@ impl Store {
 
     // Undoes a failed op's staged files and the history blobs it created.
     fn discard(&self, staged: &Staged) {
-        for step in &staged.steps {
+        self.drop_temps(&staged.steps);
+        for blob in &staged.created_blobs {
+            let _ = fs::remove_file(blob);
+        }
+    }
+
+    // Removes the temp files `steps` never published.
+    fn drop_temps(&self, steps: &[Step]) {
+        for step in steps {
             if let Step::Publish { temp, .. } = step {
                 let _ = fs::remove_file(self.root.join(temp));
             }
-        }
-        for blob in &staged.created_blobs {
-            let _ = fs::remove_file(blob);
         }
     }
 
@@ -1076,6 +1194,10 @@ impl Store {
         let relative = path.strip_prefix(&self.root).map_err(io::Error::other)?;
         Ok(relative.to_string_lossy().into_owned())
     }
+}
+
+fn steps_json(steps: &[Step]) -> Result<String> {
+    Ok(serde_json::to_string(steps).map_err(io::Error::other)?)
 }
 
 // A vault file and its hash. Lock-free: files are only ever replaced atomically.
@@ -2047,6 +2169,293 @@ mod tests {
         let writer = VaultWriter::open(dir.path()).unwrap();
         assert_moved(&writer);
         assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    fn prepare(
+        writer: &mut VaultWriter,
+        changes: Vec<Change>,
+        bin: &BinChange,
+        effects: &SyncEffects,
+    ) -> Prepared {
+        let prepared = writer.store.prepare(changes, bin, effects, &human());
+        prepared.unwrap().1.unwrap()
+    }
+
+    // Runs `prepared` with a folder where `at` is to be removed, which fails that step, then
+    // puts the file back.
+    fn fail_at(writer: &mut VaultWriter, prepared: &Prepared, bin: &BinChange, at: &str) {
+        let file = writer.store.root.join(at);
+        let bytes = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(writer.store.apply_or_undo(prepared, bin).is_err());
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, bytes).unwrap();
+    }
+
+    fn assert_not_moved(writer: &VaultWriter) {
+        assert_eq!(writer.read(&note("a.md")).unwrap().0, b"A\n");
+        assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"[[a]]\n");
+        assert!(!writer.store.root.join("moved").exists());
+        let heads = writer.heads().unwrap();
+        assert_eq!(heads.get("a.md"), Some(&RevHash::of(b"A\n")));
+        assert_eq!(heads.get("ref.md"), Some(&RevHash::of(b"[[a]]\n")));
+        assert_eq!(heads.len(), 2);
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+        assert!(staging_is_empty(&writer.store.root));
+    }
+
+    #[test]
+    fn a_commit_failing_on_its_last_file_puts_the_others_back() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let bin = BinChange::None;
+        let prepared = prepare(&mut writer, changes, &bin, &SyncEffects::default());
+        fail_at(&mut writer, &prepared, &bin, "a.md");
+        assert_not_moved(&writer);
+        drop(writer);
+
+        let mut writer = VaultWriter::open(dir.path()).unwrap();
+        assert_not_moved(&writer);
+        let changes = move_changes(&writer);
+        writer.commit(changes, &human()).unwrap();
+        assert_moved(&writer);
+    }
+
+    #[test]
+    fn crash_while_undoing_a_failed_commit_finishes_the_undo() {
+        // Before any file is put back, and after the first of two.
+        for undone in [0, 1] {
+            let (dir, mut writer) = setup();
+            seed_for_move(&mut writer);
+            let changes = move_changes(&writer);
+            let bin = BinChange::None;
+            let prepared = prepare(&mut writer, changes, &bin, &SyncEffects::default());
+            for step in &prepared.steps[..2] {
+                step.apply(&writer.store.root).unwrap();
+            }
+            let undo = writer.store.begin_undo(&prepared, &bin).unwrap();
+            assert_eq!(undo.len(), 2);
+            for step in &undo[..undone] {
+                step.apply(&writer.store.root).unwrap();
+            }
+            drop(writer);
+            assert_not_moved(&VaultWriter::open(dir.path()).unwrap());
+        }
+    }
+
+    #[test]
+    fn undoing_a_commit_leaves_what_another_app_wrote_meanwhile() {
+        let (dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let bin = BinChange::None;
+        let prepared = prepare(&mut writer, changes, &bin, &SyncEffects::default());
+        for step in &prepared.steps[..2] {
+            step.apply(&writer.store.root).unwrap();
+        }
+        fs::write(dir.path().join("ref.md"), "Theirs\n").unwrap();
+        fail_at(&mut writer, &prepared, &bin, "a.md");
+        assert_eq!(writer.read(&note("ref.md")).unwrap().0, b"Theirs\n");
+        assert_eq!(writer.read(&note("a.md")).unwrap().0, b"A\n");
+        assert!(writer.read(&note("moved/a.md")).is_err());
+    }
+
+    // The new page stays while the old one's text can't be put back.
+    #[test]
+    fn an_undo_that_cannot_restore_a_page_keeps_its_copy() {
+        let (_dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let changes = move_changes(&writer);
+        let bin = BinChange::None;
+        let prepared = prepare(&mut writer, changes, &bin, &SyncEffects::default());
+        for step in &prepared.steps {
+            step.apply(&writer.store.root).unwrap();
+        }
+        let blob = writer.store.history_dir.join(RevHash::of(b"A\n").as_str());
+        fs::remove_file(blob).unwrap();
+        let undo = writer.store.begin_undo(&prepared, &bin).unwrap();
+        writer.store.finish_undo(&prepared, &undo).unwrap();
+        assert_moved(&writer);
+        assert!(writer.store.state.pending_ops().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_move_leaves_no_trace_in_the_devices_sync_state() {
+        use crate::sync::client_state;
+        use crate::sync::effects::Base;
+
+        let (_dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let base = |text: &[u8], seq| Base {
+            hash: RevHash::of(text),
+            seq,
+        };
+        let conn = writer.state().conn();
+        client_state::set_base(conn, "a.md", Some(&base(b"A\n", 1))).unwrap();
+        client_state::set_base(conn, "gone.md", Some(&base(b"G\n", 2))).unwrap();
+        // An earlier move, still queued.
+        let earlier = SyncEffects {
+            moves: vec![(note("gone.md"), note("moved/a.md"))],
+            queue_moves: true,
+            ..SyncEffects::default()
+        };
+        writer.state_mut().record_sync(&earlier).unwrap();
+        let queued = client_state::pending_moves(writer.state().conn()).unwrap();
+        let bases = client_state::bases(writer.state().conn()).unwrap();
+        assert_eq!((queued.len(), bases.len()), (1, 2));
+        writer.mark_external("a.md").unwrap();
+
+        let changes = move_changes(&writer);
+        let bin = BinChange::None;
+        let effects = SyncEffects {
+            moves: vec![(note("a.md"), note("moved/a.md"))],
+            queue_moves: true,
+            bases: vec![(note("ref.md"), Some(base(b"[[moved/a]]\n", 3)))],
+        };
+        let prepared = prepare(&mut writer, changes, &bin, &effects);
+        let conn = writer.state().conn();
+        assert_eq!(client_state::pending_moves(conn).unwrap().len(), 2);
+        fail_at(&mut writer, &prepared, &bin, "a.md");
+        let conn = writer.state().conn();
+        assert_eq!(client_state::pending_moves(conn).unwrap(), queued);
+        assert_eq!(client_state::bases(conn).unwrap(), bases);
+        // The flag for outside text stays with the page.
+        assert!(writer.is_external("a.md").unwrap());
+        assert!(!writer.is_external("moved/a.md").unwrap());
+    }
+
+    #[test]
+    fn a_failed_commit_is_never_in_a_servers_log() {
+        let (_dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let files = [note("a.md"), note("ref.md")];
+        writer.serve_sync("epoch", &files).unwrap();
+        let live = log::live(writer.state().conn()).unwrap();
+        let changes = move_changes(&writer);
+        let bin = BinChange::None;
+        let effects = SyncEffects {
+            moves: vec![(note("a.md"), note("moved/a.md"))],
+            ..SyncEffects::default()
+        };
+        let prepared = prepare(&mut writer, changes, &bin, &effects);
+        assert_eq!(log::max_seq(writer.state().conn()).unwrap(), 5);
+        fail_at(&mut writer, &prepared, &bin, "a.md");
+        let conn = writer.state().conn();
+        assert_eq!(log::max_seq(conn).unwrap(), 2);
+        assert_eq!(log::live(conn).unwrap(), live);
+    }
+
+    #[test]
+    fn a_failed_move_to_or_from_the_bin_leaves_the_bin_as_it_was() {
+        let (_dir, mut writer) = setup();
+        seed_for_move(&mut writer);
+        let binned = |path: &str, text: &[u8]| Binned {
+            path: note(path),
+            hash: RevHash::of(text),
+            title: "Title".to_owned(),
+            top: true,
+        };
+        let delete = |path: &str, text: &[u8]| Change::Delete {
+            path: note(path),
+            expected: RevHash::of(text),
+            op: None,
+        };
+        let add = BinChange::Add(vec![binned("a.md", b"A\n")]);
+        let changes = vec![delete("a.md", b"A\n")];
+        let prepared = prepare(&mut writer, changes, &add, &SyncEffects::default());
+        assert_eq!(writer.bin().unwrap().len(), 1);
+        fail_at(&mut writer, &prepared, &add, "a.md");
+        assert!(writer.bin().unwrap().is_empty());
+
+        writer
+            .commit_with_bin(vec![delete("a.md", b"A\n")], &add, &human())
+            .unwrap();
+        let bin = writer.bin().unwrap();
+        let restore = BinChange::Restore(bin[0].batch, vec![(note("a.md"), note("a.md"))]);
+        let changes = vec![create("a.md", b"A\n"), delete("ref.md", b"[[a]]\n")];
+        let prepared = prepare(&mut writer, changes, &restore, &SyncEffects::default());
+        assert!(writer.bin().unwrap().is_empty());
+        fail_at(&mut writer, &prepared, &restore, "ref.md");
+        assert_eq!(writer.bin().unwrap(), bin);
+        assert!(writer.read(&note("a.md")).is_err());
+    }
+
+    // A pending op left behind while the vault went on being written.
+    #[test]
+    fn a_pending_save_or_delete_never_replaces_a_later_save() {
+        let path = note("a.md");
+        let changes = |rev: &RevHash| {
+            let write = Change::Write {
+                path: note("a.md"),
+                bytes: b"two\n".to_vec(),
+                expected: Some(rev.clone()),
+                op: None,
+            };
+            let delete = Change::Delete {
+                path: note("a.md"),
+                expected: rev.clone(),
+                op: None,
+            };
+            [write, delete]
+        };
+        for pending in 0..2 {
+            let (dir, mut writer) = setup();
+            let rev = writer.write(&path, b"one\n", None, &human()).unwrap();
+            let change = changes(&rev)[pending].clone();
+            let bin = BinChange::None;
+            prepare(&mut writer, vec![change], &bin, &SyncEffects::default());
+            writer
+                .write(&path, b"three\n", Some(&rev), &human())
+                .unwrap();
+            drop(writer);
+
+            let writer = VaultWriter::open(dir.path()).unwrap();
+            assert_eq!(writer.read(&path).unwrap().0, b"three\n");
+            assert!(writer.store.state.pending_ops().unwrap().is_empty());
+            assert!(staging_is_empty(dir.path()));
+        }
+    }
+
+    // `work`'s result with `folder` refusing changes; `None` as root, who may write anyway.
+    #[cfg(unix)]
+    fn with_locked_folder<T>(folder: &Path, work: impl FnOnce() -> T) -> Option<T> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let set = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        set(0o555);
+        let writable = fs::write(folder.join("probe"), "").is_ok();
+        let result = (!writable).then(work);
+        set(0o755);
+        result
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_save_is_never_replayed_and_the_vault_still_opens() {
+        let (dir, mut writer) = setup();
+        let path = note("work/plan.md");
+        let first = writer.write(&path, b"one\n", None, &human()).unwrap();
+        let opened = with_locked_folder(&dir.path().join("work"), || {
+            assert!(
+                writer
+                    .write(&path, b"two\n", Some(&first), &human())
+                    .is_err()
+            );
+            assert_eq!(writer.heads().unwrap().get("work/plan.md"), Some(&first));
+            VaultWriter::open(dir.path()).map(drop)
+        });
+        let Some(opened) = opened else {
+            return;
+        };
+        assert!(opened.is_ok(), "{opened:?}");
+        writer
+            .write(&path, b"two\nthree\n", Some(&first), &human())
+            .unwrap();
+        drop(writer);
+        let writer = VaultWriter::open(dir.path()).unwrap();
+        assert_eq!(writer.read(&path).unwrap().0, b"two\nthree\n");
     }
 
     fn renames(pairs: &[(&str, &str)]) -> Vec<Move> {

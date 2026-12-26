@@ -46,11 +46,12 @@ pub(crate) fn pruned_through(conn: &Connection) -> Result<i64> {
         .unwrap_or(0))
 }
 
+// The newest `seq` ever logged, even once its row is pruned.
 pub(crate) fn max_seq(conn: &Connection) -> Result<i64> {
-    let seq = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes", [], |row| {
+    let seq: i64 = conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes", [], |row| {
         row.get(0)
     })?;
-    Ok(seq)
+    Ok(seq.max(pruned_through(conn)?))
 }
 
 // Drops the rows after `seq`, of a commit undone before any client could read them.
@@ -122,7 +123,8 @@ pub(crate) fn live(conn: &Connection) -> Result<HashMap<String, RevHash>> {
 // Records the newest dropped `seq`, so clients behind it resync.
 pub(crate) fn prune(conn: &mut Connection, cutoff: i64) -> Result<Vec<RevHash>> {
     let tx = conn.transaction()?;
-    let expired = "FROM changes c WHERE
+    // SQLite's DELETE takes an alias only with AS.
+    let expired = "FROM changes AS c WHERE
         EXISTS (SELECT 1 FROM changes n WHERE n.path = c.path AND n.seq > c.seq AND n.committed_at < ?1)
         OR (c.deleted = 1 AND c.committed_at < ?1
             AND c.seq = (SELECT MAX(d.seq) FROM changes d WHERE d.path = c.path))";
@@ -174,4 +176,118 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> 
         [key, value],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::store::state_db::StateDb;
+    use crate::{Actor, ActorKind, Vault, VaultError, VaultPath};
+
+    // A log of `(path, content, committed_at)` rows; `None` content is a tombstone.
+    fn logged(rows: &[(&str, Option<&str>, i64)]) -> (tempfile::TempDir, StateDb) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        let tx = db.conn_mut().transaction().unwrap();
+        for &(path, content, at) in rows {
+            let row = Logged {
+                path: path.to_owned(),
+                hash: content.map(|text| RevHash::of(text.as_bytes())),
+                renamed_from: None,
+            };
+            append(&tx, &[row], at).unwrap();
+        }
+        tx.commit().unwrap();
+        (dir, db)
+    }
+
+    fn seqs(conn: &Connection) -> Vec<i64> {
+        let mut statement = conn
+            .prepare("SELECT seq FROM changes ORDER BY seq")
+            .unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.map(rusqlite::Result::unwrap).collect()
+    }
+
+    #[test]
+    fn prune_drops_only_versions_replaced_and_deletions_made_before_the_cutoff() {
+        let (_dir, mut db) = logged(&[
+            ("replaced-before.md", Some("old"), 10),
+            ("replaced-at.md", Some("still needed"), 10),
+            ("deleted-before.md", Some("shared"), 10),
+            ("deleted-at.md", Some("deleted at"), 10),
+            ("untouched.md", Some("shared"), 10),
+            ("replaced-before.md", Some("new"), 99),
+            ("replaced-at.md", Some("newer"), 100),
+            ("deleted-before.md", None, 99),
+            ("deleted-at.md", None, 100),
+        ]);
+
+        let unused = prune(db.conn_mut(), 100).unwrap();
+
+        assert_eq!(unused, [RevHash::of(b"old")]);
+        assert_eq!(seqs(db.conn()), [2, 4, 5, 6, 7, 9]);
+        // Clients behind the newest dropped row must resync.
+        assert_eq!(pruned_through(db.conn()).unwrap(), 8);
+    }
+
+    #[test]
+    fn pruning_the_newest_row_resyncs_only_the_devices_behind_it() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, cache) = (home.path().join("vault"), home.path().join("cache"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        let actor = Actor::new("alice", ActorKind::Sync);
+        let page = |path: &str| VaultPath::parse(path).unwrap();
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        vault
+            .save(&page("kept.md"), b"kept\n", None, &actor)
+            .unwrap();
+        let rev = vault
+            .save(&page("gone.md"), b"gone\n", None, &actor)
+            .unwrap();
+        let writer = vault.writer_mut().unwrap();
+        writer.delete(&page("gone.md"), &rev, &actor).unwrap();
+        let conn = vault.writer().unwrap().state().conn();
+        conn.execute("UPDATE changes SET committed_at = 1", [])
+            .unwrap();
+        drop(vault);
+
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        let epoch = vault.sync_manifest(0, None).unwrap().epoch;
+
+        // The deletion at seq 3 was the newest row.
+        let first = vault.sync_manifest(3, Some(&epoch)).unwrap();
+        assert_eq!((first.full, first.seq, first.entries.len()), (false, 3, 0));
+        let next = vault.sync_manifest(first.seq, Some(&epoch)).unwrap();
+        assert_eq!((next.full, next.seq), (false, 3));
+        assert!(matches!(
+            vault.sync_manifest(2, Some(&epoch)),
+            Err(VaultError::ResyncRequired),
+        ));
+        assert_eq!(vault.sync_manifest(0, None).unwrap().seq, 3);
+
+        vault.save(&page("new.md"), b"new\n", None, &actor).unwrap();
+        let after = vault.sync_manifest(3, Some(&epoch)).unwrap();
+        let entries: Vec<_> = after
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.seq))
+            .collect();
+        assert_eq!(entries, [("new.md", 4)]);
+    }
+
+    #[test]
+    fn prune_with_nothing_expired_asks_no_client_to_resync() {
+        let (_dir, mut db) = logged(&[("a.md", Some("one"), 10), ("a.md", Some("two"), 100)]);
+
+        assert_eq!(prune(db.conn_mut(), 100).unwrap(), Vec::<RevHash>::new());
+
+        assert_eq!(seqs(db.conn()), [1, 2]);
+        assert_eq!(pruned_through(db.conn()).unwrap(), 0);
+    }
 }

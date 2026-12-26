@@ -61,6 +61,36 @@ fn an_image_after_a_toggle_or_callout_in_a_list_item_stays_a_picture() {
     }
 }
 
+// Past the end of the list, the sub-item's indent makes it code, not an item.
+#[test]
+fn an_image_in_a_sub_item_after_a_toggle_or_callout_stays_a_picture() {
+    for block in [
+        "<details>\n    <summary>A</summary>\n        Text.\n    </details>",
+        "<aside>\n    Tip.\n    </aside>",
+    ] {
+        for sub_item in ["- Sub ![a](x.png)", "- Sub\n        \n        ![a](x.png)"] {
+            let body = body_with_a_picture(&format!(
+                "# Home\n\n- One\n    {block}\n    \n    {sub_item}\n"
+            ));
+            let json = md_codec::parse_to_json(&body);
+            assert!(json.contains("\"fileEmbed\""), "no picture:\n{body}");
+        }
+    }
+}
+
+// Neither block's lines lose their indent, so the picture mustn't keep one.
+#[test]
+fn an_image_in_a_block_kept_as_written_stays_a_picture() {
+    for page in [
+        "- One\n    <aside>Tip\n    \n    ![a](x.png)\n    </aside>\n",
+        "<details>\n    Text.\n    \n    ![a](x.png)\n</details>\n",
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{page}"));
+        let json = md_codec::parse_to_json(&body);
+        assert!(json.contains("\"fileEmbed\""), "no picture:\n{body}");
+    }
+}
+
 // Wider than a format width can be.
 #[test]
 fn an_image_in_a_very_deep_list_item_is_imported() {

@@ -160,15 +160,22 @@ fn without_properties<'a, 'b>(lines: &'b [&'a str], cells: &Values) -> &'b [&'a 
 }
 
 // The values a page's leading property lines show for `columns`, the first being the title's.
+// Read to the first blank line, past the further lines of a long value.
 pub(crate) fn property_values(text: &str, columns: &[String]) -> Values {
     let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
     let (start, heading) = heading(&lines);
     let rest = &lines[start + usize::from(heading.is_some())..];
     let columns = columns.get(1..).unwrap_or_default();
-    rest[blank_count(rest)..]
+    let known = |line| property_line(line).filter(|(key, _)| columns.iter().any(|c| c == key));
+    let block = &rest[blank_count(rest)..];
+    // A block starting with anything else is the page's own text.
+    if block.first().copied().and_then(known).is_none() {
+        return Values::new();
+    }
+    block
         .iter()
-        .map_while(|line| property_line(line))
-        .take_while(|(key, _)| columns.iter().any(|column| column == key))
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| known(line))
         .map(|(key, value)| (key.to_owned(), value.trim_end().to_owned()))
         .collect()
 }

@@ -58,16 +58,34 @@ pub(crate) fn match_rows(rows: &[Entry], pages: &[Entry]) -> Vec<Option<usize>> 
     matched
 }
 
-// Higher for fewer columns only one side has, then for more equal values. Values such as
-// links are written differently on each side.
-fn score(row: &Values, page: &Values) -> (Reverse<usize>, usize) {
-    let shared = page
-        .keys()
-        .filter(|&column| row.contains_key(column))
-        .count();
-    let equal = page
-        .iter()
-        .filter(|&(column, value)| row.get(column) == Some(value))
-        .count();
-    (Reverse(row.len() + page.len() - 2 * shared), equal)
+// Higher for, in turn:
+// - Fewer page lines naming a column the row leaves empty.
+// - More equal values.
+// - Fewer row values the page has no line for, as some are never written.
+fn score(row: &Values, page: &Values) -> (Reverse<usize>, usize, Reverse<usize>) {
+    let (mut shared, mut equal) = (0, 0);
+    for (column, value) in page {
+        if let Some(cell) = row.get(column) {
+            shared += 1;
+            equal += usize::from(cell == value || link_names(cell) == link_names(value));
+        }
+    }
+    (
+        Reverse(page.len() - shared),
+        equal,
+        Reverse(row.len() - shared),
+    )
+}
+
+// `value` with each page link cut to its file name, as each file writes the path from its own
+// folder.
+fn link_names(value: &str) -> String {
+    let parts: Vec<&str> = value
+        .split('(')
+        .map(|part| match part.find(".md)") {
+            Some(end) => &part[part[..end].rfind('/').map_or(0, |slash| slash + 1)..],
+            None => part,
+        })
+        .collect();
+    parts.join("(")
 }

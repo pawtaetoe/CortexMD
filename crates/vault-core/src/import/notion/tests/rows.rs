@@ -219,6 +219,100 @@ fn a_row_with_more_links_than_another_keeps_its_own_page() {
     }
 }
 
+// The owner of the row each page's properties came from, found by the page's body.
+fn assert_owners(f: &Fixture) {
+    for page in [STANDUP, STANDUP_2] {
+        let owner = match f.body(page).contains("Ann's notes") {
+            true => "Ann",
+            false => "Bob",
+        };
+        assert_eq!(f.property(page, "owner"), Some(value(owner)), "{page}");
+    }
+}
+
+// No page writes a line for Button, and Zed's row has no page.
+#[test]
+fn a_row_without_a_page_does_not_take_one_for_having_fewer_columns() {
+    let ann = "Standup,Done,Ann,made by a button";
+    let zed = "Standup,Todo,Zed,";
+    for rows in [[ann, zed], [zed, ann]] {
+        let mut f = fixture();
+        f.import_log(
+            &format!("Name,Status,Owner,Button\n{}\n{}\n", rows[0], rows[1]),
+            &[(
+                "Standup",
+                HOME_ID,
+                "# Standup\n\nStatus: Done\nOwner: Ann\n\nAnn's notes.\n",
+            )],
+        );
+
+        let page = [STANDUP, STANDUP_2]
+            .into_iter()
+            .find(|page| f.body(page).contains("Ann's notes"))
+            .unwrap();
+        assert_eq!(f.property(page, "owner"), Some(value("Ann")));
+    }
+}
+
+// The second line of Notes is in the page too, before the columns that tell the rows apart.
+#[test]
+fn rows_with_two_line_values_starting_alike_keep_their_own_pages() {
+    for (ann, bob) in [(HOME_ID, CHILD_ID), (CHILD_ID, HOME_ID)] {
+        let mut f = fixture();
+        f.import_log(
+            "Name,Notes,Owner,Room\n\
+             Standup,\"Agenda\nAnn two\",Ann,Blue\n\
+             Standup,\"Agenda\nBob two\",Bob,\n",
+            &[
+                (
+                    "Standup",
+                    ann,
+                    "# Standup\n\nNotes: Agenda\nAnn two\nOwner: Ann\nRoom: Blue\n\nAnn's notes.\n",
+                ),
+                (
+                    "Standup",
+                    bob,
+                    "# Standup\n\nNotes: Agenda\nBob two\nOwner: Bob\n\nBob's notes.\n",
+                ),
+            ],
+        );
+
+        assert_owners(&f);
+    }
+}
+
+#[test]
+fn rows_differing_only_in_a_link_keep_their_own_pages() {
+    for (ann, bob) in [(HOME_ID, CHILD_ID), (CHILD_ID, HOME_ID)] {
+        let mut f = fixture();
+        f.import_log(
+            "Name,Project\n\
+             Standup,Site (Projects/Site.md)\n\
+             Standup,App (Projects/App.md)\n",
+            &[
+                (
+                    "Standup",
+                    ann,
+                    "# Standup\n\nProject: Site (../Projects/Site.md)\n\nAnn's notes.\n",
+                ),
+                (
+                    "Standup",
+                    bob,
+                    "# Standup\n\nProject: App (../Projects/App.md)\n\nBob's notes.\n",
+                ),
+            ],
+        );
+
+        for page in [STANDUP, STANDUP_2] {
+            let project = match f.body(page).contains("Ann's notes") {
+                true => "Site (Projects/Site.md)",
+                false => "App (Projects/App.md)",
+            };
+            assert_eq!(f.property(page, "project"), Some(value(project)), "{page}");
+        }
+    }
+}
+
 // Notion writes no line for an empty cell, nor for the title, so these are the page's own.
 #[test]
 fn a_first_line_like_a_property_the_row_hasnt_got_stays_in_the_page() {

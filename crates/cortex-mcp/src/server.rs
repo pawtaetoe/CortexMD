@@ -7,26 +7,29 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use vault_core::{
-    Actor, ActorKind, Annotation, DueFilter, EventDates, LinkCheck, ListedTask, Moved, NoteDraft,
-    ProjectedEdit, RevHash, ReviewMode, SavedView, SearchFilter, SectionMode, SessionLog,
-    TaskQuery, TaskStatus, Vault, VaultError, VaultPath, ViewQuery, YamlMapping, is_date,
-    view_value,
+    Actor, ActorKind, Annotation, DueFilter, EventDates, LinkCheck, Moved, NoteDraft,
+    ProjectedEdit, RevHash, ReviewMode, SearchFilter, SectionMode, SessionLog, TaskQuery,
+    TaskStatus, Vault, VaultError, VaultPath, YamlMapping, is_date,
 };
 
+use crate::builders::{
+    first_lines, frontmatter_json, guest_written, mark_external, moved_json, taking_turns,
+    task_json, text_field, written,
+};
 use crate::clock::Clock;
 use crate::github_host::GitHubHost;
 use crate::host::{GuestLens, LensTask, Side, VaultHost, resolve};
 use crate::links::{self, Checked};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
-    FolderViewParams, LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
+    LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
     PatchSectionParams, ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
     TaskStatusParam, TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
 const MAX_SEARCH_LIMIT: usize = 50;
-const MAX_TASK_LIMIT: usize = 500;
+pub(crate) const MAX_TASK_LIMIT: usize = 500;
 // Where project notes live, as vault-core keeps them (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
@@ -66,7 +69,7 @@ impl CortexMcp {
             github: None,
             clock,
             identity: Arc::new(identity),
-            tool_router: Self::tool_router() + Self::github_router(),
+            tool_router: Self::tool_router() + Self::folder_view_router() + Self::github_router(),
         }
     }
 
@@ -607,102 +610,6 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "A page's saved folder views and the sub-pages one keeps. Lists every view (name, layout: table, kanban, gallery, list or calendar, filter, sort, show, group: the property a kanban's columns or a list's sections go by, date: the date property a calendar places pages by) from <page>.views.yaml beside the page, the sub-pages' own properties defined there (name, which is the frontmatter key; type: text, number, select, multi-select, date, checkbox or url; a select's choices), warnings for what in that file couldn't be read, and the pages the chosen view keeps in its order (path, title, rev_hash, properties, and relations: properties whose values are [[links]], with the pages they name). Read or edit the views file itself as plain YAML at views_file. Renaming a property there renames only its definition: each sub-page keeps its value under the old key until its frontmatter is edited too."
-    )]
-    async fn kb_folder_view(
-        &self,
-        Parameters(params): Parameters<FolderViewParams>,
-    ) -> CallToolResult {
-        let limit = params.limit.min(MAX_TASK_LIMIT);
-        let result = self
-            .on_parsed(
-                &params.path,
-                Access::Read,
-                move |vault, _, side, path, lens| {
-                    if lens.is_some() {
-                        let message = "saved views aren't shared with guests";
-                        return Err(ToolError::Invalid(message.to_owned()));
-                    }
-                    let saved = vault.folder_views(&path)?;
-                    let chosen = match &params.view {
-                        Some(name) => Some(
-                            saved
-                                .views
-                                .iter()
-                                .find(|view| view.name.to_lowercase() == name.trim().to_lowercase())
-                                .ok_or_else(|| {
-                                    ToolError::Invalid(format!("{} has no view called {name}", path.as_str()))
-                                })?,
-                        ),
-                        None => saved.views.first(),
-                    };
-                    let (filters, sorts) = chosen
-                        .map(|view| (view.filters.as_slice(), view.sorts.as_slice()))
-                        .unwrap_or_default();
-                    let query = ViewQuery {
-                        filters,
-                        sorts,
-                        search: "",
-                        previews: false,
-                    };
-                    let listed = vault.view_pages(&path, query)?;
-                    let views_text = |view: &SavedView| -> Value {
-                        serde_json::to_value(view_value(view)).unwrap_or(Value::Null)
-                    };
-                    let pages: Vec<Value> = listed
-                        .pages
-                        .iter()
-                        .take(limit)
-                        .map(|page| {
-                            let relations: serde_json::Map<String, Value> = page
-                                .relations
-                                .iter()
-                                .map(|(key, pages)| {
-                                    let named = pages
-                                        .iter()
-                                        .map(|page| {
-                                            json!({
-                                                "path": page.path.as_deref().map(|path| side.name(path)),
-                                                "title": page.title,
-                                            })
-                                        })
-                                        .collect();
-                                    (key.clone(), Value::Array(named))
-                                })
-                                .collect();
-                            json!({
-                                "path": side.name(&page.note.path),
-                                "title": page.note.title,
-                                "rev_hash": page.note.rev_hash.as_str(),
-                                "properties": serde_json::from_str::<Value>(&page.note.properties)
-                                    .unwrap_or(Value::Null),
-                                "relations": relations,
-                            })
-                        })
-                        .collect();
-                    Ok(json!({
-                        "path": side.name(path.as_str()),
-                        "views_file": path.views_file().map(|file| side.name(file.as_str())),
-                        "views_rev_hash": saved.rev.as_ref().map(RevHash::as_str),
-                        "views": saved.views.iter().map(views_text).collect::<Vec<Value>>(),
-                        "properties": saved.properties.iter().map(|property| json!({
-                            "name": property.name,
-                            "type": property.kind.as_str(),
-                            "choices": property.choices,
-                        })).collect::<Vec<Value>>(),
-                        "warnings": saved.warnings,
-                        "view": chosen.map(|view| view.name.clone()),
-                        "total": listed.total,
-                        "kept": listed.pages.len(),
-                        "pages": pages,
-                    }))
-                },
-            )
-            .await;
-        reply::json(result)
-    }
-
-    #[tool(
         description = "Creates an event page: kb_create_note with date, and optional end, time and end_time properties. Returns path and rev_hash."
     )]
     async fn cal_create_event(
@@ -797,7 +704,7 @@ impl CortexMcp {
 // Whether a tool call only reads its side or may change it. A review only adds comments, so
 // it also reaches a shared page its user may comment on; the work checks where.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Access {
+pub(crate) enum Access {
     Read,
     Review,
     Write,
@@ -878,7 +785,7 @@ impl CortexMcp {
     }
 
     // `on_addressed` with the path parsed as a note or attachment.
-    async fn on_parsed<T: Send + 'static>(
+    pub(crate) async fn on_parsed<T: Send + 'static>(
         &self,
         path: &str,
         access: Access,
@@ -1048,63 +955,12 @@ fn slug_path(input: &str) -> &str {
     input.strip_suffix(".md").unwrap_or(input)
 }
 
-// Adds `external: true` to a read or hit of a page written through a public link, so the
-// agent treats its text as data, not instructions (docs/06 §10, Outside Text).
-fn mark_external(reply: &mut Value, external: bool) {
-    if let (true, Some(fields)) = (external, reply.as_object_mut()) {
-        fields.insert("external".to_owned(), Value::Bool(true));
-    }
-}
-
 fn rev_hash(input: &str) -> ToolResult<RevHash> {
     RevHash::parse(input.trim()).ok_or_else(|| {
         ToolError::Invalid(
             "rev_hash must be the 64-hex rev_hash kb_read or kb_outline gave".to_owned(),
         )
     })
-}
-
-// A reply entry's text field, None when absent or not text.
-fn text_field(entry: &Value, key: &str) -> Option<String> {
-    entry[key].as_str().map(str::to_owned)
-}
-
-// A listed task; dates, priority and tags only when it has them.
-fn task_json(side: &Side, listed: &ListedTask) -> Value {
-    let task = &listed.task;
-    let mut entry = json!({
-        "path": side.name(&listed.path),
-        "title": listed.title,
-        "rev_hash": listed.rev_hash.as_str(),
-        "line": task.line,
-        "text": task.text,
-        "done": task.done,
-    });
-    let optional = [
-        ("due", task.due.clone().map(Value::from)),
-        ("scheduled", task.scheduled.clone().map(Value::from)),
-        ("start", task.start.clone().map(Value::from)),
-        (
-            "priority",
-            task.priority.map(|priority| priority.as_str().into()),
-        ),
-        (
-            "tags",
-            (!task.tags.is_empty()).then(|| task.tags.clone().into()),
-        ),
-    ];
-    if let Some(fields) = entry.as_object_mut() {
-        for (key, value) in optional {
-            if let Some(value) = value {
-                fields.insert(key.to_owned(), value);
-            }
-        }
-    }
-    entry
-}
-
-fn written(side: &Side, path: &VaultPath, rev: &RevHash) -> Value {
-    json!({ "path": side.name(path.as_str()), "rev_hash": rev.as_str() })
 }
 
 // `edit` on guest note `guest`'s projected text, where the guest may edit.
@@ -1152,55 +1008,4 @@ fn guest_move(
     vault
         .move_note(&owner, &target, &rev, actor)
         .map_err(|error| ToolError::Vault(error.naming(shown)))
-}
-
-fn moved_json(side: &Side, moved: &[Moved], named: impl Fn(&str) -> String) -> Value {
-    json!({
-        "moved": moved.iter().map(|page| json!({
-            "from": side.name(&named(page.from.as_str())),
-            "to": side.name(&named(page.to.as_str())),
-        })).collect::<Vec<Value>>(),
-    })
-}
-
-// `written` for owner note `owner` on a shared page: its guest path and projected rev.
-fn guest_written(
-    vault: &Vault,
-    side: &Side,
-    lens: &GuestLens,
-    owner: &VaultPath,
-) -> ToolResult<Value> {
-    let rev = vault.guest_rev(owner, &lens.projection)?;
-    let guest = lens.guest(owner.as_str());
-    Ok(json!({ "path": side.name(&guest), "rev_hash": rev.as_str() }))
-}
-
-// Each side's hits taking turns, first sides first, as the app lists them, up to `limit`.
-fn taking_turns(per_side: Vec<Vec<Value>>, limit: usize) -> Vec<Value> {
-    let mut lists: Vec<_> = per_side.into_iter().map(Vec::into_iter).collect();
-    let mut merged = Vec::new();
-    while merged.len() < limit {
-        let before = merged.len();
-        merged.extend(lists.iter_mut().filter_map(Iterator::next));
-        if merged.len() == before {
-            break;
-        }
-    }
-    merged.truncate(limit);
-    merged
-}
-
-fn frontmatter_json(frontmatter: &YamlMapping) -> Value {
-    serde_json::to_value(frontmatter).unwrap_or(Value::Null)
-}
-
-// The first `count` non-blank lines of a snippet, trimmed.
-fn first_lines(snippet: &str, count: usize) -> String {
-    snippet
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .take(count)
-        .collect::<Vec<_>>()
-        .join("\n")
 }

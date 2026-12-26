@@ -340,16 +340,6 @@ pub struct FoundLink {
     pub redirect: Option<String>,
 }
 
-impl FoundLink {
-    pub fn level(&self) -> LinkLevel {
-        LinkLevel::parse(&self.link.level).unwrap_or(LinkLevel::Read)
-    }
-
-    pub fn scope(&self) -> LinkScope {
-        LinkScope::parse(&self.link.scope).unwrap_or(LinkScope::Invited)
-    }
-}
-
 // Applies `change` to `link`, keeping the rules a link's settings follow together.
 fn apply(link: &mut LinkRow, change: &LinkChange) -> DirectoryResult<bool> {
     let mut ends_sessions = false;

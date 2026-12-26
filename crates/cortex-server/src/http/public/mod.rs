@@ -8,6 +8,8 @@
 // only, so link codes never reach it.
 
 mod api;
+mod comments;
+mod events;
 mod picture;
 mod shell;
 
@@ -15,7 +17,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, OriginalUri, Path, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -58,9 +61,9 @@ pub fn router(state: AppState) -> Router {
         .route("/file", get(api::file))
         .route("/search", get(api::search))
         .route("/linked-from", get(api::linked_from))
-        .route("/comments", post(api::comment))
-        .route("/comments/mine", post(api::own_comments))
-        .route("/events", get(api::events));
+        .route("/comments", post(comments::comment))
+        .route("/comments/mine", post(comments::own_comments))
+        .route("/events", get(events::events));
     Router::new()
         .route("/s/_assets/picture", get(picture::picture))
         .route("/s/_assets/{file}", get(shell::asset))
@@ -270,12 +273,32 @@ impl Linked {
     }
 }
 
-// The request's parts an API route checks its link with.
-pub(super) struct Asking<'a> {
-    pub segment: &'a str,
-    pub headers: &'a HeaderMap,
+// The request's parts an API route checks its link with. Reading them opens no link.
+pub(super) struct Asking {
+    pub segment: String,
+    pub headers: HeaderMap,
     pub socket: SocketAddr,
-    pub uri: &'a Uri,
+    pub uri: Uri,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Asking {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Response> {
+        let Path(segment) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let ConnectInfo(socket) = ConnectInfo::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let Ok(OriginalUri(uri)) = OriginalUri::from_request_parts(parts, state).await;
+        Ok(Self {
+            segment,
+            headers: parts.headers.clone(),
+            socket,
+            uri,
+        })
+    }
 }
 
 // Whether `link` opens for anyone holding it, not only the people it is shared with.
@@ -285,11 +308,11 @@ fn for_anyone(link: &LinkRow) -> bool {
 
 // Opens the link for an API route: `401` with no body while a password link is locked, and
 // POLICY_DENIED for a link only the people it is shared with may open.
-async fn linked(state: &AppState, asking: Asking<'_>, used: Use) -> Result<Linked, Response> {
+async fn linked(state: &AppState, asking: &Asking, used: Use) -> Result<Linked, Response> {
     let opened = open(
         state,
-        asking.segment,
-        (asking.headers, asking.socket, asking.uri),
+        &asking.segment,
+        (&asking.headers, asking.socket, &asking.uri),
         used,
     )
     .await?;
@@ -297,7 +320,7 @@ async fn linked(state: &AppState, asking: Asking<'_>, used: Use) -> Result<Linke
         return Err(ApiError::denied("Open this page in the CortexMD app.").into_response());
     }
     if opened.link.password_hash.is_some() {
-        let unlocked = match session_cookie(asking.headers, &opened.link.link_id) {
+        let unlocked = match session_cookie(&asking.headers, &opened.link.link_id) {
             Some(session) => {
                 let directory = Arc::clone(&state.directory);
                 let (link_id, session) = (opened.link.link_id.clone(), session.to_owned());

@@ -3,7 +3,10 @@
 
 pub mod accounts;
 pub mod agent_host;
+mod agent_tokens;
+mod backup_remotes;
 pub mod client_ip;
+mod devices;
 pub mod directory;
 pub mod events;
 pub mod git;

@@ -8,11 +8,11 @@
 
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{Extension, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream, StreamExt};
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::db::users::UserRow;
 use crate::domain::directory::DeviceSession;
@@ -27,19 +27,11 @@ pub async fn stream(
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     // Subscribed before the standing events are read, so none falls between them.
-    let receiver = state.events.subscribe();
+    let live = state.events.listen();
     let vault_ids = listened_ids(&state, &session).await?;
     let mut standing = state.events.warnings_for(&vault_ids);
     standing.extend(state.presence.standing(&vault_ids));
     let user = session.user.name.clone();
-    // `None` stands for events missed while the listener fell behind.
-    let live = stream::unfold(receiver, |mut receiver| async move {
-        match receiver.recv().await {
-            Ok(event) => Some((Some(event), receiver)),
-            Err(RecvError::Lagged(_)) => Some((None, receiver)),
-            Err(RecvError::Closed) => None,
-        }
-    });
     let (routing, listener) = (state.clone(), session.clone());
     let live = live
         .then(move |event| {
@@ -149,14 +141,27 @@ async fn device_is_live(state: &AppState, device_id: &str) -> bool {
 fn ended(state: &AppState, device_id: String) -> impl Future<Output = ()> + Send + use<> {
     let closed = state.events.closed();
     let state = state.clone();
-    let mut checks = tokio::time::interval(state.device_recheck);
-    let revoked = async move {
-        // The first tick is immediate, and the token was just checked.
+    let every = state.device_recheck;
+    // An unreadable device ends the stream rather than leaving it unchecked.
+    until_dead(closed, every, move || {
+        let (state, device_id) = (state.clone(), device_id.clone());
+        async move { device_is_live(&state, &device_id).await }
+    })
+}
+
+// Resolves when `closed` does, or `live` answers `false` to a check made `every` so often.
+pub(crate) fn until_dead<F: Future<Output = bool> + Send>(
+    closed: impl Future<Output = ()> + Send,
+    every: Duration,
+    mut live: impl FnMut() -> F + Send,
+) -> impl Future<Output = ()> + Send {
+    let mut checks = tokio::time::interval(every);
+    let dead = async move {
+        // The first tick is immediate, and access was just checked.
         checks.tick().await;
         loop {
             checks.tick().await;
-            // An unreadable device ends the stream rather than leaving it unchecked.
-            if !device_is_live(&state, &device_id).await {
+            if !live().await {
                 return;
             }
         }
@@ -164,7 +169,7 @@ fn ended(state: &AppState, device_id: String) -> impl Future<Output = ()> + Send
     async move {
         tokio::select! {
             () = closed => {}
-            () = revoked => {}
+            () = dead => {}
         }
     }
 }

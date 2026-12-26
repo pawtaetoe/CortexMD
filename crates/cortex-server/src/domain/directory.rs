@@ -1,25 +1,25 @@
-// People, devices, agent tokens and backup remotes over `server.db` (docs/02 §1,
-// Authentication; docs/06 §3). Every call is blocking; async callers run it on a blocking
-// thread.
+// People, codes and vault access over `server.db` (docs/02 §1, Authentication; docs/06 §3),
+// with the types and errors the other `Directory` files share. Devices, agent tokens and
+// backup remotes have files of their own. Every call is blocking; async callers run it on a
+// blocking thread.
 
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rusqlite::{Connection, Transaction};
+use rusqlite::Transaction;
 use thiserror::Error;
 use vault_core::VaultError;
 
-use crate::db::agent_tokens::{self, AgentTokenRow};
-use crate::db::devices::{self, DeviceRow, NewDevice};
-use crate::db::login_codes::{self, CodeUse, LoginKind};
+use crate::db::login_codes::LoginKind;
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
-use crate::db::{ServerDb, backup_remotes, links, now, shares};
-use crate::domain::names::{device_id, device_slug, is_valid_user_name, user_name_candidate};
+use crate::db::{ServerDb, agent_tokens, devices, links, login_codes, now, shares};
+use crate::domain::devices::issue_device;
+use crate::domain::names::{is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
-    IssuedToken, PresentedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
+    IssuedToken, TokenKind, hash, new_pairing_code, normalize_code, random_hex,
 };
 
 // Invite and password-reset links work this long (docs/06 §3).
@@ -31,8 +31,7 @@ pub const DEVICE_CODE_SECS: i64 = 10 * 60;
 const VAULT_ID_BYTES: usize = 8;
 // Device and token names are labels for people; longer ones are cut.
 const MAX_LABEL_CHARS: usize = 64;
-// Device-id and user-name suffixes tried before giving up (`alice-laptop-99`).
-const MAX_DEVICE_SUFFIX: u32 = 99;
+// User-name suffixes tried before giving up (`alice-99`).
 const MAX_USER_SUFFIX: u32 = 99;
 
 #[derive(Debug, Error)]
@@ -153,7 +152,7 @@ pub struct DeviceSession {
     pub user: UserRow,
     pub device_id: String,
     // Finds the token's row again; unlike `device_id`, never given to another device.
-    selector: String,
+    pub(super) selector: String,
 }
 
 // An agent token's holder, for `/mcp`.
@@ -522,78 +521,6 @@ impl Directory {
         Ok(users::password_by_email(self.db().conn(), &email)?)
     }
 
-    // Adds a device named `device_name` for `user_id` once their password checked out against
-    // `verified_hash`; refused if the password changed meanwhile.
-    pub fn add_device(
-        &self,
-        user_id: i64,
-        verified_hash: &str,
-        device_name: &str,
-    ) -> DirectoryResult<Paired> {
-        let issued = IssuedToken::new(TokenKind::Device)?;
-        self.db().in_transaction(|tx| {
-            if users::password_hash(tx, user_id)?.as_deref() != Some(verified_hash) {
-                return Err(DirectoryError::WrongPassword);
-            }
-            let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::WrongPassword)?;
-            issue_device(tx, user, device_name, issued)
-        })
-    }
-
-    // Uses up an invite or password-reset `code`, sets the user's password to
-    // `password_hash` and adds a device named `device_name`, all or nothing.
-    pub fn join(
-        &self,
-        code: &str,
-        password_hash: &str,
-        device_name: &str,
-    ) -> DirectoryResult<Paired> {
-        let issued = IssuedToken::new(TokenKind::Device)?;
-        let code_hash = hash(&normalize_code(code));
-        self.db().in_transaction(|tx| {
-            let user_id = login_codes::consume(tx, &code_hash, CodeUse::Join)?
-                .ok_or(DirectoryError::InvalidCode)?;
-            if users::by_id(tx, user_id)?.is_none() {
-                return Err(DirectoryError::InvalidCode);
-            }
-            replace_password(tx, user_id, password_hash)?;
-            issue_device(tx, stored_user(tx, user_id)?, device_name, issued)
-        })
-    }
-
-    // A fresh code that signs another device of `session`'s user in, replacing any open one;
-    // refused once the asking device is signed out.
-    pub fn device_code(&self, session: &DeviceSession) -> DirectoryResult<DeviceCode> {
-        let user_id = session.user.id;
-        let code = new_pairing_code()?;
-        let expires_at = now() + DEVICE_CODE_SECS;
-        self.db().in_transaction(|tx| {
-            signed_in(tx, session)?;
-            login_codes::delete_of_user(tx, user_id, LoginKind::Device)?;
-            login_codes::insert(
-                tx,
-                &hash(&normalize_code(&code)),
-                user_id,
-                LoginKind::Device,
-                expires_at,
-            )?;
-            Ok(DeviceCode { code, expires_at })
-        })
-    }
-
-    // Uses up a device `code` and adds a device named `device_name` for its user, all or
-    // nothing; the password stays as it is.
-    pub fn redeem_device_code(&self, code: &str, device_name: &str) -> DirectoryResult<Paired> {
-        let issued = IssuedToken::new(TokenKind::Device)?;
-        let code_hash = hash(&normalize_code(code));
-        self.db().in_transaction(|tx| {
-            let user_id = login_codes::consume(tx, &code_hash, CodeUse::AddDevice)?
-                .ok_or(DirectoryError::InvalidCode)?;
-            let user = users::by_id(tx, user_id)?.ok_or(DirectoryError::InvalidCode)?;
-            issue_device(tx, user, device_name, issued)
-        })
-    }
-
     // Sets or resets `user`'s password, as the admin does from the CLI.
     pub fn set_password(&self, user: &str, password_hash: &str) -> DirectoryResult<UserRow> {
         self.db().in_transaction(|tx| {
@@ -602,140 +529,6 @@ impl Directory {
             replace_password(tx, user.id, password_hash)?;
             Ok(user)
         })
-    }
-
-    // Every device, revoked ones too.
-    pub fn devices(&self) -> DirectoryResult<Vec<DeviceRow>> {
-        Ok(devices::all(self.db().conn(), None)?)
-    }
-
-    // `user_id`'s live devices.
-    pub fn devices_of(&self, user_id: i64) -> DirectoryResult<Vec<DeviceRow>> {
-        Ok(devices::all(self.db().conn(), Some(user_id))?)
-    }
-
-    pub fn revoke_device(&self, device_id: &str) -> DirectoryResult<()> {
-        self.revoke_device_of(device_id, None)
-    }
-
-    // Revokes `device_id` only if it is one of `user_id`'s.
-    pub fn revoke_own_device(&self, user_id: i64, device_id: &str) -> DirectoryResult<()> {
-        self.revoke_device_of(device_id, Some(user_id))
-    }
-
-    // Also ends the user's open device code, which doesn't record its device.
-    fn revoke_device_of(&self, device_id: &str, user_id: Option<i64>) -> DirectoryResult<()> {
-        self.db().in_transaction(|tx| {
-            let owner = devices::revoke(tx, device_id, user_id)?
-                .ok_or_else(|| DirectoryError::UnknownDevice(device_id.to_owned()))?;
-            login_codes::delete_of_user(tx, owner, LoginKind::Device)?;
-            Ok(())
-        })
-    }
-
-    // Whether `device_id` is still paired; open event streams poll it.
-    pub fn device_is_live(&self, device_id: &str) -> DirectoryResult<bool> {
-        Ok(devices::is_live(self.db().conn(), device_id)?)
-    }
-
-    // The live device holding `token`, or `None` for any token that isn't one.
-    pub fn authenticate_device(&self, token: &str) -> DirectoryResult<Option<DeviceSession>> {
-        let Some(presented) = PresentedToken::parse(TokenKind::Device, token) else {
-            return Ok(None);
-        };
-        let db = self.db();
-        let Some(credential) = devices::credential(db.conn(), presented.selector)? else {
-            return Ok(None);
-        };
-        if !presented.matches(&credential.token_hash) || credential.revoked {
-            return Ok(None);
-        }
-        devices::touch(db.conn(), &credential.device_id)?;
-        Ok(
-            users::by_id(db.conn(), credential.user_id)?.map(|user| DeviceSession {
-                user,
-                device_id: credential.device_id,
-                selector: presented.selector.to_owned(),
-            }),
-        )
-    }
-
-    // `SignedOut` unless `session`'s token still works; asked again after a request waited.
-    pub fn check_signed_in(&self, session: &DeviceSession) -> DirectoryResult<()> {
-        signed_in(self.db().conn(), session)
-    }
-
-    // Makes an agent token for `user`, as the admin does from the CLI.
-    pub fn create_agent_token(&self, user: &str, name: &str) -> DirectoryResult<NewAgentToken> {
-        self.db().in_transaction(|tx| {
-            let user = users::by_name(tx, user)?
-                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-            issue_agent_token(tx, user.id, name)
-        })
-    }
-
-    // Makes an agent token for `session`'s user while its device is signed in, as signing
-    // everything out ends only the tokens there are.
-    pub fn create_own_agent_token(
-        &self,
-        session: &DeviceSession,
-        name: &str,
-    ) -> DirectoryResult<NewAgentToken> {
-        self.db().in_transaction(|tx| {
-            signed_in(tx, session)?;
-            issue_agent_token(tx, session.user.id, name)
-        })
-    }
-
-    // `user`'s agent tokens, revoked ones too.
-    pub fn agent_tokens(&self, user: &str) -> DirectoryResult<Vec<AgentTokenRow>> {
-        let db = self.db();
-        let user = users::by_name(db.conn(), user)?
-            .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-        Ok(agent_tokens::of_user(db.conn(), user.id, true)?)
-    }
-
-    // `user_id`'s live agent tokens.
-    pub fn live_agent_tokens(&self, user_id: i64) -> DirectoryResult<Vec<AgentTokenRow>> {
-        Ok(agent_tokens::of_user(self.db().conn(), user_id, false)?)
-    }
-
-    pub fn revoke_agent_token(&self, id: &str) -> DirectoryResult<()> {
-        self.revoke_agent_token_of(id, None)
-    }
-
-    // Revokes agent token `id` only if it is one of `user_id`'s.
-    pub fn revoke_own_agent_token(&self, user_id: i64, id: &str) -> DirectoryResult<()> {
-        self.revoke_agent_token_of(id, Some(user_id))
-    }
-
-    fn revoke_agent_token_of(&self, id: &str, user_id: Option<i64>) -> DirectoryResult<()> {
-        if agent_tokens::revoke(self.db().conn(), id, user_id)? {
-            Ok(())
-        } else {
-            Err(DirectoryError::UnknownToken(id.to_owned()))
-        }
-    }
-
-    // The live agent token's user, or `None` for any token that isn't one.
-    pub fn authenticate_agent(&self, token: &str) -> DirectoryResult<Option<AgentSession>> {
-        let Some(presented) = PresentedToken::parse(TokenKind::Agent, token) else {
-            return Ok(None);
-        };
-        let db = self.db();
-        let Some(credential) = agent_tokens::credential(db.conn(), presented.selector)? else {
-            return Ok(None);
-        };
-        if !presented.matches(&credential.token_hash) || credential.revoked {
-            return Ok(None);
-        }
-        agent_tokens::touch(db.conn(), presented.selector)?;
-        Ok(
-            users::by_id(db.conn(), credential.user_id)?.map(|user| AgentSession {
-                user,
-                token_id: presented.selector.to_owned(),
-            }),
-        )
     }
 
     // The vaults `user` can open: their personal vault (a guest has none), then each space
@@ -792,24 +585,6 @@ impl Directory {
         }
         .ok_or_else(|| DirectoryError::UnknownVault(vault_id.to_owned()))
     }
-
-    // Sets where `vault_id` is pushed after each commit (docs/02 §5, Off-Site Backup).
-    pub fn set_backup_remote(&self, vault_id: &str, url: &str) -> DirectoryResult<()> {
-        let url = url.trim();
-        if !is_ssh_remote(url) {
-            return Err(DirectoryError::InvalidRemote);
-        }
-        let db = self.db();
-        if users::by_vault(db.conn(), vault_id)?.is_none() {
-            return Err(DirectoryError::UnknownVault(vault_id.to_owned()));
-        }
-        backup_remotes::set(db.conn(), vault_id, url)?;
-        Ok(())
-    }
-
-    pub fn backup_remote(&self, vault_id: &str) -> DirectoryResult<Option<String>> {
-        Ok(backup_remotes::get(self.db().conn(), vault_id)?)
-    }
 }
 
 // A member's access to a space as stored.
@@ -861,7 +636,11 @@ fn insert_admin(
 // Sets `user_id`'s password. Replacing an existing one signs out all their devices, revokes
 // their agent tokens and ends all their open codes; a first password (accounts from before
 // passwords) leaves them.
-fn replace_password(tx: &Transaction, user_id: i64, password_hash: &str) -> DirectoryResult<()> {
+pub(super) fn replace_password(
+    tx: &Transaction,
+    user_id: i64,
+    password_hash: &str,
+) -> DirectoryResult<()> {
     if users::password_hash(tx, user_id)?.is_some() {
         devices::revoke_all_of(tx, user_id)?;
         agent_tokens::revoke_all_of(tx, user_id)?;
@@ -869,65 +648,6 @@ fn replace_password(tx: &Transaction, user_id: i64, password_hash: &str) -> Dire
     }
     users::set_password_hash(tx, user_id, password_hash)?;
     Ok(())
-}
-
-// Stores a device named `device_name` for `user` with `issued`'s token, under a
-// `<user>-<device-slug>` id unique on the server.
-fn issue_device(
-    tx: &Transaction,
-    user: UserRow,
-    device_name: &str,
-    issued: IssuedToken,
-) -> DirectoryResult<Paired> {
-    let name = label(device_name);
-    let slug = device_slug(&name);
-    let mut candidates = (1..=MAX_DEVICE_SUFFIX).map(|n| device_id(&user.name, &slug, n));
-    let device_id = loop {
-        let Some(candidate) = candidates.next() else {
-            return Err(DirectoryError::DeviceNameTaken);
-        };
-        if !devices::exists(tx, &candidate)? {
-            break candidate;
-        }
-    };
-    devices::insert(
-        tx,
-        &NewDevice {
-            device_id: &device_id,
-            user_id: user.id,
-            name: &name,
-            selector: &issued.selector,
-            token_hash: &issued.secret_hash,
-        },
-    )?;
-    Ok(Paired {
-        user: user.name,
-        device_id,
-        token: issued.token,
-    })
-}
-
-// `SignedOut` unless `session`'s token still works.
-fn signed_in(conn: &Connection, session: &DeviceSession) -> DirectoryResult<()> {
-    match devices::credential(conn, &session.selector)? {
-        Some(credential) if !credential.revoked => Ok(()),
-        _ => Err(DirectoryError::SignedOut),
-    }
-}
-
-// Stores a new agent token called `name` for `user_id`.
-fn issue_agent_token(tx: &Transaction, user_id: i64, name: &str) -> DirectoryResult<NewAgentToken> {
-    let name = label(name);
-    if name.is_empty() {
-        return Err(DirectoryError::EmptyName);
-    }
-    let issued = IssuedToken::new(TokenKind::Agent)?;
-    agent_tokens::insert(tx, &issued.selector, user_id, &name, &issued.secret_hash)?;
-    Ok(NewAgentToken {
-        id: issued.selector,
-        name,
-        token: issued.token,
-    })
 }
 
 pub(super) fn stored_user(tx: &Transaction, id: i64) -> DirectoryResult<UserRow> {
@@ -1010,61 +730,9 @@ fn is_plausible_email(email: &str) -> bool {
     }
 }
 
-// `ssh://host/path` or scp-like `user@host:path`. Never starting with `-`, so Git can't read
-// it as an option.
-fn is_ssh_remote(url: &str) -> bool {
-    if url.starts_with('-')
-        || url
-            .chars()
-            .any(|char| char.is_whitespace() || char.is_control())
-    {
-        return false;
-    }
-    if let Some(rest) = url.strip_prefix("ssh://") {
-        return rest
-            .split_once('/')
-            .is_some_and(|(host, path)| !host.is_empty() && !path.is_empty());
-    }
-    match url.split_once(':') {
-        Some((user_host, path)) => {
-            user_host
-                .split_once('@')
-                .is_some_and(|(user, host)| !user.is_empty() && !host.is_empty())
-                && !path.is_empty()
-                && !path.starts_with("//")
-        }
-        None => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backup_remotes_must_be_ssh_urls() {
-        for good in [
-            "git@github.com:me/notes.git",
-            "ssh://git@example.com/me/notes.git",
-            "ssh://example.com:2222/notes.git",
-        ] {
-            assert!(is_ssh_remote(good), "{good}");
-        }
-        for bad in [
-            "",
-            "https://github.com/me/notes.git",
-            "/srv/notes.git",
-            "file:///srv/notes.git",
-            "-oProxyCommand=evil",
-            "git@github.com:",
-            "@github.com:me/notes.git",
-            "ssh://",
-            "ssh://host",
-            "git@host:me/notes.git extra",
-        ] {
-            assert!(!is_ssh_remote(bad), "{bad}");
-        }
-    }
 
     #[test]
     fn emails_need_a_local_part_and_a_dotted_domain() {

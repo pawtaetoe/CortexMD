@@ -238,6 +238,18 @@ async fn the_owner_makes_lists_changes_and_revokes_links() {
 }
 
 #[tokio::test]
+async fn a_badly_formed_request_is_refused_before_its_link_is_looked_up() {
+    let s = setup().await;
+    let (status, _, body) = public(&s, Method::GET, "/s/nope/api/page", None, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).contains("query string"));
+    // The address is read before the query.
+    let (status, _, body) = public(&s, Method::GET, "/s/%FF/api/page", None, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&body).starts_with("Invalid URL"));
+}
+
+#[tokio::test]
 async fn links_stay_off_until_the_admin_turns_them_on() {
     let server = TestServer::start(&[], common::idle_worker()).await;
     let alice = server.paired_token(ADMIN, "Laptop").await;

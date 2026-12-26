@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures_util::stream::{self, Stream};
 use serde::Serialize;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, watch};
 
 // Events a slow listener may fall behind by before it misses some (and is told to pull).
@@ -125,6 +127,17 @@ impl EventBus {
         self.sender.subscribe()
     }
 
+    // Events from this call on; `None` stands for ones a slow listener missed.
+    pub fn listen(&self) -> impl Stream<Item = Option<ServerEvent>> + Send + use<> {
+        stream::unfold(self.subscribe(), |mut receiver| async move {
+            match receiver.recv().await {
+                Ok(event) => Some((Some(event), receiver)),
+                Err(RecvError::Lagged(_)) => Some((None, receiver)),
+                Err(RecvError::Closed) => None,
+            }
+        })
+    }
+
     // The standing backup warnings for `vault_ids`.
     pub fn warnings_for(&self, vault_ids: &[String]) -> Vec<ServerEvent> {
         let warnings = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
@@ -137,7 +150,26 @@ impl EventBus {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::StreamExt;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_listener_that_fell_behind_is_told_it_missed_events() {
+        let bus = EventBus::default();
+        let listener = bus.listen();
+        let event = ServerEvent::BackupOk {
+            vault_id: "v1".to_owned(),
+        };
+        for _ in 0..=BACKLOG {
+            bus.publish(event.clone());
+        }
+        drop(bus);
+        let heard: Vec<_> = listener.collect().await;
+        assert_eq!(heard.len(), BACKLOG + 1);
+        assert_eq!(heard[0], None);
+        assert_eq!(heard[1], Some(event));
+    }
 
     #[test]
     fn a_backup_warning_stands_until_a_push_succeeds() {

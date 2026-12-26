@@ -472,6 +472,7 @@ struct Prepared {
     steps: Vec<Step>,
     // For `begin_undo`; empty for a rename or a replayed op.
     changed: Vec<Changed>,
+    // For any undo; empty for a replayed op.
     before: Before,
 }
 
@@ -591,8 +592,8 @@ impl Store {
         Ok(())
     }
 
-    // Moves back what a refused rename op moved and puts the heads it changed back, ending
-    // the op; its history rows stay, as a move and its undo.
+    // Moves back what a refused rename op moved and puts back the heads and a server's log,
+    // ending the op; its history rows stay, as a move and its undo.
     fn undo_renames(&mut self, prepared: &Prepared) -> Result<()> {
         for step in prepared.steps.iter().rev() {
             let Step::Rename(moved) = step else {
@@ -615,7 +616,7 @@ impl Store {
                 heads.extend(old_path(&moved, &inner).map(|path| (path, Some(hash))));
             }
         }
-        self.state.undo_op(prepared.op_id, &heads)
+        self.state.undo_op(prepared.op_id, &heads, &prepared.before)
     }
 
     // Checked before the commit point, as a journaled rename that fails would fail again at
@@ -2625,6 +2626,71 @@ mod tests {
         assert!(!heads.keys().any(|path| path.starts_with("new")));
         drop(writer);
         assert!(VaultWriter::open(root).is_ok());
+    }
+
+    // A startup rename and a case-only one, each refused at its folder by what `blocked` names.
+    #[test]
+    fn a_rename_a_server_refused_never_reaches_a_device() {
+        use std::sync::Mutex;
+
+        use crate::vault::Vault;
+        use crate::{DirectTransport, SyncDevice, TextExtractor, sync_once};
+
+        let open = |dir: &Path| {
+            Vault::open_with(dir, TextExtractor::Disabled, &dir.join("no-cache")).unwrap()
+        };
+        let text = |vault: &Vault, path: &str| {
+            let read = vault.read(&note(path)).ok();
+            read.map(|(bytes, _)| String::from_utf8(bytes).unwrap())
+        };
+        let files = [
+            ("old.md", "Old\n"),
+            ("old.views.yaml", "views:\n- name: Board\n"),
+            ("old/child.md", "Child\n"),
+        ];
+        for (to, blocked) in [("new", "new"), ("Old", "renaming-Old")] {
+            let (server_dir, device_dir) =
+                (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let (mut server, mut device) = (open(server_dir.path()), open(device_dir.path()));
+            server.serve_sync().unwrap();
+            for (path, body) in files {
+                let saved = server.save(&note(path), body.as_bytes(), None, &human());
+                saved.unwrap();
+            }
+            let server = Mutex::new(server);
+            let sync = |device: &mut Vault| {
+                let who = SyncDevice {
+                    device_id: "me-laptop",
+                    user: "me",
+                };
+                sync_once(device, &DirectTransport::new(&server, "me"), who).unwrap()
+            };
+            assert_eq!(sync(&mut device).pulled.len(), files.len());
+            let before = server.lock().unwrap().sync_manifest(0, None).unwrap();
+
+            {
+                let mut server = server.lock().unwrap();
+                let store = &mut server.writer_mut().unwrap().store;
+                let (page, views) = (format!("{to}.md"), format!("{to}.views.yaml"));
+                let moves = renames(&[("old.md", &page), ("old.views.yaml", &views), ("old", to)]);
+                let prepared = store.prepare_rename(&moves, None, &human()).unwrap();
+                let prepared = prepared.unwrap();
+                fs::create_dir(server_dir.path().join(blocked)).unwrap();
+                fs::write(server_dir.path().join(blocked).join("x.txt"), "Theirs\n").unwrap();
+                assert!(store.apply(&prepared).is_err());
+                store.undo_renames(&prepared).unwrap();
+            }
+            let after = server.lock().unwrap().sync_manifest(0, None).unwrap();
+            assert_eq!((after.seq, after.entries), (before.seq, before.entries));
+
+            let report = sync(&mut device);
+            assert!(report.moved_here.is_empty(), "{:?}", report.moved_here);
+            for (path, body) in files {
+                assert_eq!(text(&device, path).as_deref(), Some(body), "{path} to {to}");
+                let kept = text(&server.lock().unwrap(), path);
+                assert_eq!(kept.as_deref(), Some(body), "{path} to {to}");
+            }
+        }
     }
 
     #[test]

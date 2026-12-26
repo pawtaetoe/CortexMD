@@ -467,14 +467,17 @@ impl StateDb {
         Ok(())
     }
 
-    // Ends an op that was undone on disk, setting the heads it changed back; a rename it
-    // made has no links to point.
-    pub fn undo_op(&mut self, op_id: i64, heads: &[Head]) -> Result<()> {
+    // Ends a rename op that was undone on disk, setting the heads it changed back and dropping
+    // its `changes` rows; it has no links to point.
+    pub(crate) fn undo_op(&mut self, op_id: i64, heads: &[Head], before: &Before) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM journal WHERE op_id = ?1", [op_id])?;
         tx.execute("DELETE FROM link_renames WHERE op = ?1", [op_id])?;
         record_heads(&tx, heads)?;
         settle_flags(&tx, heads)?;
+        if let Some(last) = before.last_change {
+            log::drop_after(&tx, last)?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -891,7 +894,7 @@ mod tests {
         };
         // An undone rename moved nothing, so it has no links to point.
         let undone = renaming(&mut db);
-        db.undo_op(undone, &[]).unwrap();
+        db.undo_op(undone, &[], &Before::default()).unwrap();
         assert!(db.link_renames().unwrap().is_empty());
 
         // Pending once its op finishes, not before.
@@ -904,7 +907,7 @@ mod tests {
         // A later op given the same id and undone leaves it be.
         let reused = begin(&mut db, &[], &[], &BinChange::None, 2, &actor);
         assert_eq!(reused, op_id);
-        db.undo_op(reused, &[]).unwrap();
+        db.undo_op(reused, &[], &Before::default()).unwrap();
         assert_eq!(db.link_renames().unwrap().len(), 1);
 
         let id = pending[0].id;

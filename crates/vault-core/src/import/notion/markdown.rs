@@ -8,7 +8,6 @@ use super::links::Links;
 use super::list_items::ListItems;
 use super::plan::Plan;
 use super::rows::Values;
-use crate::index::code::{closes_fence, opened_fence};
 use crate::notes::projection::Tables;
 
 const CALLOUT_HEADER: &str = "> [!INFO]";
@@ -61,7 +60,7 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
     let rest = without_title(&lines, page.title, &mut converted.icon);
     let rest = without_properties(rest, page.cells);
     let mut linked = Vec::new();
-    let mut fences = Fences::default();
+    let mut fence = None;
     let joined = rest.join("\n");
     let tables = Tables::of(&joined);
     let mut items = ListItems::default();
@@ -70,11 +69,13 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
         let start = at;
         at += line.len() + 1;
         // A fenced block's own lines don't end a list item.
-        let indent = match fences.are_open() {
-            true => 0,
-            false => items.embed_indent(line),
+        let indent = match fence {
+            Some(_) => 0,
+            None => items.embed_indent(line),
         };
-        if fences.next_is_code(line) {
+        let in_code = fence.is_some() || fence_marker(line).is_some();
+        fence = after_fence(fence, line);
+        if in_code {
             linked.push(line.to_string());
             continue;
         }
@@ -194,48 +195,23 @@ fn blank_count(lines: &[&str]) -> usize {
         .count()
 }
 
-// The mark and length of the code fence `line` opens, however far it is set in.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
-    opened_fence(line.trim_start())
+fn fence_marker(line: &str) -> Option<&'static str> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") {
+        Some("```")
+    } else if trimmed.starts_with("~~~") {
+        Some("~~~")
+    } else {
+        None
+    }
 }
 
 // The code fence open after `line`, given the one open before it.
-fn after_fence(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
-    match open {
-        Some(fence) => (!closes_fence(line.trim_start(), fence)).then_some(fence),
-        None => fence_marker(line),
-    }
-}
-
-// The code fence open so far, read two ways: code showing a code block may end at either.
-#[derive(Default)]
-struct Fences {
-    // Ended by a proper closing fence.
-    proper: Option<(char, usize)>,
-    // Ended by the next line starting with the same mark.
-    paired: Option<&'static str>,
-}
-
-impl Fences {
-    fn are_open(&self) -> bool {
-        self.proper.is_some() && self.paired.is_some()
-    }
-
-    // Whether `line`, the next one, is code or a fence both ways. In doubt it is text, as a
-    // picture taken for code is lost.
-    fn next_is_code(&mut self, line: &str) -> bool {
-        let text = line.trim_start();
-        let marker = ["```", "~~~"]
-            .into_iter()
-            .find(|marker| text.starts_with(marker));
-        let proper = self.proper.is_some() || fence_marker(line).is_some();
-        let paired = self.paired.is_some() || marker.is_some();
-        self.proper = after_fence(self.proper, line);
-        self.paired = match (self.paired, marker) {
-            (Some(open), Some(marker)) if marker == open => None,
-            (open, marker) => open.or(marker),
-        };
-        proper && paired
+fn after_fence(open: Option<&'static str>, line: &str) -> Option<&'static str> {
+    match (open, fence_marker(line)) {
+        (Some(open), Some(marker)) if marker == open => None,
+        (None, Some(marker)) => Some(marker),
+        (open, _) => open,
     }
 }
 
@@ -287,11 +263,13 @@ fn split_indent(line: &str, limit: usize) -> (usize, &str) {
 // blocks nothing turns into one.
 fn blocks(lines: &[String], out: &mut Vec<String>, unsupported: &mut Vec<String>) {
     let mut index = 0;
-    let mut fences = Fences::default();
+    let mut fence = None;
     while index < lines.len() {
         let line = &lines[index];
         let trimmed = line.trim();
-        if !fences.next_is_code(line) {
+        let in_code = fence.is_some() || fence_marker(line).is_some();
+        fence = after_fence(fence, line);
+        if !in_code {
             if trimmed.starts_with("<aside")
                 && let Some(end) = closing(lines, index, "aside")
             {
@@ -325,9 +303,11 @@ fn blocks(lines: &[String], out: &mut Vec<String>, unsupported: &mut Vec<String>
 fn closing(lines: &[String], start: usize, tag: &str) -> Option<usize> {
     let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
     let mut depth = 0;
-    let mut fences = Fences::default();
+    let mut fence = None;
     for (index, line) in lines.iter().enumerate().skip(start) {
-        if fences.next_is_code(line) {
+        let in_code = fence.is_some() || fence_marker(line).is_some();
+        fence = after_fence(fence, line);
+        if in_code {
             continue;
         }
         let trimmed = line.trim();

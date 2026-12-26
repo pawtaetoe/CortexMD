@@ -321,6 +321,26 @@ impl TestServer {
         text: impl Into<Bytes>,
         meanwhile: impl Future<Output = ()>,
     ) -> Response<Body> {
+        Self::answer_while(self.app.clone(), request, text, meanwhile).await
+    }
+
+    // `send_while` on the public listener.
+    pub async fn send_public_while(
+        &self,
+        request: request::Builder,
+        text: impl Into<Bytes>,
+        meanwhile: impl Future<Output = ()>,
+    ) -> Response<Body> {
+        let public = self.public.clone().expect("public links are on");
+        Self::answer_while(public, request, text, meanwhile).await
+    }
+
+    async fn answer_while(
+        app: Router,
+        request: request::Builder,
+        text: impl Into<Bytes>,
+        meanwhile: impl Future<Output = ()>,
+    ) -> Response<Body> {
         let (begin, begun) = oneshot::channel();
         let (release, released) = oneshot::channel::<()>();
         let text = text.into();
@@ -329,7 +349,7 @@ impl TestServer {
             released.await.map(|()| text)
         });
         let request = request.body(Body::from_stream(body)).unwrap();
-        let sending = tokio::spawn(self.app.clone().oneshot(request));
+        let sending = tokio::spawn(app.oneshot(request));
         begun.await.expect("the body is read");
         meanwhile.await;
         release.send(()).unwrap();
@@ -533,6 +553,18 @@ pub async fn hold_password_checks(passwords: &Passwords) -> [PasswordCheck<'_>; 
     }
     for check in running {
         assert_eq!(check.await, Ok(false));
+    }
+    held
+}
+
+// `hold_password_checks` with the queue full but for one place, so `until_queue_full` tells
+// when the next check waits in it.
+pub async fn hold_all_but_one_check(passwords: &Passwords) -> Vec<PasswordCheck<'_>> {
+    let mut held = Vec::from(hold_password_checks(passwords).await);
+    for _ in 1..PASSWORD_QUEUE {
+        let mut ahead = passwords.verify_absent(String::new()).boxed();
+        assert_eq!((&mut ahead).now_or_never(), None);
+        held.push(ahead);
     }
     held
 }

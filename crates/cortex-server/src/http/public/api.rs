@@ -11,8 +11,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::{ConnectInfo, OriginalUri, Path, Query, State};
+use axum::body::{Bytes, HttpBody};
+use axum::extract::{ConnectInfo, FromRequest, OriginalUri, Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -26,9 +26,9 @@ use vault_core::{
     review_threads,
 };
 
-use super::{Asking, Linked, Use, linked};
+use super::{Asking, Linked, Use, for_anyone, linked};
 use crate::domain::events::ServerEvent;
-use crate::domain::links::{LinkLevel, is_link_writer, link_writer};
+use crate::domain::links::{LinkLevel, is_link_writer, link_writer, upload_fits};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::Level;
 use crate::http::comments::{CommentRequest, operation, thread_json};
@@ -527,6 +527,76 @@ pub async fn bin(
     }
 }
 
+// A file received from a link's holder for guest page `page`.
+struct Upload {
+    page: VaultPath,
+    name: Option<String>,
+    bytes: Bytes,
+}
+
+fn uploads_full() -> Response {
+    ApiError::denied("This link can't upload more files.").into_response()
+}
+
+fn byte_count(bytes: impl TryInto<i64>) -> i64 {
+    bytes.try_into().unwrap_or(i64::MAX)
+}
+
+// Stores `upload` through `linked`. It is counted first, so uploads sent together stay within
+// the link's limit, and given back if it isn't stored.
+async fn store(state: AppState, linked: Linked, upload: Upload) -> Result<Uploaded, Response> {
+    let Upload { page, name, bytes } = upload;
+    let size = byte_count(bytes.len());
+    let fresh = random_hex(UPLOAD_ID_BYTES)
+        .map_err(|error| ApiError::Internal(error.to_string()).into_response())?;
+    let link_id = linked.link().link_id.clone();
+    let (directory, counting) = (Arc::clone(&state.directory), link_id.clone());
+    let counted = blocking(move || Ok(directory.reserve_link_upload(&counting, size)?))
+        .await
+        .map_err(IntoResponse::into_response)?;
+    if !counted {
+        return Err(uploads_full());
+    }
+    let actor = actor(&link_writer(None));
+    let named = name.clone();
+    let stored = linked
+        .run(&state, move |vault, view| {
+            let owner = owner_note(view, &page)?;
+            if vault.read(&owner).is_err() {
+                return Err(hidden());
+            }
+            need(view, owner.as_str(), Level::Edit)?;
+            let ext = FileKind::sniff(&bytes).extension(named.as_deref());
+            let stored = format!("{fresh}.{ext}");
+            let path = VaultPath::parse(&format!("{ATTACHMENTS_DIR}{stored}"))?;
+            vault
+                .sync_push(&path, &bytes, None, &actor)
+                .map_err(|error| guest_error(error, page.as_str()))?;
+            Ok(stored)
+        })
+        .await;
+    let directory = Arc::clone(&state.directory);
+    let stored = match stored {
+        Ok(stored) => stored,
+        Err(answer) => {
+            let released = blocking(move || Ok(directory.release_link_upload(&link_id, size)?));
+            if let Err(error) = released.await {
+                tracing::error!(?error, "Couldn't give back a link's upload bytes");
+            }
+            return Err(answer);
+        }
+    };
+    let kept = stored.clone();
+    blocking(move || Ok(directory.record_link_upload(&link_id, &kept)?))
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let embed = match name {
+        Some(name) => embed_line(&stored, Some(&name)),
+        None => stored,
+    };
+    Ok(Uploaded { embed })
+}
+
 // `POST api/attachment?page=` (raw body, `X-File-Name`): stored under a fresh id every
 // time, never reusing a file with the same bytes, within the link's upload limit.
 pub async fn attachment(
@@ -536,62 +606,40 @@ pub async fn attachment(
     headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
     Query(query): Query<PageQuery>,
-    bytes: Bytes,
+    request: Request,
 ) -> Response {
     answer(
         async {
-            let linked = linked(
+            // Checked first, so an upload the link doesn't allow is refused before it is
+            // received. A body of unknown length counts as one byte.
+            let before = linked(
                 &state,
                 asking(&segment, &headers, socket, &uri),
                 Use::Counted,
             )
             .await?;
-            write_link(&linked)?;
+            write_link(&before)?;
             let page = path_of(&query.page)?;
-            let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-            let directory = Arc::clone(&state.directory);
-            let link_id = linked.link().link_id.clone();
-            let fits = blocking(move || Ok(directory.link_upload_fits(&link_id, size)?))
+            let declared = byte_count(request.body().size_hint().lower()).max(1);
+            if !upload_fits(before.link(), declared) {
+                return Err(uploads_full());
+            }
+            let bytes = Bytes::from_request(request, &state)
                 .await
                 .map_err(IntoResponse::into_response)?;
-            if !fits {
-                return Err(ApiError::denied("This link can't upload more files.").into_response());
-            }
+            // Checked again, as receiving may have taken long; still the one request.
+            let linked =
+                linked(&state, asking(&segment, &headers, socket, &uri), Use::Quiet).await?;
+            write_link(&linked)?;
             let name = headers
                 .get(FILE_NAME_HEADER)
                 .and_then(|name| name.to_str().ok())
                 .map(|name| percent_decode_str(name).decode_utf8_lossy().into_owned())
                 .filter(|name| !name.trim().is_empty());
-            let fresh = random_hex(UPLOAD_ID_BYTES)
-                .map_err(|error| ApiError::Internal(error.to_string()).into_response())?;
-            let actor = actor(&link_writer(None));
-            let named = name.clone();
-            let stored = linked
-                .run(&state, move |vault, view| {
-                    let owner = owner_note(view, &page)?;
-                    if vault.read(&owner).is_err() {
-                        return Err(hidden());
-                    }
-                    need(view, owner.as_str(), Level::Edit)?;
-                    let ext = FileKind::sniff(&bytes).extension(named.as_deref());
-                    let stored = format!("{fresh}.{ext}");
-                    let path = VaultPath::parse(&format!("{ATTACHMENTS_DIR}{stored}"))?;
-                    vault
-                        .sync_push(&path, &bytes, None, &actor)
-                        .map_err(|error| guest_error(error, page.as_str()))?;
-                    Ok(stored)
-                })
-                .await?;
-            let directory = Arc::clone(&state.directory);
-            let (link_id, kept) = (linked.link().link_id.clone(), stored.clone());
-            blocking(move || Ok(directory.record_link_upload(&link_id, &kept, size)?))
+            // In a task of its own, so a client leaving early never stops it halfway.
+            tokio::spawn(store(state.clone(), linked, Upload { page, name, bytes }))
                 .await
-                .map_err(IntoResponse::into_response)?;
-            let embed = match name {
-                Some(name) => embed_line(&stored, Some(&name)),
-                None => stored,
-            };
-            Ok(Uploaded { embed })
+                .map_err(|error| ApiError::Internal(error.to_string()).into_response())?
         }
         .await,
     )
@@ -1078,6 +1126,9 @@ fn ended(
                 let Some(link) = directory.live_link(&link_id)? else {
                     return Ok(false);
                 };
+                if !for_anyone(&link) {
+                    return Ok(false);
+                }
                 match (link.password_hash, session) {
                     (None, _) => Ok(true),
                     (Some(_), Some(session)) => {

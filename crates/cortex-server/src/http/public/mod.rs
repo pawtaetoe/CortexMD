@@ -278,6 +278,11 @@ pub(super) struct Asking<'a> {
     pub uri: &'a Uri,
 }
 
+// Whether `link` opens for anyone holding it, not only the people it is shared with.
+fn for_anyone(link: &LinkRow) -> bool {
+    LinkScope::parse(&link.scope) == Some(LinkScope::Anyone)
+}
+
 // Opens the link for an API route: `401` with no body while a password link is locked, and
 // POLICY_DENIED for a link only the people it is shared with may open.
 async fn linked(state: &AppState, asking: Asking<'_>, used: Use) -> Result<Linked, Response> {
@@ -288,7 +293,7 @@ async fn linked(state: &AppState, asking: Asking<'_>, used: Use) -> Result<Linke
         used,
     )
     .await?;
-    if LinkScope::parse(&opened.link.scope) != Some(LinkScope::Anyone) {
+    if !for_anyone(&opened.link) {
         return Err(ApiError::denied("Open this page in the CortexMD app.").into_response());
     }
     if opened.link.password_hash.is_some() {
@@ -349,7 +354,7 @@ async fn unlock(
         return ApiError::RateLimited(wait).into_response();
     }
     match links
-        .check_password(ip, &link_id, unlock.password, stored)
+        .check_password(ip, &link_id, unlock.password, stored.clone())
         .await
     {
         Ok(true) => {}
@@ -361,8 +366,11 @@ async fn unlock(
     }
     let directory = Arc::clone(&state.directory);
     let starting = link_id.clone();
-    let session = match blocking(move || Ok(directory.start_link_session(&starting)?)).await {
-        Ok(session) => session,
+    let started = blocking(move || Ok(directory.start_link_session(&starting, &stored)?)).await;
+    let session = match started {
+        Ok(Some(session)) => session,
+        // The owner changed the password while this one was checked.
+        Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(error) => return error.into_response(),
     };
     let cookie = format!(

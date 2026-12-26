@@ -10,13 +10,11 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header, request};
 use axum::response::Response;
 use common::{
-    ADMIN, McpClient, PASSWORD_QUEUE, TestServer, hold_password_checks, idle_worker, json,
-    until_queue_full,
+    ADMIN, McpClient, TestServer, hold_all_but_one_check, idle_worker, json, until_queue_full,
 };
 use cortex_server::domain::directory::DirectoryError;
 use cortex_server::domain::spaces::NewMember;
 use cortex_server::domain::vault_host::create_vault;
-use futures_util::FutureExt;
 use serde_json::json;
 use tower::ServiceExt;
 use vault_core::{ActorKind, RevHash};
@@ -389,13 +387,7 @@ async fn a_links_new_password_needs_its_device_signed_in_once_hashed() {
         (Method::PATCH, format!("{uri}&id={id}")),
     ] {
         let token = server.paired_token(ADMIN, "Desk").await;
-        let held = hold_password_checks(&links.passwords).await;
-        let mut ahead: Vec<_> = (1..PASSWORD_QUEUE)
-            .map(|_| links.passwords.verify_absent(String::new()).boxed())
-            .collect();
-        for check in &mut ahead {
-            assert_eq!(check.now_or_never(), None);
-        }
+        let held = hold_all_but_one_check(&links.passwords).await;
         let body = json!({ "password": "open sesame" }).to_string();
         let request = json_request(method.clone(), &uri, &token)
             .body(Body::from(body))
@@ -406,7 +398,7 @@ async fn a_links_new_password_needs_its_device_signed_in_once_hashed() {
             .directory
             .set_password(ADMIN, &format!("{method}-hash"))
             .unwrap();
-        drop((held, ahead));
+        drop(held);
         let answer = asking.await.unwrap().unwrap();
         assert_eq!(answer.status(), StatusCode::UNAUTHORIZED, "{method}");
         let kept = server.directory.vault_links(vault_id).unwrap();

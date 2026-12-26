@@ -3,16 +3,22 @@
 // anyone holding a link reaches on the public listener.
 mod common;
 
+use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use axum::body::Body;
-use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode, header, request};
 use common::{
     ADMIN, ASSET, PASSWORD_QUEUE, PUBLIC_URL, SHELL, TestServer, bytes, drop_while_queued,
-    hold_password_checks, slow_frontmatter,
+    hold_all_but_one_check, hold_password_checks, slow_frontmatter, until_queue_full,
 };
 use cortex_server::db::ServerDb;
 use cortex_server::domain::client_ip::IpKey;
+use cortex_server::domain::links::{LinkChange, LinkLevel};
+use futures_util::stream::{self, FuturesUnordered, StreamExt};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, VaultPath};
@@ -23,6 +29,9 @@ const ACME_TEXT: &str = "# Acme\n\nThe plan is ready.\n\nPay: [[work/hr/salary|s
 const IP: &str = "203.0.113.9";
 const STRONG: &str = "correct horse battery staple";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsame bytes";
+const PNG_BYTES: i64 = 18;
+// What may be uploaded through one link: 500 MB.
+const UPLOAD_LIMIT: i64 = 500_000_000;
 
 struct Setup {
     server: TestServer,
@@ -564,6 +573,88 @@ async fn a_password_link_shows_only_the_shell_until_unlocked() {
     );
 }
 
+// The password is checked in turn, so the owner can change the link before its session starts.
+#[tokio::test]
+async fn a_password_opens_a_link_only_while_it_is_the_links_own() {
+    let s = setup().await;
+    let links = s.server.links.as_ref().unwrap();
+    let directory = &s.server.directory;
+    let other = "another long passphrase here".to_owned();
+    let other = links.passwords.hash(other).await.unwrap();
+    for (password, tree_status) in [
+        (Some((other, true)), StatusCode::UNAUTHORIZED),
+        (None, StatusCode::OK),
+    ] {
+        let (link, segment) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+        let id = link["id"].as_str().unwrap();
+        let change = LinkChange {
+            password: Some(password),
+            ..LinkChange::default()
+        };
+        let held = hold_all_but_one_check(&links.passwords).await;
+        let changing = async {
+            until_queue_full(&links.passwords).await;
+            directory.change_link(&s.vault, id, &change).unwrap();
+            drop(held);
+        };
+        let (unlocked, ()) = tokio::join!(unlock(&s, &segment, STRONG), changing);
+        assert_eq!(unlocked, (StatusCode::UNAUTHORIZED, None));
+        let (status, body) = get_json(&s, &format!("/s/{segment}/api/tree"), None).await;
+        assert_eq!(status, tree_status, "{body}");
+    }
+}
+
+// Runs `change` while another connection sets the link's level to comment, which commits only
+// once `change` has had time to start.
+fn change_during(s: &Setup, id: &str, change: impl FnOnce() + Send) {
+    let mut db = ServerDb::open(&s.server.data.server_db()).unwrap();
+    thread::scope(|scope| {
+        let changing = db
+            .in_transaction(|tx| {
+                tx.execute(
+                    "UPDATE share_links SET level = 'comment' WHERE link_id = ?1",
+                    [id],
+                )?;
+                let changing = scope.spawn(change);
+                thread::sleep(Duration::from_millis(300));
+                Ok::<_, rusqlite::Error>(changing)
+            })
+            .unwrap();
+        changing.join().unwrap();
+    });
+}
+
+// A change that starts only after the pause keeps both as well.
+#[tokio::test]
+async fn changes_made_to_a_link_together_are_both_kept() {
+    let s = setup().await;
+    let directory = &s.server.directory;
+    let key = &s.server.links.as_ref().unwrap().key;
+    let level = || directory.vault_links(&s.vault).unwrap()[0].level.clone();
+    let (link, _) = make_link(&s, json!({ "level": "read" })).await;
+    let id = link["id"].as_str().unwrap();
+
+    let renamed = LinkChange {
+        slug: Some("plan".to_owned()),
+        ..LinkChange::default()
+    };
+    change_during(&s, id, || {
+        directory.change_link(&s.vault, id, &renamed).unwrap();
+    });
+    assert_eq!(level(), "comment");
+    assert_eq!(directory.vault_links(&s.vault).unwrap()[0].slug, "plan");
+
+    let read = LinkChange {
+        level: Some(LinkLevel::Read),
+        ..LinkChange::default()
+    };
+    directory.change_link(&s.vault, id, &read).unwrap();
+    change_during(&s, id, || {
+        directory.new_link_code(key, &s.vault, id).unwrap();
+    });
+    assert_eq!(level(), "comment");
+}
+
 #[tokio::test]
 async fn wrong_passwords_wait_longer_each_time() {
     let s = setup().await;
@@ -955,9 +1046,13 @@ async fn a_write_link_creates_and_bins_below_the_root_only() {
     );
 }
 
+// An upload to `segment`'s guest page `page`, still without its body.
+fn upload_request(segment: &str, page: &str) -> request::Builder {
+    Request::post(format!("/s/{segment}/api/attachment?page={page}")).header("cf-connecting-ip", IP)
+}
+
 async fn upload(s: &Setup, segment: &str, name: Option<&str>, body: &[u8]) -> (StatusCode, Value) {
-    let mut request = Request::post(format!("/s/{segment}/api/attachment?page=acme.md"))
-        .header("cf-connecting-ip", IP);
+    let mut request = upload_request(segment, "acme.md");
     if let Some(name) = name {
         request = request.header("x-file-name", name);
     }
@@ -1050,18 +1145,225 @@ async fn uploads_never_dedupe_and_files_go_out_safely() {
     let (_, _, missing) = public(&s, Method::GET, &file("nope.pdf"), None, None).await;
     assert_eq!((status, hidden), (StatusCode::NOT_FOUND, missing));
     // Past the link's upload limit, nothing more goes in.
-    let db = ServerDb::open(&s.server.data.server_db()).unwrap();
-    db.conn()
-        .execute(
-            "UPDATE share_links SET upload_bytes = 500000000 WHERE link_id = ?1",
-            [link["id"].as_str().unwrap()],
-        )
-        .unwrap();
+    set_uploaded(&s, &link, UPLOAD_LIMIT);
     let (status, body) = upload(&s, &segment, None, PNG).await;
     assert_eq!(
         (status, body["code"].as_str()),
         (StatusCode::FORBIDDEN, Some("POLICY_DENIED"))
     );
+}
+
+// Sets how many bytes were uploaded through `link` so far.
+fn set_uploaded(s: &Setup, link: &Value, bytes: i64) {
+    let db = ServerDb::open(&s.server.data.server_db()).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE share_links SET upload_bytes = ?1 WHERE link_id = ?2",
+            (bytes, link["id"].as_str().unwrap()),
+        )
+        .unwrap();
+}
+
+// How many bytes count against the upload limit of `link`.
+fn uploaded(s: &Setup, link: &Value) -> i64 {
+    let links = s.server.directory.vault_links(&s.vault).unwrap();
+    let found = links.iter().find(|row| link["id"] == *row.link_id);
+    found.unwrap().upload_bytes
+}
+
+// The names of the files in the owner's attachments folder.
+fn attachments(s: &Setup) -> Vec<String> {
+    let dir = s.server.data.vault_root(&s.vault).join(".attachments");
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    files
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+// Waits until `done`, failing after 30 seconds.
+async fn until(what: &str, done: impl Fn() -> bool) {
+    let waiting = async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .unwrap_or_else(|_| panic!("{what} never happened"));
+}
+
+// The status of an upload of `mib` MiB to `segment`, and how many of them were read.
+async fn upload_read(s: &Setup, segment: &str, mib: usize) -> (StatusCode, usize) {
+    static CHUNK: [u8; 1024 * 1024] = [0; 1024 * 1024];
+    let read = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&read);
+    let chunks = stream::iter(0..mib).map(move |_| {
+        counting.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, Infallible>(Bytes::from_static(&CHUNK))
+    });
+    let request = upload_request(segment, "acme.md")
+        .body(Body::from_stream(chunks))
+        .unwrap();
+    let status = s.server.send_public(request).await.status();
+    (status, read.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn an_upload_is_refused_before_it_is_received() {
+    let s = setup().await;
+    assert_eq!(
+        upload_read(&s, "nope-0123456789", 3).await,
+        (StatusCode::NOT_FOUND, 0)
+    );
+    for (settings, refusal) in [
+        (
+            json!({ "level": "write", "password": STRONG }),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (json!({ "level": "read" }), StatusCode::FORBIDDEN),
+        (json!({ "level": "comment" }), StatusCode::FORBIDDEN),
+        (
+            json!({ "level": "write", "scope": "invited" }),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let (_, segment) = make_link(&s, settings.clone()).await;
+        let refused = upload_read(&s, &segment, 3).await;
+        assert_eq!(refused, (refusal, 0), "{settings}");
+    }
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    set_uploaded(&s, &link, UPLOAD_LIMIT);
+    let refused = upload_read(&s, &segment, 3).await;
+    assert_eq!(refused, (StatusCode::FORBIDDEN, 0));
+}
+
+#[tokio::test]
+async fn an_attachment_is_at_most_100_mib() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let (status, _) = upload_read(&s, &segment, 101).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!((uploaded(&s, &link), attachments(&s).len()), (0, 0));
+}
+
+// Receiving an upload can take long, so its link must still allow it at the end.
+#[tokio::test]
+async fn an_upload_needs_its_link_to_allow_it_once_received() {
+    let s = setup().await;
+    let settings = json!({ "level": "write", "password": STRONG });
+    let changes = [
+        (None, StatusCode::NOT_FOUND),
+        (Some(json!({ "expiresAt": 1 })), StatusCode::NOT_FOUND),
+        (Some(json!({ "newCode": true })), StatusCode::NOT_FOUND),
+        (Some(json!({ "level": "read" })), StatusCode::FORBIDDEN),
+        (Some(json!({ "level": "comment" })), StatusCode::FORBIDDEN),
+        (Some(json!({ "scope": "invited" })), StatusCode::FORBIDDEN),
+        // It ends the session the upload was started with.
+        (
+            Some(json!({ "password": STRONG })),
+            StatusCode::UNAUTHORIZED,
+        ),
+    ];
+    for (change, refusal) in changes {
+        let (link, segment) = make_link(&s, settings.clone()).await;
+        let (_, cookie) = unlock(&s, &segment, STRONG).await;
+        let request = upload_request(&segment, "acme.md").header(header::COOKIE, cookie.unwrap());
+        let meanwhile = async {
+            let id = &link["id"];
+            match &change {
+                Some(change) => {
+                    let (status, body) = change_link(&s, id, change.clone()).await;
+                    assert_eq!(status, StatusCode::OK, "{body}");
+                }
+                None => {
+                    let id = id.as_str().unwrap();
+                    s.server.directory.revoke_link(&s.vault, id).unwrap();
+                }
+            }
+        };
+        let answer = s.server.send_public_while(request, PNG, meanwhile).await;
+        assert_eq!(answer.status(), refusal, "{change:?}");
+        assert!(attachments(&s).is_empty(), "{change:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_slow_upload_is_stored_and_counted_while_its_link_allows_it() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let request = upload_request(&segment, "acme.md");
+    let answer = s.server.send_public_while(request, PNG, async {}).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert_eq!(uploaded(&s, &link), PNG_BYTES);
+    assert_eq!(attachments(&s).len(), 1);
+}
+
+// Uploads are counted before they are stored: while the vault is busy with something else, the
+// link already has no room for the second.
+#[tokio::test]
+async fn uploads_sent_together_stay_within_the_links_limit() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    set_uploaded(&s, &link, UPLOAD_LIMIT - PNG_BYTES);
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let (free, freed) = mpsc::channel::<()>();
+    let busy = vault.service.run(move |_| freed.recv().unwrap_or(()));
+    let uploading = async {
+        let mut uploads: FuturesUnordered<_> =
+            (0..2).map(|_| upload(&s, &segment, None, PNG)).collect();
+        let refused = tokio::time::timeout(Duration::from_secs(30), uploads.next())
+            .await
+            .expect("one is refused without waiting for the vault");
+        free.send(()).unwrap();
+        (refused.unwrap().0, uploads.next().await.unwrap().0)
+    };
+    let (_, answers) = tokio::join!(busy, uploading);
+    assert_eq!(answers, (StatusCode::FORBIDDEN, StatusCode::OK));
+    assert_eq!(uploaded(&s, &link), UPLOAD_LIMIT);
+    assert_eq!(attachments(&s).len(), 1);
+}
+
+#[tokio::test]
+async fn an_upload_that_isnt_stored_takes_none_of_the_links_limit() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let request = upload_request(&segment, "acme/nope.md");
+    let answer = s
+        .server
+        .send_public(request.body(Body::from(PNG)).unwrap())
+        .await;
+    assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    assert_eq!((uploaded(&s, &link), attachments(&s).len()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_received_upload_is_stored_and_counted_when_the_connection_closes() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "write" })).await;
+    let vault = s.server.vaults.get(&s.vault).unwrap();
+    let (free, freed) = mpsc::channel::<()>();
+    let busy = vault.service.run(move |_| freed.recv().unwrap_or(()));
+    let leaving = async {
+        let sending = upload(&s, &segment, None, PNG);
+        let counted = until("counting the upload", || uploaded(&s, &link) == PNG_BYTES);
+        tokio::select! {
+            answer = sending => panic!("answered while the vault was busy: {answer:?}"),
+            () = counted => {}
+        }
+        free.send(()).unwrap();
+    };
+    let (_, ()) = tokio::join!(busy, leaving);
+    // Its holder may open it, so it was also noted as this link's.
+    until("storing the upload", || {
+        let links = s.server.directory.vault_links(&s.vault).unwrap();
+        let grant = s.server.directory.link_grant(&links[0]).unwrap();
+        grant.uploads.len() == 1
+    })
+    .await;
+    assert_eq!(attachments(&s).len(), 1);
+    assert_eq!(uploaded(&s, &link), PNG_BYTES);
 }
 
 // The web view says which of the places showing the words was selected.
@@ -1229,6 +1531,21 @@ async fn live_updates_name_visible_pages_and_end_with_the_link() {
     );
     owner(&s, Method::DELETE, &uri, None).await;
     assert_eq!(next_event(&mut body).await, None);
+}
+
+#[tokio::test]
+async fn live_updates_end_when_a_link_becomes_invited_only() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read" })).await;
+    let uri = format!("/s/{segment}/api/events");
+    let response = s
+        .server
+        .send_public(request(Method::GET, &uri, IP, None, None))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (status, _) = change_link(&s, &link["id"], json!({ "scope": "invited" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(next_event(&mut response.into_body()).await, None);
 }
 
 #[tokio::test]

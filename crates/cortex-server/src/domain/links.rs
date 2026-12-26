@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::Connection;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
@@ -420,6 +421,18 @@ fn name_taken(error: rusqlite::Error) -> DirectoryError {
     }
 }
 
+// Link `link_id` of `vault_id`.
+fn owned_link(conn: &Connection, vault_id: &str, link_id: &str) -> DirectoryResult<LinkRow> {
+    links::by_id(conn, link_id)?
+        .filter(|link| link.vault_id == vault_id)
+        .ok_or_else(|| DirectoryError::UnknownLink(link_id.to_owned()))
+}
+
+// Whether `bytes` more of uploads keep `link` within its limit.
+pub fn upload_fits(link: &LinkRow, bytes: i64) -> bool {
+    link.upload_bytes.saturating_add(bytes) <= LINK_UPLOAD_BYTES
+}
+
 impl Directory {
     // A new link on page `page_id` of personal vault `vault_id`, and its code, sent once.
     pub fn create_link(
@@ -459,22 +472,15 @@ impl Directory {
         Ok(links::of_vault(self.db().conn(), vault_id)?)
     }
 
-    // Link `link_id` of `vault_id`.
-    fn owned_link(&self, vault_id: &str, link_id: &str) -> DirectoryResult<LinkRow> {
-        links::by_id(self.db().conn(), link_id)?
-            .filter(|link| link.vault_id == vault_id)
-            .ok_or_else(|| DirectoryError::UnknownLink(link_id.to_owned()))
-    }
-
     pub fn change_link(
         &self,
         vault_id: &str,
         link_id: &str,
         change: &LinkChange,
     ) -> DirectoryResult<LinkRow> {
-        let mut link = self.owned_link(vault_id, link_id)?;
-        let ends_sessions = apply(&mut link, change)?;
         self.db().in_transaction(|tx| {
+            let mut link = owned_link(tx, vault_id, link_id)?;
+            let ends_sessions = apply(&mut link, change)?;
             links::update(tx, &link).map_err(name_taken)?;
             if ends_sessions {
                 links::delete_sessions(tx, &link.link_id)?;
@@ -490,21 +496,21 @@ impl Directory {
         vault_id: &str,
         link_id: &str,
     ) -> DirectoryResult<(LinkRow, String)> {
-        let mut link = self.owned_link(vault_id, link_id)?;
         let code = new_code()?;
-        link.code_hash = key.code_hash(&code);
         self.db().in_transaction(|tx| {
+            let mut link = owned_link(tx, vault_id, link_id)?;
+            link.code_hash = key.code_hash(&code);
             links::update(tx, &link)?;
             links::delete_sessions(tx, &link.link_id)?;
-            Ok::<_, DirectoryError>(())
-        })?;
-        Ok((link, code))
+            Ok((link, code))
+        })
     }
 
     // Ends a link and its sessions at once.
     pub fn revoke_link(&self, vault_id: &str, link_id: &str) -> DirectoryResult<()> {
-        let link = self.owned_link(vault_id, link_id)?;
-        links::delete(self.db().conn(), &link.link_id)?;
+        let db = self.db();
+        let link = owned_link(db.conn(), vault_id, link_id)?;
+        links::delete(db.conn(), &link.link_id)?;
         Ok(())
     }
 
@@ -579,12 +585,22 @@ impl Directory {
     }
 
     // A new 12-hour session for `link_id`; the cookie's value, whose hash alone is kept.
-    pub fn start_link_session(&self, link_id: &str) -> DirectoryResult<String> {
+    // `None` unless the link's password hash is still `verified_hash`, the one just checked.
+    pub fn start_link_session(
+        &self,
+        link_id: &str,
+        verified_hash: &str,
+    ) -> DirectoryResult<Option<String>> {
         let session = random_hex(SESSION_BYTES)?;
-        let db = self.db();
-        links::delete_sessions_before(db.conn(), now())?;
-        links::insert_session(db.conn(), &hash(&session), link_id, now() + SESSION_SECS)?;
-        Ok(session)
+        self.db().in_transaction(|tx| {
+            let stored = links::by_id(tx, link_id)?.and_then(|link| link.password_hash);
+            if stored.as_deref() != Some(verified_hash) {
+                return Ok(None);
+            }
+            links::delete_sessions_before(tx, now())?;
+            links::insert_session(tx, &hash(&session), link_id, now() + SESSION_SECS)?;
+            Ok(Some(session))
+        })
     }
 
     pub fn link_session_live(&self, link_id: &str, session: &str) -> DirectoryResult<bool> {
@@ -664,19 +680,27 @@ impl Directory {
         })
     }
 
-    // Whether `bytes` more of uploads keep `link_id` within its limit.
-    pub fn link_upload_fits(&self, link_id: &str, bytes: i64) -> DirectoryResult<bool> {
-        let link = links::by_id(self.db().conn(), link_id)?
-            .ok_or_else(|| DirectoryError::UnknownLink(link_id.to_owned()))?;
-        Ok(link.upload_bytes.saturating_add(bytes) <= LINK_UPLOAD_BYTES)
+    // Counts an upload of `bytes` through `link_id` before it is stored; false past its limit.
+    pub fn reserve_link_upload(&self, link_id: &str, bytes: i64) -> DirectoryResult<bool> {
+        self.db().in_transaction(|tx| {
+            let link = links::by_id(tx, link_id)?
+                .ok_or_else(|| DirectoryError::UnknownLink(link_id.to_owned()))?;
+            if !upload_fits(&link, bytes) {
+                return Ok(false);
+            }
+            links::add_upload_bytes(tx, link_id, bytes)?;
+            Ok(true)
+        })
     }
 
-    pub fn record_link_upload(&self, link_id: &str, name: &str, bytes: i64) -> DirectoryResult<()> {
-        self.db().in_transaction(|tx| {
-            links::insert_upload(tx, link_id, name, name)?;
-            links::add_upload_bytes(tx, link_id, bytes)?;
-            Ok(())
-        })
+    // Gives back what `reserve_link_upload` counted for an upload that wasn't stored.
+    pub fn release_link_upload(&self, link_id: &str, bytes: i64) -> DirectoryResult<()> {
+        Ok(links::add_upload_bytes(self.db().conn(), link_id, -bytes)?)
+    }
+
+    // Notes the stored file `name` as uploaded through `link_id`, which shows it.
+    pub fn record_link_upload(&self, link_id: &str, name: &str) -> DirectoryResult<()> {
+        Ok(links::insert_upload(self.db().conn(), link_id, name, name)?)
     }
 
     pub fn record_link_base(

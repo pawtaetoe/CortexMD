@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
-use common::{ADMIN, ASSET, PUBLIC_URL, SHELL, TestServer, bytes, slow_frontmatter};
+use common::{
+    ADMIN, ASSET, PASSWORD_QUEUE, PUBLIC_URL, SHELL, TestServer, bytes, drop_while_queued,
+    hold_password_checks, slow_frontmatter,
+};
 use cortex_server::db::ServerDb;
+use cortex_server::domain::client_ip::IpKey;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, VaultPath};
@@ -583,6 +587,33 @@ async fn wrong_passwords_wait_longer_each_time() {
     s.server.clock.advance(Duration::from_secs(1));
     let (status, _) = unlock(&s, &segment, STRONG).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn wrong_passwords_count_when_the_connection_closes_first() {
+    let s = setup().await;
+    let (link, segment) = make_link(&s, json!({ "level": "read", "password": STRONG })).await;
+    let links = s.server.links.as_ref().unwrap();
+    let held = hold_password_checks(&links.passwords).await;
+    let uri = format!("/s/{segment}/unlock");
+    let tries = (0..PASSWORD_QUEUE).map(|_| {
+        let body = json!({ "password": "wrong" });
+        request(Method::POST, &uri, IP, None, Some(body))
+    });
+    drop_while_queued(s.server.public.as_ref().unwrap(), &links.passwords, tries).await;
+    drop(held);
+    let ip = IpKey::of(IP.parse().unwrap());
+    let link_id = link["id"].as_str().unwrap();
+    let slowed = async {
+        while links.guard.may_try_password(ip, link_id).is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), slowed)
+        .await
+        .expect("the tries were never counted");
+    let (status, _) = unlock(&s, &segment, STRONG).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

@@ -23,11 +23,13 @@ use cortex_server::domain::github::ServerGitHub;
 use cortex_server::domain::link_guard::LinkGuard;
 use cortex_server::domain::links::{LinkKey, PublicLinks};
 use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
-use cortex_server::domain::passwords::Passwords;
+use cortex_server::domain::passwords::{PasswordError, Passwords};
 use cortex_server::domain::presence::{Clock, Presence};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, public_router, router};
 use futures_util::future::BoxFuture;
+use futures_util::stream::FuturesUnordered;
+use futures_util::{FutureExt, StreamExt};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -476,6 +478,55 @@ impl<'a> McpClient<'a> {
         let (failed, text) = self.call_text(tool, arguments).await;
         (failed, serde_json::from_str(&text).unwrap())
     }
+}
+
+// Password checks a server queues behind the 2 it runs at once.
+pub const PASSWORD_QUEUE: usize = 8;
+// A stored hash slow enough to queue behind.
+const SLOW_HASH: &str = "argon2id$m=65536,t=1,p=1$00000000000000000000000000000000$00";
+
+type PasswordCheck<'a> = BoxFuture<'a, Result<bool, PasswordError>>;
+
+// Takes both running places of `passwords` until dropped, so later checks stay queued: the
+// next two checks in line are given the places and never polled again.
+pub async fn hold_password_checks(passwords: &Passwords) -> [PasswordCheck<'_>; 2] {
+    let slow = || {
+        passwords
+            .verify(String::new(), SLOW_HASH.to_owned())
+            .boxed()
+    };
+    let quick = || passwords.verify_absent(String::new()).boxed();
+    let mut running = [slow(), slow()];
+    let mut held = [quick(), quick()];
+    for check in running.iter_mut().chain(&mut held) {
+        assert_eq!(check.now_or_never(), None);
+    }
+    for check in running {
+        assert_eq!(check.await, Ok(false));
+    }
+    held
+}
+
+// Sends `requests` until their checks fill the queue of `passwords`, whose running places
+// are held, then drops them unanswered as closed connections do.
+pub async fn drop_while_queued(
+    app: &Router,
+    passwords: &Passwords,
+    requests: impl IntoIterator<Item = Request<Body>>,
+) {
+    let mut waiting: FuturesUnordered<_> = requests
+        .into_iter()
+        .map(|request| app.clone().oneshot(request))
+        .collect();
+    for _ in 0..300 {
+        let answered = tokio::time::timeout(Duration::from_millis(100), waiting.next()).await;
+        assert!(answered.is_err(), "answered while queued: {answered:?}");
+        let probe = passwords.verify_absent(String::new()).now_or_never();
+        if probe == Some(Err(PasswordError::Busy)) {
+            return;
+        }
+    }
+    panic!("the checks never filled the queue");
 }
 
 pub async fn json(response: Response<Body>) -> Value {

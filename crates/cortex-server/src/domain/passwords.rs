@@ -4,7 +4,6 @@
 // never logged.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use subtle::ConstantTimeEq;
@@ -68,7 +67,8 @@ pub struct Passwords {
     memory_kib: u32,
     passes: u32,
     permits: Arc<Semaphore>,
-    waiting: AtomicUsize,
+    // One for each check running or queued.
+    places: Arc<Semaphore>,
 }
 
 impl Default for Passwords {
@@ -84,7 +84,7 @@ impl Passwords {
             memory_kib,
             passes,
             permits: Arc::new(Semaphore::new(PASSWORD_CHECKS)),
-            waiting: AtomicUsize::new(0),
+            places: Arc::new(Semaphore::new(PASSWORD_CHECKS + PASSWORD_QUEUE)),
         }
     }
 
@@ -128,23 +128,20 @@ impl Passwords {
         &self,
         work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
     ) -> Result<T, PasswordError> {
-        if self.waiting.fetch_add(1, Ordering::SeqCst) >= PASSWORD_CHECKS + PASSWORD_QUEUE {
-            self.waiting.fetch_sub(1, Ordering::SeqCst);
-            return Err(PasswordError::Busy);
-        }
-        let permit = Arc::clone(&self.permits).acquire_owned().await;
-        let result = match permit {
-            Ok(permit) => tokio::task::spawn_blocking(move || {
-                let result = work();
-                drop(permit);
-                result
-            })
+        let place = Arc::clone(&self.places)
+            .try_acquire_owned()
+            .map_err(|_| PasswordError::Busy)?;
+        let permit = Arc::clone(&self.permits)
+            .acquire_owned()
             .await
-            .unwrap_or_else(|error| Err(PasswordError::Failed(error.to_string()))),
-            Err(error) => Err(PasswordError::Failed(error.to_string())),
-        };
-        self.waiting.fetch_sub(1, Ordering::SeqCst);
-        result
+            .map_err(|error| PasswordError::Failed(error.to_string()))?;
+        tokio::task::spawn_blocking(move || {
+            // Held by the work, which runs to its end even when nobody waits for it.
+            let _held = (place, permit);
+            work()
+        })
+        .await
+        .unwrap_or_else(|error| Err(PasswordError::Failed(error.to_string())))
     }
 }
 
@@ -180,6 +177,11 @@ fn parse_hash(stored: &str) -> Option<(u32, u32, String, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, mpsc};
+
+    use futures_util::FutureExt;
+    use futures_util::future::join_all;
+
     use super::*;
 
     #[tokio::test]
@@ -211,6 +213,36 @@ mod tests {
             .verify("open sesame".to_owned(), "bcrypt$x".to_owned())
             .await;
         assert!(matches!(damaged, Err(PasswordError::Failed(_))));
+    }
+
+    #[tokio::test]
+    async fn an_abandoned_check_counts_until_its_work_ends() {
+        let passwords = Passwords::with_cost(8, 1);
+        let quick = || passwords.verify_absent(String::new()).boxed();
+        let (finish, finished) = mpsc::channel::<()>();
+        let finished = Arc::new(Mutex::new(finished));
+        for _ in 0..PASSWORD_CHECKS {
+            let finished = Arc::clone(&finished);
+            let work = move || {
+                // Ends once `finish` is dropped.
+                finished.lock().unwrap().recv().ok();
+                Ok(())
+            };
+            assert_eq!(passwords.run(work).now_or_never(), None);
+        }
+        let mut queued: Vec<_> = (0..PASSWORD_QUEUE).map(|_| quick()).collect();
+        for check in &mut queued {
+            assert_eq!(check.now_or_never(), None);
+        }
+        assert_eq!(quick().await, Err(PasswordError::Busy));
+        drop(finish);
+        for answer in join_all(queued).await {
+            assert_eq!(answer, Ok(false));
+        }
+        let full = (0..PASSWORD_CHECKS + PASSWORD_QUEUE).map(|_| quick());
+        for answer in join_all(full).await {
+            assert_eq!(answer, Ok(false));
+        }
     }
 
     #[test]

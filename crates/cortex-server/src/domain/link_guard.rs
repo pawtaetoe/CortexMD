@@ -10,7 +10,7 @@
 //   to 15 min); 20 wrong an hour from one IP lock it out for an hour; 100 wrong an hour on one
 //   link leave it one try a minute, from anyone. A right one resets its (link, IP) count.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -43,7 +43,7 @@ const PRUNE_AT: usize = 10_000;
 pub enum Failed {
     // Answer `NOT_FOUND` now.
     Answer,
-    // Answer `NOT_FOUND` after this long, then call `released`.
+    // Answer `NOT_FOUND` after this long.
     Wait(Duration),
     // Answer `429`, retrying after this long.
     Refused(Duration),
@@ -99,7 +99,8 @@ struct State {
     opened: HashMap<(IpKey, String), Instant>,
     server_failures: Option<Counter>,
     queue_free_at: Option<Instant>,
-    in_flight: HashSet<IpKey>,
+    // When each queued failed answer is due, whether or not its client still waits.
+    in_flight: HashMap<IpKey, Instant>,
     password_pairs: HashMap<(String, IpKey), PasswordPair>,
     password_ips: HashMap<IpKey, Option<Counter>>,
     password_locks: HashMap<IpKey, Instant>,
@@ -179,22 +180,18 @@ impl LinkGuard {
         if server <= SERVER_FAILED_LOOKUPS {
             return Failed::Answer;
         }
-        if !state.in_flight.insert(ip) {
+        state.in_flight.retain(|_, due| *due > now);
+        if state.in_flight.contains_key(&ip) {
             return Failed::Refused(FAILURE_RELEASE);
         }
         let slot = state.queue_free_at.filter(|at| *at > now).unwrap_or(now);
         let wait = slot - now;
         if wait >= FAILURE_RELEASE * FAILURE_QUEUE {
-            state.in_flight.remove(&ip);
             return Failed::Refused(lock_out(&mut state, ip, now));
         }
+        state.in_flight.insert(ip, slot);
         state.queue_free_at = Some(slot + FAILURE_RELEASE);
         Failed::Wait(wait)
-    }
-
-    // A failed lookup's answer that waited in the queue has gone.
-    pub fn released(&self, ip: IpKey) {
-        self.state().in_flight.remove(&ip);
     }
 
     // Whether `ip` may try a password on `link_id` now; if not, how long until it may.
@@ -373,7 +370,7 @@ mod tests {
 
     #[test]
     fn under_attack_failed_answers_wait_in_one_queue() {
-        let (_clock, guard) = guard();
+        let (clock, guard) = guard();
         for n in 0..SERVER_FAILED_LOOKUPS {
             let attacker = ip(&format!("10.{}.{}.1", n / 250, n % 250));
             assert_eq!(guard.failed(attacker), Failed::Answer);
@@ -382,10 +379,10 @@ mod tests {
         let second = ip("198.51.100.2");
         assert_eq!(guard.failed(first), Failed::Wait(Duration::ZERO));
         assert_eq!(guard.failed(second), Failed::Wait(FAILURE_RELEASE));
-        // One lookup in flight per IP.
-        assert!(matches!(guard.failed(first), Failed::Refused(_)));
-        guard.released(first);
-        assert_eq!(guard.failed(first), Failed::Wait(FAILURE_RELEASE * 2));
+        // One lookup in flight per IP, until its answer is due.
+        assert_eq!(guard.failed(second), Failed::Refused(FAILURE_RELEASE));
+        advance(&clock, FAILURE_RELEASE);
+        assert_eq!(guard.failed(second), Failed::Wait(FAILURE_RELEASE));
     }
 
     #[test]

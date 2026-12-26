@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -16,10 +17,10 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::db::links::{self, LinkRow};
 use crate::db::{now, users};
-use crate::domain::client_ip::TrustedProxy;
+use crate::domain::client_ip::{IpKey, TrustedProxy};
 use crate::domain::directory::{Directory, DirectoryError, DirectoryResult};
 use crate::domain::link_guard::LinkGuard;
-use crate::domain::passwords::Passwords;
+use crate::domain::passwords::{PasswordError, Passwords};
 use crate::domain::secrets::{hash, random_bytes, random_hex};
 use crate::domain::shares::{Grant, Level, MAX_RECENT_BASES, SUSPENDED_SHARE_KEEP_SECS};
 
@@ -149,6 +150,30 @@ impl PublicLinks {
     // The full address of a link reached by `code`.
     pub fn address(&self, slug: &str, code: &str) -> String {
         format!("{}/s/{}", self.url, segment_for(slug, code))
+    }
+
+    // Whether `password` matches `stored`, link `link_id`'s hash. The try counts for `ip` in
+    // a task of its own, so it counts even when the client leaves before the answer.
+    pub async fn check_password(
+        self: &Arc<Self>,
+        ip: IpKey,
+        link_id: &str,
+        password: String,
+        stored: String,
+    ) -> Result<bool, PasswordError> {
+        let (links, link_id) = (Arc::clone(self), link_id.to_owned());
+        let check = async move {
+            let right = links.passwords.verify(password, stored).await?;
+            if right {
+                links.guard.right_password(ip, &link_id);
+            } else {
+                links.guard.wrong_password(ip, &link_id);
+            }
+            Ok(right)
+        };
+        tokio::spawn(check)
+            .await
+            .unwrap_or_else(|error| Err(PasswordError::Failed(error.to_string())))
     }
 }
 

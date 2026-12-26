@@ -181,7 +181,6 @@ async fn not_found(links: &PublicLinks, ip: IpKey) -> Response {
         Failed::Answer => gone(),
         Failed::Wait(wait) => {
             tokio::time::sleep(wait).await;
-            links.guard.released(ip);
             gone()
         }
         Failed::Refused(wait) => ApiError::RateLimited(wait).into_response(),
@@ -349,18 +348,17 @@ async fn unlock(
     if let Err(wait) = links.guard.may_try_password(ip, &link_id) {
         return ApiError::RateLimited(wait).into_response();
     }
-    match links.passwords.verify(unlock.password, stored).await {
+    match links
+        .check_password(ip, &link_id, unlock.password, stored)
+        .await
+    {
         Ok(true) => {}
-        Ok(false) => {
-            links.guard.wrong_password(ip, &link_id);
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
+        Ok(false) => return StatusCode::UNAUTHORIZED.into_response(),
         Err(PasswordError::Busy) => {
             return ApiError::RateLimited(std::time::Duration::from_secs(1)).into_response();
         }
         Err(PasswordError::Failed(error)) => return ApiError::Internal(error).into_response(),
     }
-    links.guard.right_password(ip, &link_id);
     let directory = Arc::clone(&state.directory);
     let starting = link_id.clone();
     let session = match blocking(move || Ok(directory.start_link_session(&starting)?)).await {

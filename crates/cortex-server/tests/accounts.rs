@@ -5,8 +5,12 @@ mod common;
 
 use std::sync::Arc;
 
-use axum::http::{Method, StatusCode, header};
-use common::{ADMIN, PASSWORD, RecordingMailer, TestServer, bytes, idle_worker, json};
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use common::{
+    ADMIN, PASSWORD, PASSWORD_QUEUE, RecordingMailer, TestServer, bytes, drop_while_queued,
+    hold_password_checks, idle_worker, json,
+};
 use cortex_server::db::ServerDb;
 use serde_json::{Value, json};
 
@@ -198,6 +202,28 @@ async fn sign_in_is_rate_limited_per_client() {
     }
     let limited = server.login(ADMIN_EMAIL, PASSWORD, "Phone").await;
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn closed_connections_leave_the_password_queue() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    server.set_password(ADMIN).await;
+    let held = hold_password_checks(&server.passwords).await;
+    let sign_ins = (0..PASSWORD_QUEUE).map(|n| {
+        let body = json!({
+            "email": format!("p{n}@example.com"),
+            "password": PASSWORD,
+            "deviceName": "Phone",
+        });
+        Request::post("/api/v1/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    });
+    drop_while_queued(&server.app, &server.passwords, sign_ins).await;
+    drop(held);
+    let signed_in = server.login(ADMIN_EMAIL, PASSWORD, "Laptop").await;
+    assert_eq!(signed_in.status(), StatusCode::OK);
 }
 
 #[tokio::test]

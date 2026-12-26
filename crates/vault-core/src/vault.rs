@@ -2057,19 +2057,31 @@ pub(crate) fn conflict_copy_path(path: &VaultPath, device_id: &str) -> Result<Va
         None => (String::new(), slug),
     };
     let suffix = format!("{CONFLICT_MARK}{device_id}.md");
-    let room = MAX_SEGMENT_BYTES
-        .min(MAX_PATH_CHARS.saturating_sub(dir.len()))
-        .checked_sub(suffix.len())
-        .ok_or_else(|| invalid("device id is too long"))?;
+    // With its dash.
+    let tag_len = CONFLICT_TAG_LEN + 1;
+    // Bytes left for the stem after a folder this long, if they hold it or a tag.
+    let room_after = |dir_len: usize| {
+        MAX_SEGMENT_BYTES
+            .min(MAX_PATH_CHARS.saturating_sub(dir_len))
+            .checked_sub(suffix.len())
+            .filter(|room| stem.len().min(tag_len) <= *room)
+    };
+    // In bytes first: copies already on disk are named so.
+    let room = room_after(dir.len())
+        .or_else(|| room_after(dir.chars().count()))
+        .ok_or_else(|| match room_after(0) {
+            Some(_) => VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "its folder names are too long for a conflict copy beside it",
+            },
+            None => invalid("device id is too long"),
+        })?;
     if stem.len() <= room {
         return VaultPath::parse(&format!("{dir}{stem}{suffix}"));
     }
     let hash = RevHash::of(path.as_str().as_bytes());
     let tag = &hash.as_str()[..CONFLICT_TAG_LEN];
-    let keep = room
-        .checked_sub(tag.len() + 1)
-        .ok_or_else(|| invalid("device id is too long"))?;
-    let cut = (0..=keep)
+    let cut = (0..=room - tag_len)
         .rev()
         .find(|&i| stem.is_char_boundary(i))
         .unwrap_or(0);
@@ -4997,7 +5009,34 @@ mod tests {
         assert!(name.ends_with(&format!("-{tag}.conflict-alice-laptop.md")));
 
         let too_long_device = "d".repeat(120);
-        assert!(conflict_copy_path(&long, &too_long_device).is_err());
+        let refused = conflict_copy_path(&long, &too_long_device).unwrap_err();
+        assert!(refused.to_string().ends_with("device id is too long"));
+    }
+
+    #[test]
+    fn a_conflict_copys_folder_counts_in_characters_once_bytes_leave_no_room() {
+        // 81 characters, 241 bytes.
+        let folder = format!("{0}/{0}", "ก".repeat(40));
+        let page = note(&format!("{folder}/plan.md"));
+        let copy = conflict_copy_path(&page, "me").unwrap();
+        assert_eq!(copy.as_str(), format!("{folder}/plan.conflict-me.md"));
+        assert_eq!(ConflictOriginals::new([&page]).of(&copy), Some(&page));
+
+        // 61 characters, 181 bytes: a name shortened to fit 240 bytes stays as it was.
+        let page = note(&format!("{0}/{0}/{1}.md", "ก".repeat(30), "x".repeat(60)));
+        let copy = conflict_copy_path(&page, "me").unwrap();
+        assert_eq!(copy.as_str().len(), 240);
+        assert_eq!(ConflictOriginals::new([&page]).of(&copy), Some(&page));
+    }
+
+    #[test]
+    fn a_conflict_copy_needs_room_after_its_folder() {
+        // With "me" as the device, the copy's name adds 15 characters to `plan`.
+        let page = |last: usize| note(&format!("{}/{}/plan.md", "x".repeat(110), "y".repeat(last)));
+        let copy = conflict_copy_path(&page(109), "me").unwrap();
+        assert_eq!(copy.as_str().len(), 240);
+        let refused = conflict_copy_path(&page(110), "me").unwrap_err();
+        assert!(refused.to_string().contains("folder names are too long"));
     }
 
     #[test]

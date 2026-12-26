@@ -178,6 +178,81 @@ fn a_second_conflict_never_replaces_the_first_copy() {
     cluster.assert_converged();
 }
 
+// 75 characters of folders, 219 bytes.
+#[test]
+fn a_conflict_deep_in_thai_folders_gets_its_copy() {
+    let folder = "แผนงานโครงการใหญ่ประจำปี/".repeat(3);
+    let page = format!("{folder}แผน.md");
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), &page, "ship friday\n");
+    cluster.settle();
+    put(cluster.device(0), &page, "ship monday\n");
+    put(cluster.device(1), &page, "ship tuesday\n");
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server[&page], b"ship monday\n");
+    let copy = format!("{folder}แผน.conflict-alice-d1.md");
+    assert_eq!(server[&copy], b"ship tuesday\n");
+}
+
+// Edits `page` on both devices so that device 1 needs a copy it can't name, then syncs both:
+// device 1 keeps its text, says so, and syncs its other pages both ways.
+fn conflict_without_a_copy(cluster: &mut Cluster, page: &str) {
+    put(cluster.device(0), page, "theirs last\n");
+    put(cluster.device(0), "zz-theirs.md", "sorts after\n");
+    cluster.sync(0);
+    put(cluster.device(1), page, "mine last\n");
+    put(cluster.device(1), "zz-mine.md", "sorts after\n");
+    let before = files(cluster.device(1)).len();
+    let report = cluster.sync(1);
+    assert_eq!(report.failed, [(page.to_owned(), ErrorCode::Conflict)]);
+    let unsaved: Vec<_> = report.unsaved.iter().map(|(path, _)| path).collect();
+    assert_eq!(unsaved, [page]);
+    assert!(report.conflict_copies.is_empty());
+    assert_eq!(report.pushed, ["zz-mine.md"]);
+    assert_eq!(report.pulled, ["zz-theirs.md"]);
+    assert_eq!(files(cluster.device(1)).len(), before + 1);
+    // The next round leaves both versions alone too.
+    assert_eq!(cluster.sync(1).unsaved, report.unsaved);
+    assert_eq!(text(cluster.device(1), page).unwrap(), "mine last\n");
+    assert_eq!(cluster.server_files()[page], b"theirs last\n");
+}
+
+#[test]
+fn a_conflict_with_every_copy_name_taken_waits_for_one_to_go() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "base\n");
+    cluster.settle();
+    for n in 0..20 {
+        put(cluster.device(0), "plan.md", &format!("theirs {n}\n"));
+        put(cluster.device(1), "plan.md", &format!("mine {n}\n"));
+        cluster.settle();
+    }
+    conflict_without_a_copy(&mut cluster, "plan.md");
+
+    let resolved = path("plan.conflict-alice-d1-7.md");
+    let device = cluster.device(1);
+    let current = rev(device, resolved.as_str());
+    device.bin_page(&resolved, &current, &human()).unwrap();
+    cluster.sync(1);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server["plan.md"], b"theirs last\n");
+    assert_eq!(server[resolved.as_str()], b"mine last\n");
+}
+
+#[test]
+fn a_conflict_in_a_folder_too_long_for_a_copy_leaves_the_rest_syncing() {
+    // 229 of the 240 characters.
+    let page = format!("{}/{}/plan.md", "x".repeat(110), "y".repeat(110));
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), &page, "base\n");
+    cluster.settle();
+    conflict_without_a_copy(&mut cluster, &page);
+}
+
 #[test]
 fn the_same_new_path_on_two_devices_keeps_both() {
     let mut cluster = Cluster::new(2);

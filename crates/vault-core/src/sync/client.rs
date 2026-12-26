@@ -137,8 +137,10 @@ pub struct SyncReport {
     pub skipped: Vec<String>,
     // Refused by the server, with its code; tried again next round.
     pub failed: Vec<(String, ErrorCode)>,
-    // Of `failed`, notes the server takes only once their text is changed, with its words. One
-    // that changed there too is named by the conflict copy the text went to.
+    // Of `failed`, notes that stay unsynced until the user acts, with why:
+    // - The server refuses their text, in its words. One that changed there too is named by
+    //   the conflict copy the text went to.
+    // - They conflict, and no conflict copy can be named.
     pub unsaved: Vec<(String, String)>,
     // The whole vault was compared, after RESYNC_REQUIRED or on a first sync.
     pub full: bool,
@@ -605,7 +607,9 @@ impl Round<'_> {
                 code: ErrorCode::Conflict,
                 ..
             }) => {
-                self.keep_both(path, bytes, hash)?;
+                if let ConflictCopy::NoName(why) = self.keep_both(path, bytes, hash)? {
+                    self.unsaved(path, ErrorCode::Conflict, why);
+                }
             }
             Err(RemoteError::Refused { code, message, .. })
                 if path.is_note()
@@ -614,11 +618,13 @@ impl Round<'_> {
                 // The server's edits arrive all the same.
                 let copy = match behind {
                     true => self.keep_both(path, bytes, hash)?,
-                    false => None,
+                    false => ConflictCopy::NotMade,
                 };
-                let at = copy.as_ref().unwrap_or(path).as_str().to_owned();
-                self.report.failed.push((at.clone(), code));
-                self.report.unsaved.push((at, message));
+                let at = match &copy {
+                    ConflictCopy::At(copy) => copy,
+                    ConflictCopy::NotMade | ConflictCopy::NoName(_) => path,
+                };
+                self.unsaved(at, code, message);
             }
             Err(error) => self.refused(path, error)?,
         }
@@ -680,15 +686,16 @@ impl Round<'_> {
     }
 
     // CONFLICT: the local version goes to a conflict copy and the server's takes its place,
-    // in one commit (docs/02 §4, Server Push Handling). Returns the copy, if one was made.
+    // in one commit (docs/02 §4, Server Push Handling). With no name for the copy, nothing is
+    // written.
     fn keep_both(
         &mut self,
         path: &VaultPath,
         mine: Vec<u8>,
         hash: RevHash,
-    ) -> Result<Option<VaultPath>, SyncError> {
+    ) -> Result<ConflictCopy, SyncError> {
         let Some(file) = self.fetch(path)? else {
-            return Ok(None);
+            return Ok(ConflictCopy::NotMade);
         };
         let base = Base {
             hash: file.hash,
@@ -704,20 +711,24 @@ impl Round<'_> {
             let mine = conflict_copy_bytes(&at, mine);
             let copy = free_copy(vault, &at, &mine, &device_id)?;
             let mut changes = vec![write(&at, file.bytes, Some(hash))];
-            if let Some(copy) = &copy {
-                vault.flag_copy(&at, copy)?;
-                changes.push(write(copy, mine, None));
+            match &copy {
+                ConflictCopy::At(copy) => {
+                    vault.flag_copy(&at, copy)?;
+                    changes.push(write(copy, mine, None));
+                }
+                ConflictCopy::NotMade => {}
+                ConflictCopy::NoName(_) => return Ok(Some(copy)),
             }
             let bases = vec![(at, Some(base))];
             Ok(commit(vault, changes, bases, &actor)?.then_some(copy))
         })?;
         let Some(copy) = kept else {
             self.report.skipped.push(path.as_str().to_owned());
-            return Ok(None);
+            return Ok(ConflictCopy::NotMade);
         };
-        self.report
-            .conflict_copies
-            .extend(copy.iter().map(|copy| copy.as_str().to_owned()));
+        if let ConflictCopy::At(copy) = &copy {
+            self.report.conflict_copies.push(copy.as_str().to_owned());
+        }
         Ok(copy)
     }
 
@@ -766,6 +777,15 @@ impl Round<'_> {
         }
     }
 
+    // Fails `path` for the round; the user hears of a note, with `why`.
+    fn unsaved(&mut self, path: &VaultPath, code: ErrorCode, why: String) {
+        let at = path.as_str().to_owned();
+        self.report.failed.push((at.clone(), code));
+        if path.is_note() {
+            self.report.unsaved.push((at, why));
+        }
+    }
+
     fn set_base(&mut self, path: &VaultPath, base: Option<Base>) -> Result<(), SyncError> {
         let at = path.clone();
         self.on_vault(move |vault| {
@@ -783,6 +803,15 @@ enum MoveOutcome {
     ToTaken,
     // NOT_FOUND: `from` is gone there.
     FromGone,
+}
+
+// Where a conflict keeps the local version.
+enum ConflictCopy {
+    At(VaultPath),
+    // An earlier copy holds the same text, or the file changed meanwhile.
+    NotMade,
+    // No name is left for one, and why.
+    NoName(String),
 }
 
 // What became of a server move here.
@@ -887,30 +916,39 @@ fn landed<T>(result: Result<T, VaultError>) -> Result<bool, SyncError> {
 }
 
 // `<note>.conflict-<device_id>.md` (or the attachment's), numbered past copies holding
-// other text, so an earlier copy is never replaced; `None` when one already holds `mine`.
+// other text, so an earlier copy is never replaced; `NotMade` when one already holds `mine`.
 fn free_copy(
     vault: &Vault,
     path: &VaultPath,
     mine: &[u8],
     device_id: &str,
-) -> Result<Option<VaultPath>, SyncError> {
+) -> Result<ConflictCopy, SyncError> {
     for n in 1..=MAX_CONFLICT_COPIES {
         let device = match n {
             1 => device_id.to_owned(),
             n => format!("{device_id}-{n}"),
         };
-        let copy = conflict_copy_path(path, &device)?;
+        let copy = match conflict_copy_path(path, &device) {
+            Ok(copy) => copy,
+            Err(error @ VaultError::PathInvalid { .. }) => {
+                return Ok(ConflictCopy::NoName(error.to_string()));
+            }
+            Err(error) => return Err(error.into()),
+        };
         match vault.read(&copy) {
-            Ok((bytes, _)) if bytes == mine => return Ok(None),
+            Ok((bytes, _)) if bytes == mine => return Ok(ConflictCopy::NotMade),
             Ok(_) => continue,
             Err(VaultError::NotFound(_)) if vault.writer()?.is_free(&copy)? => {
-                return Ok(Some(copy));
+                return Ok(ConflictCopy::At(copy));
             }
             Err(VaultError::NotFound(_)) => continue,
             Err(error) => return Err(error.into()),
         }
     }
-    Err(VaultError::AlreadyExists(conflict_copy_path(path, device_id)?.as_str().to_owned()).into())
+    Ok(ConflictCopy::NoName(format!(
+        "{} already has {MAX_CONFLICT_COPIES} conflict copies",
+        path.as_str(),
+    )))
 }
 
 // The local file's bytes and hash, if there is one by exactly this name. Read first, as only

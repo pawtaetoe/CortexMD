@@ -37,7 +37,8 @@ use crate::store::hash::RevHash;
 use crate::store::journal::Move;
 use crate::store::state_db::{BinChange, BinEntry, Binned, HistoryEntry, LinkReferrer, LinkRename};
 use crate::store::writer::{
-    Change, CommitListener, Locked, VaultWriter, is_free, normalize_text, read_file,
+    Change, CommitListener, Listings, Locked, VaultWriter, is_free, normalize_text, read_exact,
+    read_file,
 };
 use crate::sync::effects::SyncEffects;
 
@@ -313,6 +314,16 @@ impl Vault {
 
     pub fn read(&self, path: &VaultPath) -> Result<(Vec<u8>, RevHash)> {
         read_file(&self.root, path)
+    }
+
+    // As `read`, but `None` unless the file has exactly this name: a case-insensitive
+    // filesystem also finds one named in another case.
+    pub(crate) fn read_exact(&self, path: &VaultPath) -> Result<Option<(Vec<u8>, RevHash)>> {
+        let found = read_exact(&self.root, path, &mut Listings::default())?;
+        Ok(found.map(|(bytes, _)| {
+            let hash = RevHash::of(&bytes);
+            (bytes, hash)
+        }))
     }
 
     // Takes in edits made outside the app (docs/02 §2): reindexes the notes whose files
@@ -974,7 +985,7 @@ impl Vault {
     // A note renamed only in case (or normalization) with its sub-page folder and views file,
     // each moved whole by way of a stop-over name, so a case-insensitive filesystem takes the
     // new name. Links stay as written: they ignore case, so still reach it.
-    fn rename_case(
+    pub(crate) fn rename_case(
         &mut self,
         from: &VaultPath,
         to: &VaultPath,
@@ -2222,7 +2233,7 @@ fn new_file<'b>(path: &VaultPath, is_new: bool, bytes: &'b [u8]) -> Vec<(VaultPa
     }
 }
 
-fn slug_of(path: &VaultPath) -> &str {
+pub(crate) fn slug_of(path: &VaultPath) -> &str {
     path.as_str().strip_suffix(".md").unwrap_or(path.as_str())
 }
 

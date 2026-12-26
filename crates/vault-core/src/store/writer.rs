@@ -12,7 +12,7 @@ use crate::error::{Result, VaultError};
 use crate::index::extract::NoteFacts;
 use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::envelope::Envelope;
-use crate::notes::path::{VaultPath, fold};
+use crate::notes::path::{VIEWS_SUFFIX, VaultPath, fold};
 use crate::notes::policy::{AgentOp, authorize_change};
 use crate::notes::portable::SlugRename;
 use crate::notes::schema::check_frontmatter;
@@ -570,7 +570,9 @@ impl Store {
         let olds: Vec<VaultPath> = moved.iter().filter_map(|(_, old, _)| old.clone()).collect();
         self.adopt_first(&olds, actor)?;
         let mut staged = Staged::default();
-        let staging = self.stage_moves(&moved, &mut staged);
+        let staging = self
+            .stage_moves(&moved, &mut staged)
+            .and_then(|()| self.log_moved_views(renames, &mut staged));
         staged.steps.extend(renames.iter().flat_map(rename_steps));
         staged.link = link.cloned();
         let effects = SyncEffects {
@@ -616,6 +618,29 @@ impl Store {
             }
             if let Some(path) = exact(new) {
                 staged.heads.push((path, Some(hash)));
+            }
+        }
+        Ok(())
+    }
+
+    // A sync server's log rows for views files moving along, each a create and a delete.
+    fn log_moved_views(&self, renames: &[Move], staged: &mut Staged) -> Result<()> {
+        if !self.serving {
+            return Ok(());
+        }
+        for rename in renames {
+            let source = rename.source(&self.root);
+            for inner in views_in(&source)? {
+                let new = exact(&joined(&rename.to, &inner));
+                let (Some(old), Some(new)) = (old_path(rename, &inner), new) else {
+                    continue;
+                };
+                staged.log.push(Logged {
+                    path: new.as_str().to_owned(),
+                    hash: Some(RevHash::of(&fs::read(inside(&source, &inner))?)),
+                    renamed_from: None,
+                });
+                staged.log.push(tombstone(&old));
             }
         }
         Ok(())
@@ -951,7 +976,7 @@ impl Store {
         let mut listings = Listings::default();
         let mut note_change = |path: &VaultPath| -> Result<()> {
             let head = self.state.head(path)?;
-            let Some((bytes, file)) = self.read_exact(path, &mut listings)? else {
+            let Some((bytes, file)) = read_exact(&self.root, path, &mut listings)? else {
                 if let Some(head) = head {
                     gone.push((path.clone(), head));
                 }
@@ -1026,37 +1051,6 @@ impl Store {
         Ok(failed)
     }
 
-    // The note's bytes and file, if a file by exactly that name is there: on a
-    // case-insensitive filesystem a lookup of `Plan.md` would also find `plan.md`. Names
-    // compare in NFC, as macOS may keep them decomposed. `listings` keeps each folder's
-    // listing for the rest of one adopt.
-    fn read_exact(
-        &self,
-        path: &VaultPath,
-        listings: &mut Listings,
-    ) -> Result<Option<(Vec<u8>, PathBuf)>> {
-        let mut dir = self.root.clone();
-        for segment in path.segments() {
-            if !listings.contains_key(&dir) {
-                let listed = list_nfc(&dir)?;
-                listings.insert(dir.clone(), listed);
-            }
-            let Some((name, is_link)) =
-                listings[&dir].as_ref().and_then(|names| names.get(segment))
-            else {
-                return Ok(None);
-            };
-            if *is_link {
-                return Err(VaultError::PathInvalid {
-                    path: path.as_str().to_owned(),
-                    reason: "path goes through a symlink",
-                });
-            }
-            dir.push(name);
-        }
-        Ok(read_existing(&dir)?.map(|bytes| (bytes, dir)))
-    }
-
     // A binned note's title as its text gives it, or its file name.
     fn title_of(&self, path: &VaultPath, hash: &RevHash) -> String {
         let blob = read_existing(&self.history_dir.join(hash.as_str()));
@@ -1092,6 +1086,36 @@ pub(crate) fn read_file(root: &Path, path: &VaultPath) -> Result<(Vec<u8>, RevHa
     Ok((bytes, hash))
 }
 
+// The bytes and file at `path`, if a file by exactly that name is there: on a
+// case-insensitive filesystem a lookup of `Plan.md` would also find `plan.md`. Names
+// compare in NFC, as macOS may keep them decomposed. `listings` keeps each folder's
+// listing for later calls.
+pub(crate) fn read_exact(
+    root: &Path,
+    path: &VaultPath,
+    listings: &mut Listings,
+) -> Result<Option<(Vec<u8>, PathBuf)>> {
+    let mut dir = root.to_path_buf();
+    for segment in path.segments() {
+        if !listings.contains_key(&dir) {
+            let listed = list_nfc(&dir)?;
+            listings.insert(dir.clone(), listed);
+        }
+        let Some((name, is_link)) = listings[&dir].as_ref().and_then(|names| names.get(segment))
+        else {
+            return Ok(None);
+        };
+        if *is_link {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "path goes through a symlink",
+            });
+        }
+        dir.push(name);
+    }
+    Ok(read_existing(&dir)?.map(|bytes| (bytes, dir)))
+}
+
 // Whether a create at `path` would pass: nothing there, nor a name differing only in case.
 pub(crate) fn is_free(root: &Path, path: &VaultPath) -> Result<bool> {
     match reject_case_conflict(root, path) {
@@ -1124,7 +1148,7 @@ fn resolve(root: &Path, path: &VaultPath) -> Result<PathBuf> {
 // Folder listings by folder: each name in NFC to its name on disk and whether it is a
 // symlink; `None` for a folder that is not there. Names that aren't UTF-8 are left out, so
 // none stands in for a name with U+FFFD.
-type Listings = HashMap<PathBuf, Option<HashMap<String, (std::ffi::OsString, bool)>>>;
+pub(crate) type Listings = HashMap<PathBuf, Option<HashMap<String, (std::ffi::OsString, bool)>>>;
 
 fn list_nfc(dir: &Path) -> Result<Option<HashMap<String, (std::ffi::OsString, bool)>>> {
     let entries = match fs::read_dir(dir) {
@@ -1260,28 +1284,39 @@ fn is_taken(target: &Path, source: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-// Notes at or under `entry`, as `/`-separated paths from it ("" for `entry` itself), outside
-// hidden folders; names that aren't UTF-8 are no notes.
+// Notes at or under `entry`; see `named_in`.
 fn notes_in(entry: &Path) -> Result<Vec<String>> {
+    named_in(entry, |name| {
+        Path::new(name).extension() == Some(OsStr::new("md"))
+    })
+}
+
+// Pages' views files at or under `entry`; see `named_in`.
+fn views_in(entry: &Path) -> Result<Vec<String>> {
+    named_in(entry, |name| {
+        name.to_str()
+            .is_some_and(|name| name.ends_with(VIEWS_SUFFIX))
+    })
+}
+
+// Files at or under `entry` whose name `keep` takes, as `/`-separated paths from it ("" for
+// `entry` itself), outside hidden folders; names that aren't UTF-8 are left out.
+fn named_in(entry: &Path, keep: impl Fn(&OsStr) -> bool) -> Result<Vec<String>> {
     let segments = |file: PathBuf| -> Option<Vec<String>> {
         file.iter()
             .map(|segment| segment.to_str().map(str::to_owned))
             .collect()
     };
-    let notes = files_in(entry)?
+    let named = files_in(entry)?
         .into_iter()
         .filter_map(segments)
         .filter(|segments| !segments.iter().any(|segment| segment.starts_with('.')))
         .map(|segments| segments.join("/"))
-        .filter(|inner| {
-            let name = if inner.is_empty() {
-                entry.as_os_str()
-            } else {
-                inner.as_ref()
-            };
-            Path::new(name).extension() == Some(OsStr::new("md"))
+        .filter(|inner| match inner.is_empty() {
+            true => keep(entry.as_os_str()),
+            false => keep(inner.as_ref()),
         });
-    Ok(notes.collect())
+    Ok(named.collect())
 }
 
 // Files at or under `entry`, as paths from it ("" for `entry` itself), without following

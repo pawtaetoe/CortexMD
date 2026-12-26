@@ -249,8 +249,22 @@ void main() {
       ('after an empty symbol', '<use href="#s"/><symbol id="s" stroke-dasharray="1"/>$long'),
       ('after an empty mask', '<use href="#s"/><mask id="s" stroke-dasharray="1"/>$long'),
       ('after an empty clip path', '<g stroke-dasharray="1"><clipPath/></g>$long'),
+      (
+        'after an empty symbol without an id inside a symbol',
+        '<use href="#s"/><symbol id="s" stroke-dasharray="1"><symbol/></symbol>$long',
+      ),
     ]) {
       test(name, () => expect(_tooMany(body), isTrue));
+    }
+
+    final arrow = _line(100);
+    for (final (name, body) in [
+      ('with an empty mask last', '$arrow<mask id="m"/>'),
+      ('with empty masks without ids between arrows', '$arrow<mask/>$arrow<mask/>$arrow'),
+      ('with an empty symbol last', '$arrow<symbol id="s"/>'),
+      ('with an empty clip path last', '$arrow<defs><clipPath id="a"/></defs>'),
+    ]) {
+      test('but shown $name', () => expect(_tooMany(body), isFalse));
     }
 
     test('and badly nested drawings without dashes are shown', () {

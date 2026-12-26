@@ -51,21 +51,30 @@ class _Dashes {
   _Dashes(String svg) {
     // Each open tag, and what takes in the elements inside it.
     final open = [(tag: '', parent: _root)];
+    // Whether an empty element takes in the shapes after it.
+    var swallowing = false;
+    // Open symbol, mask and clipPath tags, counted as `open` is slow to search.
+    var around = 0;
     for (final event in parseEvents(svg)) {
       if (event is XmlStartElementEvent) {
         final element = _Element(event.localName, _attributes(event));
         final parent = open.last.parent;
         parent.children.add(element);
+        if (swallowing && _leaves.contains(event.name)) _unreadable = true;
         if (!event.isSelfClosing) {
           open.add((tag: event.name, parent: _leaves.contains(event.name) ? parent : element));
+          if (_swallowing.contains(event.name)) around++;
         } else if (_swallowing.contains(event.name)) {
-          _unreadable = true;
+          // Unused and outside the others, an empty symbol or mask draws nothing.
+          swallowing |=
+              event.name == 'clipPath' || element.attributes.containsKey('id') || around > 0;
         }
         _register(element);
       } else if (event is XmlEndElementEvent) {
         // flutter_svg counts or ignores a stray end tag, depending on where it is.
         if (open.length > 1 && open.last.tag == event.name) {
           open.removeLast();
+          if (_swallowing.contains(event.name)) around--;
         } else {
           _unreadable = true;
         }

@@ -1,6 +1,6 @@
 // A server's `changes` log and sync settings in `state.db` (docs/02 §2, §4).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -123,26 +123,33 @@ pub(crate) fn live(conn: &Connection) -> Result<HashMap<String, RevHash>> {
 // Records the newest dropped `seq`, so clients behind it resync.
 pub(crate) fn prune(conn: &mut Connection, cutoff: i64) -> Result<Vec<RevHash>> {
     let tx = conn.transaction()?;
-    // SQLite's DELETE takes an alias only with AS.
-    let expired = "FROM changes AS c WHERE
-        EXISTS (SELECT 1 FROM changes n WHERE n.path = c.path AND n.seq > c.seq AND n.committed_at < ?1)
-        OR (c.deleted = 1 AND c.committed_at < ?1
-            AND c.seq = (SELECT MAX(d.seq) FROM changes d WHERE d.path = c.path))";
-    let (newest, hashes) = {
-        let newest: Option<i64> =
-            tx.query_row(&format!("SELECT MAX(c.seq) {expired}"), [cutoff], |row| {
-                row.get(0)
-            })?;
-        let mut statement = tx.prepare(&format!(
-            "SELECT DISTINCT c.hash {expired} AND c.hash IS NOT NULL"
-        ))?;
-        let rows = statement.query_map([cutoff], |row| row.get::<_, String>(0))?;
-        (newest, rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    // `old.seq` is a path's newest row before the cutoff:
+    // - Every row below it was replaced by then.
+    // - It goes too, only as a tombstone that is still the path's newest.
+    let dropped = {
+        let mut statement = tx.prepare(
+            "DELETE FROM changes WHERE seq IN (
+                 SELECT c.seq
+                 FROM (SELECT path, MAX(seq) AS seq FROM changes
+                       WHERE committed_at < ?1
+                       GROUP BY path) AS old
+                 JOIN changes AS c ON c.path = old.path AND c.seq <= old.seq
+                 WHERE c.seq < old.seq
+                    OR (c.deleted = 1
+                        AND NOT EXISTS (SELECT 1 FROM changes AS n
+                                        WHERE n.path = c.path AND n.seq > c.seq))
+             )
+             RETURNING seq, hash",
+        )?;
+        let rows = statement.query_map([cutoff], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let Some(newest) = newest else {
+    let Some(newest) = dropped.iter().map(|&(seq, _)| seq).max() else {
         return Ok(Vec::new());
     };
-    tx.execute(&format!("DELETE {expired}"), [cutoff])?;
+    let hashes: BTreeSet<String> = dropped.into_iter().filter_map(|(_, hash)| hash).collect();
     let through = pruned_through(&tx)?.max(newest);
     set_meta(&tx, PRUNED_THROUGH, &through.to_string())?;
     let mut unused = Vec::new();
@@ -180,6 +187,7 @@ pub(crate) fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::fs;
 
     use super::*;
@@ -289,5 +297,155 @@ mod tests {
 
         assert_eq!(seqs(db.conn()), [1, 2]);
         assert_eq!(pruned_through(db.conn()).unwrap(), 0);
+    }
+
+    // Reopens a served vault after `work`, with every change logged long ago.
+    fn reopened_aged(work: impl FnOnce(&mut Vault, &Actor)) -> (tempfile::TempDir, Vault) {
+        let home = tempfile::tempdir().unwrap();
+        let (root, cache) = (home.path().join("vault"), home.path().join("cache"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        work(&mut vault, &Actor::new("alice", ActorKind::Sync));
+        let conn = vault.writer().unwrap().state().conn();
+        conn.execute("UPDATE changes SET committed_at = 1", [])
+            .unwrap();
+        drop(vault);
+        let vault = Vault::open(&root, &cache).unwrap();
+        (home, vault)
+    }
+
+    #[test]
+    fn a_vault_opens_with_an_old_page_deleted_and_made_again() {
+        let page = VaultPath::parse("a.md").unwrap();
+
+        let (_home, vault) = reopened_aged(|vault, actor| {
+            let rev = vault.save(&page, b"one\n", None, actor).unwrap();
+            let writer = vault.writer_mut().unwrap();
+            writer.delete(&page, &rev, actor).unwrap();
+            vault.save(&page, b"two\n", None, actor).unwrap();
+        });
+
+        assert_eq!(vault.read(&page).unwrap().0, b"two\n");
+    }
+
+    #[test]
+    fn a_vault_opens_with_an_old_page_moved_away_and_back() {
+        let page = VaultPath::parse("a.md").unwrap();
+        let away = VaultPath::parse("b.md").unwrap();
+
+        let (_home, vault) = reopened_aged(|vault, actor| {
+            vault.save(&page, b"one\n", None, actor).unwrap();
+            vault.sync_move(&page, &away, actor).unwrap();
+            vault.sync_move(&away, &page, actor).unwrap();
+        });
+
+        assert_eq!(vault.read(&page).unwrap().0, b"one\n");
+    }
+
+    const CUTOFF: i64 = 100;
+    const OLD: i64 = 10;
+    const RECENT: i64 = 200;
+
+    #[derive(Debug)]
+    struct Row {
+        seq: i64,
+        path: &'static str,
+        content: Option<&'static str>,
+        at: i64,
+    }
+
+    // The `seq`s of `rows` past retention, straight from the rule above `prune`.
+    fn expired(rows: &[Row]) -> BTreeSet<i64> {
+        let newer = |row: &Row| {
+            let (path, seq) = (row.path, row.seq);
+            rows.iter().filter(move |n| n.path == path && n.seq > seq)
+        };
+        rows.iter()
+            .filter(|row| {
+                let replaced = newer(row).any(|n| n.at < CUTOFF);
+                let gone = row.content.is_none() && row.at < CUTOFF && newer(row).next().is_none();
+                replaced || gone
+            })
+            .map(|row| row.seq)
+            .collect()
+    }
+
+    // Every log of three rows over two paths, clocks set back included.
+    #[test]
+    fn pruning_keeps_every_live_page_and_all_a_device_not_told_to_resync_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = StateDb::open(&dir.path().join("state.db")).unwrap();
+        db.conn().pragma_update(None, "synchronous", "OFF").unwrap();
+        let mut choices = Vec::new();
+        for path in ["a.md", "b.md"] {
+            for content in [None, Some("x"), Some("y")] {
+                choices.extend([OLD, RECENT].map(|at| (path, content, at)));
+            }
+        }
+        let kinds = choices.len();
+        for case in 0..kinds.pow(3) {
+            let rows: Vec<Row> = (0..3)
+                .map(|place| {
+                    let (path, content, at) = choices[case / kinds.pow(place) % kinds];
+                    let seq = i64::from(place) + 1;
+                    Row {
+                        seq,
+                        path,
+                        content,
+                        at,
+                    }
+                })
+                .collect();
+            let tx = db.conn_mut().transaction().unwrap();
+            tx.execute_batch(
+                "DELETE FROM changes; DELETE FROM sync_meta; DELETE FROM sqlite_sequence",
+            )
+            .unwrap();
+            for row in &rows {
+                let logged = Logged {
+                    path: row.path.to_owned(),
+                    hash: row.content.map(|text| RevHash::of(text.as_bytes())),
+                    renamed_from: None,
+                };
+                append(&tx, &[logged], row.at).unwrap();
+            }
+            tx.commit().unwrap();
+            let before = entries_since(db.conn(), 0).unwrap();
+
+            let unused = prune(db.conn_mut(), CUTOFF);
+
+            let unused = unused.unwrap_or_else(|error| panic!("{error:?} on {rows:?}"));
+            let dropped = expired(&rows);
+            let kept: Vec<i64> = rows
+                .iter()
+                .map(|row| row.seq)
+                .filter(|seq| !dropped.contains(seq))
+                .collect();
+            assert_eq!(seqs(db.conn()), kept, "{rows:?}");
+            let through = pruned_through(db.conn()).unwrap();
+            assert_eq!(through, dropped.last().copied().unwrap_or(0), "{rows:?}");
+            let contents = |of: &dyn Fn(i64) -> bool| -> BTreeSet<&str> {
+                let rows = rows.iter().filter(|row| of(row.seq));
+                rows.filter_map(|row| row.content).collect()
+            };
+            let hashes: BTreeSet<String> = contents(&|seq| dropped.contains(&seq))
+                .difference(&contents(&|seq| kept.contains(&seq)))
+                .map(|text| RevHash::of(text.as_bytes()).as_str().to_owned())
+                .collect();
+            assert_eq!(unused.len(), hashes.len(), "{rows:?}");
+            let unused: BTreeSet<String> = unused.iter().map(|h| h.as_str().to_owned()).collect();
+            assert_eq!(unused, hashes, "{rows:?}");
+            // A full manifest loses old deletions only, which it shows by leaving them out.
+            let after = entries_since(db.conn(), 0).unwrap();
+            for entry in &before {
+                let still = after
+                    .iter()
+                    .any(|a| a.path == entry.path && a.seq == entry.seq);
+                assert!(still || (entry.deleted && entry.seq <= through), "{rows:?}");
+            }
+            assert!(after.iter().all(|a| before.iter().any(|b| b.seq == a.seq)));
+        }
     }
 }

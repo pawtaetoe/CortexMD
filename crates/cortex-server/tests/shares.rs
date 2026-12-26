@@ -1447,6 +1447,160 @@ async fn recent_changes_keep_to_a_page_and_a_guest_sees_only_the_root() {
     );
 }
 
+const MOVED: &str = "work/clients/acme/moved.md";
+const BINNED: &str = "work/clients/acme/binned.md";
+
+// Commits two more pages below ACME, then moves one out of it and bins the other.
+async fn move_and_bin_pages(s: &Setup) {
+    for (page, text) in [(MOVED, "# Moved\n"), (BINNED, "# Binned\n")] {
+        s.server
+            .write(page, text.as_bytes(), ActorKind::Human)
+            .await;
+    }
+    s.server.vaults.shutdown().await;
+    on_alice(&s.server, |vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        let moved = path(MOVED);
+        let rev = vault.read(&moved).unwrap().1;
+        vault
+            .move_note(&moved, &path("work/hr/moved.md"), &rev, &actor)
+            .unwrap();
+        let binned = path(BINNED);
+        let rev = vault.read(&binned).unwrap().1;
+        vault.bin_page(&binned, &rev, &actor).unwrap();
+    })
+    .await;
+}
+
+// The commits of note `path` that hold a version of it, newest first, or the refusal.
+async fn versions(
+    s: &Setup,
+    token: &str,
+    vault_id: &str,
+    path: &str,
+) -> Result<Vec<String>, (StatusCode, Value)> {
+    let uri = format!("{VAULTS}/{vault_id}/history?path={path}");
+    let (status, body) = call(&s.server, Method::GET, &uri, token, None).await;
+    if status != StatusCode::OK {
+        return Err((status, body));
+    }
+    let entries = body["entries"].as_array().unwrap();
+    Ok(entries
+        .iter()
+        .filter(|entry| !entry["hash"].is_null())
+        .map(|entry| entry["commit"].as_str().unwrap().to_owned())
+        .collect())
+}
+
+// The status and body of note `path` at `commit`.
+async fn version(
+    s: &Setup,
+    token: &str,
+    vault_id: &str,
+    path: &str,
+    commit: &str,
+) -> (StatusCode, String) {
+    let uri = format!("{VAULTS}/{vault_id}/history/blob?path={path}&commit={commit}");
+    let response = s.server.get(&uri, Some(token)).await;
+    let status = response.status();
+    (status, String::from_utf8(bytes(response).await).unwrap())
+}
+
+#[tokio::test]
+async fn a_guest_reads_the_history_of_only_the_pages_in_the_share() {
+    let s = setup().await;
+    move_and_bin_pages(&s).await;
+    let root = share_acme(&s, "view").await;
+
+    let kept = versions(&s, &s.bob, &root, "acme/deep.md").await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(
+        version(&s, &s.bob, &root, "acme/deep.md", &kept[0]).await,
+        (StatusCode::OK, "# Deep\n".to_owned()),
+    );
+
+    let missing = versions(&s, &s.bob, &root, "acme/never.md").await;
+    assert!(matches!(missing, Err((StatusCode::NOT_FOUND, _))));
+    let missing_version = version(&s, &s.bob, &root, "acme/never.md", &kept[0]).await;
+    assert_eq!(missing_version.0, StatusCode::NOT_FOUND);
+    for (owned, seen, text) in [
+        (MOVED, "acme/moved.md", "# Moved\n"),
+        (BINNED, "acme/binned.md", "# Binned\n"),
+    ] {
+        // The owner still reads every version of their own.
+        let commits = versions(&s, &s.alice, &s.vault, owned).await.unwrap();
+        assert_eq!(commits.len(), 1, "{owned}");
+        assert_eq!(
+            version(&s, &s.alice, &s.vault, owned, &commits[0]).await,
+            (StatusCode::OK, text.to_owned()),
+        );
+        // To the guest it answers as a page that never was.
+        assert_eq!(versions(&s, &s.bob, &root, seen).await, missing, "{seen}");
+        assert_eq!(
+            version(&s, &s.bob, &root, seen, &commits[0]).await,
+            missing_version,
+            "{seen}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_guests_recent_changes_list_only_the_pages_in_the_share() {
+    let s = setup().await;
+    move_and_bin_pages(&s).await;
+    let root = share_acme(&s, "view").await;
+
+    let guest = format!("{VAULTS}/{root}/changes");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+    let under_root = format!("{guest}?under=acme.md");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &under_root).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+    for page in ["acme/moved.md", "acme/binned.md", "acme/never.md"] {
+        assert_eq!(
+            changed_paths(&s, &s.bob, &format!("{guest}?under={page}")).await,
+            Err(StatusCode::NOT_FOUND),
+            "{page}"
+        );
+    }
+    // The owner still sees what became of them.
+    let owner = format!("{VAULTS}/{}/changes?under={ACME}", s.vault);
+    let all = changed_paths(&s, &s.alice, &owner).await.unwrap();
+    for page in [MOVED, BINNED] {
+        assert!(all.contains(&page.to_owned()), "{page} in {all:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_page_back_from_the_bin_has_its_history_for_a_guest_again() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    move_and_bin_pages(&s).await;
+    let binned = versions(&s, &s.bob, &root, "acme/binned.md").await;
+    assert!(matches!(binned, Err((StatusCode::NOT_FOUND, _))));
+
+    on_alice(&s.server, |vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        vault.restore_binned(batch, &actor).unwrap();
+    })
+    .await;
+    let commits = versions(&s, &s.bob, &root, "acme/binned.md").await.unwrap();
+    assert_eq!(
+        version(&s, &s.bob, &root, "acme/binned.md", &commits[0]).await,
+        (StatusCode::OK, "# Binned\n".to_owned()),
+    );
+    let guest = format!("{VAULTS}/{root}/changes?under=acme/binned.md");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme/binned.md"],
+    );
+}
+
 // Commits `commits` new commits of `files` scans each below the acme root, as in history
 // a vault brought along: none of them is a note a guest can see.
 async fn commit_scans(s: &Setup, commits: usize, files: usize) {

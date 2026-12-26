@@ -5,6 +5,7 @@
 // visible set answers exactly as one that doesn't exist; an action above the caller's level
 // is POLICY_DENIED. The root itself can't be moved or deleted from a share.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -685,8 +686,17 @@ pub async fn move_file(
     .await
 }
 
+// The owner's path of guest note `guest`, when the share holds that page now.
+fn present_note(vault: &Vault, view: &ShareView, guest: &VaultPath) -> Result<VaultPath, ApiError> {
+    let owner = owner_note(view, guest)?;
+    vault
+        .read(&owner)
+        .map_err(|error| guest_error(error, guest.as_str()))?;
+    Ok(owner)
+}
+
 // What the history routes need for guest note `path`: the owner's repository and path, and
-// the view to project versions with.
+// the view to project versions with. Only pages the share holds now have a history.
 pub async fn history_target(
     state: &AppState,
     user: &UserRow,
@@ -695,8 +705,8 @@ pub async fn history_target(
 ) -> Result<(Arc<Git>, PathBuf, VaultPath, ShareView), ApiError> {
     let root = open(state, user, vault_id).await?;
     let (owner, view) = root
-        .run(state, move |_, view| {
-            Ok((owner_note(view, &path)?, view.clone()))
+        .run(state, move |vault, view| {
+            Ok((present_note(vault, view, &path)?, view.clone()))
         })
         .await?;
     Ok((
@@ -711,8 +721,8 @@ pub async fn history_target(
 const HIDDEN_PAGES_SKIPPED: usize = 10;
 
 // Recent changes under guest note `under` (the whole root when None), newest first, at guest
-// paths: only commits touching the root's namespace are read, and any path the caller
-// can't see is left out. Changes made before the root last moved stay at its old path.
+// paths: only commits touching the root's namespace are read, and only pages the share holds
+// now are listed. Changes made before the root last moved stay at its old path.
 pub async fn changes(
     state: &AppState,
     user: &UserRow,
@@ -721,13 +731,19 @@ pub async fn changes(
     before: Option<String>,
 ) -> Result<Vec<VaultChange>, ApiError> {
     let root = open(state, user, vault_id).await?;
-    let (owner, view) = root
-        .run(state, move |_, view| {
+    let (owner, present) = root
+        .run(state, move |vault, view| {
             let owner = match &under {
-                Some(guest) => owner_note(view, guest)?,
+                Some(guest) => present_note(vault, view, guest)?,
                 None => VaultPath::parse(&view.scope.root())?,
             };
-            Ok((owner, view.clone()))
+            let present: HashMap<String, String> = vault
+                .shared_notes(&view.scope)
+                .map_err(|error| guest_error(error, ""))?
+                .into_iter()
+                .map(|file| (file.owner.as_str().to_owned(), file.guest))
+                .collect();
+            Ok((owner, present))
         })
         .await?;
     let (git, repo) = (Arc::clone(&state.git), root.hosted.root.clone());
@@ -744,7 +760,7 @@ pub async fn changes(
             let visible: Vec<VaultChange> = page
                 .into_iter()
                 .filter_map(|change| {
-                    let path = view.guest_path(&change.path)?;
+                    let path = present.get(&change.path)?.clone();
                     Some(VaultChange { path, ..change })
                 })
                 .collect();

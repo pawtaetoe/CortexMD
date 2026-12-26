@@ -65,11 +65,11 @@ pub(crate) fn list(conn: &Connection, filter: &OutboxFilter) -> Result<Vec<Outbo
     rows.map(|row| Ok(op_row(row?)?.op)).collect()
 }
 
-// The pending and conflicted ops on `target`, oldest first.
+// The ops on `target` not sent: pending, conflicted and failed, oldest first.
 pub(crate) fn open_on(conn: &Connection, target: &IssueRef) -> Result<Vec<OutboxOp>> {
     let mut statement = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM outbox
-         WHERE target = ?1 AND status IN ('pending', 'conflict') ORDER BY seq"
+         WHERE target = ?1 AND status <> 'sent' ORDER BY seq"
     ))?;
     let rows = statement.query_map([target.to_string()], raw_row)?;
     rows.map(|row| Ok(op_row(row?)?.op)).collect()

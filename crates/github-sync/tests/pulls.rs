@@ -202,6 +202,8 @@ fn a_refused_comment_fails_leaves_the_outbox_naming_why_and_drops_from_the_threa
     let detail = mirror.pull(&pull).unwrap();
     assert!(!detail.summary.pending);
     assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.ops.len(), 1);
+    assert_eq!(detail.ops[0].status, OpStatus::Failed);
     let failed = mirror
         .outbox(OutboxFilter {
             status: Some(OpStatus::Failed),

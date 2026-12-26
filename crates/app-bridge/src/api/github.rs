@@ -143,11 +143,12 @@ pub struct ChangeConflict {
 }
 
 // A queued edit on the issue: `status` pending, conflict or failed; `kind` as the outbox
-// names it (create_issue, edit_issue, comment, set_field, …).
+// names it (create_issue, edit_issue, comment, set_field, …). `text` is what was written.
 pub struct QueuedChange {
     pub op_id: String,
     pub kind: String,
     pub status: String,
+    pub text: Option<String>,
     pub error: Option<String>,
     pub conflicts: Vec<ChangeConflict>,
 }
@@ -237,9 +238,29 @@ fn field_text(value: &Value) -> String {
     }
 }
 
+// The titles, descriptions and comments an op carries, to copy back if it is refused.
+fn written_text(payload: &Value) -> Option<String> {
+    let edited = payload["fields"].as_array().into_iter().flatten();
+    let edited = edited
+        .filter(|edit| edit["field"] == "title" || edit["field"] == "body")
+        .map(|edit| &edit["value"]);
+    let parts: Vec<&str> = [
+        &payload["draft"]["title"],
+        &payload["draft"]["body"],
+        &payload["body"],
+    ]
+    .into_iter()
+    .chain(edited)
+    .filter_map(Value::as_str)
+    .filter(|text| !text.is_empty())
+    .collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
 pub(crate) fn change(op: RawOp) -> QueuedChange {
     QueuedChange {
         kind: op.payload["kind"].as_str().unwrap_or_default().to_owned(),
+        text: written_text(&op.payload),
         op_id: op.op_id,
         status: op.status,
         error: op.error,
@@ -516,6 +537,31 @@ pub(crate) mod tests {
         assert_eq!(shown.conflicts[0].field, "issue type");
         assert_eq!(shown.conflicts[0].mine, "Task");
         assert_eq!(shown.conflicts[0].theirs, "none");
+    }
+
+    #[test]
+    fn a_change_keeps_the_text_that_was_written() {
+        let text = |payload: Value| written_text(&payload);
+        assert_eq!(
+            text(json!({ "kind": "comment", "body": "On it." })).as_deref(),
+            Some("On it.")
+        );
+        assert_eq!(
+            text(json!({ "kind": "create_issue", "draft": { "title": "Plan", "body": "Steps" } }))
+                .as_deref(),
+            Some("Plan\n\nSteps")
+        );
+        assert_eq!(
+            text(json!({ "kind": "create_issue", "draft": { "title": "Plan", "body": "" } }))
+                .as_deref(),
+            Some("Plan")
+        );
+        let edit = json!({ "kind": "edit_issue", "fields": [
+            { "field": "state", "base": "open", "value": "closed" },
+            { "field": "title", "base": "Old", "value": "New" },
+        ] });
+        assert_eq!(text(edit).as_deref(), Some("New"));
+        assert_eq!(text(json!({ "kind": "set_field" })), None);
     }
 
     // The code a call failed with; panics when it went through.

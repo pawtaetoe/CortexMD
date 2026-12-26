@@ -11567,13 +11567,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   QueuedChange dco_decode_queued_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5) throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6) throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return QueuedChange(
       opId: dco_decode_String(arr[0]),
       kind: dco_decode_String(arr[1]),
       status: dco_decode_String(arr[2]),
-      error: dco_decode_opt_String(arr[3]),
-      conflicts: dco_decode_list_change_conflict(arr[4]),
+      text: dco_decode_opt_String(arr[3]),
+      error: dco_decode_opt_String(arr[4]),
+      conflicts: dco_decode_list_change_conflict(arr[5]),
     );
   }
 
@@ -15399,12 +15400,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_opId = sse_decode_String(deserializer);
     var var_kind = sse_decode_String(deserializer);
     var var_status = sse_decode_String(deserializer);
+    var var_text = sse_decode_opt_String(deserializer);
     var var_error = sse_decode_opt_String(deserializer);
     var var_conflicts = sse_decode_list_change_conflict(deserializer);
     return QueuedChange(
       opId: var_opId,
       kind: var_kind,
       status: var_status,
+      text: var_text,
       error: var_error,
       conflicts: var_conflicts,
     );
@@ -18581,6 +18584,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.opId, serializer);
     sse_encode_String(self.kind, serializer);
     sse_encode_String(self.status, serializer);
+    sse_encode_opt_String(self.text, serializer);
     sse_encode_opt_String(self.error, serializer);
     sse_encode_list_change_conflict(self.conflicts, serializer);
   }

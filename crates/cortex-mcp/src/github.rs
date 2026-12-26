@@ -100,7 +100,11 @@ impl CortexMcp {
                         "body": truncated(&comment.body, COMMENT_CHARS),
                         "pending": comment.pending,
                     })).collect::<Vec<Value>>(),
-                    "ops": detail.ops.iter().map(op_json).collect::<Vec<Value>>(),
+                    // Agents are told of waiting and conflicted ops only.
+                    "ops": detail.ops.iter()
+                        .filter(|op| op.status != OpStatus::Failed)
+                        .map(op_json)
+                        .collect::<Vec<Value>>(),
                 }))
             })
             .await;

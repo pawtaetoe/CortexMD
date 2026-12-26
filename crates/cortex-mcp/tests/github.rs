@@ -270,6 +270,30 @@ async fn list_and_read_show_mirrored_issues_and_queued_ops() {
 }
 
 #[tokio::test]
+async fn reading_an_issue_leaves_out_a_refused_op() {
+    let harness = connect(Some(Seed::Refreshed), &["o/r"], false).await;
+    let comment = json!({ "ref": "o/r#1", "body": "On it." });
+    harness.call("gh_comment", comment).await.ok();
+    let refused = json!([{
+        "method": "POST", "path": "/repos/o/r/issues/1/comments",
+        "response": { "status": 403, "body": { "message": "Resource not accessible" } },
+    }]);
+    harness.api.push_json(&refused.to_string()).unwrap();
+    let mirror = Arc::clone(&harness.host.as_ref().unwrap().mirror);
+    let report = tokio::task::spawn_blocking(move || mirror.lock().unwrap().replay(i64::MAX / 2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.failed.len(), 1);
+
+    let read = harness
+        .call("gh_read_issue", json!({ "ref": "o/r#1" }))
+        .await
+        .ok();
+    assert!(read["ops"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn create_returns_a_local_ref_pending_until_sent() {
     let harness = connect(Some(Seed::Refreshed), &["O/R"], false).await;
     let create = json!({ "repo": "o/r", "title": "Third", "body": "Three", "labels": ["bug"] });

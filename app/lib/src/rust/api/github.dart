@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change`, `detail`, `field_text`
+// These functions are ignored because they are not marked as `pub`: `change`, `detail`, `field_text`, `written_text`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `RawConflict`, `RawDetail`, `RawOp`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
@@ -380,6 +380,7 @@ class QueuedChange {
   final String opId;
   final String kind;
   final String status;
+  final String? text;
   final String? error;
   final List<ChangeConflict> conflicts;
 
@@ -387,13 +388,19 @@ class QueuedChange {
     required this.opId,
     required this.kind,
     required this.status,
+    this.text,
     this.error,
     required this.conflicts,
   });
 
   @override
   int get hashCode =>
-      opId.hashCode ^ kind.hashCode ^ status.hashCode ^ error.hashCode ^ conflicts.hashCode;
+      opId.hashCode ^
+      kind.hashCode ^
+      status.hashCode ^
+      text.hashCode ^
+      error.hashCode ^
+      conflicts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -403,6 +410,7 @@ class QueuedChange {
           opId == other.opId &&
           kind == other.kind &&
           status == other.status &&
+          text == other.text &&
           error == other.error &&
           conflicts == other.conflicts;
 }

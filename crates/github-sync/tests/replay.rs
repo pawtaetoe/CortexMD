@@ -419,9 +419,20 @@ fn ops_on_an_issue_that_was_never_created_fail_with_it() {
         [created.op_id.as_str(), comment.op_id.as_str()]
     );
     assert_eq!(api.pending(), 0);
-    // The offline issue stays beside its failed op.
+    // The offline issue stays beside its failed ops.
     let detail = mirror.issue(&created.target).unwrap();
-    assert!(detail.ops.is_empty());
+    let shown: Vec<(&str, OpStatus)> = detail
+        .ops
+        .iter()
+        .map(|op| (op.op_id.as_str(), op.status))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (created.op_id.as_str(), OpStatus::Failed),
+            (comment.op_id.as_str(), OpStatus::Failed),
+        ]
+    );
     assert!(detail.comments.is_empty());
 }
 

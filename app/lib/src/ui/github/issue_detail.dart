@@ -517,9 +517,16 @@ class QueuedChanges extends StatelessWidget {
                     Icon(Icons.error_outline, size: 16, color: palette.error),
                     const SizedBox(width: Space.xs),
                     Expanded(
-                      child: Text(
-                        'A change couldn’t be sent. ${change.error ?? ''}'.trim(),
-                        style: words.copyWith(color: palette.error),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'A change couldn’t be sent. ${change.error ?? ''}'.trim(),
+                            style: words.copyWith(color: palette.error),
+                          ),
+                          // Selectable, so refused writing can be copied back.
+                          if (change.text case final text?) SelectableText(text, style: words),
+                        ],
                       ),
                     ),
                   ],

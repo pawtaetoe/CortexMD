@@ -18151,12 +18151,14 @@ impl SseDecode for crate::api::github::QueuedChange {
         let mut var_opId = <String>::sse_decode(deserializer);
         let mut var_kind = <String>::sse_decode(deserializer);
         let mut var_status = <String>::sse_decode(deserializer);
+        let mut var_text = <Option<String>>::sse_decode(deserializer);
         let mut var_error = <Option<String>>::sse_decode(deserializer);
         let mut var_conflicts = <Vec<crate::api::github::ChangeConflict>>::sse_decode(deserializer);
         return crate::api::github::QueuedChange {
             op_id: var_opId,
             kind: var_kind,
             status: var_status,
+            text: var_text,
             error: var_error,
             conflicts: var_conflicts,
         };
@@ -22608,6 +22610,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::github::QueuedChange {
             self.op_id.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
             self.conflicts.into_into_dart().into_dart(),
         ]
@@ -26318,6 +26321,7 @@ impl SseEncode for crate::api::github::QueuedChange {
         <String>::sse_encode(self.op_id, serializer);
         <String>::sse_encode(self.kind, serializer);
         <String>::sse_encode(self.status, serializer);
+        <Option<String>>::sse_encode(self.text, serializer);
         <Option<String>>::sse_encode(self.error, serializer);
         <Vec<crate::api::github::ChangeConflict>>::sse_encode(self.conflicts, serializer);
     }

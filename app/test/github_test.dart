@@ -228,6 +228,26 @@ void main() {
       expect(find.text('Undo'), findsNothing);
     });
 
+    testWidgets('a refused comment says why and keeps its text to copy', (tester) async {
+      final fake = FakeBackend();
+      fake.github.changes = const [
+        QueuedChange(
+          opId: 'op-6',
+          kind: 'comment',
+          status: 'failed',
+          text: 'A long careful reply',
+          error: 'Resource not accessible',
+          conflicts: [],
+        ),
+      ];
+      await _openIssues(tester, backend: fake);
+      await tester.tap(find.text('Ship the Issues board'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('A change couldn’t be sent. Resource not accessible'), findsOneWidget);
+      expect(find.widgetWithText(SelectableText, 'A long careful reply'), findsOneWidget);
+    });
+
     testWidgets('a conflicted edit names both sides and keeps mine', (tester) async {
       final fake = FakeBackend();
       fake.github.changes = const [

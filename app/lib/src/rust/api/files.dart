@@ -10,8 +10,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'page.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clipboard_rgba`, `png_of`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Imported`
+// These functions are ignored because they are not marked as `pub`: `clipboard_rgba`, `draw_first_page`, `draw`, `new`, `png_of`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Imported`, `Previews`
 
 Future<Uint8List?> clipboardImage() => RustLib.instance.api.crateApiFilesClipboardImage();
 

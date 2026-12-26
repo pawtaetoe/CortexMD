@@ -725,8 +725,8 @@ pub struct PageInfo {
 }
 
 // Where an embed's file is on disk, for the webview's asset URL.
-// - `media`: an image's or PDF first page's shape, so its preview holds the space while it
-//   loads; null for other files.
+// - `media`: an image's shape, so its preview holds the space while it loads; null for other
+//   files.
 #[derive(Debug, Serialize)]
 pub struct AttachmentInfo {
     path: String,
@@ -1534,7 +1534,7 @@ impl App {
     pub async fn attachment_info(&self, src: String) -> CommandResult<AttachmentInfo> {
         let file = open_vault_attachment(self, &src).await?;
         let metadata = fs::metadata(&file).map_err(|error| missing_file(&src, error))?;
-        // A PDF is parsed to find its first page, so it stays off the async workers.
+        // Reading the file stays off the async workers.
         let probed = file.clone();
         let media = self
             .runtime

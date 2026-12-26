@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -12,11 +12,9 @@ use crate::attachments::attachment::FileKind;
 const HEAD_BYTES: u64 = 64 * 1024;
 // SVGs are text; one bigger than this is not drawn with a size up front.
 const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
-// Biggest PDF read to find its first page's size before the preview loads.
-const MAX_PDF_PROBE_BYTES: u64 = 8 * 1024 * 1024;
 
-// The shape an image or a PDF's first page is shown at, as the webview will draw it, so its
-// preview can keep that space before it loads (docs/03 §4).
+// The shape an image is shown at, as the webview will draw it, so its preview can keep that
+// space before it loads (docs/03 §4).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct MediaSize {
     pub width: f64,
@@ -41,7 +39,8 @@ impl MediaSize {
     }
 }
 
-// The size of the image or PDF at `file`; None for other files, or when it cannot be read.
+// The size of the image at `file`; None for other files, or when it cannot be read.
+// PDFs aren't measured: parsing one can unpack far more than the file holds.
 pub fn media_size(file: &Path) -> Option<MediaSize> {
     let mut head = Vec::new();
     File::open(file)
@@ -54,10 +53,6 @@ pub fn media_size(file: &Path) -> Option<MediaSize> {
         // Browsers draw a JPEG upright by its EXIF orientation.
         FileKind::Jpeg => Some(raster_size(file)?.turned(jpeg_quarter_turn(&head))),
         FileKind::Svg => svg_size(file),
-        // A PDF is parsed whole, so a big one is left to pdf.js, which sizes it as it loads.
-        FileKind::Pdf if fs::metadata(file).ok()?.len() <= MAX_PDF_PROBE_BYTES => {
-            pdf_page_size(file)
-        }
         _ => None,
     }
 }
@@ -196,61 +191,6 @@ fn svg_length(value: &str) -> Option<f64> {
     Some(number.trim().parse::<f64>().ok()? * pixels_per_unit)
 }
 
-// Page 1 as pdf.js shows it (its `Page.view` and `rotate`): the crop box clipped to the media
-// box, else the media box, else US Letter; turned by a rotation in quarter turns. Each can be
-// inherited from the page tree.
-fn pdf_page_size(file: &Path) -> Option<MediaSize> {
-    let document = pdf_extract::Document::load(file).ok()?;
-    let page = *document.get_pages().get(&1)?;
-    let inherited = |key: &[u8]| {
-        let mut id = page;
-        // Bounded, in case a malformed tree loops.
-        for _ in 0..32 {
-            let node = document.get_dictionary(id).ok()?;
-            if let Ok(value) = node.get(key) {
-                return document
-                    .dereference(value)
-                    .ok()
-                    .map(|(_, value)| value.clone());
-            }
-            id = node.get(b"Parent").ok()?.as_reference().ok()?;
-        }
-        None
-    };
-    // A box as [left, bottom, right, top], whichever corners it was written with.
-    let rectangle = |key: &[u8]| {
-        let corners = inherited(key)?
-            .as_array()
-            .ok()?
-            .iter()
-            .map(|corner| corner.as_float().ok().map(f64::from))
-            .collect::<Option<Vec<_>>>()?;
-        match corners[..] {
-            [x1, y1, x2, y2] => Some([x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)]),
-            _ => None,
-        }
-    };
-    let media = rectangle(b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
-    let view = rectangle(b"CropBox")
-        .map(|crop| {
-            [
-                crop[0].max(media[0]),
-                crop[1].max(media[1]),
-                crop[2].min(media[2]),
-                crop[3].min(media[3]),
-            ]
-        })
-        .filter(|clipped| clipped[2] > clipped[0] && clipped[3] > clipped[1])
-        .unwrap_or(media);
-    let size = MediaSize::new(view[2] - view[0], view[3] - view[1])?;
-    // A rotation that is not whole quarter turns counts as none.
-    let rotation = inherited(b"Rotate")
-        .and_then(|value| value.as_float().ok())
-        .filter(|degrees| degrees % 90.0 == 0.0)
-        .unwrap_or(0.0);
-    Some(size.turned(rotation.rem_euclid(180.0) == 90.0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,32 +234,20 @@ mod tests {
         bytes
     }
 
-    // A one-page PDF whose page tree sets `tree` and whose page sets `page`.
-    fn pdf(tree: Vec<(&str, Object)>, page: Vec<(&str, Object)>) -> Vec<u8> {
+    // A one-page A4 PDF.
+    fn pdf() -> Vec<u8> {
         let mut document = Document::with_version("1.5");
         let pages = document.new_object_id();
-        let mut page_dictionary = dictionary! { "Type" => "Page", "Parent" => pages };
-        for (key, value) in page {
-            page_dictionary.set(key, value);
-        }
-        let page = document.add_object(page_dictionary);
-        let mut tree_dictionary =
-            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 };
-        for (key, value) in tree {
-            tree_dictionary.set(key, value);
-        }
-        document
-            .objects
-            .insert(pages, Object::Dictionary(tree_dictionary));
+        let a4 = [0.0, 0.0, 595.0, 842.0].map(Object::Real).to_vec();
+        let page = document
+            .add_object(dictionary! { "Type" => "Page", "Parent" => pages, "MediaBox" => a4 });
+        let tree = dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 };
+        document.objects.insert(pages, Object::Dictionary(tree));
         let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
         document.trailer.set("Root", catalog);
         let mut bytes = Vec::new();
         document.save_to(&mut bytes).unwrap();
         bytes
-    }
-
-    fn rect(corners: [f32; 4]) -> Object {
-        Object::Array(corners.into_iter().map(Object::Real).collect())
     }
 
     #[test]
@@ -375,67 +303,10 @@ mod tests {
     }
 
     #[test]
-    fn a_pdf_reports_its_first_page_as_shown() {
+    fn a_pdf_is_not_measured() {
         let dir = tempfile::tempdir().unwrap();
-        let a4 = rect([0.0, 0.0, 595.0, 842.0]);
-        let plain = write(
-            dir.path(),
-            "a.pdf",
-            &pdf(vec![], vec![("MediaBox", a4.clone())]),
-        );
-        assert_eq!(media_size(&plain), size(595.0, 842.0));
-
-        // Inherited from the page tree, cropped, and turned a quarter.
-        let turned = pdf(
-            vec![("MediaBox", a4), ("Rotate", Object::Integer(90))],
-            vec![("CropBox", rect([10.0, 10.0, 510.0, 310.0]))],
-        );
-        let file = write(dir.path(), "b.pdf", &turned);
-        assert_eq!(media_size(&file), size(300.0, 500.0));
-    }
-
-    #[test]
-    fn a_pdf_page_follows_pdf_js_for_odd_boxes_and_rotations() {
-        let dir = tempfile::tempdir().unwrap();
-        let a4 = || rect([0.0, 0.0, 595.0, 842.0]);
-        let cases = [
-            // A crop box spilling past the media box is clipped to it.
-            (
-                vec![
-                    ("MediaBox", a4()),
-                    ("CropBox", rect([0.0, 0.0, 1000.0, 842.0])),
-                ],
-                size(595.0, 842.0),
-            ),
-            // One outside it entirely is ignored.
-            (
-                vec![
-                    ("MediaBox", a4()),
-                    ("CropBox", rect([700.0, 0.0, 900.0, 100.0])),
-                ],
-                size(595.0, 842.0),
-            ),
-            // Rotation written as a real number, and turned backwards.
-            (
-                vec![("MediaBox", a4()), ("Rotate", Object::Real(90.0))],
-                size(842.0, 595.0),
-            ),
-            (
-                vec![("MediaBox", a4()), ("Rotate", Object::Integer(-270))],
-                size(842.0, 595.0),
-            ),
-            // Not whole quarter turns: none.
-            (
-                vec![("MediaBox", a4()), ("Rotate", Object::Integer(45))],
-                size(595.0, 842.0),
-            ),
-            // No media box at all: US Letter.
-            (vec![], size(612.0, 792.0)),
-        ];
-        for (index, (page, expected)) in cases.into_iter().enumerate() {
-            let file = write(dir.path(), &format!("{index}.pdf"), &pdf(vec![], page));
-            assert_eq!(media_size(&file), expected, "case {index}");
-        }
+        let file = write(dir.path(), "a.pdf", &pdf());
+        assert_eq!(media_size(&file), None);
     }
 
     #[test]
@@ -447,15 +318,6 @@ mod tests {
         // A malformed length ends the search instead of panicking.
         head[4..6].copy_from_slice(&1u16.to_be_bytes());
         assert_eq!(exif_orientation(&head), None);
-    }
-
-    #[test]
-    fn a_pdf_too_big_to_parse_up_front_has_no_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut bytes = pdf(vec![], vec![("MediaBox", rect([0.0, 0.0, 595.0, 842.0]))]);
-        bytes.resize(MAX_PDF_PROBE_BYTES as usize + 1, b'\n');
-        let file = write(dir.path(), "big.pdf", &bytes);
-        assert_eq!(media_size(&file), None);
     }
 
     #[test]

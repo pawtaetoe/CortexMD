@@ -68,8 +68,8 @@ pub struct BridgeError {
     pub message: String,
 }
 
-// An embedded file on disk: `size` in bytes; an image's or PDF's first page's size, when
-// known, to keep its shape before it loads.
+// An embedded file on disk: `size` in bytes; an image's size, when known, to keep its shape
+// before it loads.
 pub struct Attachment {
     pub path: String,
     pub size: u64,

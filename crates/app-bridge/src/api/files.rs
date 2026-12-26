@@ -3,8 +3,12 @@
 // page drawn by hayro for its preview. No WebView and no PDFium: everything here is Rust.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde::Deserialize;
+use tokio::sync::{Mutex, oneshot};
+use tokio::time::timeout;
 
 use crate::api::app::{BridgeError, CortexApp};
 use crate::api::page::{PageDoc, page_doc};
@@ -15,6 +19,11 @@ const MAX_PDF_BYTES: u64 = 100 * 1024 * 1024;
 // A preview's width in pixels is kept within these, its height to `MAX_SIDE`.
 const MIN_WIDTH: u32 = 64;
 const MAX_SIDE: u32 = 4096;
+// Longest a preview draws before its card shows instead.
+const DRAW_LIMIT: Duration = Duration::from_secs(10);
+// Drawings left running past the limit before previews stop until a restart.
+const MAX_ABANDONED: usize = 2;
+static PREVIEWS: Previews = Previews::new(DRAW_LIMIT);
 
 // A stored file as its embed names it (`src`), and the page now holding the embed.
 pub struct ImportedEmbed {
@@ -120,16 +129,66 @@ fn png_of(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, png::Encoding
 }
 
 // The first page of the PDF at `file` (an attachment's path on disk) drawn `width` pixels
-// wide on white; refused for files over 100 MB, ones that aren't PDFs, and empty ones.
-pub fn pdf_first_page(file: String, width: u32) -> Result<PdfPage, BridgeError> {
+// wide on white; refused for files over 100 MB, ones that aren't PDFs, empty ones, and ones
+// that take too long to draw.
+pub async fn pdf_first_page(file: String, width: u32) -> Result<PdfPage, BridgeError> {
+    on_runtime(async move { PREVIEWS.draw(move || draw_first_page(&file, width)).await }).await
+}
+
+// Draws previews one at a time, each on a thread of its own, so a drawing that never ends
+// holds up nothing else.
+struct Previews {
+    turn: Mutex<()>,
+    // Threads given up on; they can't be stopped, so too many end previews.
+    abandoned: AtomicUsize,
+    limit: Duration,
+}
+
+impl Previews {
+    const fn new(limit: Duration) -> Self {
+        Self {
+            turn: Mutex::const_new(()),
+            abandoned: AtomicUsize::new(0),
+            limit,
+        }
+    }
+
+    async fn draw<T: Send + 'static>(
+        &self,
+        drawing: impl FnOnce() -> Result<T, BridgeError> + Send + 'static,
+    ) -> Result<T, BridgeError> {
+        let _turn = self.turn.lock().await;
+        if self.abandoned.load(Ordering::Relaxed) >= MAX_ABANDONED {
+            return Err(invalid(
+                "PDF previews are off until CortexMD restarts. Open this one to read it.",
+            ));
+        }
+        let (done, drawn) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("cortex-preview".to_owned())
+            .spawn(move || done.send(drawing()))
+            .map_err(BridgeError::internal)?;
+        match timeout(self.limit, drawn).await {
+            Ok(result) => result.map_err(BridgeError::internal)?,
+            Err(_) => {
+                self.abandoned.fetch_add(1, Ordering::Relaxed);
+                Err(invalid(
+                    "This PDF takes too long to preview. Open it to read it.",
+                ))
+            }
+        }
+    }
+}
+
+fn draw_first_page(file: &str, width: u32) -> Result<PdfPage, BridgeError> {
     let unreadable = || invalid("This PDF can’t be shown. Open it to read it.");
-    let size = std::fs::metadata(&file).map_err(|_| unreadable())?.len();
+    let size = std::fs::metadata(file).map_err(|_| unreadable())?.len();
     if size > MAX_PDF_BYTES {
         return Err(invalid(
             "This PDF is too large to preview. Open it to read it.",
         ));
     }
-    let data = std::fs::read(&file).map_err(|_| unreadable())?;
+    let data = std::fs::read(file).map_err(|_| unreadable())?;
     let pdf = hayro::hayro_syntax::Pdf::new(data).map_err(|_| unreadable())?;
     let pages = pdf.pages();
     let page = pages.first().ok_or_else(unreadable)?;
@@ -163,7 +222,7 @@ mod tests {
     // A one-page PDF, 200 by 100 points, with a black square at its lower left.
     fn square_pdf() -> Vec<u8> {
         let content = "0 0 0 rg 0 0 50 50 re f\n";
-        let objects = [
+        pdf_of(&[
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>".to_owned(),
@@ -171,7 +230,11 @@ mod tests {
                 "<< /Length {} >>\nstream\n{content}endstream",
                 content.len()
             ),
-        ];
+        ])
+    }
+
+    // A PDF of `objects`, the first its catalog.
+    fn pdf_of(objects: &[String]) -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -207,11 +270,49 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temp dir");
         let file = dir.path().join("square.pdf");
         std::fs::write(&file, square_pdf()).expect("written");
-        let page = pdf_first_page(file.to_string_lossy().into_owned(), 400).expect("drawn");
+        let page = first_page(file.to_string_lossy().into_owned()).expect("drawn");
         assert_eq!((page.width, page.height), (400, 200));
         // The square fills 100 by 100 pixels at the bottom left; the rest is white.
         assert_eq!(pixel(&page.png, 10, 190), [0, 0, 0, 255]);
         assert_eq!(pixel(&page.png, 300, 50), [255, 255, 255, 255]);
+    }
+
+    // One page drawing `depth` nested forms, each drawing the next ten times.
+    fn nested_forms_pdf(depth: usize) -> Vec<u8> {
+        let stream = |entries: &str, data: &str| {
+            format!(
+                "<< {entries} /Length {} >>\nstream\n{data}\nendstream",
+                data.len()
+            )
+        };
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
+             /Resources << /XObject << /F 5 0 R >> >> >>"
+                .to_owned(),
+            stream("", "/F Do"),
+        ];
+        let form = "/Type /XObject /Subtype /Form /BBox [0 0 200 100]";
+        for _ in 1..depth {
+            let next = objects.len() + 2;
+            let resources = format!("{form} /Resources << /XObject << /F {next} 0 R >> >>");
+            objects.push(stream(&resources, &"/F Do ".repeat(10)));
+        }
+        objects.push(stream(form, "0 0 5 5 re f"));
+        pdf_of(&objects)
+    }
+
+    #[test]
+    fn a_pdf_that_draws_forever_is_given_up_on() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("forms.pdf");
+        std::fs::write(&file, nested_forms_pdf(9)).expect("written");
+        let file = file.to_string_lossy().into_owned();
+        let (done, waiting) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(first_page(file).is_ok()));
+        let drawn = waiting.recv_timeout(std::time::Duration::from_secs(30));
+        assert_eq!(drawn, Ok(false), "still drawing after 30 s");
     }
 
     #[test]
@@ -219,13 +320,57 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temp dir");
         let file = dir.path().join("note.pdf");
         std::fs::write(&file, b"not a pdf").expect("written");
-        let refused = pdf_first_page(file.to_string_lossy().into_owned(), 400)
+        let refused = first_page(file.to_string_lossy().into_owned())
             .err()
             .expect("refused");
         assert_eq!(refused.code, "PATH_INVALID");
         assert!(refused.message.contains("can’t be shown"));
-        let missing = pdf_first_page(dir.path().join("gone.pdf").to_string_lossy().into(), 400);
+        let missing = first_page(dir.path().join("gone.pdf").to_string_lossy().into());
         assert!(missing.is_err());
+    }
+
+    fn first_page(file: String) -> Result<PdfPage, BridgeError> {
+        crate::runtime::runtime().block_on(pdf_first_page(file, 400))
+    }
+
+    #[test]
+    fn previews_stop_after_two_drawings_are_given_up_on() {
+        let previews = Previews::new(Duration::from_millis(200));
+        let drawn = |drawing: Box<dyn FnOnce() -> Result<u8, BridgeError> + Send>| {
+            crate::runtime::runtime().block_on(previews.draw(drawing))
+        };
+        // Held until the test ends, so these drawings never finish.
+        let mut held = Vec::new();
+        let mut stuck = || {
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            held.push(release);
+            Box::new(move || {
+                let _ = wait.recv();
+                Ok(0)
+            })
+        };
+        let refusal = |result: Result<u8, BridgeError>| result.expect_err("refused").message;
+        assert!(refusal(drawn(stuck())).contains("too long"));
+        assert_eq!(drawn(Box::new(|| Ok(1))).ok(), Some(1));
+        assert!(refusal(drawn(stuck())).contains("too long"));
+        assert!(refusal(drawn(Box::new(|| Ok(2)))).contains("until CortexMD restarts"));
+    }
+
+    #[test]
+    fn previews_are_drawn_one_at_a_time() {
+        static DRAWING: AtomicUsize = AtomicUsize::new(0);
+        let previews = Previews::new(DRAW_LIMIT);
+        let drawing = || {
+            previews.draw(|| {
+                let others = DRAWING.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+                DRAWING.fetch_sub(1, Ordering::SeqCst);
+                Ok(others)
+            })
+        };
+        let (first, second) =
+            crate::runtime::runtime().block_on(async { tokio::join!(drawing(), drawing()) });
+        assert_eq!((first.ok(), second.ok()), (Some(0), Some(0)));
     }
 
     #[test]

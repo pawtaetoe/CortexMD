@@ -14628,7 +14628,7 @@ fn wire__crate__api__files__pdf_first_page_impl(
     rust_vec_len_: i32,
     data_len_: i32,
 ) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
             debug_name: "pdf_first_page",
             port: Some(port_),
@@ -14647,11 +14647,15 @@ fn wire__crate__api__files__pdf_first_page_impl(
             let api_file = <String>::sse_decode(&mut deserializer);
             let api_width = <u32>::sse_decode(&mut deserializer);
             deserializer.end();
-            move |context| {
-                transform_result_sse::<_, crate::api::app::BridgeError>((move || {
-                    let output_ok = crate::api::files::pdf_first_page(api_file, api_width)?;
-                    std::result::Result::Ok(output_ok)
-                })())
+            move |context| async move {
+                transform_result_sse::<_, crate::api::app::BridgeError>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::files::pdf_first_page(api_file, api_width).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
             }
         },
     )

@@ -13,7 +13,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode, header, request};
 use common::{
     ADMIN, ASSET, PASSWORD_QUEUE, PUBLIC_URL, SHELL, TestServer, bytes, drop_while_queued,
-    hold_all_but_one_check, hold_password_checks, slow_frontmatter, until_queue_full,
+    hold_all_but_one_check, hold_password_checks, id_line, slow_frontmatter, until_queue_full,
 };
 use cortex_server::db::ServerDb;
 use cortex_server::domain::client_ip::IpKey;
@@ -2932,7 +2932,7 @@ async fn a_guest_save_never_changes_the_page_id() {
     let (_, segment) = make_link(&s, json!({ "level": "write" })).await;
     let uri = on_page(&segment, "page", "acme.md");
     let id = id_of(&s, ACME).unwrap();
-    let line = format!("id: {id}\n");
+    let line = format!("{}\n", id_line(&id));
     for (way, front) in [
         (
             "changed",
@@ -3045,10 +3045,11 @@ async fn a_guest_never_gives_a_page_an_id_of_their_own() {
     let root = id_of(&s, ACME).unwrap();
     let uri = on_page(&segment, "page", "acme/notes.md");
     assert_eq!(id_of(&s, "work/acme/notes.md"), None);
+    let line = id_line(&root);
     for front in [
-        format!("---\nid: {root}\ntitle: Mine\n---\n"),
-        format!("---\n{{id: {root}, title: Mine}}\n---\n"),
-        format!("---\nid: {root}\ntitle: [Mine\n---\n"),
+        format!("---\n{line}\ntitle: Mine\n---\n"),
+        format!("---\n{{{line}, title: Mine}}\n---\n"),
+        format!("---\n{line}\ntitle: [Mine\n---\n"),
     ] {
         s.server
             .write("work/acme/notes.md", b"# Notes\n", ActorKind::Human)
@@ -3228,7 +3229,7 @@ async fn an_unchanged_guest_save_keeps_an_odd_write_policy() {
         "write_policy: \"[[work/hr/salary]]\"",
         "write_policy: hybrid\nwrite_policy: human_locked\ntags: [a",
     ] {
-        let text = format!("---\nid: {id}\n{policy}\n---\n# Acme\n");
+        let text = format!("---\n{}\n{policy}\n---\n# Acme\n", id_line(&id));
         s.server
             .write(ACME, text.as_bytes(), ActorKind::Human)
             .await;
@@ -3536,7 +3537,7 @@ async fn a_hidden_links_text_never_sets_an_id_or_write_policy() {
         let token = token_in(served["text"].as_str().unwrap(), "[[?");
         let stored = owner_text(&s, SUB_PAGE);
         let kept = member_keys(&s, SUB_PAGE);
-        let own = format!("id: {}", kept.0.as_deref().unwrap());
+        let own = id_line(kept.0.as_deref().unwrap());
         // One quoted value to the guest, which the link's own text closes early.
         let sent = format!("---\nx: '{token}\n{line}\nz: ' #'\n{own}\n---\n# Notes\n");
         let (status, refused) = put_page(&s, &uri, &sent, &served).await;
@@ -3636,7 +3637,7 @@ async fn an_owner_closing_frontmatter_before_or_after_a_guests_save_keeps_both()
         assert_eq!(status, StatusCode::OK, "{saved}");
         assert_eq!(policy_of(&s, SUB_PAGE).as_deref(), Some("hybrid"));
         // An id of digits alone is quoted.
-        let now = owner_text(&s, SUB_PAGE).replace('"', "");
+        let now = owner_text(&s, SUB_PAGE).replace(['"', '\''], "");
         let id = id_of(&s, SUB_PAGE).unwrap();
         let front = format!("---\n\nwrite_policy: hybrid\nid: {id}\n---\n");
         assert_eq!(now, format!("{front}\nReady.\n\nThe end. Typed more.\n"));

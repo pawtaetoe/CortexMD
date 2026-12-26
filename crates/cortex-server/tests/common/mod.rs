@@ -621,6 +621,12 @@ pub async fn bytes(response: Response<Body>) -> Vec<u8> {
         .to_vec()
 }
 
+// The id's frontmatter line, quoted as the app would: digits alone read as a number.
+pub fn id_line(id: &str) -> String {
+    let block = vault_core::edit_frontmatter("", &[("id", Some(id.into()))]).unwrap();
+    block.lines().nth(1).unwrap().to_owned()
+}
+
 // Frontmatter lines whose parse takes minutes without `read_yaml`'s limits.
 pub fn slow_frontmatter() -> [String; 3] {
     let aliases = format!(

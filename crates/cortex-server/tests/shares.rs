@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use common::{ADMIN, McpClient, TestServer, bytes, idle_worker, json, slow_frontmatter};
+use common::{ADMIN, McpClient, TestServer, bytes, id_line, idle_worker, json, slow_frontmatter};
 use cortex_server::db::ServerDb;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -198,7 +198,7 @@ async fn the_owner_shares_lists_and_ends_shares() {
     assert!(gina["invite"]["code"].is_string());
     // The first share gave the page an id, as an owner commit.
     let id = page_id(&s, ACME).await;
-    assert!(owner_text(&s.server, ACME).contains(&format!("id: {id}")));
+    assert!(owner_text(&s.server, ACME).contains(&id_line(&id)));
 
     let below = format!(
         "{VAULTS}/{}/shares?path=work/clients/acme/notes.md",
@@ -2095,7 +2095,7 @@ async fn an_invitees_push_never_changes_a_page_id() {
         );
     }
     // A page they add takes no id from another, and one with none is stored as sent.
-    let copied = format!("---\nid: {id}\ntitle: Copy\n---\n# Copy\n");
+    let copied = format!("---\n{}\ntitle: Copy\n---\n# Copy\n", id_line(&id));
     let bytes = copied.as_bytes();
     let (status, body) = push(&s.server, &s.bob, &root, "acme/copy.md", bytes, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");

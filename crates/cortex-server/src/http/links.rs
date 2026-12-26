@@ -18,6 +18,7 @@ use crate::domain::passwords::{MAX_PASSWORD_CHARS, PasswordError};
 use crate::domain::shares;
 use crate::http::shares::{Via, note, owned};
 use crate::http::sync::on_vault;
+use crate::http::vaults::change;
 use crate::http::{ApiError, AppState, blocking};
 
 #[derive(Deserialize)]
@@ -218,10 +219,10 @@ pub async fn create(
         .map(|level| LinkLevel::parse(level).ok_or(DirectoryError::InvalidLinkLevel))
         .transpose()?
         .unwrap_or(LinkLevel::Read);
-    let change = change_of(Some(&links), &settings).await?;
+    let link_change = change_of(Some(&links), &settings).await?;
     let path = note(&query.path)?;
     let actor = Actor::new(&session.user.name, ActorKind::Sync);
-    let page = on_vault(&vault.service, move |vault| {
+    let page = change(&state, &session, &vault, move |vault| {
         vault.assign_page_id(&path, &actor)?;
         shares::page_at(vault, &path)
     })
@@ -232,9 +233,10 @@ pub async fn create(
     let new = NewLink {
         level,
         slug: settings.slug.clone().unwrap_or_else(|| page.title.clone()),
-        change,
+        change: link_change,
     };
     let (link, code) = blocking(move || {
+        directory.check_signed_in(&session)?;
         let made = directory.create_link(&issuing.key, &vault_id, &page_id, &new)?;
         directory.set_page_found(&vault_id, &page_id, Some((&page.path, &page.title)))?;
         Ok(made)
@@ -265,6 +267,8 @@ pub async fn update(
     };
     let directory = Arc::clone(&state.directory);
     let (link, url) = blocking(move || {
+        // Hashing a password may have waited its turn.
+        directory.check_signed_in(&session)?;
         let link = directory.change_link(&vault_id, &query.id, &change)?;
         match issuing {
             Some(links) => {

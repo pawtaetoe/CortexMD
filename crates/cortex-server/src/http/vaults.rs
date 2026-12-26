@@ -5,6 +5,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Extension, State};
 use serde::Serialize;
+use vault_core::{Vault, VaultError};
 
 use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess, VaultKind};
 use crate::domain::shares::{self, Level};
@@ -122,6 +123,11 @@ pub async fn writable(
     vault_id: &str,
 ) -> Result<Arc<HostedVault>, ApiError> {
     let (vault, access) = accessible(state, session, vault_id).await?;
+    check_writable(&access)?;
+    Ok(vault)
+}
+
+fn check_writable(access: &VaultAccess) -> Result<(), ApiError> {
     if access.archived {
         return Err(ApiError::denied(
             "This space is archived, so it's read-only.",
@@ -130,5 +136,29 @@ pub async fn writable(
     if access.role == Role::Viewer {
         return Err(ApiError::denied("You can only view this space."));
     }
-    Ok(vault)
+    Ok(())
+}
+
+// `work`, a change to `vault`, on its thread. The sign-in and access are checked there, right
+// before it, as either may have ended while the request was received or waited its turn.
+pub async fn change<T: Send + 'static>(
+    state: &AppState,
+    session: &DeviceSession,
+    vault: &HostedVault,
+    work: impl FnOnce(&mut Vault) -> Result<T, VaultError> + Send + 'static,
+) -> Result<T, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let (session, vault_id) = (session.clone(), vault.vault_id.clone());
+    vault
+        .service
+        .run(move |vault| {
+            directory.check_signed_in(&session)?;
+            let access = directory
+                .access(&session.user, &vault_id)?
+                .ok_or_else(|| ApiError::not_found("vault"))?;
+            check_writable(&access)?;
+            Ok(work(vault)?)
+        })
+        .await
+        .map_err(|_| ApiError::Internal("the vault thread stopped".to_owned()))?
 }

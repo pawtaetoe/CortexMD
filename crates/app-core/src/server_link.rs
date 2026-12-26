@@ -964,8 +964,18 @@ pub(crate) mod tests {
         let server = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let link = ServerLink::new(dir.path().to_path_buf(), Arc::new(MemoryStore::new(true)));
-        let user_id = server.directory.user("alice").unwrap().id;
-        let code = server.directory.device_code(user_id).unwrap().code;
+        // The code comes from a device already signed in.
+        let laptop_dir = tempfile::tempdir().unwrap();
+        let laptop = ServerLink::new(
+            laptop_dir.path().to_path_buf(),
+            Arc::new(MemoryStore::new(true)),
+        );
+        let alice = server.login("alice").await;
+        laptop.connect(&server.url, &alice, "Laptop").await.unwrap();
+        let token = laptop.session().await.unwrap().unwrap().token;
+        let session = server.directory.authenticate_device(&token);
+        let session = session.unwrap().unwrap();
+        let code = server.directory.device_code(&session).unwrap().code;
         let device = || Credentials::Device { code: code.clone() };
 
         let settings = link.connect(&server.url, &device(), "Phone").await.unwrap();

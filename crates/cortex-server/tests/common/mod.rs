@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::connect_info::MockConnectInfo;
-use axum::http::{Method, Request, Response, StatusCode, header};
+use axum::http::{Method, Request, Response, StatusCode, header, request};
 use cortex_server::config::DataDir;
 use cortex_server::db::ServerDb;
 use cortex_server::db::users::{self, NewUser, UserRow};
@@ -28,10 +28,11 @@ use cortex_server::domain::presence::{Clock, Presence};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, public_router, router};
 use futures_util::future::BoxFuture;
-use futures_util::stream::FuturesUnordered;
+use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use vault_core::{Actor, ActorKind, NoteDraft, RevHash, VaultPath, YamlMapping};
@@ -312,6 +313,29 @@ impl TestServer {
         self.send(request.body(body).unwrap()).await
     }
 
+    // The answer to `request` when `meanwhile` runs after its body `text` is first read from and
+    // before any of it arrives.
+    pub async fn send_while(
+        &self,
+        request: request::Builder,
+        text: impl Into<Bytes>,
+        meanwhile: impl Future<Output = ()>,
+    ) -> Response<Body> {
+        let (begin, begun) = oneshot::channel();
+        let (release, released) = oneshot::channel::<()>();
+        let text = text.into();
+        let body = stream::once(async move {
+            begin.send(()).unwrap();
+            released.await.map(|()| text)
+        });
+        let request = request.body(Body::from_stream(body)).unwrap();
+        let sending = tokio::spawn(self.app.clone().oneshot(request));
+        begun.await.expect("the body is read");
+        meanwhile.await;
+        release.send(()).unwrap();
+        sending.await.unwrap().unwrap()
+    }
+
     // `POST /api/v1/login` with `email` and `password`.
     pub async fn login(&self, email: &str, password: &str, device_name: &str) -> Response<Body> {
         let body = json!({ "email": email, "password": password, "deviceName": device_name });
@@ -418,16 +442,22 @@ impl<'a> McpClient<'a> {
         client
     }
 
-    // Sends `body`, keeping the session id the server gives; the status and response body.
-    pub async fn post(&mut self, body: Value, origin: Option<&str>) -> (StatusCode, Body) {
-        let mut request = Request::post("/mcp")
+    // A message to this client's session, still without its body.
+    pub fn message(&self) -> request::Builder {
+        let request = Request::post("/mcp")
             .header(header::HOST, "notes.example.com")
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream");
-        if let Some(session) = &self.session {
-            request = request.header("mcp-session-id", session);
+        match &self.session {
+            Some(session) => request.header("mcp-session-id", session),
+            None => request,
         }
+    }
+
+    // Sends `body`, keeping the session id the server gives; the status and response body.
+    pub async fn post(&mut self, body: Value, origin: Option<&str>) -> (StatusCode, Body) {
+        let mut request = self.message();
         if let Some(origin) = origin {
             request = request.header(header::ORIGIN, origin);
         }
@@ -521,12 +551,27 @@ pub async fn drop_while_queued(
     for _ in 0..300 {
         let answered = tokio::time::timeout(Duration::from_millis(100), waiting.next()).await;
         assert!(answered.is_err(), "answered while queued: {answered:?}");
-        let probe = passwords.verify_absent(String::new()).now_or_never();
-        if probe == Some(Err(PasswordError::Busy)) {
+        if queue_is_full(passwords) {
             return;
         }
     }
     panic!("the checks never filled the queue");
+}
+
+// Waits until no more checks fit in the queue of `passwords`, whose running places are held.
+pub async fn until_queue_full(passwords: &Passwords) {
+    for _ in 0..3000 {
+        if queue_is_full(passwords) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the queue never filled");
+}
+
+fn queue_is_full(passwords: &Passwords) -> bool {
+    let probe = passwords.verify_absent(String::new()).now_or_never();
+    probe == Some(Err(PasswordError::Busy))
 }
 
 pub async fn json(response: Response<Body>) -> Value {

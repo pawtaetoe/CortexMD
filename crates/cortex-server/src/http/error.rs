@@ -147,7 +147,9 @@ impl From<DirectoryError> for ApiError {
     fn from(error: DirectoryError) -> Self {
         let exists = |message: &str| Self::Code(ErrorCode::AlreadyExists, Some(message.into()));
         match error {
-            DirectoryError::InvalidCode | DirectoryError::WrongPassword => Self::Unauthorized,
+            DirectoryError::InvalidCode
+            | DirectoryError::WrongPassword
+            | DirectoryError::SignedOut => Self::Unauthorized,
             DirectoryError::AlreadyInitialized => {
                 exists("This server already has an admin. Sign in instead.")
             }

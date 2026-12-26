@@ -59,9 +59,9 @@ pub async fn add_code(
     Extension(session): Extension<DeviceSession>,
 ) -> Result<Json<NewDeviceCode>, ApiError> {
     let directory = Arc::clone(&state.directory);
-    let user_id = session.user.id;
-    let made = blocking(move || Ok(directory.device_code(user_id)?)).await?;
-    tracing::info!(device_id = %session.device_id, "Device code made");
+    let device_id = session.device_id.clone();
+    let made = blocking(move || Ok(directory.device_code(&session)?)).await?;
+    tracing::info!(%device_id, "Device code made");
     Ok(Json(NewDeviceCode {
         code: made.code,
         expires_at: made.expires_at,

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Extension;
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
@@ -20,7 +20,7 @@ use tower::ServiceExt;
 use crate::db::users::UserRow;
 use crate::domain::agent_host::AgentVaults;
 use crate::http::AppState;
-use crate::http::auth::require_agent;
+use crate::http::auth::{require_agent, require_agent_once_received};
 
 // Names the server's session handoffs (docs/02 §3, kb_log_session).
 const DEVICE_ID: &str = "server";
@@ -115,9 +115,16 @@ impl McpServices {
 }
 
 pub fn routes(state: AppState) -> Router<AppState> {
+    // As much as the MCP service itself takes.
+    let limit = StreamableHttpServerConfig::default().max_request_body_bytes;
     Router::new()
         .route("/mcp", any(serve))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_agent_once_received,
+        ))
         .route_layer(middleware::from_fn_with_state(state, require_agent))
+        .route_layer(DefaultBodyLimit::max(limit))
 }
 
 async fn serve(

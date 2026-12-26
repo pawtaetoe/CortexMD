@@ -20,6 +20,7 @@ use vault_core::{
 
 use crate::db::shares::Upload;
 use crate::db::users::UserRow;
+use crate::domain::directory::{DeviceSession, Directory};
 use crate::domain::events::ServerEvent;
 use crate::domain::git::Git;
 use crate::domain::history::{self, VaultChange};
@@ -99,9 +100,9 @@ pub(crate) async fn with_checked_view<T: Send + 'static>(
 }
 
 impl Root {
-    // The owner's vault folder, where an upload is received.
-    pub fn owner_root(&self) -> &std::path::Path {
-        &self.hosted.root
+    // The owner's vault, where an upload is received.
+    pub fn into_hosted(self) -> Arc<HostedVault> {
+        self.hosted
     }
 
     // `work` on the owner's vault thread with the root as the caller sees it now.
@@ -115,15 +116,64 @@ impl Root {
             .unwrap_or_else(|| Err(ApiError::not_found("vault")))
     }
 
-    // `run` for work that stores text the caller wrote to their note `guest`.
-    async fn run_checked<T: Send + 'static>(
+    // `run` for work that changes the vault, while the caller may still make changes.
+    async fn change<T: Send + 'static>(
         &self,
         state: &AppState,
+        session: &DeviceSession,
+        work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError> {
+        let caller = self.caller(state, session);
+        self.run(state, move |vault, view| {
+            caller.check()?;
+            work(vault, view)
+        })
+        .await
+    }
+
+    // `change` for work that stores text the caller wrote to their note `guest`.
+    async fn change_checked<T: Send + 'static>(
+        &self,
+        state: &AppState,
+        session: &DeviceSession,
         guest: &str,
         work: impl FnOnce(&mut Vault, &ShareView) -> Result<T, ApiError> + Clone + Send + 'static,
     ) -> Result<T, ApiError> {
+        let caller = self.caller(state, session);
+        let work = move |vault: &mut Vault, view: &ShareView| {
+            caller.check()?;
+            work(vault, view)
+        };
         with_checked_view(state, &self.hosted, &self.grant, &self.asker, guest, work)
             .await?
+            .ok_or_else(|| ApiError::not_found("vault"))
+    }
+
+    fn caller(&self, state: &AppState, session: &DeviceSession) -> Caller {
+        Caller {
+            directory: Arc::clone(&state.directory),
+            session: session.clone(),
+            share_vault_id: self.grant.share_vault_id(),
+        }
+    }
+}
+
+// Who asked for a change through a share root.
+#[derive(Clone)]
+struct Caller {
+    directory: Arc<Directory>,
+    session: DeviceSession,
+    share_vault_id: String,
+}
+
+impl Caller {
+    // Whether they are still signed in and have the share; checked on the vault thread right
+    // before the change, as either may have ended while the request waited.
+    fn check(&self) -> Result<(), ApiError> {
+        self.directory.check_signed_in(&self.session)?;
+        self.directory
+            .grant(&self.session.user, &self.share_vault_id)?
+            .map(drop)
             .ok_or_else(|| ApiError::not_found("vault"))
     }
 }
@@ -311,16 +361,17 @@ pub async fn get_file(
 // stored under a fresh id, never reusing a file with the same bytes.
 pub async fn put_file(
     state: &AppState,
-    user: &UserRow,
+    session: &DeviceSession,
     vault_id: &str,
     path: VaultPath,
     bytes: Vec<u8>,
     base: Option<RevHash>,
 ) -> Result<PushReply, ApiError> {
+    let user = &session.user;
     let root = open(state, user, vault_id).await?;
     let actor = Actor::new(&user.name, ActorKind::Sync);
     if path.as_str().starts_with(ATTACHMENTS_DIR) {
-        return upload(state, &root, user, path, bytes, actor).await;
+        return upload(state, &root, session, path, bytes, actor).await;
     }
     let directory = Arc::clone(&state.directory);
     let (user_id, served) = (user.id, base.clone());
@@ -340,7 +391,7 @@ pub async fn put_file(
     let raw_base = raw_base.and_then(|raw| RevHash::parse(&raw));
     let guest = path.as_str().to_owned();
     let (reply, served) = root
-        .run_checked(state, &guest, move |vault, view| {
+        .change_checked(state, session, &guest, move |vault, view| {
             let owner = owner_note(view, &path)?;
             need(view, owner.as_str(), Level::Edit)?;
             let guest = path.as_str();
@@ -544,7 +595,7 @@ pub(crate) fn save_projected(
 async fn upload(
     state: &AppState,
     root: &Root,
-    user: &UserRow,
+    session: &DeviceSession,
     path: VaultPath,
     bytes: Vec<u8>,
     actor: Actor,
@@ -552,7 +603,7 @@ async fn upload(
     let fresh =
         random_hex(UPLOAD_ID_BYTES).map_err(|error| ApiError::Internal(error.to_string()))?;
     let (reply, uploaded) = root
-        .run(state, move |vault, view| {
+        .change(state, session, move |vault, view| {
             if view.top_level() < Level::Edit {
                 return Err(ApiError::denied("You can't add files to this page."));
             }
@@ -596,7 +647,7 @@ async fn upload(
     if let Some((guest_name, owner_name)) = uploaded {
         let directory = Arc::clone(&state.directory);
         let (vault_id, page_id) = (root.grant.vault_id.clone(), root.grant.page_id.clone());
-        let user_id = user.id;
+        let user_id = session.user.id;
         blocking(move || {
             Ok(directory.record_upload(&Upload {
                 vault_id: &vault_id,
@@ -614,14 +665,14 @@ async fn upload(
 // A guest's delete of a page below the root, made on projected `base`.
 pub async fn delete_file(
     state: &AppState,
-    user: &UserRow,
+    session: &DeviceSession,
     vault_id: &str,
     path: VaultPath,
     base: RevHash,
 ) -> Result<PushReply, ApiError> {
-    let root = open(state, user, vault_id).await?;
-    let actor = Actor::new(&user.name, ActorKind::Sync);
-    root.run(state, move |vault, view| {
+    let root = open(state, &session.user, vault_id).await?;
+    let actor = Actor::new(&session.user.name, ActorKind::Sync);
+    root.change(state, session, move |vault, view| {
         let guest = path.as_str();
         if !path.is_note() {
             return match view.owner_path(&path) {
@@ -653,14 +704,14 @@ pub async fn delete_file(
 // the guest can't see follow in the same commit; the guest's client mends the visible ones.
 pub async fn move_file(
     state: &AppState,
-    user: &UserRow,
+    session: &DeviceSession,
     vault_id: &str,
     from: VaultPath,
     to: VaultPath,
 ) -> Result<PushReply, ApiError> {
-    let root = open(state, user, vault_id).await?;
-    let actor = Actor::new(&user.name, ActorKind::Sync);
-    root.run(state, move |vault, view| {
+    let root = open(state, &session.user, vault_id).await?;
+    let actor = Actor::new(&session.user.name, ActorKind::Sync);
+    root.change(state, session, move |vault, view| {
         let from_owner = owner_note(view, &from)?;
         let to_owner = owner_note(view, &to)?;
         if view.is_root(from_owner.as_str()) {
@@ -798,16 +849,16 @@ pub async fn presence(
 // A comment operation on guest note `path`: commenting needs `comment`, resolving `edit`.
 pub async fn comment(
     state: &AppState,
-    user: &UserRow,
+    session: &DeviceSession,
     vault_id: &str,
     path: VaultPath,
     op: CommentOp,
 ) -> Result<Commented, ApiError> {
-    let root = open(state, user, vault_id).await?;
-    let actor = Actor::new(&user.name, ActorKind::Sync);
-    let writer = user.name.clone();
+    let root = open(state, &session.user, vault_id).await?;
+    let actor = Actor::new(&session.user.name, ActorKind::Sync);
+    let writer = session.user.name.clone();
     let guest = path.as_str().to_owned();
-    root.run_checked(state, &guest, move |vault, view| {
+    root.change_checked(state, session, &guest, move |vault, view| {
         let owner = owner_note(view, &path)?;
         let needed = match op {
             CommentOp::Resolve { .. } => Level::Edit,

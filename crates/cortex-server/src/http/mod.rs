@@ -208,14 +208,19 @@ pub fn router(state: AppState) -> Router {
         .route("/vaults/{vault_id}/history", get(history::page))
         .route("/vaults/{vault_id}/history/blob", get(history::blob))
         .route("/vaults/{vault_id}/sync/manifest", get(sync::manifest))
+        .route("/vaults/{vault_id}/sync/move", post(sync::move_file))
+        .merge(admin_routes)
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_device_once_received,
+        ))
+        // Streams its body to disk, and checks the sign-in again itself.
         .route(
             "/vaults/{vault_id}/sync/file",
             get(sync::get_file)
                 .put(sync::put_file)
                 .delete(sync::delete_file),
         )
-        .route("/vaults/{vault_id}/sync/move", post(sync::move_file))
-        .merge(admin_routes)
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_device,

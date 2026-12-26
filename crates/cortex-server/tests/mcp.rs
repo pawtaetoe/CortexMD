@@ -61,6 +61,26 @@ async fn a_revoked_token_is_refused_on_its_open_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agents_message_is_at_most_4_mib() {
+    let server = TestServer::start(&[], idle_worker()).await;
+    let agent = server
+        .directory
+        .create_agent_token(ADMIN, "claude")
+        .unwrap();
+    let mut client = Client::connect(&server, agent.token).await;
+    let ping = |padding: usize| {
+        let params = json!({ "_meta": { "padding": "x".repeat(padding) } });
+        json!({ "jsonrpc": "2.0", "id": 99, "method": "ping", "params": params })
+    };
+    let limit = 4 * 1024 * 1024;
+    let unpadded = ping(0).to_string().len();
+    let (status, _) = client.post(ping(limit - unpadded), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = client.post(ping(limit - unpadded + 1), None).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_browser_request_to_mcp_is_refused() {
     let server = TestServer::start(&[], idle_worker()).await;
     let agent = server

@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Request, State};
+use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::{FromRequest, Request, State};
 use axum::http::{HeaderMap, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -21,23 +22,53 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
         .then(|| token.trim().to_owned())
 }
 
+// `request` with its whole body in memory, up to the route's `DefaultBodyLimit`.
+async fn received(request: Request) -> Result<Request, Response> {
+    let (parts, body) = request.into_parts();
+    let bytes = Bytes::from_request(Request::from_parts(parts.clone(), body), &())
+        .await
+        .map_err(IntoResponse::into_response)?;
+    Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
+// The session of the device whose token `headers` hold.
+async fn device_session(state: &AppState, headers: &HeaderMap) -> Result<DeviceSession, ApiError> {
+    let token = bearer(headers).ok_or(ApiError::Unauthorized)?;
+    let directory = Arc::clone(&state.directory);
+    blocking(move || Ok(directory.authenticate_device(&token)?))
+        .await?
+        .ok_or(ApiError::Unauthorized)
+}
+
 // Lets a request through with its `DeviceSession`, or answers 401.
 pub async fn require_device(
     State(state): State<AppState>,
     mut request: Request,
     next: Next,
 ) -> Response {
-    let Some(token) = bearer(request.headers()) else {
-        return ApiError::Unauthorized.into_response();
-    };
-    let directory = Arc::clone(&state.directory);
-    match blocking(move || Ok(directory.authenticate_device(&token)?)).await {
-        Ok(Some(session)) => {
+    match device_session(&state, request.headers()).await {
+        Ok(session) => {
             request.extensions_mut().insert(session);
             next.run(request).await
         }
-        Ok(None) => ApiError::Unauthorized.into_response(),
         Err(error) => error.into_response(),
+    }
+}
+
+// Receives the body, then does as `require_device` again: a sender decides how long their
+// body takes, and the sign-in must hold once the route starts. Runs inside `require_device`,
+// so only a signed-in device's body is kept.
+pub async fn require_device_once_received(
+    state: State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.body().is_end_stream() {
+        return next.run(request).await;
+    }
+    match received(request).await {
+        Ok(request) => require_device(state, request, next).await,
+        Err(refused) => refused,
     }
 }
 
@@ -51,6 +82,21 @@ pub async fn require_admin(request: Request, next: Next) -> Response {
         next.run(request).await
     } else {
         ApiError::denied("Only the server's admin can manage people.").into_response()
+    }
+}
+
+// `require_agent` again once the body is in, as `require_device_once_received`.
+pub async fn require_agent_once_received(
+    state: State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.body().is_end_stream() {
+        return next.run(request).await;
+    }
+    match received(request).await {
+        Ok(request) => require_agent(state, request, next).await,
+        Err(refused) => refused,
     }
 }
 

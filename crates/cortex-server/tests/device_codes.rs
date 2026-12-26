@@ -226,9 +226,11 @@ async fn of_two_redeems_at_once_only_one_signs_in() {
 fn of_two_threads_redeeming_at_once_only_one_gets_a_device() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(TestServer::start(&[], idle_worker()));
-    let user_id = server.directory.user(ADMIN).unwrap().id;
+    let laptop = runtime.block_on(server.paired_token(ADMIN, "Laptop"));
+    let session = server.directory.authenticate_device(&laptop);
+    let session = session.unwrap().unwrap();
     for _ in 0..20 {
-        let code = server.directory.device_code(user_id).unwrap().code;
+        let code = server.directory.device_code(&session).unwrap().code;
         let won = std::thread::scope(|scope| {
             let tries: Vec<_> = ["Phone", "Tablet"]
                 .into_iter()

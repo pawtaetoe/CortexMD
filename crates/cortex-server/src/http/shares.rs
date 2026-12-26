@@ -19,7 +19,7 @@ use crate::domain::spaces::NewMember;
 use crate::domain::vault_host::HostedVault;
 use crate::http::people::send_invite;
 use crate::http::sync::on_vault;
-use crate::http::vaults::accessible;
+use crate::http::vaults::{accessible, change};
 use crate::http::{ApiError, AppState, blocking};
 
 // Moving a page to the device only, outside the server.
@@ -229,16 +229,16 @@ pub async fn put(
     };
     let path = note(&query.path)?;
     let actor = Actor::new(&session.user.name, ActorKind::Sync);
-    let page = on_vault(&vault.service, move |vault| {
+    let page = change(&state, &session, &vault, move |vault| {
         vault.assign_page_id(&path, &actor)?;
         shares::page_at(vault, &path)
     })
     .await?;
     let page_id = page.page_id.clone().unwrap_or_default();
     let directory = Arc::clone(&state.directory);
-    let owner = session.user.clone();
     let added = blocking(move || {
-        let added = directory.share_page(&owner, &page_id, &new, &add.level)?;
+        directory.check_signed_in(&session)?;
+        let added = directory.share_page(&session.user, &page_id, &new, &add.level)?;
         directory.set_page_found(&vault_id, &page_id, Some((&page.path, &page.title)))?;
         let user = directory.user(&added.share.user)?;
         Ok((added, user))
@@ -273,7 +273,11 @@ pub async fn remove(
     let page = on_vault(&vault.service, move |vault| shares::page_at(vault, &path)).await?;
     let page_id = page.page_id.ok_or_else(|| ApiError::not_found("share"))?;
     let directory = Arc::clone(&state.directory);
-    blocking(move || Ok(directory.unshare_page(&vault_id, &page_id, &query.user)?)).await?;
+    blocking(move || {
+        directory.check_signed_in(&session)?;
+        Ok(directory.unshare_page(&vault_id, &page_id, &query.user)?)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -292,7 +296,11 @@ pub async fn end(
     })
     .await?;
     let directory = Arc::clone(&state.directory);
-    blocking(move || Ok(directory.end_page_shares(&vault_id, &ids)?)).await?;
+    blocking(move || {
+        directory.check_signed_in(&session)?;
+        Ok(directory.end_page_shares(&vault_id, &ids)?)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -321,7 +329,11 @@ pub async fn forget(
     })
     .await?;
     let directory = Arc::clone(&state.directory);
-    blocking(move || Ok(directory.end_page_shares(&vault_id, &gone)?)).await?;
+    blocking(move || {
+        directory.check_signed_in(&session)?;
+        Ok(directory.end_page_shares(&vault_id, &gone)?)
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

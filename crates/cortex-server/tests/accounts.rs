@@ -425,10 +425,11 @@ async fn a_new_reset_code_ends_the_earlier_one() {
 #[tokio::test]
 async fn a_reset_ends_the_users_other_open_codes() {
     let server = TestServer::start(&[], idle_worker()).await;
-    server.set_password(ADMIN).await;
-    let user_id = server.directory.user(ADMIN).unwrap().id;
+    let laptop = server.paired_token(ADMIN, "Laptop").await;
+    let session = server.directory.authenticate_device(&laptop);
+    let session = session.unwrap().unwrap();
     let invite = server.directory.invite(ADMIN).unwrap().code;
-    let device = server.directory.device_code(user_id).unwrap().code;
+    let device = server.directory.device_code(&session).unwrap().code;
 
     let reset = server
         .join(&reset_code(&server), "amber lantern meadow", "Phone")

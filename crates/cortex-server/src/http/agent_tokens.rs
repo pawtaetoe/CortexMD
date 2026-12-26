@@ -59,7 +59,7 @@ pub async fn create(
 ) -> Result<Json<CreatedToken>, ApiError> {
     let directory = Arc::clone(&state.directory);
     let created =
-        blocking(move || Ok(directory.create_agent_token(&session.user.name, &new.name)?)).await?;
+        blocking(move || Ok(directory.create_own_agent_token(&session, &new.name)?)).await?;
     tracing::info!(token_id = %created.id, "Agent token created");
     Ok(Json(CreatedToken {
         id: created.id,

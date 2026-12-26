@@ -11,11 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vault_core::{Actor, ActorKind, CommentOp, Commented, ErrorCode, Place, Thread, VaultPath};
 
-use crate::domain::directory::{DeviceSession, Role};
+use crate::domain::directory::DeviceSession;
 use crate::domain::shares::is_share_root;
 use crate::http::share_root;
-use crate::http::sync::on_vault;
-use crate::http::vaults::accessible;
+use crate::http::vaults::{accessible, change, writable};
 use crate::http::{ApiError, AppState, blocking};
 
 #[derive(Deserialize)]
@@ -196,20 +195,12 @@ async fn apply(
     op: CommentOp,
 ) -> Result<Value, ApiError> {
     let commented = match is_share_root(vault_id) {
-        true => share_root::comment(state, &session.user, vault_id, path, op).await?,
+        true => share_root::comment(state, session, vault_id, path, op).await?,
         false => {
-            let (vault, access) = accessible(state, session, vault_id).await?;
-            if access.archived {
-                return Err(ApiError::denied(
-                    "This space is archived, so it's read-only.",
-                ));
-            }
-            if access.role == Role::Viewer {
-                return Err(ApiError::denied("You can only view this space."));
-            }
+            let vault = writable(state, session, vault_id).await?;
             let actor = Actor::new(&session.user.name, ActorKind::Sync);
             let writer = session.user.name.clone();
-            on_vault(&vault.service, move |vault| {
+            change(state, session, &vault, move |vault| {
                 vault.comment(&path, &op, &writer, None, &actor)
             })
             .await?

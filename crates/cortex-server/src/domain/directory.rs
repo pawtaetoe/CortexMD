@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 use thiserror::Error;
 use vault_core::VaultError;
 
@@ -57,6 +57,9 @@ pub enum DirectoryError {
     UnknownUser(String),
     #[error("the admin can't be removed")]
     RemovingAdmin,
+    // The device a request came from was signed out or revoked while it was under way.
+    #[error("the device is no longer signed in")]
+    SignedOut,
     #[error("no live device {0}")]
     UnknownDevice(String),
     #[error("no live agent token {0}")]
@@ -149,6 +152,8 @@ pub type DirectoryResult<T> = Result<T, DirectoryError>;
 pub struct DeviceSession {
     pub user: UserRow,
     pub device_id: String,
+    // Finds the token's row again; unlike `device_id`, never given to another device.
+    selector: String,
 }
 
 // An agent token's holder, for `/mcp`.
@@ -556,11 +561,14 @@ impl Directory {
         })
     }
 
-    // A fresh code that signs another of `user_id`'s devices in, replacing any open one.
-    pub fn device_code(&self, user_id: i64) -> DirectoryResult<DeviceCode> {
+    // A fresh code that signs another device of `session`'s user in, replacing any open one;
+    // refused once the asking device is signed out.
+    pub fn device_code(&self, session: &DeviceSession) -> DirectoryResult<DeviceCode> {
+        let user_id = session.user.id;
         let code = new_pairing_code()?;
         let expires_at = now() + DEVICE_CODE_SECS;
         self.db().in_transaction(|tx| {
+            signed_in(tx, session)?;
             login_codes::delete_of_user(tx, user_id, LoginKind::Device)?;
             login_codes::insert(
                 tx,
@@ -647,30 +655,35 @@ impl Directory {
             users::by_id(db.conn(), credential.user_id)?.map(|user| DeviceSession {
                 user,
                 device_id: credential.device_id,
+                selector: presented.selector.to_owned(),
             }),
         )
     }
 
+    // `SignedOut` unless `session`'s token still works; asked again after a request waited.
+    pub fn check_signed_in(&self, session: &DeviceSession) -> DirectoryResult<()> {
+        signed_in(self.db().conn(), session)
+    }
+
+    // Makes an agent token for `user`, as the admin does from the CLI.
     pub fn create_agent_token(&self, user: &str, name: &str) -> DirectoryResult<NewAgentToken> {
-        let name = label(name);
-        if name.is_empty() {
-            return Err(DirectoryError::EmptyName);
-        }
-        let issued = IssuedToken::new(TokenKind::Agent)?;
-        let db = self.db();
-        let user = users::by_name(db.conn(), user)?
-            .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
-        agent_tokens::insert(
-            db.conn(),
-            &issued.selector,
-            user.id,
-            &name,
-            &issued.secret_hash,
-        )?;
-        Ok(NewAgentToken {
-            id: issued.selector,
-            name,
-            token: issued.token,
+        self.db().in_transaction(|tx| {
+            let user = users::by_name(tx, user)?
+                .ok_or_else(|| DirectoryError::UnknownUser(user.to_owned()))?;
+            issue_agent_token(tx, user.id, name)
+        })
+    }
+
+    // Makes an agent token for `session`'s user while its device is signed in, as signing
+    // everything out ends only the tokens there are.
+    pub fn create_own_agent_token(
+        &self,
+        session: &DeviceSession,
+        name: &str,
+    ) -> DirectoryResult<NewAgentToken> {
+        self.db().in_transaction(|tx| {
+            signed_in(tx, session)?;
+            issue_agent_token(tx, session.user.id, name)
         })
     }
 
@@ -890,6 +903,29 @@ fn issue_device(
     Ok(Paired {
         user: user.name,
         device_id,
+        token: issued.token,
+    })
+}
+
+// `SignedOut` unless `session`'s token still works.
+fn signed_in(conn: &Connection, session: &DeviceSession) -> DirectoryResult<()> {
+    match devices::credential(conn, &session.selector)? {
+        Some(credential) if !credential.revoked => Ok(()),
+        _ => Err(DirectoryError::SignedOut),
+    }
+}
+
+// Stores a new agent token called `name` for `user_id`.
+fn issue_agent_token(tx: &Transaction, user_id: i64, name: &str) -> DirectoryResult<NewAgentToken> {
+    let name = label(name);
+    if name.is_empty() {
+        return Err(DirectoryError::EmptyName);
+    }
+    let issued = IssuedToken::new(TokenKind::Agent)?;
+    agent_tokens::insert(tx, &issued.selector, user_id, &name, &issued.secret_hash)?;
+    Ok(NewAgentToken {
+        id: issued.selector,
+        name,
         token: issued.token,
     })
 }

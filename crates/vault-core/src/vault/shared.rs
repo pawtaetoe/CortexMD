@@ -7,7 +7,7 @@ use super::{ConflictOriginals, Moved, Vault, is_conflict_copy, rewrite_body, slu
 use crate::error::{Result, VaultError};
 use crate::notes::actor::Actor;
 use crate::notes::envelope::{Envelope, check_member_keys, page_id, with_page_id};
-use crate::notes::path::{VaultPath, fold};
+use crate::notes::path::{ATTACHMENTS_PREFIX, VaultPath, fold};
 use crate::notes::projection::{Projection, ShareScope, frontmatter_attachments};
 use crate::notes::review::{self, CommentDeletion, Place, Thread};
 use crate::notes::rewrite::LinkCheck;
@@ -20,7 +20,6 @@ const MAX_CHECKED: usize = 64;
 
 // Hex digits of a page id.
 const PAGE_ID_LEN: usize = 12;
-const ATTACHMENTS_DIR: &str = ".attachments/";
 
 // A note of a share root: its path as the guest sees it and in the owner's vault.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +119,7 @@ impl Vault {
             .embeds_with_prefix(&scope.owner_prefix())?
             .into_iter()
             .filter(|(note, _)| scope.to_guest(note).is_some())
-            .filter_map(|(_, file)| Some(file.strip_prefix(ATTACHMENTS_DIR)?.to_owned()))
+            .filter_map(|(_, file)| Some(file.strip_prefix(ATTACHMENTS_PREFIX)?.to_owned()))
             .collect();
         for file in self.shared_notes(scope)? {
             let text = match self.read_text(&file.owner) {

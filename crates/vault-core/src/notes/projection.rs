@@ -15,6 +15,7 @@ use crate::index::links::{embeds_file, note_line_links};
 use crate::notes::addresses::as_served;
 use crate::notes::align::{kept_lines, kept_spans};
 use crate::notes::envelope::Envelope;
+use crate::notes::path::ATTACHMENTS_PREFIX;
 use crate::notes::review::{review_links, without_mark_tags};
 use crate::store::hash::RevHash;
 use crate::vault::CONFLICT_MARK;
@@ -26,7 +27,6 @@ const TOKEN_MARK: char = '?';
 pub const TOKEN_LEN: usize = 16;
 // Opens the frontmatter block.
 const FENCE: &str = "---\n";
-const ATTACHMENTS_DIR: &str = ".attachments/";
 // Frontmatter keys whose value may name an attachment (docs/01 §2).
 const ATTACHMENT_KEYS: [&str; 2] = ["cover", "icon"];
 const MAX_EXT_CHARS: usize = 10;
@@ -193,23 +193,23 @@ impl<'a> Projection<'a> {
     // The owner's path for guest path `guest`, when the guest can see what is there: a note
     // in the namespace, or a visible attachment.
     pub fn owner_path(&self, guest: &str) -> Option<String> {
-        match guest.strip_prefix(ATTACHMENTS_DIR) {
+        match guest.strip_prefix(ATTACHMENTS_PREFIX) {
             Some(name) => self
                 .attachments
                 .iter()
                 .find(|(_, seen)| seen.as_str() == name)
-                .map(|(owner, _)| format!("{ATTACHMENTS_DIR}{owner}")),
+                .map(|(owner, _)| format!("{ATTACHMENTS_PREFIX}{owner}")),
             None => self.scope.to_owner(guest),
         }
     }
 
     // The guest's path for owner path `owner`, when they can see it.
     pub fn guest_path(&self, owner: &str) -> Option<String> {
-        match owner.strip_prefix(ATTACHMENTS_DIR) {
+        match owner.strip_prefix(ATTACHMENTS_PREFIX) {
             Some(name) => self
                 .attachments
                 .get(name)
-                .map(|guest| format!("{ATTACHMENTS_DIR}{guest}")),
+                .map(|guest| format!("{ATTACHMENTS_PREFIX}{guest}")),
             None => self.scope.to_guest(owner),
         }
     }
@@ -466,7 +466,7 @@ impl<'a> Projection<'a> {
                 || match &line.1 {
                     Ok(path) => path
                         .as_deref()
-                        .and_then(|path| path.strip_prefix(ATTACHMENTS_DIR))
+                        .and_then(|path| path.strip_prefix(ATTACHMENTS_PREFIX))
                         .is_some_and(|file| file == name),
                     Err(()) => unsure,
                 };

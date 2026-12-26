@@ -6,7 +6,14 @@ use crate::error::{Result, VaultError};
 
 pub(crate) const MAX_SEGMENT_BYTES: usize = 120;
 pub(crate) const MAX_PATH_CHARS: usize = 240;
-const ATTACHMENTS_DIR: &str = ".attachments";
+macro_rules! attachments_dir {
+    () => {
+        ".attachments"
+    };
+}
+// The vault's attachments folder, and the prefix of every path in it.
+pub const ATTACHMENTS_DIR: &str = attachments_dir!();
+pub const ATTACHMENTS_PREFIX: &str = concat!(attachments_dir!(), "/");
 // A page's saved views sit beside it: `projects.md` keeps them in `projects.views.yaml`.
 pub const VIEWS_SUFFIX: &str = ".views.yaml";
 const NOTE_SUFFIX: &str = ".md";

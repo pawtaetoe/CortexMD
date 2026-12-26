@@ -5,13 +5,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 
-use vault_core::{Actor, ActorKind};
+use vault_core::{ATTACHMENTS_PREFIX, Actor, ActorKind};
 
 use crate::domain::git::{Git, GitResult, StatusEntry};
 
 // Attachments larger than this still sync but have no Git history (docs/02 §5).
 pub const MAX_COMMITTED_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
-const ATTACHMENTS_DIR: &str = ".attachments/";
 // Domain for authors with no known address; `.invalid` never resolves.
 const UNKNOWN_EMAIL_DOMAIN: &str = "users.cortexmd.invalid";
 // Commit trailers naming the writing user and actor.
@@ -80,7 +79,7 @@ impl Author {
 
 // Whether a changed path is committed. `size` is the file's size, `None` once deleted.
 pub fn should_stage(path: &str, size: Option<u64>) -> bool {
-    if let Some(attachment) = path.strip_prefix(ATTACHMENTS_DIR) {
+    if let Some(attachment) = path.strip_prefix(ATTACHMENTS_PREFIX) {
         return !attachment.is_empty()
             && size.is_none_or(|bytes| bytes <= MAX_COMMITTED_ATTACHMENT_BYTES);
     }

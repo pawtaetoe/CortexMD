@@ -2,14 +2,13 @@
 // sub-pages one of them keeps, filtered and sorted by vault-core from the index.
 
 use vault_core::{
-    DeletedProperty, PropertyDef, RelatedPage, SavedView, ViewFilter, ViewPage, ViewQuery, ViewSort,
+    ATTACHMENTS_PREFIX, DeletedProperty, PropertyDef, RelatedPage, SavedView, ViewFilter, ViewPage,
+    ViewQuery, ViewSort,
 };
 
 use crate::App;
 use crate::commands::{CommandResult, human, side_note, version_hash, writing};
 use crate::sides::{Side, Sides};
-
-const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
 // A page's views and its sub-pages' own properties; `rev` the views file's, None when it has
 // none yet, to save over.

@@ -29,7 +29,7 @@ use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
 use crate::domain::vault_host::HostedVault;
 use crate::http::{ApiError, AppState, blocking};
 
-pub(crate) const ATTACHMENTS_DIR: &str = ".attachments/";
+pub(crate) use vault_core::ATTACHMENTS_PREFIX as ATTACHMENTS_DIR;
 // Random bytes in a guest upload's fresh attachment id: 12 hex characters.
 pub(crate) const UPLOAD_ID_BYTES: usize = 6;
 // Opens a link or embed of a token (docs/06 §10, Link Projection).

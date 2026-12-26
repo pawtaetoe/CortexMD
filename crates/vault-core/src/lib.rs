@@ -37,7 +37,7 @@ pub use notes::format::mark_server_vault;
 pub use notes::gh_ref::{IssueNumber, IssueRef, RepoName};
 pub use notes::merge::{Merge, merge, merge_guest};
 pub use notes::network_drive::on_network_drive;
-pub use notes::path::{VIEWS_SUFFIX, VaultPath};
+pub use notes::path::{ATTACHMENTS_DIR, ATTACHMENTS_PREFIX, VIEWS_SUFFIX, VaultPath};
 pub use notes::policy::{AgentOp, WritePolicy, authorize};
 pub use notes::portable::{Kept, KeptReason, Renamed, Renames};
 pub use notes::projection::{Projection, ShareScope, TOKEN_LEN};

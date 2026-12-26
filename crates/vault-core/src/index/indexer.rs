@@ -12,12 +12,10 @@ use crate::index::index_db::{
     ListedTask, NoteListing, NotePreview, SearchFilter, SearchHit, TaskQuery,
 };
 use crate::notes::gh_ref::{IssueRef, RepoName};
-use crate::notes::path::{VaultPath, fold, is_miscased_note};
+use crate::notes::path::{ATTACHMENTS_DIR, ATTACHMENTS_PREFIX, VaultPath, fold, is_miscased_note};
 use crate::store::hash::RevHash;
 
 use crate::notes::folder::{CORTEX_DIR, INDEX_FILE};
-const ATTACHMENTS_DIR: &str = ".attachments";
-const ATTACHMENTS_PREFIX: &str = ".attachments/";
 
 // Notes a scan found changed, by path.
 // - `embeds`: attachments those notes embedded before the scan, whose titles may follow

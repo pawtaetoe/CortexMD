@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use serde_norway::{Mapping, Number, Value};
 
 use super::rows::Values;
+use crate::notes::calendar::is_date;
 use crate::vault::slugify;
 
 // Keys docs/01 §2 gives a meaning, or the importer writes itself: a column by one of these
@@ -247,15 +248,6 @@ fn written_date(text: &str) -> Option<String> {
 }
 
 fn checked_date(year: u32, month: u32, day: u32) -> Option<String> {
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    (1..=days)
-        .contains(&day)
-        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    is_date(&date).then_some(date)
 }

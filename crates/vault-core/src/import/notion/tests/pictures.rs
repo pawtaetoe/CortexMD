@@ -116,6 +116,127 @@ fn an_image_in_a_block_indented_by_tabs_stays_a_picture() {
     }
 }
 
+// The bodies of `pages`, imported together with `x.png`.
+fn bodies_with_a_picture(pages: &[String]) -> Vec<String> {
+    let mut f = fixture();
+    let names: Vec<String> = (0..pages.len())
+        .map(|at| md(&format!("Page{at}"), &format!("{:032x}", at + 1)))
+        .collect();
+    let mut entries: Vec<(&str, &[u8])> = names
+        .iter()
+        .zip(pages)
+        .map(|(name, page)| (name.as_str(), page.as_bytes()))
+        .collect();
+    entries.push(("x.png", PNG));
+    let zip = f.zip("export.zip", &entries);
+    f.import(&zip);
+    (0..pages.len())
+        .map(|at| f.body(&format!("{IMPORT}/page{at}.md")))
+        .collect()
+}
+
+// md-codec's numbered items take indent off by characters.
+#[test]
+fn an_image_in_a_tab_item_below_a_numbered_one_stays_a_picture() {
+    for page in [
+        "1. One\n\t- Two ![a](x.png)\n",
+        "1. One\n\t- Two\n\t\t\n\t\t![a](x.png)\n",
+        "10. One\n\t- Two\n\t\t- Three ![a](x.png)\n",
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{page}"));
+        assert_reads_well(&body);
+    }
+}
+
+// One to three levels of each kind of item, the picture beside or below the last.
+#[test]
+fn an_image_in_any_tab_layout_stays_a_picture() {
+    const MARKERS: [&str; 6] = ["- ", "1. ", "10. ", "100. ", "- [ ] ", ""];
+    let mut lists = Vec::new();
+    for one in MARKERS {
+        lists.push((format!("{one}One"), 0));
+        for two in MARKERS {
+            let list = format!("{one}One\n\t{two}Two");
+            lists.push((list.clone(), 1));
+            for three in ["- ", "1. "] {
+                lists.push((format!("{list}\n\t\t{three}Three"), 2));
+            }
+        }
+    }
+    let pages: Vec<String> = lists
+        .iter()
+        .flat_map(|(list, level)| {
+            let below = "\t".repeat(level + 1);
+            [
+                format!("{list} ![a](x.png)\n"),
+                format!("{list}\n{below}\n{below}![a](x.png)\n"),
+                format!("{list}\n{below}![a](x.png)\n"),
+            ]
+        })
+        .collect();
+    let missed: Vec<&String> = pages
+        .iter()
+        .zip(bodies_with_a_picture(&pages))
+        .filter(|(_, body)| !md_codec::parse_to_json(body).contains("\"fileEmbed\""))
+        .map(|(page, _)| page)
+        .collect();
+    assert!(
+        missed.is_empty(),
+        "{} of {}: {missed:#?}",
+        missed.len(),
+        pages.len(),
+    );
+}
+
+// Only the fence's own indent becomes spaces.
+#[test]
+fn fenced_code_keeps_its_tabs() {
+    for (code, kept) in [
+        (
+            "```\n\tlet a = 1;\n\t\tlet b\t= 2;\n```",
+            "```\n\tlet a = 1;\n\t\tlet b\t= 2;\n```",
+        ),
+        (
+            "~~~\n\t```\n\tstill code\n~~~",
+            "~~~\n\t```\n\tstill code\n~~~",
+        ),
+        (
+            "- One\n\t```\n\t\tlet a = 1;\n  short\n\t```",
+            "- One\n    ```\n    \tlet a = 1;\n  short\n    ```",
+        ),
+        // Half of this tab is the code's.
+        (
+            "- One\n\n  ```\n\tlet a = 1;\n  ```",
+            "- One\n\n  ```\n\tlet a = 1;\n  ```",
+        ),
+    ] {
+        let body = body_with_a_picture(&format!("# Home\n\n{code}\n\nOne\tTwo\n"));
+        assert!(body.contains(kept), "{body:?}");
+        assert!(body.contains("\nOne\tTwo"), "{body:?}");
+    }
+}
+
+#[test]
+fn an_image_near_a_fence_in_a_block_indented_by_tabs_stays_a_picture() {
+    const FENCE: &str = "\t```\n\tif a:\n\t\tb\n\t```\n";
+    for (open, close) in [
+        ("<details>\n<summary>A</summary>", "</details>"),
+        ("<aside>", "</aside>"),
+    ] {
+        for inner in [
+            format!("\tText.\n\t\n{FENCE}\t\n\t![a](x.png)\n"),
+            format!("\tText.\n\t\n\t![a](x.png)\n\t\n{FENCE}"),
+            format!("{FENCE}\t\n\t- One ![a](x.png)\n"),
+        ] {
+            let body = body_with_a_picture(&format!("# Home\n\n{open}\n{inner}{close}\n"));
+            let json = md_codec::parse_to_json(&body);
+            assert!(json.contains("\"fileEmbed\""), "no picture:\n{body}");
+            assert_eq!(json.matches("\"codeBlock\"").count(), 1, "{body}");
+            assert!(json.contains("\"if a:\\n\\tb\""), "{json}");
+        }
+    }
+}
+
 // Real nesting, 2 spaces a level, each item's text 2 further in.
 #[test]
 fn an_embed_in_a_list_nested_too_deep_gets_a_capped_indent() {

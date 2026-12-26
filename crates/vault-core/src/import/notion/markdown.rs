@@ -2,6 +2,8 @@
 // become `[[path|Text]]`, files and images embeds, callouts `> [!INFO]`, toggles the editor's
 // `<details>`, and the title and repeated property lines go, as frontmatter holds them.
 
+use std::borrow::Cow;
+
 use super::links::Links;
 use super::list_items::ListItems;
 use super::plan::Plan;
@@ -52,6 +54,7 @@ pub(crate) fn convert(text: &str, page: &Page, plan: &Plan, files: &mut dyn File
         .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n")
         .replace('\0', "");
+    let text = spaced_indents(&text);
     let mut converted = Converted::default();
     let lines: Vec<&str> = text.lines().collect();
     let rest = without_title(&lines, page.title, &mut converted.icon);
@@ -210,6 +213,50 @@ fn after_fence(open: Option<&'static str>, line: &str) -> Option<&'static str> {
         (None, Some(marker)) => Some(marker),
         (open, _) => open,
     }
+}
+
+// Leading tabs as spaces, as md-codec's numbered items would count a tab as one column.
+// Fenced code keeps the tabs past its fence's own indent.
+fn spaced_indents(text: &str) -> String {
+    let mut fence = None;
+    let mut fence_columns = 0;
+    let lines: Vec<Cow<str>> = text
+        .split('\n')
+        .map(|line| {
+            let limit = match fence {
+                Some(_) => fence_columns,
+                None => usize::MAX,
+            };
+            let (columns, rest) = split_indent(line, limit);
+            if fence.is_none() {
+                fence_columns = columns;
+            }
+            fence = after_fence(fence, line);
+            match line[..line.len() - rest.len()].contains('\t') {
+                true => Cow::Owned(" ".repeat(columns) + rest),
+                false => Cow::Borrowed(line),
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+// The width of `line`'s indent, up to `limit` columns, and what follows it. A tab reaches the
+// next multiple of 4.
+fn split_indent(line: &str, limit: usize) -> (usize, &str) {
+    let mut columns = 0;
+    for (at, c) in line.char_indices() {
+        let next = match c {
+            '\t' => columns / 4 * 4 + 4,
+            ' ' => columns + 1,
+            _ => return (columns, &line[at..]),
+        };
+        if next > limit {
+            return (columns, &line[at..]);
+        }
+        columns = next;
+    }
+    (columns, "")
 }
 
 // Turns callouts and toggles into the editor's blocks, recursively, and lists the HTML

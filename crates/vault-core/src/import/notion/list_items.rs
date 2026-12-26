@@ -11,29 +11,7 @@ enum Content {
     // Shown by the next line.
     Unknown,
     // The indent taken off it later.
-    At(Indent),
-}
-
-// A line's leading whitespace, which tabs make wider than it is long.
-#[derive(Clone, Copy, Default)]
-struct Indent {
-    columns: usize,
-    bytes: usize,
-}
-
-impl Indent {
-    fn of(line: &str) -> Self {
-        line.chars()
-            .take_while(|c| c.is_whitespace())
-            .fold(Self::default(), |indent, c| Self {
-                columns: match c {
-                    // To the next multiple of 4, as CommonMark has it.
-                    '\t' => indent.columns / 4 * 4 + 4,
-                    _ => indent.columns + c.len_utf8(),
-                },
-                bytes: indent.bytes + c.len_utf8(),
-            })
-    }
+    At(usize),
 }
 
 // What follows a toggle's first line; only one with a one-line title loses its indent.
@@ -41,7 +19,7 @@ fn after_title(line: &str) -> Content {
     let title = line.strip_prefix("<summary>");
     match title.and_then(|rest| rest.split_once("</summary>")) {
         Some((_, after)) if after.trim().is_empty() => Content::Unknown,
-        _ => Content::At(Indent::default()),
+        _ => Content::At(0),
     }
 }
 
@@ -63,7 +41,7 @@ impl ListItems {
             self.close_block();
             return 0;
         }
-        let indent = Indent::of(line);
+        let indent = line.len() - line.trim_start().len();
         if let Some(content) = self.blocks.last_mut() {
             *content = match *content {
                 Content::Title => after_title(trimmed),
@@ -71,27 +49,21 @@ impl ListItems {
                 at => at,
             };
         }
-        while self
-            .columns
-            .last()
-            .is_some_and(|&column| column > indent.columns)
-        {
+        while self.columns.last().is_some_and(|&column| column > indent) {
             self.columns.pop();
         }
         // Outside list items, only a block's own indent is taken off later.
         let base = match self.blocks.last() {
             Some(&Content::At(base)) => base,
-            _ => Indent::default(),
+            _ => 0,
         };
         // A marker 4 past the item or block around it is code, not an item.
         if let Some(marker) = list_marker(line.trim_start())
-            && indent.columns < self.columns.last().copied().unwrap_or(base.columns) + 4
+            && indent < self.columns.last().copied().unwrap_or(base) + 4
         {
-            self.columns.push(indent.columns + marker);
+            self.columns.push(indent + marker);
         }
-        // The block's tabs are taken off later as one character each.
-        let embed = self.columns.last().copied().unwrap_or(base.columns);
-        let embed = embed.saturating_sub(base.columns - base.bytes);
+        let embed = self.columns.last().copied().unwrap_or(base);
         let toggle = trimmed.strip_prefix("<details");
         if let Some(tag) = toggle.or_else(|| trimmed.strip_prefix("<aside")) {
             let after = tag.split_once('>').map_or("", |(_, after)| after.trim());
@@ -102,7 +74,7 @@ impl ListItems {
                     (true, true) => Content::Title,
                     (true, false) => after_title(after),
                     (false, true) => Content::Unknown,
-                    (false, false) => Content::At(Indent::default()),
+                    (false, false) => Content::At(0),
                 });
         }
         if trimmed.ends_with("</details>") || trimmed.ends_with("</aside>") {

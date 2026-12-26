@@ -11,6 +11,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'icon_limit.dart';
 import 'web_svg.dart';
 
 // Why a web image isn't shown.
@@ -156,7 +157,8 @@ Future<WebPicture> _bitmap(Uint8List bytes) async {
     buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     // Reads the size alone, before any pixel is decoded.
     image = await ui.ImageDescriptor.encoded(buffer);
-    if (image.width * image.height > _maxPixels) throw WebImageProblem.tooLarge;
+    final maxPixels = isIcon(bytes) ? maxIconPixels : _maxPixels;
+    if (image.width * image.height > maxPixels) throw WebImageProblem.tooLarge;
     return WebPicture(bytes: bytes, size: ui.Size(image.width * 1.0, image.height * 1.0));
   } on WebImageProblem {
     rethrow;

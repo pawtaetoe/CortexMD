@@ -3,11 +3,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:cortexmd/src/editor/web_image_source.dart';
 import 'package:cortexmd/src/editor/web_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../support/icon_files.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -148,12 +151,38 @@ void main() {
   });
 
   test('an image of too many pixels is refused before it is decoded', () async {
-    // The same file saying it is 100,000 pixels each way, with its header's checksum.
-    final huge = [..._png];
-    huge.setRange(16, 24, [0, 1, 0x86, 0xa0, 0, 1, 0x86, 0xa0]);
-    huge.setRange(29, 33, _crc(huge.sublist(12, 29)));
+    final huge = _pngSaying([0, 1, 0x86, 0xa0]);
     answer = (request) => send(request, huge);
     await expectLater(source().load(at('/huge.png')), fails(WebImageProblem.tooLarge));
+  });
+
+  group('an icon, whatever its name says,', () {
+    Future<WebPicture> load(Uint8List icon) {
+      answer = (request) => send(request, icon);
+      return source(maxBytes: 5 << 20).load(at('/a.png'));
+    }
+
+    test('comes with the size of its largest picture', () async {
+      final icon = iconFile([iconBitmap(16, 16), _png, iconBitmap(256, 256)]);
+      expect((await load(icon)).size, const Size(256, 256));
+    });
+
+    test('is taken up to 4096 x 4096 pixels', () async {
+      expect((await load(iconFile([iconBitmap(4096, 4096)]))).size, const Size(4096, 4096));
+    });
+
+    test('is refused one row above that, as a cursor is', () async {
+      final bitmap = iconBitmap(4096, 4097);
+      await expectLater(load(iconFile([bitmap])), fails(WebImageProblem.tooLarge));
+      await expectLater(load(iconFile([bitmap], cursor: true)), fails(WebImageProblem.tooLarge));
+    });
+
+    test('is refused for a huge PNG beside a small picture', () async {
+      // 5000 pixels each way, which a PNG by itself may have.
+      final png = _pngSaying([0, 0, 0x13, 0x88]);
+      expect((await load(png)).size, const Size(5000, 5000));
+      await expectLater(load(iconFile([iconBitmap(32, 32), png])), fails(WebImageProblem.tooLarge));
+    });
   });
 
   test('what isn’t an image, an error and a dead address each say why', () async {
@@ -193,6 +222,12 @@ void main() {
       expect(isPublicAddress(InternetAddress(address)), isTrue, reason: address);
     }
   });
+}
+
+// The one-pixel PNG saying it is `side` each way, with its header's checksum.
+Uint8List _pngSaying(List<int> side) {
+  final png = Uint8List.fromList(_png)..setRange(16, 24, [...side, ...side]);
+  return png..setRange(29, 33, _crc(png.sublist(12, 29)));
 }
 
 List<int> _crc(List<int> bytes) {

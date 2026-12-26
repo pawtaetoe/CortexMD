@@ -2,6 +2,8 @@
 // Each keeps its own fit, decode width and failure look, and a file too costly to
 // draw shows that failure look instead.
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/editor/widgets/embed_block.dart';
@@ -12,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/editor_harness.dart';
 import '../support/fake_backend.dart';
+import '../support/icon_files.dart';
 import '../support/shell_harness.dart';
 
 const _plain =
@@ -94,6 +97,39 @@ final _drawnSvg = find.descendant(of: find.byType(SvgPicture), matching: find.by
 SvgPicture _svgPicture(WidgetTester tester) => tester.widget(find.byType(SvgPicture));
 
 Image _image(WidgetTester tester) => tester.widget(find.byType(Image));
+
+Attachment _icon(Uint8List bytes) {
+  final dir = Directory.systemTemp.createTempSync('stored-picture');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  final file = File('${dir.path}/art.bmp')..writeAsBytesSync(bytes);
+  // The vault gives no size for an icon.
+  return Attachment(path: file.path, size: BigInt.from(bytes.length));
+}
+
+Future<Uint8List> _pngFile(WidgetTester tester, int side) async {
+  final png = await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.green, BlendMode.src);
+    final image = await recorder.endRecording().toImage(side, side);
+    return image.toByteData(format: ui.ImageByteFormat.png);
+  });
+  return png!.buffer.asUint8List();
+}
+
+// The decoded size of the bitmap shown, or null once it is refused.
+Future<Size?> _drawnSize(WidgetTester tester) async {
+  final drawn = find.byWidgetPredicate((widget) => widget is RawImage && widget.image != null);
+  final refused = find.text(_noCover);
+  // Reading the file takes a few turns between real and test time.
+  for (var turn = 0; turn < 50; turn++) {
+    if (drawn.evaluate().isNotEmpty || refused.evaluate().isNotEmpty) break;
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+  }
+  if (drawn.evaluate().isEmpty) return null;
+  final image = tester.widget<RawImage>(drawn).image!;
+  return Size(image.width * 1.0, image.height * 1.0);
+}
 
 void main() {
   setUp(EmbedLookups.vaultOpened);
@@ -220,6 +256,36 @@ void main() {
     testWidgets('one row of pixels more is not', (tester) async {
       await _cover(tester, 'art.png', _png(width: 20000, height: 12501));
       expect(find.byType(Image), findsNothing);
+    });
+  });
+
+  // As a cover, which is decoded whole: a page or card scales it down through the same widget.
+  group('an icon named as a bitmap', () {
+    testWidgets('is drawn from its largest picture', (tester) async {
+      final png = await _pngFile(tester, 256);
+      final icon = _icon(iconFile([iconBitmap(16, 16), iconBitmap(48, 48), png]));
+      await _cover(tester, 'art.bmp', icon);
+      expect(await _drawnSize(tester), const Size(256, 256));
+    });
+
+    testWidgets('is drawn scaled down in a page', (tester) async {
+      await _embed(tester, 'art.bmp', _icon(iconFile([iconBitmap(4096, 4096)])));
+      final width = (_image(tester).image as ResizeImage).width!;
+      expect(width, lessThan(4096));
+      expect(await _drawnSize(tester), Size.square(width * 1.0));
+    });
+
+    testWidgets('is refused above 4096 x 4096 pixels', (tester) async {
+      await _cover(tester, 'art.bmp', _icon(iconFile([iconBitmap(4096, 4097)])));
+      expect(await _drawnSize(tester), isNull);
+      expect(find.text(_noCover), findsOneWidget);
+    });
+
+    testWidgets('is refused for a large picture after a small one', (tester) async {
+      final icon = _icon(iconFile([iconBitmap(16, 16), iconBitmap(4096, 4097)]));
+      await _cover(tester, 'art.bmp', icon);
+      expect(await _drawnSize(tester), isNull);
+      expect(find.text(_noCover), findsOneWidget);
     });
   });
 }

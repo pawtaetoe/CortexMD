@@ -1,11 +1,13 @@
 // A picture drawn from a stored file: an SVG by flutter_svg, any other by Flutter. A file
 // too costly to draw looks as each place shows one that fails.
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../rust/api/app.dart';
+import '../icon_limit.dart';
 import '../svg_dashes.dart';
 
 // Above the 200 megapixels of phone photos.
@@ -56,15 +58,37 @@ class StoredPicture extends StatelessWidget {
       );
     }
     if ((file.width ?? 0) * (file.height ?? 0) > _maxPixels) return broken(context);
-    return Image.file(
-      File(file.path),
+    return Image(
+      image: ResizeImage.resizeIfNeeded(cacheWidth, null, _StoredImage(File(file.path))),
       height: height,
       fit: fit,
       alignment: alignment,
-      cacheWidth: cacheWidth,
       gaplessPlayback: gaplessPlayback,
       errorBuilder: (context, _, _) => broken(context),
     );
+  }
+}
+
+// Refuses an icon too large to scale, before any pixel is decoded.
+class _StoredImage extends FileImage {
+  const _StoredImage(super.file);
+
+  @override
+  ImageStreamCompleter loadImage(FileImage key, ImageDecoderCallback decode) =>
+      super.loadImage(key, (buffer, {getTargetSize}) async {
+        final head = await key.file.openRead(0, 4).expand((bytes) => bytes).toList();
+        if (isIcon(head)) await _checkIconSize(buffer);
+        return decode(buffer, getTargetSize: getTargetSize);
+      });
+
+  Future<void> _checkIconSize(ui.ImmutableBuffer buffer) async {
+    // The size of the largest picture inside, not the one the icon's list gives.
+    final icon = await ui.ImageDescriptor.encoded(buffer);
+    final pixels = icon.width * icon.height;
+    icon.dispose();
+    if (pixels <= maxIconPixels) return;
+    buffer.dispose();
+    throw const FormatException('Icon too large to draw.');
   }
 }
 

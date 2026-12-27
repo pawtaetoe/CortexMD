@@ -60,13 +60,15 @@ class _TemplateDialogState extends State<TemplateDialog> {
     });
     try {
       await widget.workspace.newFromTemplate(widget.template, _name.text.trim());
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (mounted) {
+      if (mounted && panelOpen(context)) {
         setState(() {
           _busy = false;
           _failure = failureWords(error);
         });
+      } else {
+        widget.workspace.notices.error('Couldn’t make the page. ${failureWords(error)}');
       }
     }
   }

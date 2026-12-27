@@ -1,0 +1,339 @@
+// A dialog closed while it saves: the save that ends as the dialog fades out closes nothing
+// else, neither the page under it nor the app, and a refused one still says why.
+import 'dart:async';
+
+import 'package:cortexmd/src/core/incoming_shares.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/people.dart';
+import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/state/notices.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/calendar/calendar_dialogs.dart';
+import 'package:cortexmd/src/ui/github/link_repos.dart';
+import 'package:cortexmd/src/ui/github/pull_detail.dart';
+import 'package:cortexmd/src/ui/github/pull_edit_dialog.dart';
+import 'package:cortexmd/src/ui/github/review_bar.dart';
+import 'package:cortexmd/src/ui/join_sheet.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
+import 'package:cortexmd/src/ui/page/conflict_compare.dart';
+import 'package:cortexmd/src/ui/page/template_dialog.dart';
+import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
+import 'package:cortexmd/src/ui/share_sheet.dart';
+import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/spaces/space_dialogs.dart';
+import 'package:cortexmd/src/ui/tasks/new_task_dialog.dart';
+import 'package:cortexmd/src/ui/vaults/vault_panel.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fake_backend.dart';
+import 'support/shell_harness.dart';
+
+const _pull = 'octo/notes#21';
+
+const _phone = Size(390, 844);
+
+const _refusal = BridgeError(code: 'IO', message: 'It was refused.');
+
+const _team = SpaceInfo(
+  slug: 'team',
+  name: 'Team',
+  role: 'owner',
+  agents: 'read_write',
+  archived: false,
+  members: 2,
+  repos: [],
+);
+
+const _grace = SpaceMember(
+  user: 'grace',
+  name: 'Grace Hopper',
+  email: 'grace@example.com',
+  role: 'editor',
+  guest: false,
+);
+
+const _invite = JoinLink(
+  server: 'https://other.example.com',
+  host: 'other.example.com',
+  code: 'INVITE-1',
+  reset: false,
+  device: false,
+);
+
+typedef _Saves = ({
+  String name,
+  FutureOr<void> Function(BuildContext context, Workspace workspace) open,
+  // Typed into its fields, in order.
+  List<String> words,
+  // Tapped before it saves.
+  String? pick,
+  // A button's words, or a row's.
+  String save,
+  // Whether a refusal after closing is expected to be said.
+  bool says,
+  Size size,
+});
+
+_Saves _dialog(
+  String name,
+  FutureOr<void> Function(BuildContext context, Workspace workspace) open, {
+  required String save,
+  List<String> words = const [],
+  String? pick,
+  bool says = true,
+  Size size = const Size(1440, 900),
+}) => (name: name, open: open, words: words, pick: pick, save: save, says: says, size: size);
+
+Future<void> _editPull(BuildContext context, Workspace workspace) async {
+  final pull = await workspace.backend.github.pull(_pull);
+  if (context.mounted) await showEditPull(context, workspace, pull, savedLate: (_) {});
+}
+
+// The review's bar as a page of its own, as Files changed holds it.
+void _reviewPage(BuildContext context, Workspace workspace) {
+  final review = workspace.reviewOf(_pull, 'abc123');
+  unawaited(review.load());
+  unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          body: ReviewBar(workspace: workspace, review: review),
+        ),
+      ),
+    ),
+  );
+}
+
+final _dialogs = <_Saves>[
+  _dialog('Edit pull request', _editPull, words: ['A clearer title'], save: 'Save'),
+  _dialog(
+    'Finish your review',
+    _reviewPage,
+    words: ['Two things.'],
+    pick: 'Finish review',
+    save: 'Submit review',
+  ),
+  _dialog(
+    'Link repositories',
+    (context, workspace) => showLinkRepos(context, workspace, localSection),
+    words: ['octo/tools'],
+    save: 'Link',
+  ),
+  _dialog('New calendar', showNewCalendar, words: ['Work'], save: 'Make calendar'),
+  _dialog('New space', showNewSpace, words: ['Marketing'], save: 'Make space'),
+  _dialog(
+    'Transfer ownership',
+    (context, workspace) => showTransferSpace(context, workspace, _team),
+    pick: 'Grace Hopper',
+    save: 'Transfer',
+  ),
+  _dialog(
+    'Save to CortexMD',
+    (context, workspace) =>
+        showShareSheet(context, workspace, const IncomingShare(text: 'A line to keep')),
+    save: 'Save as new page',
+    says: false,
+  ),
+  _dialog(
+    'New from template',
+    (context, workspace) =>
+        showTemplateDialog(context, workspace, 'Templates/Meeting.md', 'Meeting'),
+    words: ['Monday'],
+    save: 'Create page',
+  ),
+  _dialog(
+    'Notes folders',
+    (context, workspace) => showVaultPanel(context, workspace),
+    save: 'Work notes',
+  ),
+  _dialog('Quick capture', showCaptureSheet, words: ['A line to keep'], save: 'Save', size: _phone),
+  _dialog(
+    'Sign in',
+    (context, workspace) =>
+        showPanel<void>(context, (_) => JoinSheet(workspace: workspace, link: _invite)),
+    words: ['long enough password'],
+    save: 'Join',
+  ),
+  _dialog('New task', showNewTask, words: ['Call Mum'], save: 'Add task'),
+];
+
+// A backend whose saves all wait for `held`.
+FakeBackend _held(Completer<void> held) {
+  final fake = FakeBackend(paired: true)
+    ..spaceList.add(_team)
+    ..pages['space:team'] = {}
+    ..members['team'] = [_grace]
+    ..changeGate = held
+    ..captureGate = held;
+  fake.github.changeGate = held;
+  fake.people.joinGate = held;
+  return fake;
+}
+
+// Opens the dialog, saves, and closes it with Esc: it is left fading out.
+// The navigator and workspace are taken first, as a page over the shell hides it.
+Future<(NavigatorState, Workspace)> _closedMidSave(
+  WidgetTester tester,
+  _Saves dialog,
+  Completer<void> held,
+) async {
+  await pumpShell(tester, backend: _held(held), size: dialog.size);
+  final context = tester.element(find.byType(Shell));
+  final (navigator, workspace) = (Navigator.of(context), shellWorkspace(tester));
+  unawaited(Future.sync(() => dialog.open(context, workspace)));
+  await tester.pumpAndSettle();
+  if (dialog.pick case final pick?) {
+    await tester.tap(find.text(pick));
+    await tester.pumpAndSettle();
+  }
+  final inPanel = _panel(dialog);
+  expect(inPanel, findsOneWidget);
+  for (final (index, words) in dialog.words.indexed) {
+    await tester.enterText(
+      find.descendant(of: inPanel, matching: find.byType(TextField)).at(index),
+      words,
+    );
+  }
+  await tester.pump();
+  var save = find.descendant(of: inPanel, matching: find.widgetWithText(LabelButton, dialog.save));
+  if (save.evaluate().isEmpty) {
+    save = find.descendant(of: inPanel, matching: find.text(dialog.save));
+  }
+  await tester.ensureVisible(save);
+  await tester.tap(save);
+  await tester.pump();
+
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 20));
+  expect(inPanel, findsOneWidget, reason: 'still fading out');
+  return (navigator, workspace);
+}
+
+Finder _panel(_Saves dialog) => switch (dialog.name) {
+  'Quick capture' => find.byType(CaptureSheet),
+  _ => find.byType(PanelCard),
+};
+
+List<String> _errors(Workspace workspace) => [
+  for (final notice in workspace.notices.shown.value)
+    if (notice.tone == NoticeTone.error) notice.words,
+];
+
+void main() {
+  for (final dialog in _dialogs) {
+    testWidgets('${dialog.name}, closed while it saves, leaves what is under it open', (
+      tester,
+    ) async {
+      final held = Completer<void>();
+      final (navigator, _) = await _closedMidSave(tester, dialog, held);
+      final under = _topPage(navigator);
+      expect(under, isNotNull);
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(_panel(dialog), findsNothing);
+      expect(_topPage(navigator), same(under));
+    });
+
+    if (!dialog.says) continue;
+    testWidgets('${dialog.name}, refused after it closed, says why once', (tester) async {
+      final held = Completer<void>();
+      final (_, workspace) = await _closedMidSave(tester, dialog, held);
+      held.completeError(_refusal);
+      await tester.pumpAndSettle();
+      expect(_errors(workspace).where((words) => words.contains('It was refused.')), hasLength(1));
+    });
+  }
+
+  for (final refused in [false, true]) {
+    testWidgets(
+      refused
+          ? 'Compare versions, refused after Back closed it, says why once'
+          : 'Compare versions, closed by Back while it keeps, leaves what is under it open',
+      (tester) async {
+        final held = Completer<void>();
+        final fake = FakeBackend();
+        const copy = 'Journal.conflict-1.md';
+        fake.pages['local']![copy] = 'Journal (conflict copy)';
+        fake.conflicts[copy] = 'Journal.md';
+        await pumpShell(tester, backend: fake);
+        await tester.tap(find.descendant(of: find.byType(RowBody), matching: find.text('Journal')));
+        await tester.pumpAndSettle();
+        fake.saveConflicts.add(copy);
+        await tester.enterText(
+          find.byWidgetPredicate((w) => w is EditableText && w.controller.text == 'Journal'),
+          'Journal 2026',
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Compare'));
+        await tester.pumpAndSettle();
+        final navigator = Navigator.of(tester.element(find.byType(Shell)));
+        fake.changeGate = held;
+        await tester.tap(find.text('Use my copy'));
+        await tester.pump();
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.byType(ConflictCompare), findsOneWidget, reason: 'still fading out');
+        final under = _topPage(navigator);
+        refused ? held.completeError(_refusal) : held.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(ConflictCompare), findsNothing);
+        expect(_topPage(navigator), same(under));
+        expect(
+          _errors(shellWorkspace(tester)).where((words) => words.contains('It was refused.')),
+          hasLength(refused ? 1 : 0),
+        );
+      },
+    );
+  }
+
+  testWidgets('Edit pull request, closed while it saves, shows what was saved', (tester) async {
+    final fake = await pumpShell(tester, size: const Size(1440, 1400));
+    shellWorkspace(tester).openPulls(localSection);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Week view keeps all-day events'));
+    await tester.pumpAndSettle();
+    final pane = find.byType(PullDetailPane);
+    final edit = find.descendant(of: pane, matching: find.text('Edit'));
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    final fields = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), 'A clearer title');
+    await tester.enterText(fields.at(1), 'A clearer description.');
+    final held = fake.github.changeGate = Completer<void>();
+    await tester.tap(find.widgetWithText(LabelButton, 'Save'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(PanelCard), findsNothing);
+    held.complete();
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: pane, matching: find.text('A clearer title')), findsWidgets);
+    expect(
+      find.descendant(
+        of: pane,
+        matching: find.textContaining('A clearer description.', findRichText: true),
+      ),
+      findsWidgets,
+    );
+  });
+}
+
+// The route on top, which leaves out a dialog that is fading out; null once the app's own is gone.
+Route<Object?>? _topPage(NavigatorState navigator) {
+  Route<Object?>? top;
+  navigator.popUntil((route) {
+    top = route;
+    return true;
+  });
+  return top;
+}

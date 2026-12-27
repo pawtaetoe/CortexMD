@@ -42,13 +42,15 @@ class _CaptureSheetState extends State<CaptureSheet> {
     });
     try {
       await widget.workspace.capture(_text.text);
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (mounted) {
+      if (mounted && panelOpen(context)) {
         setState(() {
           _saving = false;
           _failure = failureWords(error);
         });
+      } else {
+        widget.workspace.notices.error('Couldn’t save your capture. ${failureWords(error)}');
       }
     }
   }

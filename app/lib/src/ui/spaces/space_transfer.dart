@@ -26,7 +26,7 @@ class _TransferState extends State<_Transfer> {
     if (picked == null) return;
     setState(() => _busy = true);
     final done = await widget.workspace.transferSpace(widget.space, picked);
-    if (!mounted) return;
+    if (!mounted || !panelOpen(context)) return;
     if (done) {
       Navigator.of(context).pop();
     } else {

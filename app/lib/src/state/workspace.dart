@@ -199,7 +199,7 @@ abstract class _WorkspaceCore {
   Future<void> Function(String template, String title)? nameFromTemplate;
   // The part of Settings to land on, until the Settings view takes it.
   final settingsPart = ValueNotifier<SettingsPart?>(null);
-  // Ask for a new task or event, or open the Share dialog, as the shell shows them.
+  // Ask for a new task or event, or share a page, as the shell shows them.
   Future<void> Function()? addTask;
   Future<void> Function()? addEvent;
   Future<void> Function(String path)? shareWith;
@@ -356,6 +356,9 @@ abstract class _WorkspaceCore {
 
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
+
+  // Whether `path` is shared where it is, or can be once moved from This device.
+  bool offersShare(String path) => canShare(path) || (sideOf(path) == 'local' && writable(path));
 
   // Whether the Server side shows, which Local's paths are told apart from by agents.
   bool get serverShown => sidebar.sections.value.any((section) => section.id == 'server');

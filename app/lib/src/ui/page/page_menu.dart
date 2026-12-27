@@ -142,10 +142,8 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         MenuEntry('Outline…', () => showOutline(context, workspace.pages, path)),
     ],
     [
-      if (canShare(path))
-        MenuEntry('Share…', () => showShareDialog(context, workspace, path))
-      else if (side == 'local' && placed)
-        MenuEntry('Share…', () => _shareFromDevice(context, workspace, path)),
+      if (workspace.offersShare(path))
+        MenuEntry('Share…', () => sharePage(context, workspace, path)),
     ],
     [
       // A personal shortcut, so read-only pages take it too.
@@ -249,9 +247,10 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
   ];
 }
 
-// Share… on a page of This device, which can't be shared where it is: offers the move to
-// Synced, or the server that takes first.
-Future<void> _shareFromDevice(BuildContext context, Workspace workspace, String path) async {
+// Share…, from the page's menu or the palette: the Share dialog. A page of This device can't be
+// shared where it is, so there it offers the move to Synced, or the server that takes first.
+Future<void> sharePage(BuildContext context, Workspace workspace, String path) async {
+  if (canShare(path)) return showShareDialog(context, workspace, path);
   if (workspace.serverShown) {
     final move = await confirm(
       context,

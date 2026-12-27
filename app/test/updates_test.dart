@@ -223,6 +223,36 @@ void main() {
       expect(_updates(tester).state.value, isA<UpdateOut>());
     });
 
+    testWidgets('a download asked for that fails says why, and keeps the page to get it from', (
+      tester,
+    ) async {
+      final backend = FakeBackend()..updates.offer = _installable;
+      backend.updates.downloadFailure = const BridgeError(
+        code: 'UPDATE',
+        message: 'The update was damaged on the way, so it wasn’t installed. Try again later.',
+      );
+      await _pumpApp(tester, backend);
+      await _openAbout(tester);
+      await tester.tap(find.text('Check for updates'));
+      await tester.pumpAndSettle();
+      final reason = find.textContaining('damaged on the way');
+      expect(reason, findsOneWidget);
+      expect(find.text('CortexMD 9.0.0 is out. Download it from its page.'), findsOneWidget);
+      final page = find.text('Open download page');
+      expect(tester.getBottomLeft(reason).dy, lessThan(tester.getTopLeft(page).dy));
+      expect(tester.getTopLeft(reason).dx, tester.getTopLeft(find.text('Updates')).dx);
+      await tester.tap(page);
+      await tester.pumpAndSettle();
+      expect(backend.openedLinks, [_page]);
+
+      // The next day's check gets it, and the reason goes.
+      backend.updates.downloadFailure = null;
+      await _updates(tester).check(asked: false);
+      await tester.pumpAndSettle();
+      expect(reason, findsNothing);
+      expect(find.text('CortexMD 9.0.0 is ready. Restart to update.'), findsOneWidget);
+    });
+
     testWidgets('Check for updates says why it failed', (tester) async {
       final backend = FakeBackend()..updates.checkFailure = _offline;
       await _pumpApp(tester, backend);

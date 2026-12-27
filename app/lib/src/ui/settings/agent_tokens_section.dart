@@ -163,23 +163,11 @@ class _MadeToken extends StatelessWidget {
             ),
           ),
           const SizedBox(height: Space.md),
-          Row(
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
             children: [
-              LabelButton(
-                'Copy token',
-                tone: ButtonTone.primary,
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: made.token));
-                  if (context.mounted) {
-                    SemanticsService.sendAnnouncement(
-                      View.of(context),
-                      'Token copied',
-                      Directionality.of(context),
-                    );
-                  }
-                },
-              ),
-              const SizedBox(width: Space.sm),
+              CopyButton('Copy token', text: made.token, announced: 'Token copied'),
               LabelButton('Done', onPressed: onDone),
             ],
           ),

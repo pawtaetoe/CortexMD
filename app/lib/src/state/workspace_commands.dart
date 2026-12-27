@@ -102,7 +102,7 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
         ),
       // The open page's own actions, as its menu offers them.
       if (tabs.currentPath.value case final open?) ...[
-        if (canShare(open) && shareWith != null)
+        if (workspace.offersShare(open) && shareWith != null)
           PaletteCommand(
             'share',
             'Share…',

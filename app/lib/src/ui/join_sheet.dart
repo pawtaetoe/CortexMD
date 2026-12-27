@@ -215,9 +215,13 @@ class _JoinSheetState extends State<JoinSheet> {
         name,
         ask: (joining) => askAboutLeftEdits(context, workspace.backend, joining),
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
+      if (mounted && panelOpen(context)) {
+        setState(() => _failure = failureWords(error));
+      } else {
+        widget.workspace.notices.error('Couldn’t sign in. ${failureWords(error)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

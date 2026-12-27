@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/ui/diff_hunk.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/kit/skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +25,8 @@ const _notCompared = 'Your latest edits couldn’t be saved, so they aren’t in
 
 final _inSheet = find.byType(HistorySheet);
 final _restore = find.descendant(of: _inSheet, matching: find.text('Restore'));
+final _close = find.descendant(of: _inSheet, matching: find.byIcon(Icons.close));
+final _closeButton = find.ancestor(of: _close, matching: find.byType(Pressable));
 
 Finder _said(String words) =>
     find.descendant(of: _inSheet, matching: find.textContaining(words, findRichText: true));
@@ -250,8 +253,14 @@ void main() {
     expect(backend.comparedVersions, hasLength(1));
   });
 
-  // Not lower than a small phone held upright: there the sheet's heading takes the list's room.
-  for (final (height, scale) in [(640.0, 1.0), (640.0, 2.0), (900.0, 1.0), (900.0, 2.0)]) {
+  for (final (height, scale) in [
+    (360.0, 1.0),
+    (360.0, 2.0),
+    (640.0, 1.0),
+    (640.0, 2.0),
+    (900.0, 1.0),
+    (900.0, 2.0),
+  ]) {
     testWidgets('an open version fits every width $height high at text size $scale', (
       tester,
     ) async {
@@ -272,14 +281,120 @@ void main() {
           history.value = editorPage;
           await tester.pumpAndSettle();
         }
+        // In the lowest windows the note is all that shows until it is swiped away.
+        if (_said('Replaced by').evaluate().isEmpty) {
+          await tester.drag(_said('Earlier versions of'), Offset(0, -height / 2));
+          await tester.pumpAndSettle();
+        }
         if (_restore.evaluate().isEmpty) await toggle(tester);
         expect(tester.takeException(), isNull, reason: 'at $width');
         for (final button in [_said('Show more lines (51 left)'), _restore]) {
           await tester.ensureVisible(button);
           await tester.pumpAndSettle();
           expect(button.hitTestable(), findsOneWidget, reason: 'at $width');
+          expect(_close.hitTestable(), findsOneWidget, reason: 'at $width');
         }
       }
     });
   }
+
+  group('in a low window', () {
+    final list = find.descendant(of: _inSheet, matching: find.byType(ListView));
+    final note = _said('Earlier versions of');
+
+    Future<void> openLow(
+      WidgetTester tester, {
+      required double scale,
+      double width = 740,
+      FakeBackend? backend,
+      int versions = 30,
+    }) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await openHistory(
+        tester,
+        backend: backend,
+        versions: [for (var at = 0; at < versions; at++) _version('v$at', hoursAgo: at)],
+      );
+      shellWorkspace(tester).history.value = null;
+      tester.view.physicalSize = Size(width, 360);
+      await tester.pumpAndSettle();
+      shellWorkspace(tester).history.value = editorPage;
+      await tester.pumpAndSettle();
+    }
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('a swipe takes the note away and gives the list its room, text size $scale', (
+        tester,
+      ) async {
+        await openLow(tester, scale: scale);
+        final sheet = tester.getRect(_inSheet);
+        final close = tester.getRect(_close);
+        await tester.dragFrom(sheet.bottomCenter - const Offset(0, 20), const Offset(0, -150));
+        await tester.pumpAndSettle();
+        expect(note.hitTestable(), findsNothing);
+        // The list has all but the title's row.
+        final shown = tester.getRect(list);
+        expect(shown.top, lessThan(close.bottom + 32));
+        expect(shown.bottom, moreOrLessEquals(sheet.bottom, epsilon: 10));
+        expect(tester.getRect(_close), close);
+
+        await tester.tap(_close);
+        await tester.pumpAndSettle();
+        expect(_inSheet, findsNothing);
+      });
+
+      for (final (words, failure) in [
+        ('No earlier versions yet.', null),
+        ('Try again', const BridgeError(code: 'IO', message: 'The disk didn’t answer.')),
+      ]) {
+        testWidgets('“$words” is in reach, text size $scale', (tester) async {
+          final backend = FakeBackend();
+          if (failure != null) backend.readFailures['history'] = failure;
+          await openLow(tester, scale: scale, backend: backend, versions: 0);
+          expect(tester.takeException(), isNull);
+          await tester.ensureVisible(_said(words));
+          await tester.pumpAndSettle();
+          expect(_said(words).hitTestable(), findsOneWidget);
+        });
+      }
+    }
+
+    testWidgets('the bars of a slow read fit', (tester) async {
+      final backend = FakeBackend();
+      await openLow(tester, scale: 2, backend: backend);
+      final history = shellWorkspace(tester).history..value = null;
+      await tester.pumpAndSettle();
+      final gate = backend.readGates['history'] = Completer<void>();
+      history.value = editorPage;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(_said('Earlier versions of'), findsOneWidget);
+      expect(
+        find.descendant(of: _inSheet, matching: find.byType(Skeleton, skipOffstage: false)),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(list, findsOneWidget);
+    });
+
+    // At 320 wide the note alone fills the room under the title.
+    for (final width in [320.0, 740.0]) {
+      testWidgets('Tab brings each version into sight, $width wide', (tester) async {
+        await openLow(tester, scale: 2, width: width);
+        expect(FocusManager.instance.primaryFocus!.rect, tester.getRect(_closeButton));
+        for (var at = 0; at < 4; at++) {
+          await press(tester, LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          final focused = FocusManager.instance.primaryFocus!.rect;
+          final room = tester.getRect(_inSheet);
+          expect(room.contains(focused.topLeft), isTrue, reason: 'Tab $at');
+          expect(room.contains(focused.bottomLeft), isTrue, reason: 'Tab $at');
+          expect(focused.top, greaterThan(tester.getRect(_closeButton).bottom), reason: 'Tab $at');
+        }
+      });
+    }
+  });
 }

@@ -1,5 +1,7 @@
 // The vault switcher (docs/03 §5): the vaults opened here, switching to one, which starts the
 // window over, and Open another folder…, which checks the folder and asks first.
+import 'dart:async';
+
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/workspace.dart';
@@ -7,6 +9,7 @@ import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,6 +77,32 @@ void main() {
     expect(backend.vaultsOpened, ['chosen']);
   });
 
+  testWidgets('a folder picked after the panel was closed opens nothing', (tester) async {
+    final backend = await pumpShell(tester);
+    final picked = Completer<String?>();
+    _workspace(tester).pickFolder = () => picked.future;
+    backend.folderChoice = const FolderChoice(
+      status: 'ready',
+      name: 'Recipes',
+      message: '',
+      network: false,
+      folder: '/home/me/Recipes',
+      notes: 12,
+      more: false,
+    );
+    await _openPanel(tester);
+    await tester.tap(find.text('Open another folder…'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Notes folders'), findsNothing);
+
+    picked.complete('/home/me/Recipes');
+    await tester.pumpAndSettle();
+    expect(backend.foldersChecked, ['/home/me/Recipes']);
+    expect(backend.vaultsOpened, isEmpty);
+  });
+
   testWidgets('the palette’s Open notes folder… goes straight to the picker', (tester) async {
     final backend = await pumpShell(tester);
     _workspace(tester).pickFolder = () async => '/home/me/Recipes';
@@ -134,5 +163,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Old'), findsNothing);
     expect(backend.vaults.single.name, 'vault');
+  });
+
+  testWidgets('two missing folders of one name are told apart by their paths', (tester) async {
+    const gone = 'The folder isn’t there anymore.';
+    const paths = [
+      '/media/usb/Notes',
+      '/media/backup/Archive of everything from the old computer/Documents/2025/December/Notes',
+    ];
+    final backend = FakeBackend()
+      ..vaults = [
+        const KnownVault(root: '/vault', name: 'vault', open: true),
+        for (final path in paths)
+          KnownVault(root: path, name: 'Notes', open: false, unavailable: gone),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _openPanel(tester);
+    for (final (at, path) in paths.indexed) {
+      expect(
+        tester.getTopLeft(find.text(gone).at(at)).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text(path)).dy),
+      );
+      expect(tester.renderObject<RenderParagraph>(find.text(path)).didExceedMaxLines, isFalse);
+    }
+    await tester.tap(find.text('Remove').last);
+    await tester.pumpAndSettle();
+    expect(find.text(paths.first), findsOneWidget);
+    expect(find.text(paths.last), findsNothing);
   });
 }

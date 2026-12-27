@@ -2,26 +2,17 @@
 // which emails a reset link, and People for the server's admin. An invite link shows once to
 // copy and is never logged.
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/people.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../kit/copy_button.dart';
 import '../confirm.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
 import 'settings_parts.dart';
-
-// Copies `text`, telling screen readers `said`.
-Future<void> copyAndSay(BuildContext context, String text, String said) async {
-  await Clipboard.setData(ClipboardData(text: text));
-  if (context.mounted) {
-    SemanticsService.sendAnnouncement(View.of(context), said, Directionality.of(context));
-  }
-}
 
 // Forgot password: the server emails a link that opens the Join sheet, which asks for a new
 // password. It answers alike whether the address has an account.
@@ -263,14 +254,11 @@ class _PeopleSectionState extends State<PeopleSection>
                   style: TextStyle(fontSize: Font.ui, color: palette.text),
                 ),
                 const SizedBox(height: Space.md),
-                Row(
+                Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
                   children: [
-                    LabelButton(
-                      'Copy link',
-                      tone: ButtonTone.primary,
-                      onPressed: () => copyAndSay(context, invite.$2.link, 'Invite link copied'),
-                    ),
-                    const SizedBox(width: Space.sm),
+                    CopyButton('Copy link', text: invite.$2.link, announced: 'Invite link copied'),
                     LabelButton('Done', onPressed: () => setState(() => _invite = null)),
                   ],
                 ),

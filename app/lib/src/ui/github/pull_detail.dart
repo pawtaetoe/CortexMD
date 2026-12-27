@@ -135,7 +135,7 @@ class _PullDetailPaneState extends State<PullDetailPane> {
   Future<void> _refresh() => Future.wait([_read(), _readLive()]);
 
   Future<void> _edit(PullDetail detail) async {
-    final saved = await showEditPull(context, widget.workspace, detail);
+    final saved = await showEditPull(context, widget.workspace, detail, savedLate: _changed);
     if (saved != null) _changed(saved);
   }
 

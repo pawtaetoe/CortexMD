@@ -104,7 +104,12 @@ class _FinishPanelState extends State<_FinishPanel> {
       _failure = null;
     });
     final failure = await widget.review.finish(_event, _body.text);
-    if (!mounted) return;
+    if (!mounted || !panelOpen(context)) {
+      if (failure != null) {
+        widget.workspace.notices.error('Couldn’t submit your review. $failure');
+      }
+      return;
+    }
     if (failure == null) {
       Navigator.of(context).pop();
     } else {

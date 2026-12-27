@@ -3,6 +3,7 @@
 // mounted deploy key and known_hosts as any admin would, with no SSH or TLS stack in this
 // binary to build and patch.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -197,6 +198,40 @@ impl Git {
         Ok((entries, more))
     }
 
+    // Each of `paths`' commits since it was last missing, newest first; none for a path the
+    // newest commit lacks. A merge counts as one commit, by what it changed on `main`.
+    pub fn log_since_missing(
+        &self,
+        repo: &Path,
+        paths: &[String],
+    ) -> GitResult<HashMap<String, Vec<LogEntry>>> {
+        if paths.is_empty() || !self.has_commits(repo)? {
+            return Ok(HashMap::new());
+        }
+        let output = run(
+            self.command(repo)
+                .args(["log", "-z", "--first-parent", "-m"])
+                .args(["--name-status", "--no-renames"])
+                .args(["--format=%x1e%H%x1f%at%x1f%an", "HEAD", "--"])
+                .args(paths),
+            "log",
+        )?;
+        parse_since_missing(&output.stdout)
+    }
+
+    // Takes `paths` out of the index, though their files may be there; ones it lacks are
+    // passed over.
+    pub fn unstage(&self, repo: &Path, paths: &[String]) -> GitResult<()> {
+        let list: Vec<u8> = paths
+            .iter()
+            .flat_map(|path| path.bytes().chain([0]))
+            .collect();
+        let mut command = self.command(repo);
+        command.args(["update-index", "--force-remove", "-z", "--stdin"]);
+        run_with_input(&mut command, &list, "update-index")?;
+        Ok(())
+    }
+
     // Up to `count` commits newest first, older than `before` if given, each with the paths it
     // touched and its `Cortex-User`/`Cortex-Actor` trailers. With `under` (literal paths, each a
     // file or a folder), only commits touching them, listing only their paths.
@@ -340,22 +375,49 @@ fn parse_log(stdout: &[u8]) -> GitResult<Vec<LogEntry>> {
         .split('\0')
         .map(|record| record.trim_start_matches('\n'))
         .filter(|record| !record.is_empty())
-        .map(|record| {
-            let mut fields = record.split('\x1f');
-            let (Some(commit), Some(time), Some(author), None) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                return Err(GitError::Unparsed(record.to_owned()));
-            };
-            Ok(LogEntry {
-                commit: commit.to_owned(),
-                time: time
-                    .parse()
-                    .map_err(|_| GitError::Unparsed(record.to_owned()))?,
-                author: author.to_owned(),
-            })
-        })
+        .map(parse_entry)
         .collect()
+}
+
+fn parse_entry(record: &str) -> GitResult<LogEntry> {
+    let mut fields = record.split('\x1f');
+    let (Some(commit), Some(time), Some(author), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err(GitError::Unparsed(record.to_owned()));
+    };
+    Ok(LogEntry {
+        commit: commit.to_owned(),
+        time: time
+            .parse()
+            .map_err(|_| GitError::Unparsed(record.to_owned()))?,
+        author: author.to_owned(),
+    })
+}
+
+// `log_since_missing` records, newest first: `\x1e`, the entry, then a status and a path for
+// each file, all ended by NUL.
+fn parse_since_missing(stdout: &[u8]) -> GitResult<HashMap<String, Vec<LogEntry>>> {
+    let mut kept: HashMap<String, Vec<LogEntry>> = HashMap::new();
+    let mut missing = HashSet::new();
+    for record in String::from_utf8_lossy(stdout).split('\x1e').skip(1) {
+        let mut fields = record
+            .split('\0')
+            .map(|field| field.trim_start_matches('\n'))
+            .filter(|field| !field.is_empty());
+        let entry = parse_entry(fields.next().unwrap_or_default())?;
+        while let Some(status) = fields.next() {
+            let path = fields
+                .next()
+                .ok_or_else(|| GitError::Unparsed(record.to_owned()))?;
+            if status == "D" {
+                missing.insert(path.to_owned());
+            } else if !missing.contains(path) {
+                kept.entry(path.to_owned()).or_default().push(entry.clone());
+            }
+        }
+    }
+    Ok(kept)
 }
 
 // `changes` records: `\x1e` then `%H\x1f%at\x1f%an\x1f<user>\x1f<actor>`, then the paths,
@@ -470,6 +532,49 @@ mod tests {
             vec![Some(b"hi\n".to_vec()), None, None],
         );
         assert!(parse_batch(b"abc blob 10\nshort\n", 1).is_err());
+    }
+
+    #[test]
+    fn a_page_missing_on_main_starts_over_whatever_a_merge_brings_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = Git::new(None, Path::new("/unused"));
+        git.init(repo).unwrap();
+        let commit = |text: Option<&str>| {
+            let page = repo.join("a b.md");
+            match text {
+                Some(text) => std::fs::write(page, text).unwrap(),
+                None => std::fs::remove_file(page).unwrap(),
+            }
+            git.add(repo, &["a b.md".to_owned()]).unwrap();
+            assert!(git.commit(repo, "alice <a@example.com>", "Save").unwrap());
+        };
+        let run_git = |args: &[&str]| {
+            let mut command = git.command(repo);
+            command.args(["-c", "user.name=a", "-c", "user.email=a@example.com"]);
+            run(command.args(args), "test").unwrap();
+        };
+        let since_missing = || {
+            let paths = ["a b.md".to_owned()];
+            let mut logs = git.log_since_missing(repo, &paths).unwrap();
+            logs.remove("a b.md").unwrap_or_default().len()
+        };
+        assert_eq!(since_missing(), 0);
+        commit(Some("one"));
+        commit(Some("two"));
+        assert_eq!(since_missing(), 2);
+
+        run_git(&["checkout", "-q", "-b", "side"]);
+        commit(Some("three"));
+        run_git(&["checkout", "-q", BRANCH]);
+        commit(None);
+        assert_eq!(since_missing(), 0);
+
+        run_git(&["merge", "-q", "--no-commit", "-s", "ours", "side"]);
+        run_git(&["checkout", "-q", "side", "--", "a b.md"]);
+        run_git(&["commit", "-q", "-m", "Merge"]);
+        // The merge itself, not the side's three versions.
+        assert_eq!(since_missing(), 1);
     }
 
     #[test]

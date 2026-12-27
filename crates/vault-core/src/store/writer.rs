@@ -396,6 +396,16 @@ impl Locked<'_> {
         read_existing(&resolve(&self.0.root, path)?)
     }
 
+    // As `read`, but `None` unless the file has exactly this name. Read first, as only a file
+    // that is found needs its folders listed.
+    pub(crate) fn read_exact(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        if self.read(path)?.is_none() {
+            return Ok(None);
+        }
+        let found = read_exact(&self.0.root, path, &mut Listings::default())?;
+        Ok(found.map(|(bytes, _)| bytes))
+    }
+
     pub(crate) fn is_free(&self, path: &VaultPath) -> Result<bool> {
         is_free(&self.0.root, path)
     }
@@ -592,8 +602,8 @@ impl Store {
         Ok(())
     }
 
-    // Moves back what a refused rename op moved and puts back the heads and a server's log,
-    // ending the op; its history rows stay, as a move and its undo.
+    // Moves back what a refused rename op moved and puts back the heads, a client's bases and a
+    // server's log, ending the op; its history rows stay, as a move and its undo.
     fn undo_renames(&mut self, prepared: &Prepared) -> Result<()> {
         for step in prepared.steps.iter().rev() {
             let Step::Rename(moved) = step else {
@@ -604,7 +614,7 @@ impl Store {
                 rename_new(&to, &from)?;
             }
         }
-        let mut heads = Vec::new();
+        let (mut heads, mut moves) = (Vec::new(), Vec::new());
         for moved in rename_pairs(&prepared.steps) {
             let source = moved.source(&self.root);
             if !is_listed(&source)? {
@@ -612,11 +622,14 @@ impl Store {
             }
             for inner in notes_in(&source)? {
                 let hash = RevHash::of(&fs::read(inside(&source, &inner))?);
-                heads.extend(exact(&joined(&moved.to, &inner)).map(|path| (path, None)));
-                heads.extend(old_path(&moved, &inner).map(|path| (path, Some(hash))));
+                let (old, new) = (old_path(&moved, &inner), exact(&joined(&moved.to, &inner)));
+                moves.extend(old.clone().zip(new.clone()));
+                heads.extend(new.map(|path| (path, None)));
+                heads.extend(old.map(|path| (path, Some(hash))));
             }
         }
-        self.state.undo_op(prepared.op_id, &heads, &prepared.before)
+        self.state
+            .undo_op(prepared.op_id, &heads, &moves, &prepared.before)
     }
 
     // Checked before the commit point, as a journaled rename that fails would fail again at
@@ -654,6 +667,8 @@ impl Store {
                 .into_iter()
                 .filter_map(|(_, old, new)| Some((old?, exact(&new)?)))
                 .collect(),
+            // Sync's own renames follow the server, so aren't sent back.
+            queue_moves: link.is_none() && actor.kind != ActorKind::Sync,
             ..SyncEffects::default()
         };
         self.journal(staged, staging, &BinChange::None, &effects, actor)
@@ -851,6 +866,13 @@ impl Store {
                     .filter(|_| change.path.is_note())
                 {
                     self.keep_sync_blob(bytes, &mut staged.created_blobs)?;
+                }
+                // Another app deleted the file and the log hasn't heard yet.
+                if change.replaced.is_none()
+                    && let Some((Some(_), _)) =
+                        log::latest(self.state.conn(), change.path.as_str())?
+                {
+                    staged.log.push(tombstone(&change.path));
                 }
                 staged.log.push(Logged {
                     path: change.path.as_str().to_owned(),
@@ -2690,6 +2712,47 @@ mod tests {
                 let kept = text(&server.lock().unwrap(), path);
                 assert_eq!(kept.as_deref(), Some(body), "{path} to {to}");
             }
+        }
+    }
+
+    // Refused at the folder's stop-over name, at once or, after a crash, as the vault opens.
+    #[test]
+    fn a_case_rename_a_client_refused_isnt_sent_later() {
+        use crate::sync::client_state;
+        use crate::sync::effects::Base;
+
+        for crashed in [false, true] {
+            let (dir, mut writer) = setup();
+            let base = Base {
+                hash: RevHash::of(b"text"),
+                seq: 1,
+            };
+            let pages = ["old.md", "old/child.md"];
+            for page in pages {
+                writer
+                    .write(&note(page), b"Text\n", None, &human())
+                    .unwrap();
+                client_state::set_base(writer.store.state.conn(), page, Some(&base)).unwrap();
+            }
+            let moves = renames(&[("old.md", "Old.md"), ("old", "Old")]);
+            let prepared = writer.store.prepare_rename(&moves, None, &human());
+            let prepared = prepared.unwrap().unwrap();
+            let queued = client_state::pending_moves(writer.store.state.conn()).unwrap();
+            assert_eq!(queued.len(), pages.len());
+            fs::create_dir(dir.path().join("renaming-Old")).unwrap();
+            fs::write(dir.path().join("renaming-Old/x.txt"), "Theirs\n").unwrap();
+            if crashed {
+                drop(writer);
+                writer = VaultWriter::open(dir.path()).unwrap();
+            } else {
+                assert!(writer.store.apply(&prepared).is_err());
+                writer.store.undo_renames(&prepared).unwrap();
+            }
+            let conn = writer.store.state.conn();
+            assert_eq!(client_state::pending_moves(conn).unwrap(), []);
+            let bases = client_state::bases(conn).unwrap();
+            assert_eq!(bases.len(), pages.len());
+            assert!(pages.iter().all(|page| bases.get(*page) == Some(&base)));
         }
     }
 

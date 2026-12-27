@@ -4,10 +4,14 @@
 
 mod sync_common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-use sync_common::{Cluster, USER, files, human, open, path, put, rev, text};
-use vault_core::{DirectTransport, SyncDevice, SyncReport, Vault, sync_once};
+use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
+use vault_core::{
+    DirectTransport, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice, SyncReport,
+    SyncTransport, Vault, VaultError, VaultPath, sync_once,
+};
 
 // Pairs in both orders, as paths sync in order and capitals sort first.
 const RENAMES: [(&str, &str); 2] = [("plan.md", "Plan.md"), ("Plan.md", "plan.md")];
@@ -262,7 +266,7 @@ fn a_case_only_move_on_a_device_and_an_edit_elsewhere_meet_in_one_note() {
         move_on(cluster.device(0), from, to);
         put(cluster.device(0), to, "# Plan\na\nb\nC\n");
         cluster.settle();
-        assert_everywhere(&cluster, &[(from, "# Plan\nA\nb\nC\n")]);
+        assert_everywhere(&cluster, &[(to, "# Plan\nA\nb\nC\n")]);
     }
 }
 
@@ -376,6 +380,331 @@ fn new_pages_on_each_side_named_alike_but_for_case_keep_both_texts() {
         assert_eq!(text(device, theirs).unwrap(), "# Theirs\n");
         assert_eq!(text(device, &copy).unwrap(), "# Mine\n");
         assert_eq!(cluster.server_files().len(), 2);
+    }
+}
+
+// The renaming device's connection: `Current`, or as with an app that sends no move for a new
+// case (deletes and creates instead), which is also what a refusal of the move leads to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum App {
+    Current,
+    WithoutCaseMoves,
+}
+
+struct Connection<'a>(DirectTransport<'a>, App);
+
+impl SyncTransport for Connection<'_> {
+    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+        self.0.manifest(since, epoch)
+    }
+
+    fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
+        self.0.get_file(path)
+    }
+
+    fn put_file(
+        &self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+    ) -> Result<Pushed, RemoteError> {
+        self.0.put_file(path, bytes, base)
+    }
+
+    fn delete_file(&self, path: &VaultPath, base: &RevHash) -> Result<Pushed, RemoteError> {
+        self.0.delete_file(path, base)
+    }
+
+    fn move_file(&self, from: &VaultPath, to: &VaultPath) -> Result<Pushed, RemoteError> {
+        if self.1 == App::WithoutCaseMoves && from.fold_key() == to.fold_key() {
+            return Err(VaultError::AlreadyExists(to.as_str().to_owned()).into());
+        }
+        self.0.move_file(from, to)
+    }
+}
+
+fn sync_with(cluster: &mut Cluster, n: usize, app: App) -> SyncReport {
+    let transport = Connection(DirectTransport::new(&cluster.server, USER), app);
+    sync_over(&mut cluster.devices[n], &transport)
+}
+
+// As `Cluster::settle`, with device 0 on `app`.
+fn settle_with(cluster: &mut Cluster, app: App) {
+    for _ in 0..12 {
+        let quiet = (0..cluster.devices.len())
+            .map(|n| match n {
+                0 => sync_with(cluster, n, app),
+                n => cluster.sync(n),
+            })
+            .filter(|report| !report.is_quiet())
+            .count();
+        if quiet == 0 {
+            return;
+        }
+    }
+    panic!("devices did not settle");
+}
+
+// As `cluster_with_device_ignoring_case`, with the server on such a folder too.
+fn cluster_ignoring_case(devices: usize) -> (Cluster, Vec<tempfile::TempDir>) {
+    let (cluster, device_dir) = cluster_with_device_ignoring_case(devices);
+    let mut dirs = Vec::from_iter(device_dir);
+    if let Some(root) = std::env::var_os("CASE_INSENSITIVE_DIR") {
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let mut server = open(dir.path());
+        server.serve_sync().unwrap();
+        *cluster.server.lock().unwrap() = server;
+        dirs.push(dir);
+    }
+    (cluster, dirs)
+}
+
+const PICTURE: &str = ".attachments/abc123.png";
+
+// `plan.md` with two sub-pages, one of them nested deeper, a view and a picture, everywhere.
+fn plan_everywhere(devices: usize) -> (Cluster, Vec<tempfile::TempDir>) {
+    let (mut cluster, dirs) = cluster_ignoring_case(devices);
+    for (at, body) in [
+        ("plan.md", "# Plan\n![](.attachments/abc123.png)\n"),
+        ("plan.views.yaml", "views:\n- name: A\n"),
+        ("plan/more.md", "# More\n"),
+        ("plan/step.md", "# Step\n"),
+        ("plan/step/deep.md", "# Deep\n"),
+        (PICTURE, "picture"),
+    ] {
+        put(cluster.device(0), at, body);
+    }
+    cluster.settle();
+    (cluster, dirs)
+}
+
+// `plan_everywhere` renamed to `Plan.md`, with `changed` on top, each file once.
+fn renamed_plan<'a>(changed: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut expected = BTreeMap::from([
+        (PICTURE, "picture"),
+        ("Plan.md", "# Plan\n![](.attachments/abc123.png)\n"),
+        ("Plan.views.yaml", "views:\n- name: A\n"),
+        ("Plan/more.md", "# More\n"),
+        ("Plan/step.md", "# Step\n"),
+        ("Plan/step/deep.md", "# Deep\n"),
+    ]);
+    expected.extend(changed.iter().copied());
+    expected.into_iter().collect()
+}
+
+// As `assert_everywhere` for `renamed_plan(changed)`, with the page at `name` instead.
+fn assert_plan_named(cluster: &Cluster, name: &str, changed: &[(&str, &str)]) {
+    let slug = name.trim_end_matches(".md");
+    let expected = renamed_plan(changed).into_iter();
+    let expected = expected.map(|(at, body)| (at.replacen("Plan", slug, 1), body));
+    let expected: BTreeMap<String, &str> = expected.collect();
+    let expected: Vec<_> = expected.iter().map(|(at, body)| (&**at, *body)).collect();
+    assert_everywhere(cluster, &expected);
+}
+
+// What another device does to a sub-page, and where that ends up.
+const CHANGES: [(&str, &str, &str); 4] = [
+    ("plan/new.md", "Plan/new.md", "# New\n"),
+    ("plan/step.md", "Plan/step.md", "# Step\ntheirs\n"),
+    ("plan/step/new.md", "Plan/step/new.md", "# New\n"),
+    ("plan/step/deep.md", "Plan/step/deep.md", "# Deep\ntheirs\n"),
+];
+
+#[test]
+fn sub_pages_stay_when_a_case_only_move_meets_a_change_to_one_elsewhere() {
+    for devices in [2, 3] {
+        for renamed_first in [false, true] {
+            for (at, ends_at, body) in CHANGES {
+                // The last of three devices is offline until both have synced.
+                let (mut cluster, _dirs) = plan_everywhere(devices);
+                put(cluster.device(1), at, body);
+                move_on(cluster.device(0), "plan.md", "Plan.md");
+                let order = match renamed_first {
+                    true => [0, 1, 0, 1],
+                    false => [1, 0, 1, 0],
+                };
+                for n in order {
+                    let report = cluster.sync(n);
+                    assert_eq!(
+                        report.removed, [""; 0],
+                        "{at}, renamed first: {renamed_first}"
+                    );
+                    assert_eq!(
+                        report.deleted, [""; 0],
+                        "{at}, renamed first: {renamed_first}"
+                    );
+                    let untouched = |files: BTreeMap<String, Vec<u8>>| {
+                        let is_more = |at: &String| at.eq_ignore_ascii_case("plan/more.md");
+                        files.keys().filter(|at| is_more(at)).count()
+                    };
+                    assert_eq!(untouched(cluster.server_files()), 1);
+                    assert_eq!(untouched(files(&cluster.devices[n].vault)), 1);
+                }
+                cluster.settle();
+                assert_everywhere(&cluster, &renamed_plan(&[(ends_at, body)]));
+            }
+        }
+    }
+}
+
+// The renaming device was offline, and edited too.
+#[test]
+fn edits_on_both_sides_of_a_case_only_move_merge() {
+    let (mut cluster, _dirs) = plan_everywhere(2);
+    put(cluster.device(0), "plan/step.md", "# Step\na\nb\nc\n");
+    cluster.settle();
+    put(cluster.device(1), "plan/step.md", "# Step\nA\nb\nc\n");
+    put(cluster.device(1), "plan/new.md", "# New\n");
+    cluster.sync(1);
+    put(cluster.device(0), "plan.views.yaml", "views:\n- name: B\n");
+    move_on(cluster.device(0), "plan.md", "Plan.md");
+    put(cluster.device(0), "Plan/step.md", "# Step\na\nb\nC\n");
+    put(cluster.device(0), "Plan/mine.md", "# Mine\n");
+    cluster.settle();
+    let expected = renamed_plan(&[
+        ("Plan.views.yaml", "views:\n- name: B\n"),
+        ("Plan/step.md", "# Step\nA\nb\nC\n"),
+        ("Plan/new.md", "# New\n"),
+        ("Plan/mine.md", "# Mine\n"),
+    ]);
+    assert_everywhere(&cluster, &expected);
+}
+
+#[test]
+fn a_sub_page_deleted_here_before_a_case_only_move_here_stays_deleted_unless_edited_there() {
+    for edited in [false, true] {
+        let (mut cluster, _dirs) = plan_everywhere(2);
+        let theirs = match edited {
+            true => ("plan/more.md", "# More\ntheirs\n"),
+            false => ("plan/new.md", "# New\n"),
+        };
+        put(cluster.device(1), theirs.0, theirs.1);
+        cluster.sync(1);
+        bin(cluster.device(0), "plan/more.md");
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        cluster.settle();
+        let ends_at = theirs.0.replace("plan/", "Plan/");
+        let mut expected = renamed_plan(&[(&ends_at, theirs.1)]);
+        expected.retain(|(at, _)| edited || *at != "Plan/more.md");
+        assert_everywhere(&cluster, &expected);
+    }
+}
+
+#[test]
+fn case_only_moves_made_offline_arrive_in_turn_with_a_move_after_them() {
+    for last in ["PLAN.md", "plan.md", "other.md"] {
+        let (mut cluster, _dirs) = plan_everywhere(3);
+        put(cluster.device(1), "plan/step.md", "# Step\ntheirs\n");
+        cluster.sync(1);
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        move_on(cluster.device(0), "Plan.md", last);
+        cluster.settle();
+        assert_plan_named(&cluster, last, &[("Plan/step.md", "# Step\ntheirs\n")]);
+    }
+}
+
+// The base goes back from the last name, or the old page would stay on the server.
+#[test]
+fn case_only_moves_a_server_refuses_leave_no_second_copy() {
+    for last in ["PLAN.md", "plan.md", "other.md"] {
+        let (mut cluster, _dirs) = plan_everywhere(2);
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        move_on(cluster.device(0), "Plan.md", last);
+        settle_with(&mut cluster, App::WithoutCaseMoves);
+        assert_plan_named(&cluster, last, &[]);
+    }
+}
+
+#[test]
+fn case_only_moves_on_two_devices_and_a_new_sub_page_on_a_third_end_as_one_tree() {
+    // The first name to reach the server wins.
+    for (order, name) in [
+        ([0, 1, 2], "Plan.md"),
+        ([2, 1, 0], "PLAN.md"),
+        ([1, 2, 0], "PLAN.md"),
+    ] {
+        let (mut cluster, _dirs) = plan_everywhere(3);
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        move_on(cluster.device(1), "plan.md", "PLAN.md");
+        put(cluster.device(2), "plan/new.md", "# New\n");
+        for n in order {
+            cluster.sync(n);
+        }
+        cluster.settle();
+        assert_plan_named(&cluster, name, &[("Plan/new.md", "# New\n")]);
+    }
+}
+
+#[test]
+fn case_only_moves_of_a_page_and_of_its_sub_page_on_two_devices_both_stay() {
+    for order in [[0, 1], [1, 0]] {
+        let (mut cluster, _dirs) = plan_everywhere(3);
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        move_on(cluster.device(1), "plan/step.md", "plan/Step.md");
+        for n in order {
+            cluster.sync(n);
+        }
+        cluster.settle();
+        let expected = renamed_plan(&[]).into_iter();
+        let expected = expected.map(|(at, body)| (at.replace("/step", "/Step"), body));
+        let expected: BTreeMap<String, &str> = expected.collect();
+        let expected: Vec<_> = expected.iter().map(|(at, body)| (&**at, *body)).collect();
+        assert_everywhere(&cluster, &expected);
+    }
+}
+
+// An edited sub-page may leave a conflict copy with its text from before.
+#[test]
+fn sub_pages_come_back_when_an_app_sends_a_case_only_move_as_deletes() {
+    for (at, ends_at, body) in CHANGES {
+        for renamed_first in [false, true] {
+            let (mut cluster, _dirs) = plan_everywhere(3);
+            put(cluster.device(1), at, body);
+            move_on(cluster.device(0), "plan.md", "Plan.md");
+            if renamed_first {
+                sync_with(&mut cluster, 0, App::WithoutCaseMoves);
+                cluster.sync(1);
+            } else {
+                cluster.sync(1);
+                sync_with(&mut cluster, 0, App::WithoutCaseMoves);
+            }
+            settle_with(&mut cluster, App::WithoutCaseMoves);
+            cluster.assert_converged();
+            let mut server = cluster.server_files();
+            server.retain(|at, _| !at.contains(".conflict-"));
+            let expected: BTreeMap<String, Vec<u8>> = renamed_plan(&[(ends_at, body)])
+                .into_iter()
+                .map(|(at, body)| (at.to_owned(), body.as_bytes().to_vec()))
+                .collect();
+            assert_eq!(server, expected, "{at}, renamed first: {renamed_first}");
+        }
+    }
+}
+
+// Git sees a page go only by its deletion row.
+#[test]
+fn a_case_only_move_from_a_device_logs_every_old_name_as_deleted() {
+    for app in [App::Current, App::WithoutCaseMoves] {
+        let (mut cluster, _dirs) = plan_everywhere(2);
+        put(cluster.device(1), "plan/new.md", "# New\n");
+        cluster.sync(1);
+        move_on(cluster.device(0), "plan.md", "Plan.md");
+        settle_with(&mut cluster, app);
+        let server = cluster.server.lock().unwrap();
+        let gone = server.uncommitted_deletions().unwrap();
+        for old in [
+            "plan.md",
+            "plan/more.md",
+            "plan/new.md",
+            "plan/step.md",
+            "plan/step/deep.md",
+        ] {
+            assert!(gone.contains(old), "{old} by {app:?}");
+        }
+        let manifest = server.sync_manifest(0, None).unwrap();
+        let live = manifest.entries.iter().filter(|entry| entry.hash.is_some());
+        let live: BTreeSet<String> = live.map(|entry| entry.path.clone()).collect();
+        assert_eq!(live, files(&server).into_keys().collect());
     }
 }
 

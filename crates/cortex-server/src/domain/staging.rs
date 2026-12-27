@@ -1,7 +1,7 @@
 // What the Git worker commits, and as whom (docs/02 §5): notes and `.attachments/`,
 // never `.cortex/`, and no attachment over 25 MB, so the repository stays small.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -123,21 +123,37 @@ fn message(paths: &[String], author: &Author) -> String {
 
 // Commits the vault at `repo` as it is now, one commit per author; run under the vault's
 // write lock. `email_of` gives a user's address. Returns how many commits were made.
+// A note among `deleted` that is back is first committed as gone, by `fallback`, so its
+// history shows where the earlier page ended.
 pub fn stage_and_commit(
     git: &Git,
     repo: &Path,
+    deleted: &HashSet<String>,
     authors: &HashMap<String, Author>,
     fallback: &Author,
     email_of: impl Fn(&str) -> Option<String>,
 ) -> GitResult<usize> {
     git.init(repo)?;
+    let mut remade: Vec<String> = deleted
+        .iter()
+        .filter(|path| path.ends_with(".md") && repo.join(path).is_file())
+        .cloned()
+        .collect();
+    let mut commits = 0;
+    if !remade.is_empty() {
+        remade.sort();
+        git.unstage(repo, &remade)?;
+        let signature = fallback.signature(email_of(&fallback.user).as_deref());
+        if git.commit(repo, &signature, &message(&remade, fallback))? {
+            commits += 1;
+        }
+    }
     let changed: Vec<String> = git
         .status(repo)?
         .into_iter()
         .filter(|entry| should_stage(&entry.path, size_of(repo, entry)))
         .map(|entry| entry.path)
         .collect();
-    let mut commits = 0;
     for (author, mut paths) in group_by_author(changed, authors, fallback) {
         paths.sort();
         git.add(repo, &paths)?;

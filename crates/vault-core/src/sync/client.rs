@@ -273,11 +273,12 @@ impl<'a> ServerSides<'a> {
         self.live_folds.contains(&path.fold_key())
     }
 
-    // Whether the server has no file at `path`; `based`: whether it has a base here.
+    // Whether the server has no file at `path`, as when it names it in another case; `based`:
+    // whether it has a base here.
     fn lacks(&self, path: &str, based: bool) -> bool {
         match self.get(path) {
             Some(side) => matches!(side, Remote::Gone { .. }),
-            None => !based,
+            None => !based || self.live_folds.contains(&fold(path)),
         }
     }
 }
@@ -325,9 +326,10 @@ impl Round<'_> {
     // Moves made here, oldest first, before any file is pushed. A refused move is dropped:
     // its note then syncs at its new path as a create or edit (docs/02 §4, Renames).
     fn send_moves(&mut self) -> Result<(), SyncError> {
-        let pending = self
+        let mut pending = self
             .on_vault(|vault| Ok(client_state::pending_moves(vault.writer()?.state().conn())?))?;
-        for moved in pending {
+        while !pending.is_empty() {
+            let mut moved = pending.remove(0);
             let paths = (VaultPath::parse(&moved.from), VaultPath::parse(&moved.to));
             let (Ok(from), Ok(to)) = paths else {
                 self.settle_move(moved, MoveOutcome::Taken)?;
@@ -357,7 +359,9 @@ impl Round<'_> {
                 }
                 Err(error) => return Err(error.into()),
             };
-            if !matches!(outcome, MoveOutcome::Taken) {
+            // An older server refuses every move only in case, though `from` is as it was.
+            let refused_case = matches!(outcome, MoveOutcome::ToTaken) && is_only_case(&moved);
+            if !matches!(outcome, MoveOutcome::Taken) && !refused_case {
                 // The base `to` had before the move is gone, so ask what is there.
                 self.recheck.insert(moved.from.clone());
                 self.recheck.insert(moved.to.clone());
@@ -367,7 +371,16 @@ impl Round<'_> {
                 self.to_rebase.push(moved);
                 continue;
             }
+            // The note's later moves start where the server never has it, so end here too.
+            let later = match outcome {
+                MoveOutcome::ToTaken => take_chain(&mut pending, &moved.to),
+                _ => Vec::new(),
+            };
+            if let Some(last) = later.last() {
+                moved.to.clone_from(&last.to);
+            }
             self.settle_move(moved, outcome)?;
+            self.settle_rebased(later)?;
         }
         Ok(())
     }
@@ -375,11 +388,20 @@ impl Round<'_> {
     // Drops a sent or refused move from the queue, moving its base as the refusal needs.
     fn settle_move(&mut self, moved: PendingMove, outcome: MoveOutcome) -> Result<(), SyncError> {
         self.on_vault(move |vault| {
+            let to = match VaultPath::parse(&moved.to) {
+                Ok(to) => vault.in_folders_here(&to)?.as_str().to_owned(),
+                Err(_) => moved.to.clone(),
+            };
             let conn = vault.writer_mut()?.state_mut().conn_mut();
             match outcome {
+                // Moved back meanwhile, its base with it.
+                MoveOutcome::ToTaken if to == moved.from => {}
+                MoveOutcome::Taken if is_only_case(&moved) => {
+                    client_state::respell_bases(conn, &moved.from, &moved.to)?;
+                }
                 MoveOutcome::Taken => {}
-                MoveOutcome::ToTaken => client_state::move_base(conn, &moved.to, &moved.from)?,
-                MoveOutcome::FromGone => client_state::set_base(conn, &moved.to, None)?,
+                MoveOutcome::ToTaken => client_state::move_base(conn, &to, &moved.from)?,
+                MoveOutcome::FromGone => client_state::set_base(conn, &to, None)?,
             }
             Ok(client_state::drop_move(conn, moved.id)?)
         })
@@ -406,7 +428,7 @@ impl Round<'_> {
     // with nothing at the new path here. A note this device moved from the same `from`
     // follows the server's move instead of its own.
     fn apply_move(&mut self, moved: &ManifestMove, sides: &ServerSides) -> Result<(), SyncError> {
-        let chain = self.take_rebase_chain(&moved.from);
+        let chain = take_chain(&mut self.to_rebase, &moved.from);
         let here = chain.last().map_or(&moved.from, |mine| &mine.to).clone();
         if !chain.is_empty() && here == moved.to {
             // Both moved it to the same place: nothing to do but drop the queued moves.
@@ -416,6 +438,12 @@ impl Round<'_> {
             self.to_rebase.extend(chain);
             return Ok(());
         };
+        let (from, to) = self.on_vault(move |vault| {
+            Ok((vault.in_folders_here(&from)?, vault.in_folders_here(&to)?))
+        })?;
+        if from == to {
+            return self.settle_rebased(chain);
+        }
         let only_case = from.fold_key() == to.fold_key();
         if only_case {
             self.remove_gone_sub_pages(&from, sides)?;
@@ -478,19 +506,7 @@ impl Round<'_> {
         Ok(())
     }
 
-    // The queued moves refused as gone that carried `from` here, in order: `from` → b → c.
-    fn take_rebase_chain(&mut self, from: &str) -> Vec<PendingMove> {
-        let mut chain = Vec::new();
-        let mut at = from.to_owned();
-        while let Some(index) = self.to_rebase.iter().position(|mine| mine.from == at) {
-            let mine = self.to_rebase.remove(index);
-            at = mine.to.clone();
-            chain.push(mine);
-        }
-        chain
-    }
-
-    // Drops queued moves now following the server's; the base already went with the note.
+    // Drops queued moves with nothing left to send; the base already went with the note.
     fn settle_rebased(&mut self, chain: Vec<PendingMove>) -> Result<(), SyncError> {
         for mine in chain {
             self.settle_move(mine, MoveOutcome::Taken)?;
@@ -803,6 +819,22 @@ enum MoveOutcome {
     ToTaken,
     // NOT_FOUND: `from` is gone there.
     FromGone,
+}
+
+// Takes the queued moves that carried the note at `from` on, in order: `from` → b → c.
+fn take_chain(moves: &mut Vec<PendingMove>, from: &str) -> Vec<PendingMove> {
+    let mut chain = Vec::new();
+    let mut at = from.to_owned();
+    while let Some(index) = moves.iter().position(|mine| mine.from == at) {
+        let mine = moves.remove(index);
+        at = mine.to.clone();
+        chain.push(mine);
+    }
+    chain
+}
+
+fn is_only_case(moved: &PendingMove) -> bool {
+    fold(&moved.from) == fold(&moved.to)
 }
 
 // Where a conflict keeps the local version.

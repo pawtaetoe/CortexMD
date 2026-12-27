@@ -7,7 +7,8 @@ mod sync_common;
 use std::collections::BTreeSet;
 
 use proptest::prelude::*;
-use sync_common::{Cluster, human, path, put, rev, text};
+use sync_common::{Cluster, files, human, path, put, rev, text};
+use vault_core::Vault;
 
 const DEVICES: usize = 3;
 const NOTES: usize = 4;
@@ -236,4 +237,100 @@ proptest! {
         let server = cluster.server_files();
         prop_assert_eq!(server.keys().collect::<Vec<_>>(), vec!["n0.md"]);
     }
+
+    // Pages with sub-pages, renamed only in case while others add to and edit them: every page
+    // stays, once, with every edit.
+    #[test]
+    fn case_only_moves_and_changes_to_sub_pages_never_lose_a_page(
+        ops in prop::collection::vec(tree_op(), 1..30),
+    ) {
+        let mut cluster = Cluster::new(DEVICES);
+        for page in &TREE[..TREE.len() - 1] {
+            put(cluster.device(0), page, &format!("# {page}\n"));
+        }
+        cluster.settle();
+        let mut written = 0;
+        let mut pages: BTreeSet<&str> = TREE[..TREE.len() - 1].iter().copied().collect();
+        for op in &ops {
+            match *op {
+                TreeOp::Append { device, page } => {
+                    let vault = cluster.device(device);
+                    let at = spelled(vault, TREE[page]);
+                    let body = text(vault, &at).unwrap_or_else(|| format!("# {}\n", TREE[page]));
+                    put(vault, &at, &format!("{body}{}", token(written)));
+                    pages.insert(TREE[page]);
+                    written += 1;
+                }
+                TreeOp::Rename { device, page, name } => {
+                    let vault = cluster.device(device);
+                    let from = spelled(vault, TREE[page]);
+                    let folder = from.rfind('/').map_or(0, |at| at + 1);
+                    let to = format!("{}{}", &from[..folder], NAMES[page][name]);
+                    let current = rev(vault, &from);
+                    vault.move_note(&path(&from), &path(&to), &current, &human()).unwrap();
+                }
+                TreeOp::Sync { device } => {
+                    cluster.sync(device);
+                }
+            }
+        }
+        cluster.settle();
+        cluster.assert_converged();
+        let ledger = Ledger { written, ..Ledger::default() };
+        ledger.assert_kept(&cluster);
+        let server = cluster.server_files();
+        let held = server.keys().map(|at| at.to_lowercase());
+        let held: Vec<String> = held.filter(|at| !at.contains(".conflict-")).collect();
+        prop_assert_eq!(held.len(), pages.len(), "{:?}", server.keys().collect::<Vec<_>>());
+        prop_assert!(pages.iter().all(|page| held.iter().any(|at| at == page)), "{:?}", held);
+    }
+}
+
+// The last page isn't there from the start. The first two get other names.
+const TREE: [&str; 5] = [
+    "plan.md",
+    "plan/step.md",
+    "plan/more.md",
+    "plan/step/deep.md",
+    "plan/new.md",
+];
+const NAMES: [[&str; 3]; 2] = [
+    ["plan.md", "Plan.md", "PLAN.md"],
+    ["step.md", "Step.md", "STEP.md"],
+];
+
+#[derive(Clone, Debug)]
+enum TreeOp {
+    Append {
+        device: usize,
+        page: usize,
+    },
+    Rename {
+        device: usize,
+        page: usize,
+        name: usize,
+    },
+    Sync {
+        device: usize,
+    },
+}
+
+fn tree_op() -> impl Strategy<Value = TreeOp> {
+    let device = 0..DEVICES;
+    prop_oneof![
+        3 => (device.clone(), 0..TREE.len()).prop_map(|(device, page)| TreeOp::Append { device, page }),
+        2 => (device.clone(), 0..NAMES.len(), 0..NAMES[0].len())
+            .prop_map(|(device, page, name)| TreeOp::Rename { device, page, name }),
+        3 => device.prop_map(|device| TreeOp::Sync { device }),
+    ]
+}
+
+// `page` as `vault` has it, or as it would be made there, under the folder's spelling.
+fn spelled(vault: &Vault, page: &str) -> String {
+    let held = files(vault);
+    if let Some(at) = held.keys().find(|at| at.to_lowercase() == page) {
+        return at.clone();
+    }
+    let parent = held.keys().find(|at| at.to_lowercase() == "plan.md");
+    page.replacen("plan", parent.unwrap().trim_end_matches(".md"), 1)
 }

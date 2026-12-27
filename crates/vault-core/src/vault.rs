@@ -1040,6 +1040,31 @@ impl Vault {
         Ok(moved)
     }
 
+    // Gives each folder on the way to `path` its page's spelling, where only the page was
+    // renamed in case. Returns whether any changed.
+    pub(crate) fn respell_folders(&mut self, path: &VaultPath, actor: &Actor) -> Result<bool> {
+        let mut respelled = false;
+        for (at, _) in path.as_str().match_indices('/') {
+            let slug = &path.as_str()[..at];
+            let Some(old) = self.folder_spelling(slug)?.filter(|old| old != slug) else {
+                continue;
+            };
+            let moved = self.moved_pages(&old, slug)?;
+            let Some((page, sub_pages)) = moved.split_first() else {
+                break;
+            };
+            if self.read_exact(&page.to)?.is_none() || self.read_exact(&page.from)?.is_some() {
+                break;
+            }
+            let renames = [Move::new(&old, slug)];
+            self.writer_mut()?
+                .locked(|locked| locked.rename(&renames, None, actor))?;
+            self.index().renamed(sub_pages)?;
+            respelled = true;
+        }
+        Ok(respelled)
+    }
+
     // Moves a page and its sub-pages inside `parent`, or to the top level with `None`
     // (docs/01 §1, Sub-Pages). The page keeps its file name, with `-2`, `-3`, … if taken.
     // Moving to where it already is changes nothing and returns no moves.
@@ -1681,20 +1706,44 @@ impl Vault {
     // Whether a folder at `slug` exists, comparing its name case-insensitively as the
     // writer does for files.
     fn has_folder(&self, slug: &str) -> Result<bool> {
+        Ok(self.folder_spelling(slug)?.is_some())
+    }
+
+    // `path` with its folders as spelled here: a page's folder renamed only in case takes its
+    // sub-pages along on one side of sync before the other.
+    pub(crate) fn in_folders_here(&self, path: &VaultPath) -> Result<VaultPath> {
+        let Some((folder, name)) = path.as_str().rsplit_once('/') else {
+            return Ok(path.clone());
+        };
+        let mut here = String::new();
+        for segment in folder.split('/') {
+            let slug = format!("{here}{segment}");
+            here = self.folder_spelling(&slug)?.unwrap_or(slug) + "/";
+        }
+        VaultPath::parse(&format!("{here}{name}"))
+    }
+
+    // `slug` as its folder on disk spells it, or as given where a folder has that very name.
+    fn folder_spelling(&self, slug: &str) -> Result<Option<String>> {
         let (parent, name) = slug.rsplit_once('/').unwrap_or(("", slug));
         let entries = match fs::read_dir(self.root.join(parent)) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
+        let mut other = None;
         for entry in entries {
             let entry = entry?;
-            let folded = fold(&entry.file_name().to_string_lossy()) == fold(name);
-            if folded && entry.file_type()?.is_dir() {
-                return Ok(true);
+            let found = entry.file_name().to_string_lossy().into_owned();
+            if fold(&found) != fold(name) || !entry.file_type()?.is_dir() {
+                continue;
             }
+            if found == name {
+                return Ok(Some(slug.to_owned()));
+            }
+            other = Some(format!("{}{found}", &slug[..slug.len() - name.len()]));
         }
-        Ok(false)
+        Ok(other)
     }
 
     fn moved_pages(&self, from_slug: &str, to_slug: &str) -> Result<Vec<Moved>> {

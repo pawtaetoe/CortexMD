@@ -746,25 +746,39 @@ fn present_note(vault: &Vault, view: &ShareView, guest: &VaultPath) -> Result<Va
     Ok(owner)
 }
 
+// How a guest sees a note's history.
+pub struct HistoryView {
+    // What versions are projected through.
+    pub view: ShareView,
+    // The note is new at its path since the last Git commit, so all of Git's is an earlier
+    // note's.
+    pub remade: bool,
+}
+
 // What the history routes need for guest note `path`: the owner's repository and path, and
-// the view to project versions with. Only pages the share holds now have a history.
+// how the guest sees it. Only pages the share holds now have a history.
 pub async fn history_target(
     state: &AppState,
     user: &UserRow,
     vault_id: &str,
     path: VaultPath,
-) -> Result<(Arc<Git>, PathBuf, VaultPath, ShareView), ApiError> {
+) -> Result<(Arc<Git>, PathBuf, VaultPath, HistoryView), ApiError> {
     let root = open(state, user, vault_id).await?;
-    let (owner, view) = root
+    let (owner, seen) = root
         .run(state, move |vault, view| {
-            Ok((present_note(vault, view, &path)?, view.clone()))
+            let owner = present_note(vault, view, &path)?;
+            let seen = HistoryView {
+                view: view.clone(),
+                remade: vault.uncommitted_deletions()?.contains(owner.as_str()),
+            };
+            Ok((owner, seen))
         })
         .await?;
     Ok((
         Arc::clone(&state.git),
         root.hosted.root.clone(),
         owner,
-        view,
+        seen,
     ))
 }
 
@@ -773,7 +787,8 @@ const HIDDEN_PAGES_SKIPPED: usize = 10;
 
 // Recent changes under guest note `under` (the whole root when None), newest first, at guest
 // paths: only commits touching the root's namespace are read, and only pages the share holds
-// now are listed. Changes made before the root last moved stay at its old path.
+// now are listed, each since it was last missing. Changes made before the root last moved stay
+// at its old path.
 pub async fn changes(
     state: &AppState,
     user: &UserRow,
@@ -788,10 +803,12 @@ pub async fn changes(
                 Some(guest) => present_note(vault, view, guest)?,
                 None => VaultPath::parse(&view.scope.root())?,
             };
+            let remade = vault.uncommitted_deletions()?;
             let present: HashMap<String, String> = vault
                 .shared_notes(&view.scope)
                 .map_err(|error| guest_error(error, ""))?
                 .into_iter()
+                .filter(|file| !remade.contains(file.owner.as_str()))
                 .map(|file| (file.owner.as_str().to_owned(), file.guest))
                 .collect();
             Ok((owner, present))
@@ -803,12 +820,13 @@ pub async fn changes(
         let mut before = before;
         // A page of only hidden changes is skipped, so the guest's cursor can move on.
         for _ in 0..HIDDEN_PAGES_SKIPPED {
-            let page = history::recent_changes(&git, &repo, before.as_deref(), &under)?;
+            let mut page = history::recent_changes(&git, &repo, before.as_deref(), &under)?;
             let Some(last) = page.last() else {
                 break;
             };
             before = Some(last.commit.clone());
-            let visible: Vec<VaultChange> = page
+            page.retain(|change| present.contains_key(&change.path));
+            let visible: Vec<VaultChange> = history::guest_changes(&git, &repo, page)?
                 .into_iter()
                 .filter_map(|change| {
                     let path = present.get(&change.path)?.clone();

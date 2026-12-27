@@ -193,8 +193,9 @@ async fn commit_now(server: &TestServer, authors: HashMap<String, Author>) -> us
     vault
         .service
         .run(move |vault| {
-            vault.with_write_lock(|root| {
-                stage_and_commit(&git, root, &authors, &Author::human(ADMIN), |_| {
+            vault.with_git_commit(|root, deleted| {
+                let owner = Author::human(ADMIN);
+                stage_and_commit(&git, root, deleted, &authors, &owner, |_| {
                     Some("alice@example.com".to_owned())
                 })
             })

@@ -11,17 +11,18 @@ typedef HeldRemovals = ({String side, String? name, int pages, int files, int ol
 extension HeldWords on HeldRemovals {
   int get count => pages + files + older;
 
-  // `place` is the side's name in the sidebar.
+  // `place` is the side's name in the sidebar; a `guest` has no Synced pages of their own.
   String title(String place) => switch (gone) {
     true => 'Keep the pages of “$place”?',
     false => 'Keep ${_listed(pages + older, files)}?',
   };
 
-  String body(String place) => [
+  String body(String place, {bool guest = false}) => [
     '${summary(place)} ${_why()}',
     [
       if (gone)
-        'If you keep them, they are copied to your Synced pages.'
+        'If you keep them, they are copied to '
+            '${guest ? 'a separate folder on this device' : 'your Synced pages'}.'
       else
         'If you keep them, they go back on the server.',
       if (older > 0 && pages + files > 0)
@@ -29,6 +30,9 @@ extension HeldWords on HeldRemovals {
             'this device.'
       else if (older > 0)
         'If you use the server’s, the older versions replace yours.'
+      else if (gone)
+        'If you remove them, only edits that didn’t sync are copied there. The rest is deleted '
+            'from this device.'
       else
         'If you remove them, they are deleted from this device.',
     ].join(' '),
@@ -48,9 +52,12 @@ extension HeldWords on HeldRemovals {
 
   String get remove => older > 0 ? 'Use the server’s' : 'Remove them';
 
-  String _why() => gone || older > 0
-      ? 'The server may have been restored from a backup or set up again.'
-      : 'They may have been deleted on another device, or the server was restored or set up again.';
+  String _why() => switch (gone) {
+    true => 'You may no longer have access, or the server was restored or set up again.',
+    false when older > 0 => 'The server may have been restored from a backup or set up again.',
+    false =>
+      'They may have been deleted on another device, or the server was restored or set up again.',
+  };
 }
 
 // The event's `{ side, name, pages, files, older, gone }`; null when it can't be read.

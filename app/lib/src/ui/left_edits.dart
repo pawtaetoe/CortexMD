@@ -36,7 +36,8 @@ Future<bool> _confirmLeaving(BuildContext context, LeftEdits edits) {
         '$user ${_unsynced(edits.pages)} in ${_listed(edits.places)}. If you go on, CortexMD '
         'stops showing those edits, even after $user signs in again. Nothing is deleted: their '
         'files stay on this device.\n\n'
-        'To sync them first, cancel, then go online signed in as $user$where.',
+        'To sync them first, cancel, then go online signed in as $user$where and answer any '
+        'question about these pages.',
     action: nextUser == null ? 'Switch anyway' : 'Sign in anyway',
   );
 }

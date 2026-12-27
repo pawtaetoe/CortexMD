@@ -91,7 +91,7 @@ docker compose exec server cortex-server password <name>   # set or reset anyone
 
 The image is `ghcr.io/pawtaetoe/cortex-server`. The comments in each Compose file cover email invites, public page links and off-site Git backups.
 
-If you restore the server from a backup or set it up again, each device asks before it removes pages the server no longer has. You can put them back on the server or remove them, and nothing is removed until you choose. A device also asks when 10 or more pages were deleted elsewhere at once.
+If you restore the server from a backup or set it up again, each device asks before it removes pages the server no longer has. You can put them back on the server or remove them, and nothing is removed until you choose. If a whole space or shared page is missing, you can copy its pages to your own instead. A device also asks when 10 or more pages were deleted elsewhere at once.
 
 ## Working with agents
 

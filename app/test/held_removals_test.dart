@@ -144,6 +144,28 @@ void main() {
     expect(find.byType(PanelCard), findsNothing);
   });
 
+  for (final guest in [false, true]) {
+    testWidgets('a lost space says where its copies go to ${guest ? 'a guest' : 'a user'}', (
+      tester,
+    ) async {
+      final backend = FakeBackend(paired: true)..guest = guest;
+      await pumpShell(tester, backend: backend);
+      _tell(backend, side: 'space:team', name: 'Team', pages: 2, gone: true);
+      await tester.pumpAndSettle();
+      final folder = guest ? 'a separate folder on this device' : 'your Synced pages';
+      expect(
+        find.text(
+          '“Team” is no longer on the server. This device still has 2 pages of it. You may no '
+          'longer have access, or the server was restored or set up again.\n\n'
+          'If you keep them, they are copied to $folder. If you remove them, only edits that '
+          'didn’t sync are copied there. The rest is deleted from this device.\n\n'
+          'Nothing changes until you choose.',
+        ),
+        findsOneWidget,
+      );
+    });
+  }
+
   testWidgets('it still waits after another vault opens', (tester) async {
     final backend = await _asked(tester);
     await _tap(tester, 'Not now');

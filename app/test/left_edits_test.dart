@@ -102,7 +102,8 @@ void main() {
         'ada has unsynced edits on 3 pages in Team and Design. If you go on, CortexMD stops '
         'showing those edits, even after ada signs in again. Nothing is deleted: their files stay '
         'on this device.\n\n'
-        'To sync them first, cancel, then go online signed in as ada.',
+        'To sync them first, cancel, then go online signed in as ada and answer any question '
+        'about these pages.',
       ),
       findsOneWidget,
     );
@@ -148,7 +149,7 @@ void main() {
   ) async {
     final fake = await _newAddress(tester);
     expect(find.text('Switch to new.example.com?'), findsOneWidget);
-    expect(find.textContaining('signed in as ada at old.example.com.'), findsOneWidget);
+    expect(find.textContaining('signed in as ada at old.example.com and answer'), findsOneWidget);
 
     await _tapShown(tester, find.text('Cancel'));
     expect(fake.serverUrl, _old);

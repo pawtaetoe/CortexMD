@@ -69,7 +69,7 @@ Future<bool> askAboutHeld(BuildContext context, Workspace workspace, HeldRemoval
   final remove = await choose(
     context,
     title: held.title(place),
-    body: held.body(place),
+    body: held.body(place, guest: workspace.guest),
     keep: 'Keep my pages',
     action: held.remove,
   );

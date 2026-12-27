@@ -239,6 +239,40 @@ void main() {
     expect(find.byType(CaptureSheet), findsNothing);
   });
 
+  for (final (size, scale) in const [
+    (Size(740, 360), 1.0),
+    (Size(740, 360), 2.0),
+    (Size(667, 375), 1.3),
+  ]) {
+    testWidgets('sideways at $size and ${scale}x, a refusal and Save show over the keyboard', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final backend = FakeBackend()..captureFails = 'The disk is full.';
+      await pumpShell(tester, backend: backend, size: size);
+      await tester.tap(_captureItem);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+      await tester.pumpAndSettle();
+      await _type(tester, 'Call the plumber');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final reason = tester.getRect(find.textContaining('The disk is full.'));
+      expect(reason.top, greaterThanOrEqualTo(0));
+      expect(reason.bottom, lessThanOrEqualTo(size.height - 180));
+
+      // Beside the reason at once at the normal size, a scroll away at larger ones.
+      if (scale == 1) expect(find.text('Save').hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_save).bottom, lessThanOrEqualTo(size.height - 180));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(backend.captures, ['Call the plumber']);
+    });
+  }
+
   testWidgets('Cancel closes it with nothing saved', (tester) async {
     final backend = await _openSheet(tester);
     await _type(tester, 'Not this');

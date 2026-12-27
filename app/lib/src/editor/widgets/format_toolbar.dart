@@ -88,18 +88,24 @@ class ToolbarCard extends StatelessWidget {
       label: 'Formatting',
       child: MenuCard(
         width: null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        // On to a second line where one is too long, so every button can be pressed.
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            if (turnable != null) ...[
-              _TurnIntoButton(editor: editor, lineId: turnable),
-              Container(
-                width: 1,
-                height: 20,
-                margin: const EdgeInsets.symmetric(horizontal: Space.xxs),
-                color: palette.border,
+            if (turnable != null)
+              // Together, so the line between never ends up alone.
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _TurnIntoButton(editor: editor, lineId: turnable),
+                  Container(
+                    width: 1,
+                    height: 20,
+                    margin: const EdgeInsets.symmetric(horizontal: Space.xxs),
+                    color: palette.border,
+                  ),
+                ],
               ),
-            ],
             if (editor.editable) ...[
               button(
                 'Bold (${keyLabel('B')})',

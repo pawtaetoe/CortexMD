@@ -157,7 +157,7 @@ class _NewEventState extends State<_NewEvent> with RunsBusy<_NewEvent> {
       // An event in a hidden calendar would vanish as it is made.
       if (!list.isShown(_into)) list.toggle(_into);
       return (path, title);
-    }, doing: 'make the event $title');
+    }, doing: 'make the event “$title”');
   }
 
   // The calendars an event can go in: My events and those the user may add to; a view-only

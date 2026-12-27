@@ -63,11 +63,14 @@ import 'views/new_tab_view.dart';
 const _wideWindow = 1280.0;
 // The ems of a section's name kept in sight beside its heading's buttons.
 const _headingNameEms = 8;
+// The most of the window larger text may take from the page.
+const _mostOfWindow = 0.375;
 
 double sidebarWidth(BuildContext context, double window) {
   final name = MediaQuery.textScalerOf(context).scale(Font.small) * _headingNameEms;
   // A heading's fold, collapse, + and ⋯ buttons, and its name.
-  final least = math.max(Space.sidebarMin, 4 * minHit(context) + name);
+  final heading = math.min(4 * minHit(context) + name, window * _mostOfWindow);
+  final least = math.max(Space.sidebarMin, heading);
   final wanted = window >= _wideWindow ? Space.sidebarMax : window * 0.27;
   return wanted.clamp(least, math.max(least, Space.sidebarMax));
 }

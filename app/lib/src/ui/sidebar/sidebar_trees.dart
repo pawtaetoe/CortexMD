@@ -154,7 +154,7 @@ class _TreeFailed extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(Space.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -376,6 +376,57 @@ class FailureLine extends StatelessWidget {
   }
 }
 
+// A sheet's room for two lines of what went wrong, so the buttons under it never move. The words
+// scroll into sight as they show, and as the keyboard moves the sheet's edge.
+class FailureSlot extends StatefulWidget {
+  const FailureSlot(this.words, {super.key});
+
+  final String? words;
+
+  @override
+  State<FailureSlot> createState() => _FailureSlotState();
+}
+
+class _FailureSlotState extends State<FailureSlot> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.viewInsetsOf(context);
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(FailureSlot old) {
+    super.didUpdateWidget(old);
+    if (widget.words != old.words) _reveal();
+  }
+
+  void _reveal() {
+    if (widget.words == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // To the top at most, so the buttons below show too where there is room.
+      if (mounted) Scrollable.ensureVisible(context);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: Space.sm + MediaQuery.textScalerOf(context).scale(40)),
+    child: Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: Space.sm),
+        child: Text(
+          widget.words ?? '',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: Font.small, color: Palette.of(context).error),
+        ),
+      ),
+    ),
+  );
+}
+
 // A read-only value beside its label.
 class SettingsValue extends StatelessWidget {
   const SettingsValue(this.words, {super.key});

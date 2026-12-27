@@ -196,7 +196,7 @@ final _dialogs = <_Saves>[
     ),
     words: ['Dentist'],
     save: 'Make event',
-    failed: 'Couldn’t make the event Dentist. ',
+    failed: 'Couldn’t make the event “Dentist”. ',
   ),
   _dialog(
     'New issue',

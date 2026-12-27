@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
-import '../layout.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -42,7 +41,6 @@ class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet>
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     const heading = 'Quick capture';
     return Semantics(
       scopesRoute: true,
@@ -52,7 +50,7 @@ class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet>
       child: SafeArea(
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(Space.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -71,22 +69,7 @@ class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet>
                   autofocus: true,
                   onSubmitted: (_) => _save(),
                 ),
-                // A fixed slot, so the buttons never move when a failure shows.
-                SizedBox(
-                  height: touchTarget,
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: Space.sm),
-                      child: Text(
-                        failure ?? '',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: palette.error),
-                      ),
-                    ),
-                  ),
-                ),
+                FailureSlot(failure),
                 const SizedBox(height: Space.sm),
                 PanelFooter.custom(
                   // Off until something is typed; only it listens to the typing.

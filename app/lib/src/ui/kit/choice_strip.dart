@@ -53,8 +53,9 @@ class ChoiceStrip<T> extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        // On to a second line where larger text leaves too little room.
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             for (final value in values)
               Semantics(

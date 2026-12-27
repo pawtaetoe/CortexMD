@@ -262,7 +262,7 @@ void main() {
       await _tap(tester, find.text('Remove…').last);
       expect(find.text('Remove the admin token?'), findsOneWidget);
       expect(
-        find.text('The repository admin screens close until an admin token is added again.'),
+        find.text('Manage repository closes until an admin token is added again.'),
         findsOneWidget,
       );
       await _tap(tester, _inPanel(find.text('Remove token')));

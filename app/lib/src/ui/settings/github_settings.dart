@@ -134,7 +134,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     final sure = await confirm(
       context,
       title: 'Remove the admin token?',
-      body: 'The repository admin screens close until an admin token is added again.',
+      body: 'Manage repository closes until an admin token is added again.',
       action: 'Remove token',
     );
     if (!sure || !mounted) return;

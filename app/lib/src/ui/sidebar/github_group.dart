@@ -238,6 +238,8 @@ class _Group extends StatelessWidget {
     );
   }
 
+  static const _caret = 14.0;
+
   Widget _heading(BuildContext context, bool folded) {
     final palette = Palette.of(context);
     return Semantics(
@@ -245,33 +247,43 @@ class _Group extends StatelessWidget {
       child: Pressable(
         onPressed: () => workspace.sidebar.toggleGitHub(section),
         padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-        child: Row(
-          children: [
-            AnimatedRotation(
-              turns: folded ? 0 : 0.25,
-              duration: Motion.colourFor(context),
-              curve: Motion.curve,
-              child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
-            ),
-            const SizedBox(width: Space.xs),
-            Text(
-              'GitHub',
-              style: TextStyle(
-                fontSize: Font.small,
-                fontWeight: FontWeight.w600,
-                color: palette.muted,
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              AnimatedRotation(
+                turns: folded ? 0 : 0.25,
+                duration: Motion.colourFor(context),
+                curve: Motion.curve,
+                child: Icon(Icons.chevron_right, size: _caret, color: palette.faint),
               ),
-            ),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: Text(
-                repos.join(', '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              const SizedBox(width: Space.xs),
+              // The room beside the caret at most, so large text shortens it.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0, constraints.maxWidth - _caret - Space.xs - Space.sm),
+                ),
+                child: Text(
+                  'GitHub',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.small,
+                    fontWeight: FontWeight.w600,
+                    color: palette.muted,
+                  ),
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text(
+                  repos.join(', '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

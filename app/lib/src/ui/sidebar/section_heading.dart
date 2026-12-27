@@ -14,6 +14,7 @@ import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
+import '../layout.dart';
 import '../spaces/space_dialogs.dart';
 import '../kit/tokens.dart';
 import 'sync_mark.dart';
@@ -67,6 +68,11 @@ String? _badge(Section section) {
   };
 }
 
+// The least ems of the name kept in sight, and those its badge and sharer take.
+const _nameEms = 5.5;
+const _marksEms = 5;
+
+// Its buttons go under the name where the two don't fit side by side.
 class SectionHeading extends StatelessWidget {
   const SectionHeading({super.key, required this.workspace, required this.section});
 
@@ -79,6 +85,50 @@ class SectionHeading extends StatelessWidget {
     final sidebar = workspace.sidebar;
     final badge = _badge(section);
     final name = section.name;
+    final fold = ValueListenableBuilder<bool>(
+      valueListenable: sidebar.foldedOf(section.id),
+      builder: (context, folded, _) => Pressable(
+        onPressed: () => sidebar.toggleSection(section.id),
+        label: folded ? 'Unfold $name' : 'Fold $name',
+        padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
+        child: AnimatedRotation(
+          turns: folded ? 0 : 0.25,
+          duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
+          curve: Motion.curve,
+          child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
+        ),
+      ),
+    );
+    final marks = [
+      if (badge != null) ...[const SizedBox(width: 6), Flexible(child: _Badge(badge))],
+      if (section.sharer case final sharer?) ...[
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            sharer,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
+          ),
+        ),
+      ],
+    ];
+    final buttons = [
+      CollapseAllButton(sidebar: sidebar, section: section),
+      if (_takesPages)
+        Tooltip(
+          message: 'New page',
+          excludeFromSemantics: true,
+          child: Pressable(
+            onPressed: () => workspace.newPage(section.id),
+            label: 'New page in $name',
+            padding: const EdgeInsets.all(Space.xs),
+            child: Icon(Icons.add, size: 14, color: palette.muted),
+          ),
+        ),
+      if (section.kind == SideKind.space) _SpaceMenuButton(workspace: workspace, section: section),
+      if (section.kind == SideKind.local) LocalMenuButton(workspace: workspace, section: section),
+    ];
     return TopLevelDrop(
       workspace: workspace,
       section: section,
@@ -89,80 +139,65 @@ class SectionHeading extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radiusSm),
           border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
-        child: Row(
-          children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: sidebar.foldedOf(section.id),
-              builder: (context, folded, _) => Pressable(
-                onPressed: () => sidebar.toggleSection(section.id),
-                label: folded ? 'Unfold $name' : 'Fold $name',
-                padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-                child: AnimatedRotation(
-                  turns: folded ? 0 : 0.25,
-                  duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-                  curve: Motion.curve,
-                  child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
-                ),
-              ),
-            ),
-            // The name and its marks take the room left, so the buttons sit at the right edge.
-            Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: Font.small,
-                          fontWeight: FontWeight.w600,
-                          color: palette.muted,
-                        ),
-                      ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final title = [
+              fold,
+              Flexible(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Font.small,
+                      fontWeight: FontWeight.w600,
+                      color: palette.muted,
                     ),
                   ),
-                  if (section.kind == SideKind.server) ...[
-                    const SizedBox(width: 2),
-                    SyncMark(workspace: workspace),
-                  ],
-                  if (badge != null) ...[const SizedBox(width: 6), _Badge(badge)],
-                  if (section.sharer != null) ...[
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        section.sharer!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: palette.muted),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            CollapseAllButton(sidebar: sidebar, section: section),
-            if (section.writable && section.kind != SideKind.shared)
-              Tooltip(
-                message: 'New page',
-                excludeFromSemantics: true,
-                child: Pressable(
-                  onPressed: () => workspace.newPage(section.id),
-                  label: 'New page in $name',
-                  padding: const EdgeInsets.all(Space.xs),
-                  child: Icon(Icons.add, size: 14, color: palette.muted),
                 ),
               ),
-            if (section.kind == SideKind.space)
-              _SpaceMenuButton(workspace: workspace, section: section),
-            if (section.kind == SideKind.local)
-              LocalMenuButton(workspace: workspace, section: section),
-          ],
+              if (section.kind == SideKind.server) ...[
+                const SizedBox(width: 2),
+                SyncMark(workspace: workspace),
+              ],
+            ];
+            // The name and its marks take the room left, so the buttons sit at the right edge.
+            if (_fitsOneLine(context, constraints.maxWidth, marked: marks.isNotEmpty)) {
+              return Row(
+                children: [
+                  Expanded(child: Row(children: [...title, ...marks])),
+                  ...buttons,
+                ],
+              );
+            }
+            return Column(
+              children: [
+                Row(children: title),
+                Row(
+                  children: [
+                    Expanded(child: Row(children: marks)),
+                    ...buttons,
+                  ],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
+  }
+
+  bool get _takesPages => section.writable && section.kind != SideKind.shared;
+  bool get _hasMenu => section.kind == SideKind.space || section.kind == SideKind.local;
+
+  // Whether the start of the name shows with its marks and buttons beside it. Collapse all counts
+  // while hidden, so unfolding a page never moves the heading.
+  bool _fitsOneLine(BuildContext context, double width, {required bool marked}) {
+    final buttons = 2 + (_takesPages ? 1 : 0) + (_hasMenu ? 1 : 0);
+    final words = MediaQuery.textScalerOf(context).scale(Font.small);
+    return width - buttons * minHit(context) >= words * (_nameEms + (marked ? _marksEms : 0));
   }
 }
 
@@ -334,6 +369,8 @@ class _Badge extends StatelessWidget {
       ),
       child: Text(
         words,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: Font.small, color: palette.muted),
       ),
     );

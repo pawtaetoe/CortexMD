@@ -60,7 +60,6 @@ class _TemplateDialogState extends State<TemplateDialog> with RunsBusy<TemplateD
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     final heading = 'New from “${widget.title}”';
     final form = Padding(
       padding: const EdgeInsets.all(Space.xl),
@@ -81,25 +80,7 @@ class _TemplateDialogState extends State<TemplateDialog> with RunsBusy<TemplateD
             autofocus: true,
             onSubmitted: (_) => _create(),
           ),
-          // A slot of two lines at the reader's text size, so the buttons never move when a
-          // failure shows.
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: Space.sm + MediaQuery.textScalerOf(context).scale(40),
-            ),
-            child: Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.only(top: Space.sm),
-                child: Text(
-                  failure ?? '',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.small, color: palette.error),
-                ),
-              ),
-            ),
-          ),
+          FailureSlot(failure),
           const SizedBox(height: Space.sm),
           PanelFooter(action: busy ? 'Creating…' : 'Create page', onAction: _create, busy: busy),
         ],

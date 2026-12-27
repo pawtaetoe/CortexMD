@@ -160,8 +160,11 @@ class _BootState extends State<Boot> {
   // Started with the backend and kept across vaults.
   UpdateController? _updates;
 
-  Future<void> _open() async {
+  // `before` is the workspace of the vault just left. What waits for an answer goes on waiting
+  // after it, and app-core says so only when it changes.
+  Future<void> _open([Workspace? before]) async {
     setState(() => _failure = null);
+    final held = (before ?? _failed)?.vaultNotices.held.value;
     _failed?.dispose();
     _failed = null;
     Workspace? workspace;
@@ -171,7 +174,8 @@ class _BootState extends State<Boot> {
       _updates ??= widget.updates?.call(backend)?..start();
       workspace = Workspace(backend)
         ..restart = _restart
-        ..updates = _updates;
+        ..updates = _updates
+        ..vaultNotices.held.value = held ?? const [];
       await workspace.start();
       if (!mounted) return;
       setState(() => _workspace = workspace);
@@ -189,7 +193,7 @@ class _BootState extends State<Boot> {
     final old = _workspace;
     setState(() => _workspace = null);
     widget.onWorkspace?.call(null);
-    await _open();
+    await _open(old);
     old?.dispose();
   }
 

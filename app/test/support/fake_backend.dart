@@ -842,6 +842,16 @@ class FakeBackend implements Backend {
     return _server;
   }
 
+  // Each answer about pages the server no longer has.
+  final removalAnswers = <({String side, int count, bool keep})>[];
+
+  @override
+  Future<void> answerRemovals({
+    required String side,
+    required int count,
+    required bool keep,
+  }) async => removalAnswers.add((side: side, count: count, keep: keep));
+
   ServerState get _server => _serverState(null);
 
   ServerState _serverState(LeftEdits? leftEdits) => ServerState(

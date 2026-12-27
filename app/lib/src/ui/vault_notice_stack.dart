@@ -1,5 +1,5 @@
 // The vault's notices above every view (React's App notices): sync that needs the user, pages
-// the server doesn't take as they are, the
+// waiting for an answer before they go, pages the server doesn't take as they are, the
 // fallback vault with Try again and Choose folder…, a network drive, pages renamed or left out on opening,
 // and spaces this device lost access to with their kept edits. Each listens to its own
 // notice only.
@@ -11,6 +11,7 @@ import '../state/settings_part.dart';
 import '../state/sync_watch.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
+import 'held_layer.dart';
 import 'kit/buttons.dart';
 import 'page/conflict_notices.dart';
 import 'kit/tokens.dart';
@@ -58,6 +59,7 @@ class VaultNoticeStack extends StatelessWidget {
                     : const SizedBox.shrink(),
               ),
             ),
+            _Pad(HeldNotices(workspace: workspace, margin: _gap)),
             _Pad(
               // Each gone once its page syncs.
               ValueListenableBuilder<List<UnsavedPage>>(

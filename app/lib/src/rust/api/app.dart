@@ -59,6 +59,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<AgentTokenEntry>> agentTokens();
 
+  Future<void> answerRemovals({required String side, required int count, required bool keep});
+
   String appVersion();
 
   Future<Attachment> attachment({required String page, required String src});

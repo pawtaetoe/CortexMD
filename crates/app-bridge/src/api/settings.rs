@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use crate::api::app::{BridgeError, CortexApp};
-use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, typed};
+use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, side_named, typed};
 
 // What Settings → Server shows.
 // - `active`: the Server side is open.
@@ -171,6 +171,19 @@ impl CortexApp {
     pub async fn leave_edits(&self, go_on: bool) -> Result<ServerState, BridgeError> {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(server_state(typed(app.leave_edits(go_on).await?)?)) }).await
+    }
+
+    // The user's answer about the `count` files a `held-removals` event said wait on `side`:
+    // `keep` puts them back on the server, else they are removed here.
+    pub async fn answer_removals(
+        &self,
+        side: String,
+        count: u32,
+        keep: bool,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let side = side_named(&side)?;
+        on_runtime(async move { Ok(app.answer_removals(side, count as usize, keep).await?) }).await
     }
 
     // Whether the server at `server` still needs its first admin, so Settings offers to create

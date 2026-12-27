@@ -91,6 +91,8 @@ docker compose exec server cortex-server password <name>   # set or reset anyone
 
 The image is `ghcr.io/pawtaetoe/cortex-server`. The comments in each Compose file cover email invites, public page links and off-site Git backups.
 
+If you restore the server from a backup or set it up again, each device asks before it removes pages the server no longer has. You can put them back on the server or remove them, and nothing is removed until you choose. A device also asks when 10 or more pages were deleted elsewhere at once.
+
 ## Working with agents
 
 The desktop app serves an MCP endpoint on `127.0.0.1` for agents on the same machine, such as Claude Code. Agents can search, read, create, patch and move pages, write session handoffs, and review a page with comments or suggested edits.

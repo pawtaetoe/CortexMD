@@ -20,6 +20,20 @@ Future<bool> confirm(
   return sure ?? false;
 }
 
+// As `confirm`, between two answers that both change something: true for `action`, false for
+// `keep`, null when put off. Not now takes the focus, as a question sync starts can come while
+// the user types.
+Future<bool?> choose(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String keep,
+  required String action,
+}) => showPanel<bool>(
+  context,
+  (context) => _ConfirmPanel(title: title, body: body, action: action, keep: keep),
+);
+
 // As `confirm`, for what can't be taken back at all (making a repository public, removing
 // someone): the action stays off until `name` is typed.
 Future<bool> confirmTyped(
@@ -131,11 +145,12 @@ class _TypedPanelState extends State<_TypedPanel> {
 }
 
 class _ConfirmPanel extends StatelessWidget {
-  const _ConfirmPanel({required this.title, required this.body, required this.action});
+  const _ConfirmPanel({required this.title, required this.body, required this.action, this.keep});
 
   final String title;
   final String body;
   final String action;
+  final String? keep;
 
   @override
   Widget build(BuildContext context) {
@@ -173,9 +188,9 @@ class _ConfirmPanel extends StatelessWidget {
                 children: [
                   _Autofocused(
                     builder: (node) => LabelButton(
-                      'Cancel',
+                      keep == null ? 'Cancel' : 'Not now',
                       focusNode: node,
-                      onPressed: () => Navigator.of(context).pop(false),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ),
                   LabelButton(
@@ -183,6 +198,12 @@ class _ConfirmPanel extends StatelessWidget {
                     tone: ButtonTone.destructive,
                     onPressed: () => Navigator.of(context).pop(true),
                   ),
+                  if (keep case final keep?)
+                    LabelButton(
+                      keep,
+                      tone: ButtonTone.primary,
+                      onPressed: () => Navigator.of(context).pop(false),
+                    ),
                 ],
               ),
             ),

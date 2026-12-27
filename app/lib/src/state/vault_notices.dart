@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../core/backend.dart';
 import '../core/device_store.dart';
 import '../rust/api/vaults.dart';
+import 'held_removals.dart';
 import 'page_paths.dart';
 
 // A space taken away from this device: `kept` counts the unsynced edits kept under
@@ -76,6 +77,7 @@ class VaultNotices {
   final renames = ValueNotifier<VaultRenames?>(null);
   final removedSpaces = ValueNotifier<List<RemovedSpace>>(const []);
   final unsaved = ValueNotifier<List<UnsavedPage>>(const []);
+  final held = ValueNotifier<List<HeldRemovals>>(const []);
 
   String get _networkKey => 'networkNotice:$_root';
 
@@ -151,7 +153,19 @@ class VaultNotices {
     }
   }
 
+  // The `held-removals` event: what waits on its side now, if anything.
+  void heldHeard(String payload) {
+    final heard = heldFrom(payload);
+    if (heard == null) return;
+    held.value = [
+      for (final waiting in held.value)
+        if (waiting.side != heard.side) waiting,
+      if (heard.count > 0) heard,
+    ];
+  }
+
   void dispose() {
+    held.dispose();
     fallback.dispose();
     fallbackRetry.dispose();
     network.dispose();

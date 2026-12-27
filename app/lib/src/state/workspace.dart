@@ -418,6 +418,8 @@ abstract class _WorkspaceCore {
         sync.heard(event.payload);
       case 'unsaved-pages':
         vaultNotices.unsavedHeard(event.payload);
+      case 'held-removals':
+        vaultNotices.heldHeard(event.payload);
       case 'space-removed':
         vaultNotices.spaceRemoved(event.payload);
       case 'presence':

@@ -24,6 +24,7 @@ import 'github/issues_view.dart';
 import 'github/pulls_view.dart';
 import 'github/run_detail.dart';
 import 'github/runs_view.dart';
+import 'held_layer.dart';
 import 'history/history_sheet.dart';
 import 'join_sheet.dart';
 import 'keys.dart';
@@ -206,6 +207,7 @@ class Shell extends StatelessWidget {
         child: PaletteLayer(palette: workspace.palette, onOpen: _open),
       ),
       Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
+      Positioned(left: 0, top: 0, child: HeldLayer(workspace: workspace)),
     ],
   );
 
@@ -331,7 +333,12 @@ class MainArea extends StatelessWidget {
         children: [
           // Above every view, outside their scrolling, so it stays in sight.
           VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
-          VaultNoticeStack(workspace: workspace),
+          // Past a third of the window, as at a large text size, they scroll, so the view keeps
+          // its room.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height / 3),
+            child: SingleChildScrollView(child: VaultNoticeStack(workspace: workspace)),
+          ),
           Expanded(
             child: ValueListenableBuilder<TabTarget>(
               valueListenable: tabs.current,

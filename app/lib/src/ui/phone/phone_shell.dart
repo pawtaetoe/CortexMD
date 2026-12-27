@@ -12,6 +12,7 @@ import '../../state/page_paths.dart';
 import '../../state/phone_nav.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../held_layer.dart';
 import '../history/history_sheet.dart';
 import '../join_sheet.dart';
 import '../layout.dart';
@@ -152,6 +153,7 @@ class _PhoneShellState extends State<PhoneShell> {
                 ),
               ),
               Positioned(left: 0, top: 0, child: JoinLayer(workspace: workspace)),
+              Positioned(left: 0, top: 0, child: HeldLayer(workspace: workspace)),
             ],
           ),
         ),

@@ -10,6 +10,10 @@ abstract interface class ServerBackend {
   // change, else it is dropped.
   Future<ServerState> leaveEdits({required bool goOn});
 
+  // The user's answer about the `count` files a `held-removals` event said wait on `side`:
+  // `keep` puts them back on the server, else they are removed here.
+  Future<void> answerRemovals({required String side, required int count, required bool keep});
+
   // Whether the server at `url` still needs its first admin, so Settings offers to create one.
   Future<bool> serverNeedsAdmin(String url);
 
@@ -81,6 +85,10 @@ mixin _RustServer implements Backend {
 
   @override
   Future<ServerState> leaveEdits({required bool goOn}) => _app.leaveEdits(goOn: goOn);
+
+  @override
+  Future<void> answerRemovals({required String side, required int count, required bool keep}) =>
+      _app.answerRemovals(side: side, count: count, keep: keep);
 
   @override
   Future<bool> serverNeedsAdmin(String url) => _app.serverNeedsAdmin(server: url);

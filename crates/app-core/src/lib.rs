@@ -35,6 +35,9 @@ pub mod github_live_pulls;
 mod github_lock_tests;
 pub mod github_locks;
 mod github_settings;
+pub mod held_removals;
+#[cfg(test)]
+mod held_removals_e2e_tests;
 mod hex;
 mod invalid;
 mod invitee;

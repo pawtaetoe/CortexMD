@@ -32,6 +32,10 @@ impl Orphans {
         }
     }
 
+    pub fn personal(&self) -> &VaultQueue {
+        &self.personal
+    }
+
     pub fn set_has_personal(&self, has: bool) {
         self.has_personal.store(has, Ordering::Relaxed);
     }

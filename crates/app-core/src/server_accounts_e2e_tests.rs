@@ -81,6 +81,10 @@ impl Shared {
     }
 
     pub(crate) fn launch(&self) -> Launched {
+        self.launch_with(Arc::new(NoWindow))
+    }
+
+    pub(crate) fn launch_with(&self, sink: Arc<dyn EventSink>) -> Launched {
         let runtime = Runtime::new().unwrap();
         let home = self.device.path();
         let paths = AppPaths {
@@ -96,7 +100,7 @@ impl Shared {
         let app = App::start_with(
             paths,
             (Platform::Desktop, stores),
-            Arc::new(NoWindow),
+            sink,
             runtime.handle().clone(),
             options,
         )

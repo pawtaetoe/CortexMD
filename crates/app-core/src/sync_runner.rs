@@ -17,10 +17,11 @@ use tokio::runtime::Handle;
 use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use vault_core::{
-    ActorKind, CommitListener, RemoteError, SyncDevice, SyncError, SyncStep, SyncVault, VaultPath,
-    VaultQueue, is_conflict_copy, sync_once,
+    Actor, ActorKind, CommitListener, Held, HeldAnswer, RemoteError, SyncDevice, SyncError,
+    SyncStep, SyncVault, VaultPath, VaultQueue, is_conflict_copy, sync_once,
 };
 
+use crate::held_removals::HeldRemovals;
 use crate::lock;
 use crate::server_copies::{same_copy, user_folder};
 use crate::server_link::{Reach, ServerLink, SyncTarget};
@@ -84,6 +85,8 @@ pub enum SyncEvent {
     Changed(Vec<String>),
     // Every page of `side` that stays unsynced until its text is changed.
     Unsaved { side: Side, pages: Vec<UnsavedPage> },
+    // What the user is to keep or remove on a side (`Syncer::answer_held`).
+    Held(HeldRemovals),
     // A round ended so.
     Finished(RunOutcome),
 }
@@ -113,6 +116,8 @@ pub struct Syncer {
     status: Mutex<SyncStatus>,
     // The pages the window was last told of.
     unsaved: Mutex<Vec<UnsavedPage>>,
+    // What the last round left for the user to decide, and the copy it is in.
+    held: Mutex<Option<(PathBuf, Vec<Held>)>>,
     saved: Notify,
     // Commits made here other than sync's own, so a round can tell whether any landed.
     edits: Arc<AtomicU64>,
@@ -142,6 +147,7 @@ impl Syncer {
             runs: Mutex::new(Runs::default()),
             finished: watch::Sender::new(0),
             unsaved: Mutex::default(),
+            held: Mutex::default(),
             status: Mutex::new(SyncStatus {
                 reach: None,
                 state: SyncState::Idle,
@@ -204,7 +210,7 @@ impl Syncer {
     // device is signed out, when no page waits to sync.
     pub fn heard(&self, reach: Option<Reach>) {
         if reach.is_none() {
-            self.tell_unsaved(&[]);
+            self.nothing_waits();
         }
         self.update(|status| status.reach = reach);
     }
@@ -272,12 +278,7 @@ impl Syncer {
             return self.settle(RunOutcome::NotPaired);
         }
         let edits_at_start = self.edits.load(Ordering::Relaxed);
-        let mut copy = QueuedVault {
-            queue: self.vault.clone(),
-            runtime: self.runtime.clone(),
-            root: root.clone(),
-            changed: BTreeSet::new(),
-        };
+        let mut copy = QueuedVault::new(self.vault.clone(), self.runtime.clone(), root.clone());
         let device_id = self.device_id.clone();
         let sending = target.clone();
         let ran = self
@@ -306,6 +307,7 @@ impl Syncer {
             && !self.stop.is_cancelled()
         {
             self.tell_unsaved(&report.unsaved);
+            self.tell_held(root, &report.held);
         }
         let outcome = match result {
             Ok(report) => RunOutcome::Synced {
@@ -352,10 +354,74 @@ impl Syncer {
         }
     }
 
+    // Asks the window about what a round left in the copy at `root`, when that changed. With no
+    // window to answer, the log says it, and it stays as it is.
+    fn tell_held(&self, root: PathBuf, held: &[Held]) {
+        let now = (!held.is_empty()).then(|| (root, held.to_vec()));
+        let changed = {
+            let mut told = lock(&self.held);
+            let changed = *told != now;
+            *told = now;
+            changed
+        };
+        if !changed {
+            return;
+        }
+        let side = self.side();
+        if !held.is_empty() {
+            let files = held.len();
+            eprintln!(
+                "Left {files} files in {side} that the server no longer has as they are here, until the user keeps or removes them."
+            );
+        }
+        (self.notify)(SyncEvent::Held(HeldRemovals::of(side, held)));
+    }
+
+    // Takes back what the window was told of, once this syncs with nothing.
+    pub fn nothing_waits(&self) {
+        self.tell_unsaved(&[]);
+        self.tell_held(PathBuf::new(), &[]);
+    }
+
+    // Carries out the user's answer about the `count` files the last round left, then syncs. Of
+    // another count, or in a copy opened since, they are asked about anew.
+    pub async fn answer_held(
+        self: &Arc<Self>,
+        count: usize,
+        answer: HeldAnswer,
+    ) -> Result<(), SyncError> {
+        let waiting = lock(&self.held).clone();
+        let Some((root, held)) = waiting.filter(|(_, held)| held.len() == count) else {
+            return Ok(());
+        };
+        let user = self.link.settings().await.user.unwrap_or_default();
+        let actor = Actor::new(&user, ActorKind::Sync);
+        let answered = self
+            .vault
+            .run(move |vault| {
+                (vault.root() == root).then(|| {
+                    vault.tracking_commits(|vault| vault.answer_held(&held, answer, &actor))
+                })
+            })
+            .await;
+        let Ok(Some((result, changed))) = answered else {
+            return Err(SyncError::VaultClosed);
+        };
+        if !changed.is_empty() {
+            let side = self.side();
+            let paths = changed.iter().map(|path| side.qualify(path));
+            (self.notify)(SyncEvent::Changed(paths.collect()));
+        }
+        result?;
+        self.tell_held(PathBuf::new(), &[]);
+        self.request();
+        Ok(())
+    }
+
     // Keeps `outcome` in the status, and hands it back.
     fn settle(&self, outcome: RunOutcome) -> RunOutcome {
         if matches!(outcome, RunOutcome::NotPaired) {
-            self.tell_unsaved(&[]);
+            self.nothing_waits();
         }
         self.update(|status| {
             status.state = SyncState::Idle;
@@ -411,22 +477,40 @@ fn run_sync(
     target: &SyncTarget,
     device_id: &str,
 ) -> Result<vault_core::SyncReport, SyncError> {
-    let transport = HttpTransport::new(&target.url, &target.vault_id, &target.token)?;
     let device = SyncDevice {
         device_id,
         user: &target.user,
     };
-    sync_once(copy, &transport, device)
+    sync_once(copy, &transport(target)?, device)
+}
+
+pub fn transport(target: &SyncTarget) -> Result<HttpTransport, SyncError> {
+    Ok(HttpTransport::new(
+        &target.url,
+        &target.vault_id,
+        &target.token,
+    )?)
 }
 
 // The root's copy as a round reaches it: each step queued to its vault thread, so
 // UI writes wait at most a step, never the network. Steps note what they committed.
-struct QueuedVault {
+pub struct QueuedVault {
     queue: VaultQueue,
     runtime: Handle,
     // The copy the round began on; a swapped-in vault is never synced with this round.
     root: PathBuf,
     changed: BTreeSet<String>,
+}
+
+impl QueuedVault {
+    pub fn new(queue: VaultQueue, runtime: Handle, root: PathBuf) -> Self {
+        Self {
+            queue,
+            runtime,
+            root,
+            changed: BTreeSet::new(),
+        }
+    }
 }
 
 impl SyncVault for QueuedVault {

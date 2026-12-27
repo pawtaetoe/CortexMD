@@ -63,7 +63,8 @@ impl SpaceSync {
         if !self.writable.load(Ordering::Relaxed) {
             put_back = self.restore_refused(vault, report, target).await;
         }
-        if report.skipped.is_empty() && report.failed.is_empty() {
+        // Files the server no longer has as they are here count as unsynced.
+        if report.skipped.is_empty() && report.failed.is_empty() && report.held.is_empty() {
             let edits = Arc::clone(edits);
             let steady = move || edits.load(Ordering::Relaxed) == edits_at_start;
             if let Err(error) = record_synced(vault, root, &self.synced, steady).await {
@@ -248,7 +249,7 @@ pub fn copy_synced(root: &Path, to: &Path) -> io::Result<()> {
 
 // The files of the copy at `root` that sync compares: notes and views files outside hidden
 // folders, and files directly inside `.attachments`.
-fn synced_paths(root: &Path) -> io::Result<Vec<VaultPath>> {
+pub fn synced_paths(root: &Path) -> io::Result<Vec<VaultPath>> {
     let mut found = Vec::new();
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {

@@ -126,6 +126,16 @@ impl SpaceRecord {
         self.spaces.iter().find(|kept| kept.space.slug == slug)
     }
 
+    // The roots of this record that `next` no longer has.
+    pub fn not_in(&self, next: &Self) -> Self {
+        let there = next.places();
+        let mut gone = self.clone();
+        let is_gone = |vault_id: &str| there.iter().all(|place| place.vault_id != vault_id);
+        gone.spaces.retain(|kept| is_gone(&kept.vault_id));
+        gone.shared.retain(|kept| is_gone(&kept.vault_id));
+        gone
+    }
+
     // Every root, spaces first.
     pub fn places(&self) -> Vec<RootPlace> {
         let spaces = self.spaces.iter().map(KeptSpace::place);

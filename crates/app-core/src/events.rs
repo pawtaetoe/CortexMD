@@ -9,6 +9,8 @@ use serde::Serialize;
 pub const SYNC_STATUS: &str = "sync-status";
 // The event the window hears with the pages of one side that stay unsynced until changed.
 pub const UNSAVED_PAGES: &str = "unsaved-pages";
+// The event the window hears with what waits on one side for the user to keep or remove.
+pub const HELD_REMOVALS: &str = "held-removals";
 // The event the window hears with the note paths changed outside its own saves.
 pub const VAULT_CHANGED: &str = "vault-changed";
 // The events the window hears with the GitHub mirror's status, and when the mirror changed.

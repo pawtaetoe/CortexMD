@@ -19,8 +19,9 @@ use crate::agent_github::AppGitHubHost;
 use crate::agent_host::AppVaultHost;
 use crate::comment_queue::CommentQueue;
 use crate::events::{
-    EventSink, GITHUB_CHANGED, GITHUB_STATUS, PRESENCE, SHARED_CHANGED, SHARED_PAGES_CHANGED,
-    SHARED_REMOVED, SPACE_REMOVED, SPACES_CHANGED, SYNC_STATUS, UNSAVED_PAGES, VAULT_CHANGED, emit,
+    EventSink, GITHUB_CHANGED, GITHUB_STATUS, HELD_REMOVALS, PRESENCE, SHARED_CHANGED,
+    SHARED_PAGES_CHANGED, SHARED_REMOVED, SPACE_REMOVED, SPACES_CHANGED, SYNC_STATUS,
+    UNSAVED_PAGES, VAULT_CHANGED, emit,
 };
 use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
@@ -412,6 +413,7 @@ fn syncer(
         SyncEvent::Status(status) => emit(sink.as_ref(), SYNC_STATUS, status),
         SyncEvent::Changed(paths) => emit(sink.as_ref(), VAULT_CHANGED, paths),
         SyncEvent::Unsaved { side, pages } => emit_unsaved(sink.as_ref(), &side, &pages),
+        SyncEvent::Held(held) => emit(sink.as_ref(), HELD_REMOVALS, held),
         SyncEvent::Finished(_) => spaces.refresh_soon(),
     });
     Syncer::new(SyncerSetup {
@@ -480,6 +482,7 @@ fn space_manager(
             SpaceEvent::Removed { .. } => {}
             SpaceEvent::Changed(paths) => emit(sink, VAULT_CHANGED, paths),
             SpaceEvent::Unsaved { side, pages } => emit_unsaved(sink, &side, &pages),
+            SpaceEvent::Held(held) => emit(sink, HELD_REMOVALS, held),
             SpaceEvent::Opened(root) => sink.allow_attachments(&root),
         }
     });

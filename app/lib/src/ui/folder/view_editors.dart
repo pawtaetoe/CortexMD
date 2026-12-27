@@ -10,7 +10,7 @@ import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/buttons.dart';
-import '../page/property_fields.dart' show DateKind, PickerField;
+import '../page/property_fields.dart' show DateKind, PickerField, textAtEnd;
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -340,7 +340,17 @@ class _FilterText extends StatefulWidget {
 }
 
 class _FilterTextState extends State<_FilterText> {
-  late final _text = TextEditingController(text: widget.filter.value ?? '');
+  late final _text = TextEditingController(text: _value);
+
+  String get _value => widget.filter.value ?? '';
+
+  // Another filter takes this place when one above it is removed. Typing changes the view at
+  // once, so the two differ only then.
+  @override
+  void didUpdateWidget(_FilterText old) {
+    super.didUpdateWidget(old);
+    if (_value != _text.text) _text.value = textAtEnd(_value);
+  }
 
   @override
   void dispose() {

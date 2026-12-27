@@ -4,9 +4,10 @@
 // - Each save starts from the note as loaded or last saved (rev compare-and-swap); app-core
 //   merges writes made since, and a clean merge is shown when nothing changed meanwhile,
 //   or else saved over again.
-// - A conflict keeps the edits in a copy and shows the file as it is; a deleted note stops
-//   saving.
+// - A conflict keeps the edits in a copy and shows the file as it is; a deleted note's edits go
+//   on into its copy, whole each time. `copy` names it until the user has dealt with it.
 // - Another app's change shows at once unless edits wait to be saved, which then merge it.
+// - So does a write of the page's own (a file put in), unless something was typed meanwhile.
 // - A note another app holds open (FILE_IN_USE) is tried again every few seconds.
 // - Edits still unsaved as the editor closes are handed back, for the page store to keep.
 import 'dart:async';
@@ -22,14 +23,24 @@ import 'model/document.dart';
 
 const saveDelay = Duration(milliseconds: 800);
 const inUseRetry = Duration(seconds: 5);
-// No version of the editor's text is saved.
+// The editor shows neither the note as saved nor as it is now, so whatever its text, the next
+// save goes through app-core and shows the outcome.
 const _neverSaved = -1;
 const _unknownFailure = 'Something went wrong. Try again.';
+const _writingNow = 'Wait for the change running to finish.';
+
+// The copy app-core put text in, as its page was deleted or changed in the same places.
+typedef KeptCopy = ({String path, bool deleted});
+
+// What a page is left with: text that still isn't saved, and a copy the user wasn't told of.
+typedef LeftBehind = ({UnsavedEdit? unsaved, KeptCopy? copy});
 
 sealed class SaveState {
   const SaveState();
 }
 
+// Nothing to say: nothing was saved yet, or the edits went to `NoteSaver.copy`, whose notice
+// says so.
 class SaveIdle extends SaveState {
   const SaveIdle();
 }
@@ -42,20 +53,6 @@ class SaveDone extends SaveState {
   const SaveDone({required this.merged});
 
   final bool merged;
-}
-
-// The edits went to `copy`, as another writer's overlapped them.
-class SaveConflict extends SaveState {
-  const SaveConflict(this.copy);
-
-  final String copy;
-}
-
-// The note was deleted meanwhile; the edits went to `copy`.
-class SaveDeleted extends SaveState {
-  const SaveDeleted(this.copy);
-
-  final String copy;
 }
 
 class SaveFailed extends SaveState {
@@ -109,6 +106,7 @@ class NoteSaver {
     this.delay = saveDelay,
   }) : _base = page.note,
        _frontmatter = page.note.frontmatter,
+       _savedFrontmatter = page.note.frontmatter,
        _loadedJson = page.docJson,
        _savedVersion = editor.version,
        properties = ValueNotifier(propertiesOf(page.note.properties)),
@@ -121,6 +119,9 @@ class NoteSaver {
   final void Function(PageDoc page) onSaved;
   final Duration delay;
   final state = ValueNotifier<SaveState>(const SaveIdle());
+  // The copy edits went to, until the user opens, compares or dismisses it; later saves leave
+  // it, so it is apart from `state`.
+  final copy = ValueNotifier<KeptCopy?>(null);
   // The page's properties as edited; null when its frontmatter can't be read.
   final ValueNotifier<Map<String, Object?>?> properties;
   // The note's review block as last read or saved, for its threads.
@@ -129,6 +130,8 @@ class NoteSaver {
   NoteBase _base;
   // The frontmatter block as edited, saved with the body.
   String _frontmatter;
+  // As last read or saved: `_base`'s, or the copy's once the note was deleted.
+  String _savedFrontmatter;
   // The document as read, whose Markdown is the body shown until the first save.
   String? _loadedJson;
   String? _shownBody;
@@ -139,15 +142,16 @@ class NoteSaver {
   var _again = false;
   var _closed = false;
   var _retrying = false;
-  // A write of its own (a thread answered, a file put in) runs; saves wait for it.
-  var _held = false;
-  // This editor has written the note.
+  // A write of its own (a thread answered, a file put in) while it runs; saves wait for it.
+  Future<void>? _writing;
+  // This editor has written the note or its copy.
   var _wrote = false;
   String? _failure;
-  // The text as the page was left, whose editor is gone; null while it is open.
+  // The text as the page was left, whose editor is gone; null while it is open, or when
+  // nothing was to be saved or written.
   String? _leftJson;
 
-  bool get _dirty => editor.version != _savedVersion || _frontmatter != _base.frontmatter;
+  bool get _dirty => editor.version != _savedVersion || _frontmatter != _savedFrontmatter;
 
   String? get title => titleIn(properties.value);
 
@@ -155,7 +159,7 @@ class NoteSaver {
   String? get failure => _failure;
 
   // Nothing was typed or saved here, so other text may take its place.
-  bool get untouched => !_closed && !_held && !_dirty && !_wrote;
+  bool get untouched => !_closed && _writing == null && !_dirty && !_wrote;
 
   // Sets property `key` (removes it on null), saved with the body; app-core refuses a value
   // of the wrong shape, which throws.
@@ -172,16 +176,17 @@ class NoteSaver {
 
   // Saves after a pause in edits.
   void schedule() {
-    if (_closed || _retrying || _held) return;
+    if (_closed || _retrying || _writing != null) return;
     _timer?.cancel();
     _timer = Timer(delay, flush);
   }
 
-  // Saves now, or right after the save running; done once all typed so far was tried.
+  // Saves now, or right after the save or write running; done once all typed so far was tried.
   Future<void> flush() {
     _timer?.cancel();
     _retrying = false;
     if (_closed) return Future.value();
+    if (_writing case final writing?) return writing.then((_) => flush());
     if (_running case final running?) {
       _again = true;
       return running;
@@ -204,13 +209,15 @@ class NoteSaver {
     }
   }
 
-  // Saves what is left as the editor closes, and gives back what still isn't saved.
-  Future<UnsavedEdit?> leave() async {
-    if (hasUnsaved) _leftJson = editor.toJsonString();
+  // Saves what is left as the editor closes, and gives back what the user must hear of.
+  Future<LeftBehind> leave() async {
+    if (hasUnsaved || _writing != null) _leftJson = editor.toJsonString();
+    // Its notice was in sight. A deleted page's may not have been, as the page goes with it.
+    if (copy.value case KeptCopy(deleted: false)) copy.value = null;
     await flush();
     _timer?.cancel();
     final docJson = _leftJson;
-    final edit = docJson == null || !hasUnsaved
+    final unsaved = docJson == null || !hasUnsaved
         ? null
         : UnsavedEdit(
             path: path,
@@ -220,11 +227,13 @@ class NoteSaver {
             docJson: docJson,
             words: _failure ?? _unknownFailure,
           );
+    final left = (unsaved: unsaved, copy: copy.value);
     _closed = true;
     state.dispose();
+    copy.dispose();
     properties.dispose();
     review.dispose();
-    return edit;
+    return left;
   }
 
   // Shows text the page was left with, and saves it over the note it was typed over.
@@ -243,17 +252,28 @@ class NoteSaver {
   // shows the page it returns, as the React editor's answers to reviews do. Throws when
   // edits couldn't be saved first, or when `write` does.
   Future<void> exclusive(Future<PageDoc> Function(String rev) write) async {
-    if (_closed || _held) throw StateError('Wait for the change running to finish.');
+    if (_closed || _writing != null) throw StateError(_writingNow);
     await flush();
     if (_closed) return;
+    // Another write waited for the same save, and began first.
+    if (_writing != null) throw StateError(_writingNow);
     if (_dirty) throw StateError('Your edits aren’t saved yet. Try again once they are.');
-    _held = true;
+    final written = Completer<void>();
+    _writing = written.future;
     try {
       final page = await write(_base.rev);
-      // Once left, what was typed is saved on its own and merges with this.
-      _leftJson != null || _closed ? onSaved(page) : _replaceWith(page);
+      if (_leftJson != null || _closed) {
+        // What was typed is saved on its own, and merges with this.
+        onSaved(page);
+      } else if (_dirty) {
+        // Typed meanwhile: it stays, and its save over the old base merges this in.
+        _savedVersion = _neverSaved;
+      } else {
+        _replaceWith(page);
+      }
     } finally {
-      _held = false;
+      _writing = null;
+      written.complete();
       if (!_closed && _dirty) schedule();
     }
   }
@@ -269,9 +289,8 @@ class NoteSaver {
   // Shows `page`, read again after another app changed it, unless edits wait to be saved
   // (the next save merges it then); true when it showed it.
   bool adoptExternal(PageDoc page) {
-    if (_closed || _held || _running != null || _dirty || page.note.rev == _base.rev) {
-      return false;
-    }
+    final busy = _writing != null || _running != null || _dirty;
+    if (_closed || busy || page.note.rev == _base.rev) return false;
     _adopt(page.note);
     _show(page.docJson);
     _loadedJson = page.docJson;
@@ -281,7 +300,7 @@ class NoteSaver {
 
   void _adopt(NoteBase note) {
     _base = note;
-    _frontmatter = note.frontmatter;
+    _frontmatter = _savedFrontmatter = note.frontmatter;
     properties.value = propertiesOf(note.properties);
     review.value = note.review;
   }
@@ -303,7 +322,9 @@ class NoteSaver {
     final frontmatter = _frontmatter;
     final json = _leftJson ?? editor.toJsonString();
     final body = await backend.pageMarkdown(json);
-    if (body == await _bodyShown() && frontmatter == _base.frontmatter) {
+    if (_savedVersion != _neverSaved &&
+        body == await _bodyShown() &&
+        frontmatter == _savedFrontmatter) {
       _savedVersion = version;
       // Typed back to what is saved after a failure.
       if (_failure != null) _done(const SaveIdle());
@@ -317,10 +338,14 @@ class NoteSaver {
     final diskBody = disk == null ? null : await backend.pageMarkdown(disk);
     // Property edits made while saving stay to be saved next.
     final edited = _frontmatter != frontmatter;
+    _wrote = true;
+    if (outcome.copy case final path?) {
+      copy.value = (path: path, deleted: outcome.status == SaveStatus.deleted);
+    }
     switch (outcome.status) {
       case SaveStatus.saved:
-        _wrote = true;
         _base = note!;
+        _savedFrontmatter = note.frontmatter;
         if (!edited) _adopt(note);
         _shownBody = body;
         _savedVersion = version;
@@ -330,20 +355,21 @@ class NoteSaver {
         // Edited meanwhile: keep the old base, so the next save merges against disk again, or
         // puts all of it in the copy.
         _again = true;
+        _savedVersion = _neverSaved;
       case SaveStatus.merged || SaveStatus.conflict:
-        _wrote = true;
         _adopt(note!);
         _shownBody = diskBody;
         _show(disk!);
         _done(
-          outcome.status == SaveStatus.merged
-              ? const SaveDone(merged: true)
-              : SaveConflict(outcome.copy!),
+          outcome.status == SaveStatus.merged ? const SaveDone(merged: true) : const SaveIdle(),
         );
         onSaved(PageDoc(path: path, title: title, note: note, docJson: disk));
       case SaveStatus.deleted:
-        _closed = true;
-        _done(SaveDeleted(outcome.copy!));
+        // All of it is in the copy. The base stays, for the page to merge if it comes back.
+        _savedFrontmatter = frontmatter;
+        _shownBody = body;
+        _savedVersion = version;
+        _done(const SaveIdle());
     }
   }
 

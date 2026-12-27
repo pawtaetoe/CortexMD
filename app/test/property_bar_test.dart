@@ -4,7 +4,9 @@
 import 'dart:convert';
 
 import 'package:cortexmd/src/core/pick_cover.dart';
+import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/folder/property_types.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
 import 'package:cortexmd/src/ui/kit/app_time_picker.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
@@ -19,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
+import 'support/tiptap.dart';
 
 Future<FakeBackend> _openJournal(WidgetTester tester, Map<String, Object?> properties) async {
   final backend = FakeBackend()..properties['Journal.md'] = properties;
@@ -43,6 +46,39 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
+
+const _native = 'Projects/Native app.md';
+const _phone = Size(390, 844);
+const _desk = Size(1440, 900);
+
+// Native app open at `size`, tagged and estimated at 1 by its parent's Estimate, a number,
+// with `lines` paragraphs.
+Future<FakeBackend> _openNative(WidgetTester tester, {Size size = _desk, int lines = 1}) async {
+  final backend = FakeBackend()
+    ..properties[_native] = {
+      'tags': ['ui'],
+      'Estimate': 1,
+    }
+    ..bodies[_native] = jsonEncode(doc([for (var line = 0; line < lines; line++) p('Line $line')]))
+    ..propertyDefs['Projects.md'] = [definition('Estimate', PropertyType.number)];
+  await pumpShell(tester, backend: backend, size: size);
+  await shellWorkspace(tester).openPage('Journal.md', 'Journal');
+  await tester.pumpAndSettle();
+  await shellWorkspace(tester).openPage(_native, 'Native app');
+  await tester.pumpAndSettle();
+  return backend;
+}
+
+Future<void> _openOther(WidgetTester tester) async {
+  await shellWorkspace(tester).openPage('Reading list.md', 'Reading list');
+  await _settle(tester);
+}
+
+// The field of the property `label`.
+Finder _typed(String label) => find.descendant(
+  of: find.byWidgetPredicate((widget) => widget is TypedField && widget.label == label),
+  matching: find.byType(TextField),
+);
 
 void main() {
   group('status', () {
@@ -251,6 +287,178 @@ void main() {
       await tester.pump();
       expect(problems.last, isNull);
     });
+  });
+
+  group('left with a value still in its field', () {
+    for (final (how, size, leave) in [
+      (
+        'Back on a phone',
+        _phone,
+        (WidgetTester tester) async {
+          await tester.binding.handlePopRoute();
+          await _settle(tester);
+          expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
+        },
+      ),
+      ('another page on a computer', _desk, _openOther),
+    ]) {
+      testWidgets('$how keeps the number', (tester) async {
+        final backend = await _openNative(tester, size: size);
+        await tester.enterText(_typed('Estimate'), '42');
+        await leave(tester);
+        expect(tester.takeException(), isNull);
+        expect(_saved(backend)['Estimate'], 42);
+        expect(_saved(backend)['tags'], ['ui']);
+      });
+
+      testWidgets('$how keeps the tag', (tester) async {
+        final backend = await _openNative(tester, size: size);
+        await tester.enterText(find.widgetWithText(TextField, 'Add tag'), 'idea');
+        await leave(tester);
+        expect(tester.takeException(), isNull);
+        expect(_saved(backend)['tags'], ['ui', 'idea']);
+      });
+    }
+
+    testWidgets('an emptied value is taken out', (tester) async {
+      final backend = await _openNative(tester);
+      await tester.enterText(_typed('Estimate'), '');
+      await _openOther(tester);
+      expect(_saved(backend).containsKey('Estimate'), isFalse);
+    });
+
+    testWidgets('text that isn’t a number says so, and the value stays', (tester) async {
+      final backend = await _openNative(tester);
+      await tester.enterText(_typed('Estimate'), '4x');
+      await _openOther(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Couldn’t change Estimate. “4x” isn’t a number.'), findsOneWidget);
+      expect(backend.saveTries, isEmpty);
+    });
+
+    testWidgets('a refused value says why', (tester) async {
+      final backend = await _openNative(tester);
+      await tester.enterText(_typed('Estimate'), '42');
+      backend.propertyRefusal = 'This page’s details can’t be read.';
+      await _openOther(tester);
+      expect(
+        find.text('Couldn’t change Estimate. This page’s details can’t be read.'),
+        findsOneWidget,
+      );
+      expect(backend.saveTries, isEmpty);
+    });
+
+    // Written another way, 1 is still the number saved.
+    for (final same in ['1', ' 1 ', '1.0']) {
+      testWidgets('“$same” over 1 saves nothing', (tester) async {
+        final backend = await _openNative(tester);
+        await tester.enterText(_typed('Estimate'), same);
+        await _openOther(tester);
+        expect(backend.saveTries, isEmpty);
+      });
+    }
+
+    testWidgets('a save that fails keeps the value for the page to open on', (tester) async {
+      final backend = await _openNative(tester);
+      backend.saveFails = const BridgeError(code: 'IO', message: 'The disk is full.');
+      await tester.enterText(_typed('Estimate'), '42');
+      await _openOther(tester);
+      expect(find.textContaining('Couldn’t save “Native app”.'), findsOneWidget);
+
+      backend.saveFails = null;
+      await shellWorkspace(tester).openPage(_native, 'Native app');
+      await _settle(tester);
+      expect(tester.widget<TextField>(_typed('Estimate')).controller!.text, '42');
+      expect(_saved(backend)['Estimate'], 42);
+    });
+
+    testWidgets('a window made as narrow as a phone keeps it', (tester) async {
+      final backend = await _openNative(tester);
+      await tester.enterText(_typed('Estimate'), '42');
+      tester.view.physicalSize = _phone;
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(_saved(backend)['Estimate'], 42);
+    });
+
+    testWidgets('a page deleted elsewhere puts it in the copy', (tester) async {
+      final backend = await _openNative(tester);
+      await tester.enterText(_typed('Estimate'), '42');
+      backend.pages['local']!.remove(_native);
+      await _openOther(tester);
+      expect(backend.saveTries, [(_native, 'rev-0')]);
+      expect(find.textContaining('What you typed was kept as a copy.'), findsOneWidget);
+    });
+
+    testWidgets('removing the property doesn’t bring it back', (tester) async {
+      final backend = await _openNative(tester, size: _phone);
+      await tester.enterText(_typed('Estimate'), '42');
+      await _tap(tester, find.bySemanticsLabel('Remove Estimate'));
+      expect(_typed('Estimate'), findsNothing);
+      await _settle(tester);
+      await _openOther(tester);
+      expect(tester.takeException(), isNull);
+      expect(_saved(backend).containsKey('Estimate'), isFalse);
+    });
+
+    testWidgets('a hidden app saves it, and the field stays open', (tester) async {
+      final backend = await _openNative(tester, size: _phone);
+      await tester.enterText(_typed('Estimate'), '42');
+      addTearDown(
+        () => tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.idle();
+      expect(_saved(backend)['Estimate'], 42);
+      expect(tester.widget<TextField>(_typed('Estimate')).focusNode!.hasFocus, isTrue);
+    });
+
+    testWidgets('the header scrolled away and back loses nothing', (tester) async {
+      final backend = await _openNative(tester, lines: 200);
+      await tester.enterText(_typed('Estimate'), '01');
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.pumpAndSettle();
+      final page = find.byType(EditorView);
+      await tester.drag(page, const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.byType(PropertyBar), findsNothing);
+      await tester.drag(page, const Offset(0, 8000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(PropertyBar), findsOneWidget);
+      expect(backend.saveTries, isEmpty);
+    });
+  });
+
+  // The page as another app left it, with Estimate at 5.
+  Future<void> changedElsewhere(WidgetTester tester, FakeBackend backend) async {
+    backend
+      ..properties[_native]!['Estimate'] = 5
+      ..revs[_native] = 'rev-elsewhere'
+      ..eventSink.add(AppEvent(name: 'vault-changed', payload: jsonEncode([_native])));
+    await _settle(tester);
+  }
+
+  testWidgets('a value changed elsewhere shows in a field pressed but not typed in', (
+    tester,
+  ) async {
+    final backend = await _openNative(tester);
+    await _tap(tester, _typed('Estimate'));
+    await changedElsewhere(tester, backend);
+    expect(tester.widget<TextField>(_typed('Estimate')).controller!.text, '5');
+    await _openOther(tester);
+    expect(backend.saveTries, isEmpty);
+  });
+
+  testWidgets('a value changed elsewhere leaves what is being typed', (tester) async {
+    final backend = await _openNative(tester);
+    await tester.enterText(_typed('Estimate'), '42');
+    await changedElsewhere(tester, backend);
+    expect(tester.widget<TextField>(_typed('Estimate')).controller!.text, '42');
   });
 
   group('adding and removing', () {

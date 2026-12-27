@@ -300,10 +300,10 @@ class _PageBodyState extends State<PageBody> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CopyNotice(
-          saving: _saver.state,
-          onOpenCopy: (copy) =>
-              widget.onOpenPage?.call(copy, conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here),
+          copy: _saver.copy,
+          onOpenCopy: _openCopy,
           onCompare: editable ? _compare : null,
+          onDismiss: _copyDealtWith,
         ),
         if (conflicts != null && copyOf != null)
           CopyOfNotice(
@@ -314,6 +314,16 @@ class _PageBodyState extends State<PageBody> {
           ),
       ],
     );
+  }
+
+  void _copyDealtWith() => _saver.copy.value = null;
+
+  // Opens the copy, with what was typed last: a deleted page's text is saved there.
+  Future<void> _openCopy(String copy) async {
+    await _saver.flush();
+    if (!mounted) return;
+    _copyDealtWith();
+    widget.onOpenPage?.call(copy, widget.conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here);
   }
 
   // Compare with original… opened this page to compare it with a copy.
@@ -345,7 +355,7 @@ class _PageBodyState extends State<PageBody> {
           await backend.keepTheirs(path, rev, copy, copyRev);
           return backend.readPage(path);
         });
-        if (_saver.state.value is SaveConflict) _saver.state.value = const SaveIdle();
+        if (_saver.copy.value?.path == copy) _copyDealtWith();
         await widget.conflicts?.binned(copy);
         widget.notices?.say(
           side == KeptSide.mine ? 'Kept your version.' : 'Kept the page as it was.',

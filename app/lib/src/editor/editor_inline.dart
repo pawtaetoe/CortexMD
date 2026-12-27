@@ -54,12 +54,28 @@ extension EditorInline on EditorController {
     final scheme = Uri.tryParse(url)?.scheme.toLowerCase();
     if (url.isNotEmpty && !const {'http', 'https', 'mailto'}.contains(scheme)) return false;
     final edit = Edit(_doc);
-    // Any link on it goes first (markRange takes a mark off text that all has it).
-    if (_hasMark(range, 'link')) markRange(edit, range, const Mark('link'));
-    if (url.isNotEmpty) markRange(edit, range, Mark('link', {'href': url}));
+    markRange(edit, range, Mark('link', {'href': url}), remove: url.isEmpty);
     _commit(edit, EditKind.other, selection, selection);
     return true;
   }
+
+  // The addresses the selected text links to, each once.
+  Set<String> selectionLinks() {
+    final range = _range();
+    if (range == null || _collapsed(range)) return const {};
+    return {
+      for (var at = range.startLine; at <= range.endLine; at++)
+        if (_doc[at] case final line when line.isText)
+          for (final run in _selectedPart(range, at, line).runs)
+            for (final mark in run.marks)
+              if (mark.type == 'link') mark.attrs?['href'] as String? ?? '',
+    };
+  }
+
+  Inline _selectedPart(OrderedRange range, int at, Line line) => line.inline.slice(
+    at == range.startLine ? range.startOffset : 0,
+    at == range.endLine ? range.endOffset : line.length,
+  );
 
   bool _hasMark(OrderedRange range, String type) {
     for (var at = range.startLine; at <= range.endLine; at++) {

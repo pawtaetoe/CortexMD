@@ -130,12 +130,15 @@ class TagsField extends StatefulWidget {
     super.key,
     required this.tags,
     required this.onChanged,
+    this.onLeft,
     this.autofocus = false,
     this.focusNode,
   });
 
   final List<String> tags;
   final ValueChanged<List<String>> onChanged;
+  // Told of the tags as the field goes with one still typed in it; the tree is locked then.
+  final ValueChanged<List<String>>? onLeft;
   final bool autofocus;
   // The field's focus, for the page menu to put the keyboard there; its own by default.
   final FocusNode? focusNode;
@@ -147,11 +150,13 @@ class TagsField extends StatefulWidget {
 class _TagsFieldState extends State<TagsField> {
   final _text = TextEditingController();
   late final _focus = (widget.focusNode ?? FocusNode())..onKeyEvent = _key;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     _focus.addListener(_left);
+    _lifecycle = AppLifecycleListener(onHide: _add);
   }
 
   void _left() {
@@ -160,6 +165,9 @@ class _TagsFieldState extends State<TagsField> {
 
   @override
   void dispose() {
+    final tags = _with(_text.text.split(','));
+    if (tags.length != _tags.length) widget.onLeft?.call(tags);
+    _lifecycle.dispose();
     _text.dispose();
     _focus.removeListener(_left);
     if (widget.focusNode == null) _focus.dispose();
@@ -198,13 +206,19 @@ class _TagsFieldState extends State<TagsField> {
   void _add({bool all = true}) {
     final parts = _text.text.split(',');
     final rest = all ? '' : parts.removeLast();
+    final tags = _with(parts);
+    _text.text = rest;
+    if (tags.length != _tags.length) _change(tags);
+  }
+
+  // The tags, then those of `typed` that are new.
+  List<String> _with(List<String> typed) {
     final tags = [..._tags];
-    for (final part in parts) {
+    for (final part in typed) {
       final tag = part.trim();
       if (tag.isNotEmpty && !tags.contains(tag)) tags.add(tag);
     }
-    _text.text = rest;
-    if (tags.length != _tags.length) _change(tags);
+    return tags;
   }
 
   void _remove(int at) {
@@ -371,6 +385,12 @@ Future<void> showChoices(
   if (onEditChoices != null) MenuEntry('Edit choices…', onEditChoices),
 ]);
 
+// `text` with the caret after it, for a field whose value changed elsewhere.
+TextEditingValue textAtEnd(String text) => TextEditingValue(
+  text: text,
+  selection: TextSelection.collapsed(offset: text.length),
+);
+
 // A text, number or URL value typed in place; kept on Enter or on leaving the field. A number
 // that doesn't read as one isn't kept, and `onProblem` says why, then null once the text is
 // back to the saved value.
@@ -382,6 +402,7 @@ class TypedField extends StatefulWidget {
     required this.type,
     required this.onChanged,
     required this.onProblem,
+    this.onLeft,
     this.autofocus = false,
     this.focusNode,
   });
@@ -391,6 +412,8 @@ class TypedField extends StatefulWidget {
   final PropertyType type;
   final ValueChanged<Object?> onChanged;
   final ValueChanged<String?> onProblem;
+  // Told what was typed and not kept yet as the field goes; the tree is locked then.
+  final ValueChanged<Typed>? onLeft;
   final bool autofocus;
   final FocusNode? focusNode;
 
@@ -401,22 +424,27 @@ class TypedField extends StatefulWidget {
 class _TypedFieldState extends State<TypedField> {
   late final _text = TextEditingController(text: widget.value);
   late final _focus = widget.focusNode ?? FocusNode();
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     _focus.addListener(_left);
+    _lifecycle = AppLifecycleListener(onHide: _keep);
   }
 
   // A value changed elsewhere shows, unless it is being typed over.
   @override
   void didUpdateWidget(TypedField old) {
     super.didUpdateWidget(old);
-    if (widget.value != old.value && !_focus.hasFocus) _text.text = widget.value;
+    if (widget.value == old.value || (_focus.hasFocus && _text.text != old.value)) return;
+    _text.value = textAtEnd(widget.value);
   }
 
   @override
   void dispose() {
+    if (_typed() case final typed?) widget.onLeft?.call(typed);
+    _lifecycle.dispose();
     _focus.removeListener(_left);
     if (widget.focusNode == null) _focus.dispose();
     _text.dispose();
@@ -428,12 +456,21 @@ class _TypedFieldState extends State<TypedField> {
   }
 
   void _keep() {
+    final typed = _typed();
+    if (typed == null || typed.problem != null) return widget.onProblem(typed?.problem);
+    widget.onChanged(typed.value);
+  }
+
+  // What was typed over the saved value; null when it stands for the same.
+  Typed? _typed() {
     final text = _text.text.trim();
-    if (text == widget.value.trim()) return widget.onProblem(null);
-    if (text.isEmpty) return widget.onChanged(null);
-    if (widget.type != PropertyType.number) return widget.onChanged(text);
-    final number = numberOf(text);
-    number == null ? widget.onProblem('“$text” isn’t a number.') : widget.onChanged(number);
+    final saved = widget.value.trim();
+    if (text == saved) return null;
+    if (widget.type != PropertyType.number) {
+      return (value: text.isEmpty ? null : text, problem: null);
+    }
+    final typed = typedNumber(text);
+    return typed.value != null && typed.value == numberOf(saved) ? null : typed;
   }
 
   @override

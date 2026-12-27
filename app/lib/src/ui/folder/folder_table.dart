@@ -4,6 +4,7 @@
 // yes/no as a box, a date or time in the picker, a relation's pages from the page picker, the
 // rest as text (tags split at commas, a number column numbers only, "Link a page" to make it
 // a relation). Enter keeps an edit, Esc drops it.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_paths.dart';
+import '../../state/page_views.dart';
 import '../kit/app_scroll.dart';
 import '../kit/list_motion.dart';
 import '../page/property_editor.dart';
@@ -52,11 +54,33 @@ class _FolderTableState extends State<FolderTable> {
   late final _motion = ListMotion(extentOf: (_) => _extent);
   var _extent = _rowHeight;
   final _columns = ScrollController();
+  // The whole table is going, as when its page is left, rather than one row or column.
+  var _leaving = false;
+
+  @override
+  void activate() {
+    super.activate();
+    _leaving = false;
+  }
+
+  @override
+  void deactivate() {
+    _leaving = true;
+    super.deactivate();
+  }
 
   @override
   void dispose() {
     _columns.dispose();
     super.dispose();
+  }
+
+  // What was still typed in a cell that went is kept, once the tree, locked as cells go, can
+  // redraw. Not in a row or column taken out. Another layout takes columns out before the table
+  // has faded.
+  void _cellLeft(FolderRow row, String column, Typed typed) {
+    if (!_leaving && folder.layout == PageMode.table) return;
+    scheduleMicrotask(() => folder.editTyped(row, column, typed));
   }
 
   FolderState get folder => widget.folder;
@@ -117,6 +141,7 @@ class _FolderTableState extends State<FolderTable> {
                                 columns: columns,
                                 folder: folder,
                                 links: links,
+                                onLeft: _cellLeft,
                               ),
                             ),
                           ),
@@ -286,12 +311,19 @@ class _Header extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.row, required this.columns, required this.folder, required this.links});
+  const _Row({
+    required this.row,
+    required this.columns,
+    required this.folder,
+    required this.links,
+    required this.onLeft,
+  });
 
   final FolderRow row;
   final List<String> columns;
   final FolderState folder;
   final FolderLinks links;
+  final CellLeft onLeft;
 
   @override
   Widget build(BuildContext context) {
@@ -330,13 +362,21 @@ class _Row extends StatelessWidget {
           for (final key in columns)
             SizedBox(
               width: _cellWidth,
-              child: FolderCell(row: row, column: key, folder: folder, links: links),
+              child: FolderCell(
+                row: row,
+                column: key,
+                folder: folder,
+                links: links,
+                onLeft: onLeft,
+              ),
             ),
         ],
       ),
     );
   }
 }
+
+typedef CellLeft = void Function(FolderRow row, String column, Typed typed);
 
 // One property of a row, edited in place.
 class FolderCell extends StatefulWidget {
@@ -346,12 +386,15 @@ class FolderCell extends StatefulWidget {
     required this.column,
     required this.folder,
     required this.links,
+    required this.onLeft,
   });
 
   final FolderRow row;
   final String column;
   final FolderState folder;
   final FolderLinks links;
+  // Told what was typed and not kept yet as the cell goes; the tree is locked then.
+  final CellLeft onLeft;
 
   @override
   State<FolderCell> createState() => _FolderCellState();
@@ -366,8 +409,12 @@ class _FolderCellState extends State<FolderCell> {
 
   CellKind get _kind => kindOf(widget.row, widget.column, _defined);
 
+  // The text the edit under way began with.
+  var _before = '';
+
   @override
   void dispose() {
+    if (_typed() case final typed?) widget.onLeft(widget.row, widget.column, typed);
     _editing?.dispose();
     super.dispose();
   }
@@ -376,6 +423,7 @@ class _FolderCellState extends State<FolderCell> {
     final text = _kind == CellKind.tags
         ? tagsOf(widget.row.properties).join(', ')
         : cellText(_value);
+    _before = text;
     setState(() {
       _editing = TextEditingController(text: text)
         ..selection = TextSelection(baseOffset: 0, extentOffset: text.length);
@@ -387,31 +435,34 @@ class _FolderCellState extends State<FolderCell> {
     setState(() => _editing = null);
   }
 
-  // Keeps the text typed as the column's kind of value.
+  // Keeps the text typed; a cell whose text can't be goes back and says why.
   void _keep() {
-    final text = _editing!.text.trim();
-    final Object? value;
+    final typed = _typed();
+    _stop();
+    if (typed != null) widget.folder.editTyped(widget.row, widget.column, typed);
+  }
+
+  // The text typed as the column's kind of value; null when nothing changed.
+  Typed? _typed() {
+    final text = _editing?.text.trim();
+    if (text == null || text == _before.trim()) return null;
     if (_kind == CellKind.tags) {
       final tags = [
         for (final tag in text.split(','))
           if (tag.trim().isNotEmpty) tag.trim(),
       ];
-      value = tags.isEmpty ? null : tags;
-    } else if (_kind == CellKind.number && text.isNotEmpty) {
-      // A number column keeps numbers only; the cell goes back and says why.
-      value = numberOf(text);
-      if (value == null) {
-        _stop();
-        widget.folder.failure.value =
-            'Couldn’t change ${columnLabel(widget.column)} of “${widget.row.title}”. '
-            '“$text” isn’t a number.';
-        return;
-      }
-    } else {
-      value = typedValue(text, _value);
+      return (value: tags.isEmpty ? null : tags, problem: null);
     }
-    _stop();
-    if (value != _value) widget.folder.edit(widget.row, widget.column, value);
+    final typed = _kind == CellKind.number
+        ? typedNumber(text)
+        : (value: typedValue(text, _value), problem: null);
+    return typed.problem == null && typed.value == _value ? null : typed;
+  }
+
+  // Leaving the cell keeps the edit, as in the property bar; not for another window.
+  void _focusMoved(bool inside) {
+    final app = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (!inside && _editing != null && app == AppLifecycleState.resumed) _keep();
   }
 
   // A date or time is picked, never typed; Clear empties it.
@@ -479,34 +530,40 @@ class _FolderCellState extends State<FolderCell> {
       final line = BorderSide(color: palette.focus);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
-        child: TextField(
-          controller: editing,
-          autofocus: true,
-          onSubmitted: (_) => _keep(),
-          onTapOutside: (_) => _keep(),
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: label,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-            suffixIcon: _kind == CellKind.text
-                ? Tooltip(
-                    message: 'Link a page',
-                    child: TapRegion(
-                      // Pressing it leaves the edit to the picker, not to a tap outside.
-                      groupId: EditableText,
-                      child: Pressable(
-                        onPressed: _link,
-                        label: 'Link a page',
-                        padding: const EdgeInsets.all(Space.xs),
-                        child: Icon(Icons.link, size: 15, color: palette.muted),
+        // Hears the focus leave the field and its button both.
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: _focusMoved,
+          child: TextField(
+            controller: editing,
+            autofocus: true,
+            onSubmitted: (_) => _keep(),
+            onTapOutside: (_) => _keep(),
+            style: TextStyle(fontSize: Font.ui, color: palette.text),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: label,
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+              suffixIcon: _kind == CellKind.text
+                  ? Tooltip(
+                      message: 'Link a page',
+                      child: TapRegion(
+                        // Pressing it leaves the edit to the picker, not to a tap outside.
+                        groupId: EditableText,
+                        child: Pressable(
+                          onPressed: _link,
+                          label: 'Link a page',
+                          padding: const EdgeInsets.all(Space.xs),
+                          child: Icon(Icons.link, size: 15, color: palette.muted),
+                        ),
                       ),
-                    ),
-                  )
-                : null,
-            suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-            border: OutlineInputBorder(borderSide: line),
-            focusedBorder: OutlineInputBorder(borderSide: line),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+              border: OutlineInputBorder(borderSide: line),
+              focusedBorder: OutlineInputBorder(borderSide: line),
+            ),
           ),
         ),
       );

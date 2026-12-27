@@ -60,7 +60,6 @@ import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
-import 'unsaved_text.dart';
 import 'updates.dart';
 import 'vault_notices.dart';
 
@@ -86,7 +85,9 @@ abstract class _WorkspaceCore {
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
-    pages.unsaved.onLateSave = _savedLate;
+    pages.unsaved
+      ..onLateSave = _savedLate
+      ..onLeftCopy = _leftCopy;
     dayClock.addListener(_dayChanged);
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
@@ -482,16 +483,25 @@ abstract class _WorkspaceCore {
   void _savedLate(UnsavedEdit edit, KeptCopy? copy) {
     final name = unsavedName(edit.path, edit.title);
     if (copy == null) return notices.say('Saved “$name”.');
-    notices.say(
-      copy.deleted
-          ? '“$name” was deleted elsewhere. What you typed was kept as a copy.'
-          : '“$name” changed elsewhere before your text could be saved. Your version was kept as '
-                'a copy.',
-      tone: NoticeTone.error,
-      actionLabel: 'Open copy',
-      action: () => openPage(copy.path, conflicts.titleOf(copy.path)),
-    );
+    _sayCopied(name, copy, changed: 'before your text could be saved');
   }
+
+  // A page was left before its notice of a copy could be seen.
+  void _leftCopy(String path, String? title, KeptCopy copy) => _sayCopied(
+    unsavedName(path, title),
+    copy,
+    changed: 'while you were typing, and the changes overlapped',
+  );
+
+  // `changed` says when the page changed elsewhere, if it wasn't deleted.
+  void _sayCopied(String name, KeptCopy copy, {required String changed}) => notices.say(
+    copy.deleted
+        ? '“$name” was deleted elsewhere. What you typed was kept as a copy.'
+        : '“$name” changed elsewhere $changed. Your version was kept as a copy.',
+    tone: NoticeTone.error,
+    actionLabel: 'Open copy',
+    action: () => openPage(copy.path, conflicts.titleOf(copy.path)),
+  );
 
   String _sideName(String side) => sidebar.section(side)?.name ?? side;
 

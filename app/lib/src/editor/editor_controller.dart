@@ -913,9 +913,12 @@ class EditorController {
   }
 
   // Shows `next` (the note as another app or a merge left it) in place of the document,
-  // the caret kept at the same line and offset as far as they still exist. Not undoable.
+  // the caret kept at the same line and offset as far as they still exist. Not undoable. An
+  // open link box stays, with what is typed in it, over the same text where that still is.
   void replaceDocument(EditorDocument next) {
     final range = _range();
+    final linking = panel.value is LinkPanel;
+    final linked = linking && range != null ? selectionIn(next, _doc, range) : null;
     // Folds stay on their headings by key.
     final folds = _foldKeys();
     _doc = next;
@@ -925,7 +928,7 @@ class EditorController {
       ..addAll(foldedLines(next, folds));
     _blocks = null;
     closeMenu();
-    panel.value = null;
+    if (!linking) panel.value = null;
     _shapes = shapesOf(next, _open, folded: _folded);
     _shown = _shownOf(_shapes);
     _history.clear();
@@ -939,10 +942,11 @@ class EditorController {
           : next.textLineFrom(at, -1);
       _selection = line < 0
           ? null
-          : DocSelection.collapsed(
-              DocPosition(next[line].id, range.startOffset.clamp(0, next[line].length)),
-            );
-      if (_selection != null) _focusOnMount = _selection!.base.line;
+          : linked ??
+                DocSelection.collapsed(
+                  DocPosition(next[line].id, range.startOffset.clamp(0, next[line].length)),
+                );
+      if (_selection != null && !linking) _focusOnMount = _selection!.base.line;
     }
     layout.value++;
   }

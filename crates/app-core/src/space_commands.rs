@@ -238,12 +238,13 @@ impl App {
         Ok(())
     }
 
-    // Deletes the space on the server; it then closes here as any space no longer listed does.
+    // Deletes the space on the server, then here.
     pub async fn delete_space(&self, slug: String) -> CommandResult<()> {
         let path = route(&self.spaces, &slug, "")?;
         let session = session(&self.server).await?;
         let api = self.server.api();
         api.delete(&session, &path).await.map_err(space_failed)?;
+        self.spaces.deleted(&slug).await;
         self.spaces.refresh().await.map_err(failed)
     }
 

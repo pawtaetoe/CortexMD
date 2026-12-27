@@ -101,6 +101,13 @@ pub struct SpaceRecord {
     // The user's own shared pages, for their badges offline too.
     #[serde(default)]
     pub pages: Vec<SharedPage>,
+    // The server's marker of the list these roots are from. A server that doesn't know it was
+    // restored to a time before that list. None from one without markers.
+    #[serde(default)]
+    pub marker: Option<String>,
+    // The vault ids of the roots kept here though the server no longer lists them.
+    #[serde(default)]
+    pub gone: Vec<String>,
 }
 
 impl SpaceRecord {
@@ -136,6 +143,30 @@ impl SpaceRecord {
         gone
     }
 
+    // Keeps the roots `gone` of the older record `before` in this one. The marker stays the older
+    // one, so the next list is compared with the time they were still there.
+    pub fn keep_gone(&mut self, before: &Self, gone: Self) {
+        self.marker.clone_from(&before.marker);
+        self.gone = gone
+            .places()
+            .into_iter()
+            .map(|place| place.vault_id)
+            .collect();
+        self.spaces.extend(gone.spaces);
+        self.shared.extend(gone.shared);
+    }
+
+    // Drops the root with `vault_id`.
+    pub fn drop_root(&mut self, vault_id: &str) {
+        self.spaces.retain(|kept| kept.vault_id != vault_id);
+        self.shared.retain(|kept| kept.vault_id != vault_id);
+        self.gone.retain(|gone| gone != vault_id);
+    }
+
+    pub fn place(&self, side: &Side) -> Option<RootPlace> {
+        self.places().into_iter().find(|place| place.side == *side)
+    }
+
     // Every root, spaces first.
     pub fn places(&self) -> Vec<RootPlace> {
         let spaces = self.spaces.iter().map(KeptSpace::place);
@@ -162,6 +193,11 @@ fn valid_share_vault(vault_id: &str) -> bool {
 #[derive(Deserialize)]
 pub struct Listed {
     pub vaults: Vec<ListedVault>,
+    pub marker: Option<String>,
+    // Whether the server knows the marker it was asked about, so a root it no longer lists was
+    // taken away rather than lost. Older servers don't say.
+    #[serde(default)]
+    pub marker_known: bool,
 }
 
 #[derive(Deserialize)]

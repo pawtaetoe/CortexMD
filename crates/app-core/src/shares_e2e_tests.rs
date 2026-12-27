@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use vault_core::{Actor, ActorKind, VaultPath};
+use vault_core::{Actor, ActorKind, HeldAnswer, VaultPath};
 
 use crate::lock;
 use crate::server_copies::root_folder;
@@ -245,6 +245,59 @@ async fn a_sub_page_is_shared_synced_suspended_and_ended() {
     assert!(!root_folder(bob.dir.path(), &root_vault).exists());
 
     for each in [&alice, &bob, &carol] {
+        each.manager.stop();
+    }
+}
+
+// The server is restored from a backup made before the page was shared. A guest has no vault of
+// their own that could show it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_page_a_restored_server_lost_stays_with_a_guest_until_answered() {
+    let server = serve().await;
+    let alice = device(&server, "alice", "laptop").await;
+    let page = VaultPath::parse(ACME).unwrap();
+    on_owner(&server, move |vault| {
+        let saved = vault.save(&page, ACME_TEXT.as_bytes(), None, &owner());
+        saved.unwrap()
+    })
+    .await;
+    let route = format!("/api/v1/vaults/{}/shares?path={ACME}", owner_vault(&server));
+    let to_carol = json!({ "email": "carol@example.com", "level": "edit" });
+    let session = alice.session().await;
+    let added: Value = alice
+        .link
+        .api()
+        .put(&session, &route, &to_carol)
+        .await
+        .unwrap();
+    let carol = device(&server, added["share"]["user"].as_str().unwrap(), "tablet").await;
+    carol.manager.refresh().await.unwrap();
+    carol.sync_shared().await;
+
+    let data = cortex_server::config::DataDir::new(server.dir.path());
+    let db = cortex_server::db::ServerDb::open(&data.server_db()).unwrap();
+    db.conn()
+        .execute_batch(
+            "DELETE FROM shares;
+             DELETE FROM list_markers WHERE id = (SELECT MAX(id) FROM list_markers);",
+        )
+        .unwrap();
+    for _ in 0..2 {
+        carol.manager.refresh().await.unwrap();
+        assert!(carol.shared_text("acme.md").await.is_some());
+    }
+    let asked = lock(&carol.heard).iter().any(
+        |event| matches!(event, SpaceEvent::Held(held) if held.gone && held.side == acme() && held.pages == 1),
+    );
+    assert!(asked);
+
+    let side = acme();
+    let answered = carol.manager.answer_gone(&side, 1, HeldAnswer::Keep).await;
+    assert!(answered.unwrap());
+    assert!(carol.shared().is_none());
+    let kept = carol.dir.path().join("orphaned/shared/acme/acme.md");
+    assert!(kept.is_file());
+    for each in [&alice, &carol] {
         each.manager.stop();
     }
 }

@@ -16,9 +16,10 @@ use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
-use vault_core::{HeldAnswer, VaultPath, VaultService};
+use vault_core::{ErrorCode, HeldAnswer, VaultPath, VaultService, unconfirmed_files};
 
 use crate::account_commands::segment;
+use crate::commands::{CommandError, CommandResult};
 use crate::held_removals::{HeldRemovals, went_back};
 use crate::left_edits::LeftEdits;
 use crate::lock;
@@ -39,6 +40,8 @@ pub const AGENT_ACCESS: [&str; 3] = ["read_write", "read_only", "none"];
 // Spaces let members' agents read and write until the owner says otherwise (docs/06 §4).
 pub(crate) const DEFAULT_AGENTS: &str = "read_write";
 pub(crate) const AGENTS_NONE: &str = "none";
+// Where a copy keeps its state, history and index.
+const CORTEX_FOLDER: &str = ".cortex";
 
 // A space as the webview lists it. `role` is `owner`, `editor` or `viewer`; `agents` is
 // `read_write`, `read_only` or `none`; `repos` its linked GitHub repositories, `owner/name`,
@@ -273,10 +276,7 @@ impl SpaceManager {
 
     // The server's vault id of the space or share root `side`.
     pub fn vault_of(&self, side: &Side) -> Option<String> {
-        let record = lock(&self.record);
-        let places = record.places();
-        let place = places.into_iter().find(|place| place.side == *side)?;
-        Some(place.vault_id)
+        Some(lock(&self.record).place(side)?.vault_id)
     }
 
     // The space or share root with `vault_id`.
@@ -392,12 +392,17 @@ impl SpaceManager {
                 return Ok(());
             }
         };
-        let listed: Listed = self.link.api().get(&session, "/api/v1/vaults").await?;
+        let mut record = lock(&self.record).clone();
+        let ours = record.belongs_to(&session.url, &session.user);
+        let route = match record.marker.as_deref().filter(|_| ours) {
+            Some(marker) => format!("/api/v1/vaults?marker={}", segment(marker)),
+            None => "/api/v1/vaults".to_owned(),
+        };
+        let listed: Listed = self.link.api().get(&session, &route).await?;
         let personal = listed.vaults.iter().find(|vault| vault.is_personal());
         let personal = personal.map(|vault| vault.vault_id.clone());
         self.orphans.set_has_personal(personal.is_some());
-        let mut record = lock(&self.record).clone();
-        if !record.belongs_to(&session.url, &session.user) {
+        if !ours {
             // Another server or user: its roots close, their folders left as they are.
             self.close_open().await;
             record = SpaceRecord {
@@ -409,6 +414,7 @@ impl SpaceManager {
         let mut next = SpaceRecord {
             url: session.url.clone(),
             user: session.user.clone(),
+            marker: listed.marker,
             ..SpaceRecord::default()
         };
         for vault in listed.vaults {
@@ -428,9 +434,11 @@ impl SpaceManager {
                 .unwrap_or_else(|| record.pages.clone());
         }
         let gone = record.not_in(&next);
-        if self.may_be_lost(&session, personal, &gone).await {
-            next.spaces.extend(gone.spaces);
-            next.shared.extend(gone.shared);
+        if self
+            .may_be_lost(&session, personal, &gone, listed.marker_known)
+            .await
+        {
+            next.keep_gone(&record, gone);
         } else {
             for gone in gone.places() {
                 self.remove(&gone, None).await;
@@ -468,14 +476,16 @@ impl SpaceManager {
     }
 
     // Whether the roots of `gone`, no longer listed, are to stay for now:
-    // - The server went back, so they may be lost there: the window asks about each.
-    // - It didn't say whether it did, so the next refresh sees to them.
-    // `personal` is the user's own vault, which tells; a guest has none.
+    // - They may be lost on the server, so the window asks about each. Only a server that knows
+    //   the last list's marker (`marker_known`) took them away; an older one can't tell.
+    // - The user's own vault `personal` went back alone, which asks too. A guest has none.
+    // - That vault's copy isn't open to tell, so the next refresh sees to them.
     async fn may_be_lost(
         &self,
         session: &Session,
         personal: Option<String>,
         gone: &SpaceRecord,
+        marker_known: bool,
     ) -> bool {
         let places = gone.places();
         if places.is_empty() {
@@ -486,21 +496,23 @@ impl SpaceManager {
             }
             return false;
         }
-        let Some(vault_id) = personal else {
-            return false;
-        };
-        let target = SyncTarget {
-            url: session.url.clone(),
-            token: session.token.clone(),
-            user: session.user.clone(),
-            vault_id,
-        };
-        match went_back(&self.link, self.orphans.personal(), target).await {
-            Ok(false) => return false,
-            Ok(true) => {}
-            Err(error) => {
-                eprintln!("Left spaces the server no longer lists for now: {error}");
-                return true;
+        if marker_known {
+            let Some(vault_id) = personal else {
+                return false;
+            };
+            let target = SyncTarget {
+                url: session.url.clone(),
+                token: session.token.clone(),
+                user: session.user.clone(),
+                vault_id,
+            };
+            match went_back(&self.link, self.orphans.personal(), target).await {
+                Ok(false) => return false,
+                Ok(true) => {}
+                Err(error) => {
+                    eprintln!("Left spaces the server no longer lists for now: {error}");
+                    return true;
+                }
             }
         }
         let data_dir = self.data_dir.clone();
@@ -544,31 +556,67 @@ impl SpaceManager {
     }
 
     // Carries out the user's answer about the whole root `side` of `count` files: its files are
-    // kept in the user's own pages (`orphans`) or deleted, and it goes from the list. Returns
-    // whether it is one the window was asked about.
-    pub async fn answer_gone(&self, side: &Side, count: usize, answer: HeldAnswer) -> bool {
+    // kept in the user's own pages (`orphans`), or only its unsynced edits, and it goes from the
+    // list. When some couldn't be kept, it stays as it is and asks on. Returns whether it is one
+    // the window was asked about.
+    pub async fn answer_gone(
+        &self,
+        side: &Side,
+        count: usize,
+        answer: HeldAnswer,
+    ) -> CommandResult<bool> {
         let _changing = self.changing.lock().await;
         let asked = lock(&self.gone).get(side).map(HeldRemovals::count);
         match asked {
-            None => return false,
-            Some(asked) if asked != count => return true,
+            None => return Ok(false),
+            Some(asked) if asked != count => return Ok(true),
             Some(_) => {}
         }
-        let mut next = lock(&self.record).clone();
-        if let Some(place) = next.places().into_iter().find(|place| place.side == *side) {
-            self.remove(&place, Some(answer)).await;
-            next.spaces.retain(|kept| kept.vault_id != place.vault_id);
-            next.shared.retain(|kept| kept.vault_id != place.vault_id);
+        let place = lock(&self.record).place(side);
+        if let Some(place) = place
+            && !self.remove(&place, Some(answer)).await
+        {
+            // It was closed to be read.
+            self.refresh_soon();
+            let message = format!(
+                "Couldn't copy every page of “{}”, so nothing was removed. Check that this device has free space, then try again.",
+                place.name
+            );
+            return Err(CommandError::new(ErrorCode::Internal, message));
         }
+        self.forget(side);
+        Ok(true)
+    }
+
+    // The user deleted the space `slug` on the server: it goes here as one no longer listed does,
+    // with no question, whatever the server can tell of it.
+    pub async fn deleted(&self, slug: &str) {
+        let _changing = self.changing.lock().await;
+        let side = Side::Space(slug.to_owned());
+        let place = lock(&self.record).place(&side);
+        if let Some(place) = place {
+            self.remove(&place, None).await;
+            self.forget(&side);
+        }
+    }
+
+    // Takes the root `side` off the list, and any question about it.
+    fn forget(&self, side: &Side) {
+        let next = {
+            let mut record = lock(&self.record);
+            if let Some(place) = record.place(side) {
+                record.drop_root(&place.vault_id);
+            }
+            record.clone()
+        };
         self.keep(&next);
-        *lock(&self.record) = next.clone();
-        lock(&self.gone).remove(side);
-        (self.notify)(SpaceEvent::Held(HeldRemovals::none(side.clone())));
+        if lock(&self.gone).remove(side).is_some() {
+            (self.notify)(SpaceEvent::Held(HeldRemovals::none(side.clone())));
+        }
         (self.notify)(match side {
             Side::Shared(_) => SpaceEvent::SharedListed(shared_of(&next)),
             _ => SpaceEvent::Listed(spaces_of(&next)),
         });
-        true
     }
 
     // `GET /api/v1/vaults/<personal>/shared-pages`, paths as the webview names them; None
@@ -736,10 +784,10 @@ impl SpaceManager {
         }
     }
 
-    // A root no longer listed: closed, its unsynced edits kept in orphans, then its folder
-    // deleted. If any couldn't be kept, the folder stays. By the user's `answer` all its files
-    // are kept, or none, and the window needs no telling.
-    async fn remove(&self, gone: &RootPlace, answer: Option<HeldAnswer>) {
+    // A root no longer listed: closed, what only it may hold kept in orphans, then its folder
+    // deleted. If any couldn't be kept, the folder stays, and this returns false. By the user's
+    // `answer` all its files are kept, or only unsynced edits, and the window needs no telling.
+    async fn remove(&self, gone: &RootPlace, answer: Option<HeldAnswer>) -> bool {
         let side = &gone.side;
         self.close(side).await;
         let folder = root_folder(&self.data_dir, &gone.folder);
@@ -748,9 +796,9 @@ impl SpaceManager {
         let read = tokio::task::spawn_blocking(move || {
             let (folder, synced) = reading;
             let paths = match answer {
-                None => unsynced(&folder, &synced)?,
+                None => only_here(&folder, &synced)?,
                 Some(HeldAnswer::Keep) => synced_paths(&folder)?,
-                Some(HeldAnswer::Remove) => Vec::new(),
+                Some(HeldAnswer::Remove) => unsynced(&folder, &synced)?,
             };
             read_files(&folder, paths)
         })
@@ -759,11 +807,11 @@ impl SpaceManager {
             Ok(Ok(files)) => files,
             Ok(Err(error)) => {
                 eprintln!("Left the folder of {side}, as its edits couldn't be read: {error}");
-                return;
+                return false;
             }
             Err(error) => {
                 eprintln!("Left the folder of {side}: {error}");
-                return;
+                return false;
             }
         };
         let mut kept = 0;
@@ -797,7 +845,24 @@ impl SpaceManager {
                 kept,
             });
         }
+        all_kept
     }
+}
+
+// The files of the copy at `folder` that the server may not have: unsynced edits, and those sync
+// held or hasn't seen there since the server went back.
+fn only_here(folder: &Path, synced: &Path) -> io::Result<Vec<VaultPath>> {
+    if !folder.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files = unsynced(folder, synced)?;
+    let unconfirmed = unconfirmed_files(folder).map_err(io::Error::other)?;
+    let more: Vec<VaultPath> = synced_paths(folder)?
+        .into_iter()
+        .filter(|path| unconfirmed.contains(path.as_str()) && !files.contains(path))
+        .collect();
+    files.extend(more);
+    Ok(files)
 }
 
 fn spaces_of(record: &SpaceRecord) -> Vec<Space> {
@@ -812,11 +877,16 @@ fn shared_of(record: &SpaceRecord) -> Vec<SharedRoot> {
     record.shared.iter().map(|kept| kept.root.clone()).collect()
 }
 
+// What sync knows of the copy goes first. Cut off there, pages missing from a space listed again
+// come back, rather than count as deleted here.
 fn remove_folder(folder: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+    for folder in [&folder.join(CORTEX_FOLDER), folder] {
+        match fs::remove_dir_all(folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 // The copy's files at `paths` with their bytes.
@@ -870,7 +940,12 @@ pub(crate) mod tests {
                 "agent_access": "read_only", "members": 3, "repos": [format!("acme/{slug}")],
             }));
         }
-        json!({ "vaults": vaults })
+        json!({ "vaults": vaults, "marker": "m1", "marker_known": true })
+    }
+
+    // `listing` from a server without markers, which can't tell what it lost.
+    fn old_listing(spaces: &[(&str, &str, bool)]) -> Value {
+        json!({ "vaults": listing(spaces)["vaults"] })
     }
 
     // The fake's links: each listed space starts with `acme/<slug>`.
@@ -1216,6 +1291,83 @@ pub(crate) mod tests {
         assert!(fake.manager.list().is_empty());
         assert_eq!(fake.removed(), [("space:team".to_owned(), 1)]);
         fake.manager.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_space_an_older_server_no_longer_lists_stays_until_answered() {
+        for answer in [HeldAnswer::Keep, HeldAnswer::Remove] {
+            let fake = fake(&[]).await;
+            *lock(&fake.vaults) = old_listing(&[("team", "editor", false)]);
+            fake.manager.refresh().await.unwrap();
+            put(&fake.space("team").unwrap().service, "a.md", "A\n").await;
+            *lock(&fake.vaults) = old_listing(&[]);
+            fake.manager.refresh().await.unwrap();
+            assert_eq!(fake.manager.list().len(), 1);
+            assert!(fake.folder("team").join("a.md").is_file());
+            assert!(fake.removed().is_empty());
+
+            let team = Side::Space("team".to_owned());
+            assert!(fake.manager.answer_gone(&team, 1, answer).await.unwrap());
+            assert!(fake.manager.list().is_empty());
+            assert!(!fake.folder("team").exists());
+            // Never synced, so it is kept either way.
+            assert!(text(&fake.personal, "orphaned/team/a.md").await.is_some());
+            fake.manager.stop();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_space_whose_pages_cant_be_copied_stays_and_says_so() {
+        let fake = fake(&[]).await;
+        *lock(&fake.vaults) = old_listing(&[("team", "editor", false)]);
+        fake.manager.refresh().await.unwrap();
+        put(&fake.space("team").unwrap().service, "a.md", "A\n").await;
+        *lock(&fake.vaults) = old_listing(&[]);
+        fake.manager.refresh().await.unwrap();
+        // Neither the personal vault nor the app data folder takes files.
+        let mine = fake.personal.run(|vault| vault.root().to_path_buf());
+        let blocked = [mine.await.unwrap(), fake.dir.path().to_path_buf()];
+        for folder in &blocked {
+            fs::write(folder.join("orphaned"), "").unwrap();
+        }
+        let team = Side::Space("team".to_owned());
+        let answered = fake.manager.answer_gone(&team, 1, HeldAnswer::Keep).await;
+        assert!(answered.is_err());
+        fake.manager.refresh().await.unwrap();
+        assert!(fake.space("team").is_some());
+        assert!(fake.folder("team").join("a.md").is_file());
+
+        for folder in &blocked {
+            fs::remove_file(folder.join("orphaned")).unwrap();
+        }
+        let answered = fake.manager.answer_gone(&team, 1, HeldAnswer::Keep).await;
+        assert!(answered.unwrap());
+        assert!(text(&fake.personal, "orphaned/team/a.md").await.is_some());
+        assert!(fake.manager.list().is_empty());
+        fake.manager.stop();
+    }
+
+    // Folders that can't be emptied stand in for the app being closed halfway.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_deleted_only_in_part_has_lost_its_sync_state_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("s-team");
+        fs::create_dir_all(folder.join(CORTEX_FOLDER)).unwrap();
+        let locked: Vec<PathBuf> = (0..20).map(|n| folder.join(format!("p{n}"))).collect();
+        let allow = |folder: &Path, mode| {
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        for sub in &locked {
+            fs::create_dir(sub).unwrap();
+            fs::write(sub.join("page.md"), "text\n").unwrap();
+            allow(sub, 0o500);
+        }
+        let removed = remove_folder(&folder);
+        locked.iter().for_each(|sub| allow(sub, 0o700));
+        assert!(removed.is_err());
+        assert!(!folder.join(CORTEX_FOLDER).exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

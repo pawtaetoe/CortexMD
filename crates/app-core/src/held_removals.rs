@@ -103,7 +103,7 @@ impl App {
             true => HeldAnswer::Keep,
             false => HeldAnswer::Remove,
         };
-        if self.spaces.answer_gone(&side, count, answer).await {
+        if self.spaces.answer_gone(&side, count, answer).await? {
             // What was kept is in the user's own pages now.
             self.syncer.request();
             return Ok(());

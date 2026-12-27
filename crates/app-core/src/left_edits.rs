@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use vault_core::unsent_files;
+use vault_core::{VaultError, unsent_files};
 
 use crate::App;
 use crate::commands::{CommandError, CommandResult};
@@ -15,6 +15,7 @@ use crate::server_commands::{ServerInfo, WRONG_PASSWORD, info, open_server_side,
 use crate::server_copies::root_folder;
 use crate::server_link::Paired;
 use crate::space_record::SpaceRecord;
+use crate::space_sync::synced_paths;
 
 // What the question names.
 // - `user`, `url`: whose edits they are, and the server they are for.
@@ -34,7 +35,8 @@ pub struct LeftEdits {
 
 impl LeftEdits {
     // The unsynced edits in the copies `record` lists, left for `next_user` at `next_url`; None
-    // without any. A copy that can't be read counts, as it may hold some. Blocking.
+    // without any. Pages the server may have lost count too, as these may be the only copies, and
+    // so does a copy that can't be read, as it may hold some. Blocking.
     pub(crate) fn find(
         record: &SpaceRecord,
         data_dir: &Path,
@@ -48,7 +50,11 @@ impl LeftEdits {
             if !folder.exists() {
                 continue;
             }
-            match unsent_files(&folder) {
+            let files = match record.gone.contains(&place.vault_id) {
+                true => synced_paths(&folder).map_err(VaultError::from),
+                false => unsent_files(&folder),
+            };
+            match files {
                 Ok(files) if files.is_empty() => continue,
                 Ok(files) => {
                     let notes = files.iter().filter(|path| path.is_note()).count();

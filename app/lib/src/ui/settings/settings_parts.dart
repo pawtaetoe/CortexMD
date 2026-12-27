@@ -62,6 +62,9 @@ class SettingsSection extends StatelessWidget {
 class SettingsRow extends StatelessWidget {
   const SettingsRow({super.key, required this.label, required this.child, this.detail});
 
+  // The narrowest row, in ems of its text, that keeps the control beside its words.
+  static const _sideBySideEms = 36.0;
+
   final String label;
   final String? detail;
   final Widget child;
@@ -83,32 +86,34 @@ class SettingsRow extends StatelessWidget {
           ),
       ],
     );
-    // A phone stacks the control under its words, so the explanation keeps the full width.
-    final row = isPhone(context)
-        ? Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                words,
-                const SizedBox(height: Space.sm),
-                Align(alignment: Alignment.centerLeft, child: child),
-              ],
-            ),
-          )
-        : Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Row(
-              children: [
-                Expanded(child: words),
-                const SizedBox(width: Space.md),
-                child,
-              ],
-            ),
-          );
+    // A phone and a row too narrow for both stack the control under its words, so the
+    // explanation keeps the full width. A lone switch or box always fits beside them.
+    final small = child is AppSwitch || child is AppCheckbox;
+    final least = small ? 0.0 : ems(context, _sideBySideEms);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: LayoutBuilder(
+        builder: (context, box) => isPhone(context) || box.maxWidth < least
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  words,
+                  const SizedBox(height: Space.sm),
+                  Align(alignment: Alignment.centerLeft, child: child),
+                ],
+              )
+            : Row(
+                children: [
+                  Expanded(child: words),
+                  const SizedBox(width: Space.md),
+                  child,
+                ],
+              ),
+      ),
+    );
     // A lone switch, box or value is read out once, with its name. Rows of several
     // controls, like a strip of choices, keep a node for each.
-    final single = child is AppSwitch || child is AppCheckbox || child is SettingsValue;
+    final single = small || child is SettingsValue;
     return single ? MergeSemantics(child: row) : row;
   }
 }

@@ -20,7 +20,9 @@ const _allowed = {
   // An embedded page lays out in full; the page's own list scrolls it.
   'lib/src/editor/widgets/page_embed_block.dart': (1, 'NeverScrollableScrollPhysics'),
   // The loading skeleton is clipped to the pane, never scrolled.
-  'lib/src/ui/github/log_view.dart': (1, 'NeverScrollableScrollPhysics'),
+  'lib/src/ui/kit/skeleton.dart': (1, 'NeverScrollableScrollPhysics'),
+  // Passes the app's own physics on to the positions it makes.
+  'lib/src/ui/kit/scroll_away_header.dart': (1, 'physics: physics'),
 };
 
 void main() {

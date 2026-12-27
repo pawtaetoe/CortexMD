@@ -13,6 +13,8 @@ import '../../state/workspace.dart';
 import '../kit/choice_strip.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
+import '../kit/scroll_away_header.dart';
+import '../layout.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -161,68 +163,75 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     final detail = _detail;
     return DetailShell(
       label: 'Pull request ${issueNumber(widget.pull)}',
-      width: 560,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, 0),
-            child: PanelHeading(
-              detail?.summary.title ?? issueNumber(widget.pull),
-              onClose: () => widget.pulls.selected.value = null,
-            ),
-          ),
-          if (_failure != null)
+      child: ScrollAwayHeader(
+        always: isPhone(context),
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-              child: FailureLine(_failure!),
-            ),
-          if (detail == null && _failure == null)
-            const Padding(
-              padding: EdgeInsets.all(Space.lg),
-              child: Skeleton(label: 'Reading the pull request', rows: 4),
-            ),
-          if (detail != null) ...[
-            _Header(
-              workspace: widget.workspace,
-              detail: detail,
-              offline: _offline,
-              acting: _acting,
-              onEdit: () => _edit(detail),
-              onState: (next) => _setState(detail, next),
-              onRefresh: _refresh,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.sm),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ChoiceStrip<_Tab>(
-                    label: 'Pull request sections',
-                    values: _Tab.values,
-                    nameOf: (tab) => tab.words,
-                    chosen: _tab,
-                    onChosen: _choose,
-                  ),
-                ),
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, 0),
+              child: PanelHeading(
+                detail?.summary.title ?? issueNumber(widget.pull),
+                onClose: () => widget.pulls.selected.value = null,
               ),
             ),
-            Expanded(
-              child: IndexedStack(
-                index: _tab.index,
-                sizing: StackFit.expand,
-                children: [
-                  for (final tab in _Tab.values)
-                    _seen.contains(tab) ? _body(tab, detail) : const SizedBox.shrink(),
-                ],
+            if (_failure != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.lg),
+                child: FailureLine(_failure!),
               ),
-            ),
+            if (detail == null && _failure == null)
+              const Padding(
+                padding: EdgeInsets.all(Space.lg),
+                child: Skeleton(label: 'Reading the pull request', rows: 4),
+              ),
+            if (detail != null)
+              _Header(
+                workspace: widget.workspace,
+                detail: detail,
+                offline: _offline,
+                acting: _acting,
+                onEdit: () => _edit(detail),
+                onState: (next) => _setState(detail, next),
+                onRefresh: _refresh,
+              ),
           ],
-        ],
+        ),
+        body: detail == null ? const SizedBox.shrink() : _tabs(detail),
       ),
     );
   }
+
+  // The tabs' strip stays over them as the header scrolls away.
+  Widget _tabs(PullDetail detail) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.sm),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ChoiceStrip<_Tab>(
+            label: 'Pull request sections',
+            values: _Tab.values,
+            nameOf: (tab) => tab.words,
+            chosen: _tab,
+            onChosen: _choose,
+            scrolls: true,
+          ),
+        ),
+      ),
+      Expanded(
+        child: IndexedStack(
+          index: _tab.index,
+          sizing: StackFit.expand,
+          children: [
+            for (final tab in _Tab.values)
+              _seen.contains(tab) ? _body(tab, detail) : const SizedBox.shrink(),
+          ],
+        ),
+      ),
+    ],
+  );
 
   Widget _body(_Tab tab, PullDetail detail) => switch (tab) {
     _Tab.conversation => PullConversation(

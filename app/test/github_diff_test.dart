@@ -134,7 +134,8 @@ void main() {
       expect(find.byType(DiffLineRow).evaluate().length, inInclusiveRange(10, 80));
       expect(find.text('added line 4998'), findsNothing);
 
-      final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      final list = find.descendant(of: find.byType(DiffView), matching: find.byType(Scrollable));
+      final position = tester.state<ScrollableState>(list.first).position;
       // The list's length is an estimate until its rows are laid out, so go to the end twice.
       for (var jump = 0; jump < 3; jump++) {
         position.jumpTo(position.maxScrollExtent);

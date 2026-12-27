@@ -12,13 +12,21 @@ const _scales = <double>[1, 1.3, 1.6, 2];
 const _platforms = [TargetPlatform.android, TargetPlatform.linux];
 
 // `open` pumps the screen from nothing, once for each platform; `check` then looks for what
-// must be on it at every size, named by `at` in a failure's reason.
+// must be on it at every size, named by `at` in a failure's reason. `leastDesktop` leaves out
+// windows narrower than a computer lets the whole app get.
 Future<void> sweep(
   WidgetTester tester, {
   required Future<void> Function() open,
   required Future<void> Function(String at) check,
   Iterable<double> widths = sweepWidths,
+  double leastDesktop = 0,
 }) async {
+  FlutterErrorDetails? failed;
+  final report = FlutterError.onError!;
+  FlutterError.onError = (details) {
+    failed ??= details;
+    report(details);
+  };
   try {
     for (final platform in _platforms) {
       debugDefaultTargetPlatformOverride = platform;
@@ -29,16 +37,19 @@ Future<void> sweep(
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         for (final height in _heights) {
           for (final width in widths) {
+            if (platform == TargetPlatform.linux && width < leastDesktop) continue;
             tester.view.physicalSize = Size(width, height);
             await tester.pumpAndSettle();
             final at = '${platform.name} ${width.toInt()}x${height.toInt()} at ${scale}x';
-            expect(tester.takeException(), isNull, reason: at);
+            // The details name the widget that overflowed.
+            expect(tester.takeException(), isNull, reason: failed == null ? at : '$at\n$failed');
             await check(at);
           }
         }
       }
     }
   } finally {
+    FlutterError.onError = report;
     debugDefaultTargetPlatformOverride = null;
     tester.platformDispatcher.clearTextScaleFactorTestValue();
   }

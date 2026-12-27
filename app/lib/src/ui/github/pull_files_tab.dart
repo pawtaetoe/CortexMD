@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
+import '../kit/scroll_away_header.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -64,30 +65,27 @@ class _FilesBodyState extends State<_FilesBody> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ReviewBar(workspace: widget.workspace, review: _review),
-        const SizedBox(height: Space.md),
-        Expanded(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([_review.files, _review.failure]),
-            builder: (context, _) {
-              final files = _review.files.value;
-              final failure = _review.failure.value;
-              if (failure != null) return FailureRetry(failure, onRetry: _review.load);
-              if (files == null) return const Skeleton(label: 'Reading the changes');
-              if (files.isEmpty) {
-                return Text(
-                  'No files changed.',
-                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                );
-              }
-              return DiffView(workspace: widget.workspace, files: files, review: _review);
-            },
-          ),
-        ),
-      ],
+    return ScrollAwayHeader(
+      header: Padding(
+        padding: const EdgeInsets.only(bottom: Space.md),
+        child: ReviewBar(workspace: widget.workspace, review: _review),
+      ),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([_review.files, _review.failure]),
+        builder: (context, _) {
+          final files = _review.files.value;
+          final failure = _review.failure.value;
+          if (failure != null) return FailureRetry(failure, onRetry: _review.load);
+          if (files == null) return const Skeleton(label: 'Reading the changes');
+          if (files.isEmpty) {
+            return Text(
+              'No files changed.',
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
+            );
+          }
+          return DiffView(workspace: widget.workspace, files: files, review: _review);
+        },
+      ),
     );
   }
 }

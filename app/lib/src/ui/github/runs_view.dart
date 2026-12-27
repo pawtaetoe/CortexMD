@@ -115,12 +115,7 @@ class RunRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    run.workflow ?? 'Run',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui + 1, color: palette.text),
-                  ),
+                  RowTitle(run.workflow ?? 'Run'),
                   const SizedBox(height: Space.xs),
                   Wrap(
                     spacing: Space.xs,

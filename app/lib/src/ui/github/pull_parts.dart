@@ -52,14 +52,7 @@ class PullRow extends StatelessWidget {
                     style: TextStyle(fontSize: Font.ui, color: palette.muted),
                   ),
                   const SizedBox(width: Space.sm),
-                  Expanded(
-                    child: Text(
-                      pull.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: Font.ui + 1, color: palette.text),
-                    ),
-                  ),
+                  Expanded(child: RowTitle(pull.title)),
                   if (pull.pending) ...[const SizedBox(width: Space.sm), const PendingMark()],
                 ],
               ),

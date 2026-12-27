@@ -142,7 +142,9 @@ class _ConfirmPanel extends StatelessWidget {
     final palette = Palette.of(context);
     return PanelCard(
       label: title,
-      child: Padding(
+      scrolls: false,
+      // Long words or a large text size scroll on a phone too.
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -162,23 +164,27 @@ class _ConfirmPanel extends StatelessWidget {
               style: TextStyle(fontSize: Font.uiFor(context), height: 1.5, color: palette.muted),
             ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _Autofocused(
-                  builder: (node) => LabelButton(
-                    'Cancel',
-                    focusNode: node,
-                    onPressed: () => Navigator.of(context).pop(false),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: Space.sm,
+                runSpacing: Space.sm,
+                children: [
+                  _Autofocused(
+                    builder: (node) => LabelButton(
+                      'Cancel',
+                      focusNode: node,
+                      onPressed: () => Navigator.of(context).pop(false),
+                    ),
                   ),
-                ),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  action,
-                  tone: ButtonTone.destructive,
-                  onPressed: () => Navigator.of(context).pop(true),
-                ),
-              ],
+                  LabelButton(
+                    action,
+                    tone: ButtonTone.destructive,
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

@@ -8,6 +8,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{ADMIN, TestServer, idle_worker, json};
 use cortex_sync_client::HttpTransport;
+use serde_json::Value;
 use vault_core::{
     ActorKind, Manifest, ManifestEntry, RevHash, SyncDevice, SyncReport, SyncTransport,
     TextExtractor, Vault, VaultPath, sync_once,
@@ -89,6 +90,38 @@ impl Running {
             .runtime
             .block_on(self.server.paired_token(ADMIN, device));
         HttpTransport::new(&self.address, &self.server.admin.vault_id, &token).unwrap()
+    }
+
+    // Closes the server's vault, gives its folder to `work`, and serves it again with its index
+    // in `index`.
+    fn while_closed(&self, index: &Path, work: impl FnOnce(&Path) + Send + 'static) {
+        let index = index.to_owned();
+        let vault_id = &self.server.admin.vault_id;
+        let hosted = self.server.vaults.get(vault_id).unwrap();
+        let reopened = hosted.service.run(move |vault| {
+            let open = |root: &Path, cache: &Path| {
+                Vault::open_with(root, TextExtractor::Disabled, cache).unwrap()
+            };
+            let root = vault.root().to_path_buf();
+            let spare = tempfile::tempdir().unwrap();
+            let [aside, cache] = ["aside", "cache"].map(|name| spare.path().join(name));
+            std::fs::create_dir(&aside).unwrap();
+            drop(std::mem::replace(vault, open(&aside, &cache)));
+            work(&root);
+            *vault = open(&root, &index);
+            vault.serve_sync().unwrap();
+        });
+        self.runtime.block_on(reopened).unwrap();
+    }
+
+    // The status and JSON of a manifest request with `asks` in its query, as `token`.
+    fn manifest(&self, token: &str, asks: &str) -> (StatusCode, Value) {
+        let vault_id = &self.server.admin.vault_id;
+        let uri = format!("/api/v1/vaults/{vault_id}/sync/manifest?{asks}");
+        self.runtime.block_on(async {
+            let response = self.server.get(&uri, Some(token)).await;
+            (response.status(), json(response).await)
+        })
     }
 }
 
@@ -174,7 +207,7 @@ fn a_rename_in_case_is_told_as_a_move_only_to_an_app_that_asks() {
     a.put("old.md", "# Old\n");
     a.sync(&one);
     b.sync(&two);
-    let since = one.manifest(0, None).unwrap().seq;
+    let since = one.manifest(0, None, &[]).unwrap().seq;
     let actor = vault_core::Actor::new(ADMIN, ActorKind::Human);
     let renames = [("plan.md", "Plan.md"), ("old.md", "new.md")];
     for (from, to) in renames.map(|(from, to)| {
@@ -215,6 +248,101 @@ fn a_rename_in_case_is_told_as_a_move_only_to_an_app_that_asks() {
 
     let moved = renames.map(|(from, to)| (from.to_owned(), to.to_owned()));
     assert_eq!(b.sync(&two).moved_here, moved);
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        match entry.file_type().unwrap().is_dir() {
+            true => copy_folder(&entry.path(), &target),
+            false => std::fs::copy(entry.path(), target).map(drop).unwrap(),
+        }
+    }
+}
+
+// The phone changes the page twice after the restore, so the log is past all the laptop knows.
+#[test]
+fn an_edit_a_restored_server_lost_is_kept_over_http() {
+    let home = tempfile::tempdir().unwrap();
+    let index = home.path().join("index");
+    let backup = home.path().join("backup");
+    let running = Running::start();
+    let (one, two) = (running.transport("one"), running.transport("two"));
+    let (mut laptop, mut phone) = (Device::new("one"), Device::new("two"));
+    laptop.put("plan.md", "v1\n");
+    laptop.sync(&one);
+    phone.sync(&two);
+    let to = backup.clone();
+    running.while_closed(&index, move |root| copy_folder(root, &to));
+    laptop.put("plan.md", "from the laptop\n");
+    for _ in 0..2 {
+        assert!(!laptop.sync(&one).went_back);
+    }
+
+    running.while_closed(&index, move |root| {
+        std::fs::remove_dir_all(root).unwrap();
+        copy_folder(&backup, root);
+    });
+    for text in ["from the phone\n", "from the phone again\n"] {
+        phone.put("plan.md", text);
+        assert!(!phone.sync(&two).went_back);
+    }
+    let report = laptop.sync(&one);
+    assert!(report.went_back);
+    assert_eq!(report.conflict_copies, ["plan.conflict-one.md"]);
+    assert_eq!(laptop.text("plan.md"), "from the phone again\n");
+    assert_eq!(laptop.text("plan.conflict-one.md"), "from the laptop\n");
+}
+
+// The answer to an app up to 0.5.1, which doesn't ask, is the one it always got.
+#[test]
+fn a_manifest_tells_of_a_lost_version_only_to_an_app_that_asks_and_nothing_of_its_row() {
+    const CHANGES: usize = 40;
+    let running = Running::start();
+    let write = |at: &str, text: &str| {
+        let text = text.as_bytes();
+        let written = running.server.write(at, text, ActorKind::Human);
+        running.runtime.block_on(written)
+    };
+    let first = write("plan.md", "change 0\n");
+    for n in 1..=CHANGES {
+        write("plan.md", &format!("change {n}\n"));
+    }
+    let token = running.server.paired_token(ADMIN, "phone");
+    let token = running.runtime.block_on(token);
+    let (_, all) = running.manifest(&token, "since=0");
+    let last = all["seq"].as_i64().unwrap();
+    let (since, first_seq) = (last - 5, last - i64::try_from(CHANGES).unwrap());
+    let other = RevHash::of(b"never here");
+
+    for since in [0, since] {
+        let (status, unasked) = running.manifest(&token, &format!("since={since}"));
+        assert_eq!(status, StatusCode::OK);
+        assert!(unasked.get("base_lost").is_none());
+        let kept = format!("{first_seq}-{}", first.as_str());
+        let asked = |newest: &str| {
+            let (status, body) =
+                running.manifest(&token, &format!("since={since}&newest={newest}"));
+            assert_eq!(status, StatusCode::OK);
+            body
+        };
+        // Replaced long since, but in the log.
+        assert_eq!(asked(&kept), unasked);
+        // Lost, whichever row is there now: the same answer and one flag, however long the log.
+        let mut told = unasked.clone();
+        told["base_lost"] = true.into();
+        for seq in [first_seq, first_seq + 7, last, last + 1] {
+            let lost = format!("{seq}-{}", other.as_str());
+            assert_eq!(asked(&lost), told, "{seq}");
+            assert_eq!(asked(&format!("{kept}.{lost}")), told, "{seq}");
+        }
+    }
+    for malformed in ["", "1", "1-short", "x-y"] {
+        let (status, _) = running.manifest(&token, &format!("since=0&newest={malformed}"));
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{malformed}");
+    }
 }
 
 #[test]

@@ -320,6 +320,7 @@ pub async fn manifest(
             full: true,
             entries,
             moves: Vec::new(),
+            base_lost: false,
         })
     })
     .await

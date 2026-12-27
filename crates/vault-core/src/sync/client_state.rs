@@ -504,6 +504,7 @@ mod tests {
                 full: true,
                 entries: vec![entry("a.md", Some("h")), entry("gone.md", None)],
                 moves: Vec::new(),
+                base_lost: false,
             };
             is_copy_of(root.path(), ALICE, &manifest).unwrap()
         }
@@ -605,6 +606,7 @@ mod tests {
             full: true,
             entries: Vec::new(),
             moves: Vec::new(),
+            base_lost: false,
         };
         assert!(is_copy_of(root.path(), ALICE, &manifest).is_err());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);

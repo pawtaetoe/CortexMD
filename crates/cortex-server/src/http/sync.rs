@@ -14,8 +14,9 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use vault_core::{
-    Actor, ActorKind, BASE_HASH_HEADER, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest,
-    PushReply, RevHash, SEQ_HEADER, Vault, VaultError, VaultPath, VaultService, sync_upload_dir,
+    Actor, ActorKind, BASE_HASH_HEADER, Base, CONTENT_SHA256_HEADER, ErrorCode, Manifest,
+    MoveRequest, PushReply, RevHash, SEQ_HEADER, Vault, VaultError, VaultPath, VaultService,
+    sync_upload_dir,
 };
 
 use crate::domain::directory::DeviceSession;
@@ -34,6 +35,25 @@ pub struct ManifestQuery {
     // `1` from an app that follows renames only in case as moves.
     #[serde(default)]
     case_moves: u8,
+    // The newest versions an app synced, as `<seq>-<hash>.<seq>-<hash>`, to hear whether the log
+    // lost one (`base_lost`).
+    newest: Option<String>,
+}
+
+impl ManifestQuery {
+    fn newest(&self) -> Result<Vec<Base>, ApiError> {
+        let parse = |base: &str| {
+            let (seq, hash) = base.split_once('-')?;
+            Some(Base {
+                hash: RevHash::parse(hash)?,
+                seq: seq.parse().ok()?,
+            })
+        };
+        let newest = self.newest.iter().flat_map(|newest| newest.split('.'));
+        newest
+            .map(|base| parse(base).ok_or_else(|| bad_request("newest isn't a list of versions")))
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -59,14 +79,16 @@ pub async fn manifest(
     Path(vault_id): Path<String>,
     Query(query): Query<ManifestQuery>,
 ) -> Result<Json<Manifest>, ApiError> {
+    // A guest isn't told of `base_lost`: their hashes aren't the log's.
     if is_share_root(&vault_id) {
         return Ok(Json(
             share_root::manifest(&state, &session.user, &vault_id).await?,
         ));
     }
     let (vault, _) = accessible(&state, &session, &vault_id).await?;
+    let newest = query.newest()?;
     let mut manifest = on_vault(&vault.service, move |vault| {
-        vault.sync_manifest(query.since, query.epoch.as_deref())
+        vault.sync_manifest_after(query.since, query.epoch.as_deref(), &newest)
     })
     .await?;
     if query.case_moves != 1 {

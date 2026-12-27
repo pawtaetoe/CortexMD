@@ -9,8 +9,8 @@ use std::fs;
 
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
 use vault_core::{
-    DirectTransport, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice, SyncReport,
-    SyncTransport, Vault, VaultError, VaultPath, sync_once,
+    Base, DirectTransport, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice,
+    SyncReport, SyncTransport, Vault, VaultError, VaultPath, sync_once,
 };
 
 // Pairs in both orders, as paths sync in order and capitals sort first.
@@ -394,8 +394,13 @@ enum App {
 struct Connection<'a>(DirectTransport<'a>, App);
 
 impl SyncTransport for Connection<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
-        self.0.manifest(since, epoch)
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        self.0.manifest(since, epoch, newest)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {

@@ -349,6 +349,34 @@ async fn a_guest_sees_only_the_visible_set_with_links_projected() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+// A member hears whether the log lost the version they name. A guest hears nothing: not of a
+// page they can't see, nor of one they can.
+#[tokio::test]
+async fn a_guest_naming_a_version_learns_nothing_of_the_owners_log() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let all = format!("{VAULTS}/{}/sync/manifest?since=0", s.vault);
+    let (_, all) = call(&s.server, Method::GET, &all, &s.alice, None).await;
+    let row = |at: &str| {
+        let mut entries = all["entries"].as_array().unwrap().iter();
+        let entry = entries.find(|entry| entry["path"] == at).unwrap();
+        (entry["seq"].clone(), entry["hash"].clone())
+    };
+    let uri = format!("{VAULTS}/{root}/sync/manifest?since=0");
+    let (_, unasked) = call(&s.server, Method::GET, &uri, &s.bob, None).await;
+    let other = Value::from(RevHash::of(b"never here").as_str());
+    for at in ["work/hr/salary.md", ACME] {
+        let (seq, right) = row(at);
+        for hash in [&right, &other] {
+            let hash = hash.as_str().unwrap();
+            let asks = format!("{uri}&newest={seq}-{hash}");
+            let (status, body) = call(&s.server, Method::GET, &asks, &s.bob, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, unasked, "{at}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn levels_gate_edits_and_comments() {
     let s = setup().await;

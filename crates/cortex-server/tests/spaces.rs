@@ -526,6 +526,51 @@ async fn a_viewer_cannot_push_and_an_archived_space_is_read_only() {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
 
+// The rows before they joined are of a page moved, one deleted, and versions replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewer_naming_a_version_hears_only_whether_the_log_lost_it() {
+    let server = TestServer::start(&["bob", "dave"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.paired_token("bob", "Phone").await;
+    let dave = server.paired_token("dave", "Phone").await;
+    let vault_id = create_space(&server, &alice, "Team").await;
+    let vault = server.vaults.get_or_open(&vault_id).await.unwrap();
+    let changes = vault.service.run(|vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Sync);
+        let path = |at: &str| VaultPath::parse(at).unwrap();
+        let first = vault.sync_push(&path("pay.md"), b"secret\n", None, &actor);
+        let hash = RevHash::of(b"secret\n");
+        vault.sync_delete(&path("pay.md"), &hash, &actor).unwrap();
+        vault
+            .sync_push(&path("old.md"), b"moved\n", None, &actor)
+            .unwrap();
+        vault
+            .sync_move(&path("old.md"), &path("new.md"), &actor)
+            .unwrap();
+        first.map(drop)
+    });
+    changes.await.unwrap().unwrap();
+    let role = json!({ "user": "bob", "role": "viewer" });
+    add_member(&server, &alice, &vault_id, role).await;
+
+    let uri = format!("{VAULTS}/{vault_id}/sync/manifest?since=0");
+    let unasked = json(server.get(&uri, Some(&bob)).await).await;
+    let mut told = unasked.clone();
+    told["base_lost"] = true.into();
+    let last = unasked["seq"].as_i64().unwrap();
+    let other = RevHash::of(b"never here");
+    for seq in 1..=last + 1 {
+        let asks = format!("{uri}&newest={seq}-{}", other.as_str());
+        assert_eq!(
+            json(server.get(&asks, Some(&bob)).await).await,
+            told,
+            "{seq}"
+        );
+        let stranger = server.get(&asks, Some(&dave)).await;
+        assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+    }
+}
+
 // The space's links as `token`'s user lists them.
 async fn listed_repos(server: &TestServer, token: &str, vault_id: &str) -> Value {
     find(&listed(server, token).await, vault_id).unwrap()["repos"].clone()

@@ -28,8 +28,14 @@ const MAX_CONFLICT_COPIES: usize = 20;
 // How a client reaches its server: HTTP in the apps, in process in tests.
 pub trait SyncTransport {
     // Changes after `since` (all paths at 0), refused with RESYNC_REQUIRED when `epoch`
-    // isn't the server's or `since` is past retention.
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError>;
+    // isn't the server's or `since` is past retention. `newest`: the newest versions synced
+    // here, for `Manifest::base_lost`.
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError>;
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError>;
     // `base`: the version the client's edit started from, `None` for a create.
     fn put_file(
@@ -693,19 +699,49 @@ impl Round<'_> {
     // - A server that had it answers with its own version, as a pull would bring.
     // - One that never did answers CONFLICT, so the text here goes to a conflict copy.
     // - One where this user can't write is pulled from.
+    // - One that never takes this text has it go to a copy too, or the page would stay unsent
+    //   and the server count as gone back for good.
     fn send_again(&mut self, path: &VaultPath, base: Base) -> Result<(), SyncError> {
         self.push(path, Some(&base), true)?;
-        let denied = (path.as_str().to_owned(), ErrorCode::PolicyDenied);
-        let failed = &mut self.report.failed;
-        if failed.pop_if(|refusal| *refusal == denied).is_some() {
-            // An edit made meanwhile isn't `base`, so stays.
-            self.pull(path, Some(base.hash))?;
-        }
         let at = path.as_str();
-        let report = &self.report;
-        self.unsettled |= report.failed.last().is_some_and(|(path, _)| path == at)
-            || report.skipped.last().is_some_and(|path| path == at);
+        let refusal = self.report.failed.last().filter(|(path, _)| path == at);
+        match refusal.map(|(_, code)| *code) {
+            Some(ErrorCode::PolicyDenied) => {
+                self.report.failed.pop();
+                // An edit made meanwhile isn't `base`, so stays.
+                self.pull(path, Some(base.hash))?;
+                self.unsettled |= self.was_skipped(path);
+            }
+            Some(ErrorCode::NotFound | ErrorCode::FrontmatterInvalid) => {
+                self.unsettled |= !self.set_aside(path)?;
+            }
+            Some(_) => self.unsettled = true,
+            None => self.unsettled |= self.was_skipped(path),
+        }
         Ok(())
+    }
+
+    // Moves the text at `path` to a conflict copy and takes the server's; whether it did.
+    fn set_aside(&mut self, path: &VaultPath) -> Result<bool, SyncError> {
+        let at = path.clone();
+        let Some((bytes, hash)) = self.on_vault(move |vault| found(vault, &at))? else {
+            self.report.skipped.push(path.as_str().to_owned());
+            return Ok(false);
+        };
+        Ok(match self.keep_both(path, bytes, hash)? {
+            ConflictCopy::At(_) => true,
+            ConflictCopy::NotMade => !self.was_skipped(path),
+            ConflictCopy::NoName(why) => {
+                self.unsaved(path, ErrorCode::Conflict, why);
+                false
+            }
+        })
+    }
+
+    // Whether `path` was the last file left for the next round.
+    fn was_skipped(&self, path: &VaultPath) -> bool {
+        let last = self.report.skipped.last();
+        last.is_some_and(|skipped| skipped == path.as_str())
     }
 
     // Sends a local delete; a server edit since `base` wins and comes back here.

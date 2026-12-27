@@ -10,8 +10,8 @@ use reqwest::{StatusCode, Url};
 use serde::Deserialize;
 use url::Host;
 use vault_core::{
-    BASE_HASH_HEADER, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest, PushReply, Pushed,
-    RemoteError, RemoteFile, RevHash, SEQ_HEADER, SyncTransport, VaultPath,
+    BASE_HASH_HEADER, Base, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest, PushReply,
+    Pushed, RemoteError, RemoteFile, RevHash, SEQ_HEADER, SyncTransport, VaultPath,
 };
 
 // Long enough for a 110 MB upload on a slow link.
@@ -118,7 +118,12 @@ impl HttpTransport {
 }
 
 impl SyncTransport for HttpTransport {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
         let mut url = self.url("manifest")?;
         url.query_pairs_mut()
             .append_pair("since", &since.to_string())
@@ -126,6 +131,15 @@ impl SyncTransport for HttpTransport {
             .append_pair("case_moves", "1");
         if let Some(epoch) = epoch {
             url.query_pairs_mut().append_pair("epoch", epoch);
+        }
+        // Older servers ignore this too, and never answer that one was lost.
+        if !newest.is_empty() {
+            let asked = newest.iter().map(|base| {
+                let hash = base.hash.as_str();
+                format!("{}-{hash}", base.seq)
+            });
+            let asked = asked.collect::<Vec<_>>().join(".");
+            url.query_pairs_mut().append_pair("newest", &asked);
         }
         let request = self.client.get(url).timeout(self.small_timeout);
         self.send(request)?.json().map_err(unreachable)
@@ -278,7 +292,7 @@ mod tests {
             .unwrap()
             .with_small_timeout(Duration::from_secs(1));
         let started = Instant::now();
-        let result = transport.manifest(0, None);
+        let result = transport.manifest(0, None, &[]);
         let waited = started.elapsed();
         assert!(
             matches!(result, Err(RemoteError::Unreachable(_))),

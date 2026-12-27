@@ -37,6 +37,26 @@ class ShareDialog extends StatefulWidget {
 
 class _ShareDialogState extends State<ShareDialog> {
   late final _share = ShareState(widget.workspace.backend, widget.path)..load();
+  final _failureLine = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _share.failure.addListener(_showFailure);
+  }
+
+  // The line sits at the top, which a link's settings can have scrolled away.
+  void _showFailure() {
+    if (_share.failure.value == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final line = _failureLine.currentContext;
+      if (line == null) return;
+      Scrollable.ensureVisible(
+        line,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
 
   @override
   void dispose() {
@@ -73,8 +93,9 @@ class _ShareDialogState extends State<ShareDialog> {
                 ),
                 ValueListenableBuilder<String?>(
                   valueListenable: _share.failure,
-                  builder: (context, failure, _) =>
-                      failure == null ? const SizedBox.shrink() : FailureLine(failure),
+                  builder: (context, failure, _) => failure == null
+                      ? const SizedBox.shrink()
+                      : FailureLine(key: _failureLine, failure),
                 ),
                 ValueListenableBuilder<String?>(
                   valueListenable: _share.readFailure,
@@ -245,20 +266,33 @@ class _Invite extends StatefulWidget {
 class _InviteState extends State<_Invite> {
   final _who = TextEditingController();
   late var _level = widget.level;
-  PickPerson? _picked;
+  // The person picked and the words the field shows for them; null once it shows others.
+  ({PickPerson person, String shown})? _picked;
   // The suggestion the arrow keys are on: the matches in order, then the guest; -1 for none.
   var _active = -1;
+  // An invite is on its way; the dialog's `busy` also ends with other changes.
+  var _sending = false;
 
   @override
   void initState() {
     super.initState();
-    _who.addListener(() => setState(() => _active = -1));
+    _who.addListener(_onTyped);
+    // Arriving late, they'd put someone else where the arrows are.
+    widget.share.people.addListener(_clearActive);
   }
 
   @override
   void dispose() {
+    widget.share.people.removeListener(_clearActive);
     _who.dispose();
     super.dispose();
+  }
+
+  void _clearActive() => setState(() => _active = -1);
+
+  void _onTyped() {
+    if (_picked?.shown != _who.text.trim()) _picked = null;
+    _clearActive();
   }
 
   List<PickPerson> _matches(List<PickPerson> people) {
@@ -271,9 +305,19 @@ class _InviteState extends State<_Invite> {
     ].take(5).toList();
   }
 
+  // The name, or the email when the name is missing, another's too, or itself an address.
+  String _shownFor(PickPerson person) {
+    final name = person.name.trim();
+    final shared = widget.share.people.value.any(
+      (other) => other != person && other.name.trim().toLowerCase() == name.toLowerCase(),
+    );
+    return name.isEmpty || shared || isEmail(name) ? person.email.trim() : name;
+  }
+
   void _pick(PickPerson person) {
-    _picked = person;
-    _who.text = person.name.isEmpty ? person.email : person.name;
+    final shown = _shownFor(person);
+    setState(() => _picked = (person: person, shown: shown));
+    _who.text = shown;
   }
 
   void _step(int by, int count) {
@@ -292,20 +336,22 @@ class _InviteState extends State<_Invite> {
 
   Future<void> _invite() async {
     final typed = _who.text.trim();
-    final picked = _picked;
-    if (picked == null && !isEmail(typed)) {
+    if (_sending || typed.isEmpty) return;
+    final person = _picked?.person;
+    if (person == null && !isEmail(typed)) {
       widget.share.failure.value = 'Pick someone from the list, or type their email address.';
       return;
     }
+    setState(() => _sending = true);
     final done = await widget.share.share(
-      person: picked,
-      email: picked == null ? typed : null,
+      person: person,
+      email: person == null ? typed : null,
       level: _level,
     );
-    if (done && mounted) {
-      _picked = null;
-      _who.clear();
-    }
+    if (!mounted) return;
+    setState(() => _sending = false);
+    // Whoever was typed meanwhile stays.
+    if (done && _who.text.trim() == typed) _who.clear();
   }
 
   @override
@@ -347,7 +393,7 @@ class _InviteState extends State<_Invite> {
           builder: (context, busy, _) => LabelButton(
             'Invite',
             tone: ButtonTone.primary,
-            busy: busy,
+            busy: busy || _sending,
             onPressed: typed.isEmpty ? null : _invite,
           ),
         );

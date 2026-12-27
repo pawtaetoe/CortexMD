@@ -479,6 +479,14 @@ class FolderState implements PropertyChanges {
   Future<bool> restoreProperty(DeletedFolderProperty deleted) =>
       _changeProperties(() => schema.restoreProperty(deleted));
 
+  @override
+  String? takeFailure() {
+    if (_disposed) return null;
+    final why = failure.value;
+    failure.value = null;
+    return why;
+  }
+
   // Writes the views waiting first, so the file's rev stays this view's; then reads the
   // views and rows again. A refusal says why above the view.
   Future<T> _changeProperties<T>(Future<T> Function() change) async {
@@ -486,8 +494,8 @@ class FolderState implements PropertyChanges {
     await saved;
     final result = await change();
     if (_disposed) return result;
-    failure.value = schema.failure.value;
     await load();
+    if (schema.takeFailure() case final why?) failure.value = why;
     return result;
   }
 }

@@ -1,5 +1,5 @@
 // Settings → Advanced → Agent access (docs/02 §6): the local endpoint's switch, port and
-// status, Copy the setup text and New token.
+// status, Copy the setup text and Replace token….
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/ui/settings/agent_access_settings.dart';
@@ -69,7 +69,7 @@ void main() {
     expect(find.text('Running on port 8123'), findsOneWidget);
   });
 
-  testWidgets('Copy the setup text copies it; New token says to copy it again', (tester) async {
+  testWidgets('Copy the setup text copies it; a new token says to copy it again', (tester) async {
     final backend = FakeBackend()
       ..agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: false);
     await pumpShell(tester, backend: backend);
@@ -95,8 +95,42 @@ void main() {
     expect(copied, contains('cortexmd'));
     expect(find.text('Copied the setup text.'), findsOneWidget);
 
-    await _tapShown(tester, find.text('New token'));
+    await _tapShown(tester, find.text('Replace token…'));
+    await _tapShown(tester, find.text('Replace token'));
     expect(backend.endpointTokens, 1);
     expect(find.text('New token made. Copy the setup text again for your agents.'), findsOne);
+  });
+
+  testWidgets('the token stays as it is until replacing it is confirmed', (tester) async {
+    final backend = await pumpShell(tester);
+    await _openAgentAccess(tester);
+    await _tapShown(tester, find.text('Replace token…'));
+    expect(find.text('Replace the token?'), findsOneWidget);
+    expect(
+      find.text(
+        'Agents set up with the old one stop working until you give them the new setup text.',
+      ),
+      findsOneWidget,
+    );
+    expect(backend.endpointTokens, 0);
+
+    await _tapShown(tester, find.text('Cancel'));
+    expect(backend.endpointTokens, 0);
+    expect(find.textContaining('New token made'), findsNothing);
+
+    await _tapShown(tester, find.text('Replace token…'));
+    await _tapShown(tester, find.text('Replace token'));
+    expect(backend.endpointTokens, 1);
+  });
+
+  testWidgets('what became of the token shows whole at twice the text', (tester) async {
+    await pumpShell(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _openAgentAccess(tester);
+    await _tapShown(tester, find.text('Replace token…'));
+    await _tapShown(tester, find.text('Replace token'));
+    final note = tester.renderObject<RenderBox>(find.textContaining('New token made'));
+    expect(note.size.height, note.getMinIntrinsicHeight(note.size.width));
   });
 }

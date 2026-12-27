@@ -10,6 +10,8 @@ import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
+import 'package:cortexmd/src/ui/github/diff_comments.dart';
+import 'package:cortexmd/src/ui/github/issue_title.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/chosen_row.dart';
@@ -296,6 +298,32 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+      semantics.dispose();
+    });
+
+    testWidgets('in a review comment and an issue’s title', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final words = TextEditingController();
+      addTearDown(words.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: CommentField(controller: words, label: 'Comment on line 4'),
+          ),
+        ),
+      );
+      await _expectHeard(tester, find.byType(TextField), 'Comment on line 4', 'Looks right');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: IssueTitle(title: 'Crash', editable: true, onSave: (_) {}, onRefused: () {}),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Crash'));
+      await tester.pumpAndSettle();
+      await _expectHeard(tester, find.byType(TextField), 'Title', 'Crash on start');
       semantics.dispose();
     });
 

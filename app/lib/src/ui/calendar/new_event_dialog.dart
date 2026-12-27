@@ -112,6 +112,12 @@ class _NewEventState extends State<_NewEvent> {
     if (_failure != null) setState(() => _failure = null);
   }
 
+  // As does any other field's new value.
+  void _change(VoidCallback set) => setState(() {
+    set();
+    _failure = null;
+  });
+
   // Why the fields can't make an event, or null when they can.
   String? _invalid() {
     if (_title.text.trim().isEmpty) return 'Give the event a title.';
@@ -148,7 +154,7 @@ class _NewEventState extends State<_NewEvent> {
       list.used(_into);
       // An event in a hidden calendar would vanish as it is made.
       if (!list.isShown(_into)) list.toggle(_into);
-      if (mounted) Navigator.of(context).pop((path, title));
+      if (mounted && panelOpen(context)) Navigator.of(context).pop((path, title));
     } on Object catch (error) {
       if (mounted) {
         setState(() {
@@ -182,7 +188,7 @@ class _NewEventState extends State<_NewEvent> {
             PanelIntro(
               'New event',
               words:
-                  'A page dated ${MaterialLocalizations.of(context).formatFullDate(dayToUtc(widget.day))}.',
+                  'A page dated ${MaterialLocalizations.of(context).formatFullDate(dayToUtc(_date))}.',
               onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
@@ -205,7 +211,7 @@ class _NewEventState extends State<_NewEvent> {
                       for (final (key, title, tone) in offered)
                         MenuEntry(
                           title,
-                          () => setState(() => _into = key),
+                          () => _change(() => _into = key),
                           checked: key == _into,
                           icon: Icons.circle,
                           iconColor: tone.bar,
@@ -222,7 +228,7 @@ class _NewEventState extends State<_NewEvent> {
                 kind: DateKind.date,
                 label: 'Date',
                 value: _date,
-                onChanged: (day) => setState(() => _date = day),
+                onChanged: (day) => _change(() => _date = day),
               ),
             ),
             const SizedBox(height: Space.md),
@@ -237,8 +243,8 @@ class _NewEventState extends State<_NewEvent> {
                       label: 'Time',
                       value: _time,
                       empty: 'All day',
-                      onChanged: (time) => setState(() => _time = time),
-                      onCleared: () => setState(() => _time = ''),
+                      onChanged: (time) => _change(() => _time = time),
+                      onCleared: () => _change(() => _time = ''),
                     ),
                   ),
                 ),
@@ -251,8 +257,8 @@ class _NewEventState extends State<_NewEvent> {
                       label: 'Ends',
                       value: _endTime,
                       empty: 'No end',
-                      onChanged: (time) => setState(() => _endTime = time),
-                      onCleared: () => setState(() => _endTime = ''),
+                      onChanged: (time) => _change(() => _endTime = time),
+                      onCleared: () => _change(() => _endTime = ''),
                     ),
                   ),
                 ),

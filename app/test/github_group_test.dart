@@ -699,7 +699,7 @@ void main() {
       await tester.tap(find.text('Advanced'));
       await _settle(tester);
       await tester.scrollUntilVisible(
-        find.text('Admin key'),
+        find.text('Admin token'),
         300,
         scrollable: find
             .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))

@@ -59,7 +59,6 @@ class CommentField extends StatelessWidget {
     );
     return Semantics(
       label: label,
-      textField: true,
       child: TextField(
         controller: controller,
         autofocus: autofocus,

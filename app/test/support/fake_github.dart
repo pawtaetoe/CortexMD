@@ -180,8 +180,18 @@ class FakeGitHub implements GitHubCalls {
     for (final repo in {..._mirrored, ...repos}) lockOf(repo),
   ];
 
+  // Refuses to unlock a repository or make it always editable with these words, while set.
+  String? lockFailure;
+
+  void _refuseLock() {
+    if (lockFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
+  }
+
   @override
   Future<RepoLockState> unlock(String repo) async {
+    _refuseLock();
     lockCalls.add('unlock $repo');
     unlocked.add(repo);
     unlockedUntil = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 1800;
@@ -197,6 +207,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<RepoLockState> setAlwaysEditable(String repo, {required bool always}) async {
+    _refuseLock();
     lockCalls.add('always $repo ${always ? 'on' : 'off'}');
     if (always) {
       alwaysEditable.add(repo);
@@ -1152,8 +1163,14 @@ class FakeRepoAdmin implements RepoAdminCalls {
   @override
   Future<AdminSettings> settings() async => _settings;
 
+  // Refuses an admin token with these words, while set.
+  String? tokenFailure;
+
   @override
   Future<AdminSettings> setToken(String token) async {
+    if (tokenFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
     this.token = 'saved';
     return _settings;
   }
@@ -1550,8 +1567,16 @@ class FakePeople implements PeopleCalls {
     return peer;
   }
 
+  // Holds an edit back until it completes, then refuses it with `editFailure`, each while set.
+  Future<void>? editHeld;
+  String? editFailure;
+
   @override
   Future<Peer> editPeer(String id, {String? name, String? email, String? githubLogin}) async {
+    await editHeld;
+    if (editFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
     final at = peerList.indexWhere((each) => each.id == id);
     final old = peerList[at];
     final peer = Peer(

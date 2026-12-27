@@ -100,7 +100,6 @@ class _IssueTitleState extends State<IssueTitle> {
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => _stop(refocus: true)},
         child: Semantics(
           label: 'Title',
-          textField: true,
           child: TextField(
             controller: _controller,
             focusNode: _field,

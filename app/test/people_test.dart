@@ -423,7 +423,7 @@ void main() {
       await _openAdvanced(tester);
       await _scrollTo(tester, find.text('Save token'));
 
-      final token = _field('Everyday key');
+      final token = _field('Token');
       expect(tester.widget<TextField>(token).obscureText, isTrue);
       await tester.enterText(token, 'github_pat_test');
       await tester.tap(find.text('Save token'));

@@ -121,7 +121,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
             Expanded(
               child: admin.token == 'none'
                   ? _Gate(
-                      words: 'Add an admin key in Settings → Advanced to manage repositories.',
+                      words: 'Add an admin token in Settings → Advanced to manage repositories.',
                       action: 'Open Settings',
                       onAction: widget.workspace.openSettings,
                     )
@@ -338,33 +338,6 @@ class AreaColumn extends StatelessWidget {
           ),
           const SizedBox(height: Space.md),
           ...children,
-        ],
-      ),
-    );
-  }
-}
-
-// Fields side by side with their button at the end, for adding a row; on a phone, one under
-// the other, each across the width.
-class AddRow extends StatelessWidget {
-  const AddRow({super.key, required this.children});
-
-  // The fields may be wrapped in Expanded to share a row's width; a phone's column drops that.
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final phone = isPhone(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.lg),
-      child: Flex(
-        direction: phone ? Axis.vertical : Axis.horizontal,
-        crossAxisAlignment: phone ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
-        children: [
-          for (final (at, child) in children.indexed) ...[
-            if (at > 0) SizedBox(width: phone ? 0 : Space.sm, height: phone ? Space.sm : 0),
-            phone && child is Expanded ? child.child : child,
-          ],
         ],
       ),
     );

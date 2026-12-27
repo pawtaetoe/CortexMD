@@ -1297,13 +1297,27 @@ class FakeBackend implements Backend {
   var _viewRev = 0;
   final _viewRevs = <String, String>{};
 
+  // Refuse to read a page's views and properties, or to write a property, with these words
+  // while set; `definePropertyHeld` holds a new or changed one back until it completes.
+  String? folderViewsFailure;
+  String? definePropertyFailure;
+  String? renamePropertyFailure;
+  Future<void>? definePropertyHeld;
+
+  static void _refuse(String? failure) {
+    if (failure != null) throw BridgeError(code: 'IO', message: failure);
+  }
+
   @override
-  Future<FolderViewSet> folderViews(String path) async => FolderViewSet(
-    views: [...?savedViews[path]],
-    properties: [...?propertyDefs[path]],
-    warnings: [...?viewWarnings[path]],
-    rev: _viewRevs[path],
-  );
+  Future<FolderViewSet> folderViews(String path) async {
+    _refuse(folderViewsFailure);
+    return FolderViewSet(
+      views: [...?savedViews[path]],
+      properties: [...?propertyDefs[path]],
+      warnings: [...?viewWarnings[path]],
+      rev: _viewRevs[path],
+    );
+  }
 
   // Each page's own properties for its sub-pages, as its views file holds them.
   final propertyDefs = <String, List<PropertyDefinition>>{};
@@ -1319,6 +1333,8 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> defineProperty(String path, PropertyDefinition property) async {
+    await definePropertyHeld;
+    _refuse(definePropertyFailure);
     final defs = propertyDefs.putIfAbsent(path, () => []);
     final at = defs.indexWhere((each) => each.name == property.name);
     at < 0 ? defs.add(property) : defs[at] = property;
@@ -1327,6 +1343,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> renameProperty(String path, {required String from, required String to}) async {
+    _refuse(renamePropertyFailure);
     final defs = propertyDefs[path]!;
     final at = defs.indexWhere((each) => each.name == from);
     defs[at] = PropertyDefinition(name: to, kind: defs[at].kind, choices: defs[at].choices);

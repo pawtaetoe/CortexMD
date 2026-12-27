@@ -2,6 +2,7 @@
 // owner's routes, and what a guest reaches through a share root, at each level.
 mod common;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, McpClient, TestServer, bytes, id_line, idle_worker, json, slow_frontmatter};
 use cortex_server::db::ServerDb;
+use cortex_server::domain::staging::{Author, stage_and_commit};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -1654,8 +1656,205 @@ async fn a_guests_recent_changes_list_only_the_pages_in_the_share() {
     }
 }
 
+const BONUS: &str = "work/clients/acme/bonus.md";
+const SECRET_NOTE: &str = "# Bonus\n\nSecret sums.\n";
+
+// Commits alice's vault as it is now, as the Git worker would.
+async fn commit(s: &Setup) {
+    let git = Arc::clone(&s.server.git);
+    on_alice(&s.server, move |vault| {
+        vault.with_git_commit(|root, deleted| {
+            let owner = Author::human(ADMIN);
+            stage_and_commit(&git, root, deleted, &HashMap::new(), &owner, |_| None)
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+async fn bin(s: &Setup, page: &'static str) {
+    on_alice(&s.server, move |vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        let rev = vault.read(&path(page)).unwrap().1;
+        vault.bin_page(&path(page), &rev, &actor).unwrap();
+    })
+    .await;
+}
+
+async fn move_as_bob(s: &Setup, root: &str, from: &str, to: &str) {
+    let uri = format!("{VAULTS}/{root}/sync/move");
+    let body = json!({ "from": from, "to": to });
+    let (status, body) = call(&s.server, Method::POST, &uri, &s.bob, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+// Asserts bob reads only `texts`, newest first, in the history of note `seen` at `owned`, in
+// recent changes too, while alice still reads `hidden` at every commit in `old`.
+async fn assert_history(
+    s: &Setup,
+    root: &str,
+    (seen, owned): (&str, &str),
+    texts: &[&str],
+    (old, hidden): (&[String], &str),
+) {
+    let commits = versions(s, &s.bob, root, seen).await.unwrap();
+    let mut read = Vec::new();
+    for commit in &commits {
+        read.push(version(s, &s.bob, root, seen, commit).await);
+    }
+    let expected: Vec<_> = texts
+        .iter()
+        .map(|text| (StatusCode::OK, (*text).to_owned()))
+        .collect();
+    assert_eq!(read, expected, "{seen}");
+    let changes = format!("{VAULTS}/{root}/changes?under={seen}");
+    let (_, changes) = call(&s.server, Method::GET, &changes, &s.bob, None).await;
+    let listed: Vec<&str> = changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["commit"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, commits, "{seen}");
+    for commit in old {
+        let (status, _) = version(s, &s.bob, root, seen, commit).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{seen} at {commit}");
+        // The start of a commit id names it too.
+        let (status, _) = version(s, &s.bob, root, seen, &commit[..12]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{seen} at {commit}");
+        assert_eq!(
+            version(s, &s.alice, &s.vault, owned, commit).await,
+            (StatusCode::OK, hidden.to_owned()),
+        );
+    }
+}
+
+// Alice's page is deleted and made again by bob twice, its text committed each time; with
+// `commit_deletions`, so is each deletion before the page is back.
+async fn remake_twice(commit_deletions: bool) {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let page = ("acme/bonus.md", BONUS);
+    let mut old = Vec::new();
+    for round in ["# First\n", "# Second\n"] {
+        s.server
+            .write(BONUS, SECRET_NOTE.as_bytes(), ActorKind::Human)
+            .await;
+        commit(&s).await;
+        let newest = versions(&s, &s.alice, &s.vault, BONUS).await.unwrap();
+        old.push(newest[0].clone());
+        bin(&s, BONUS).await;
+        if commit_deletions {
+            commit(&s).await;
+        }
+        let (status, _) = push(&s.server, &s.bob, &root, page.0, round.as_bytes(), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_history(&s, &root, page, &[], (&old, SECRET_NOTE)).await;
+
+        commit(&s).await;
+        assert_history(&s, &root, page, &[round], (&old, SECRET_NOTE)).await;
+        bin(&s, BONUS).await;
+    }
+}
+
 #[tokio::test]
-async fn a_page_back_from_the_bin_has_its_history_for_a_guest_again() {
+async fn a_guest_never_reads_a_page_whose_deletion_was_committed_by_making_it_again() {
+    remake_twice(true).await;
+}
+
+#[tokio::test]
+async fn a_guest_never_reads_a_page_deleted_and_made_again_between_commits() {
+    remake_twice(false).await;
+}
+
+#[tokio::test]
+async fn a_guest_never_reads_a_deleted_page_by_moving_one_to_its_path() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    s.server
+        .write(BONUS, SECRET_NOTE.as_bytes(), ActorKind::Human)
+        .await;
+    commit(&s).await;
+    let old = versions(&s, &s.alice, &s.vault, BONUS).await.unwrap();
+    bin(&s, BONUS).await;
+
+    // A name differing only in capitals is another page's, until it moves onto the old one.
+    let (status, _) = push(&s.server, &s.bob, &root, "acme/Bonus.md", b"# Mine\n", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let capitals = ("acme/Bonus.md", "work/clients/acme/Bonus.md");
+    assert_history(&s, &root, capitals, &[], (&[], "")).await;
+    move_as_bob(&s, &root, "acme/Bonus.md", "acme/between.md").await;
+    move_as_bob(&s, &root, "acme/between.md", "acme/bonus.md").await;
+
+    let page = ("acme/bonus.md", BONUS);
+    assert_history(&s, &root, page, &[], (&old, SECRET_NOTE)).await;
+    commit(&s).await;
+    assert_history(&s, &root, page, &["# Mine\n"], (&old, SECRET_NOTE)).await;
+}
+
+#[tokio::test]
+async fn a_guest_never_reads_a_page_moved_out_by_making_one_at_its_old_path() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    s.server
+        .write(BONUS, SECRET_NOTE.as_bytes(), ActorKind::Human)
+        .await;
+    commit(&s).await;
+    let old = versions(&s, &s.alice, &s.vault, BONUS).await.unwrap();
+    on_alice(&s.server, |vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        let rev = vault.read(&path(BONUS)).unwrap().1;
+        vault
+            .move_note(&path(BONUS), &path("work/hr/bonus.md"), &rev, &actor)
+            .unwrap();
+    })
+    .await;
+
+    let (status, _) = push(&s.server, &s.bob, &root, "acme/bonus.md", b"# Mine\n", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let page = ("acme/bonus.md", BONUS);
+    assert_history(&s, &root, page, &[], (&old, SECRET_NOTE)).await;
+    commit(&s).await;
+    assert_history(&s, &root, page, &["# Mine\n"], (&old, SECRET_NOTE)).await;
+}
+
+#[tokio::test]
+async fn a_guest_pages_through_every_version_of_a_page_that_was_never_missing() {
+    let s = setup().await;
+    let root = share_acme(&s, "view").await;
+    // One more than a history page holds.
+    for n in 0..51 {
+        let text = format!("# Version {n}\n");
+        s.server
+            .write(BONUS, text.as_bytes(), ActorKind::Human)
+            .await;
+        commit(&s).await;
+    }
+
+    let uri = format!("{VAULTS}/{root}/history?path=acme/bonus.md");
+    let (_, first) = call(&s.server, Method::GET, &uri, &s.bob, None).await;
+    assert_eq!(first["entries"].as_array().unwrap().len(), 50);
+    let cursor = first["next_before"].as_str().unwrap();
+    assert_eq!(first["entries"][49]["commit"], cursor);
+    let next = format!("{uri}&before={cursor}");
+    let (_, last) = call(&s.server, Method::GET, &next, &s.bob, None).await;
+    let entries = last["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0]["hash"],
+        RevHash::of(b"# Version 0\n").as_str(),
+        "{last}"
+    );
+    assert_eq!(last["next_before"], Value::Null);
+    let unknown = format!("{uri}&before=abcdef123456");
+    let (_, none) = call(&s.server, Method::GET, &unknown, &s.bob, None).await;
+    assert_eq!(none["entries"], json!([]));
+}
+
+#[tokio::test]
+async fn a_page_back_from_the_bin_starts_its_history_again_for_a_guest() {
     let s = setup().await;
     let root = share_acme(&s, "view").await;
     move_and_bin_pages(&s).await;
@@ -1668,16 +1867,11 @@ async fn a_page_back_from_the_bin_has_its_history_for_a_guest_again() {
         vault.restore_binned(batch, &actor).unwrap();
     })
     .await;
-    let commits = versions(&s, &s.bob, &root, "acme/binned.md").await.unwrap();
-    assert_eq!(
-        version(&s, &s.bob, &root, "acme/binned.md", &commits[0]).await,
-        (StatusCode::OK, "# Binned\n".to_owned()),
-    );
-    let guest = format!("{VAULTS}/{root}/changes?under=acme/binned.md");
-    assert_eq!(
-        changed_paths(&s, &s.bob, &guest).await.unwrap(),
-        ["acme/binned.md"],
-    );
+    let old = versions(&s, &s.alice, &s.vault, BINNED).await.unwrap();
+    let page = ("acme/binned.md", BINNED);
+    assert_history(&s, &root, page, &[], (&old, "# Binned\n")).await;
+    commit(&s).await;
+    assert_history(&s, &root, page, &["# Binned\n"], (&old, "# Binned\n")).await;
 }
 
 // Commits `commits` new commits of `files` scans each below the acme root, as in history

@@ -13,9 +13,9 @@ use vault_core::VaultPath;
 
 use crate::domain::directory::DeviceSession;
 use crate::domain::git::{Git, is_commit_id};
-use crate::domain::history;
+use crate::domain::history::{self, HistoryPage};
 use crate::domain::shares::{ShareView, is_share_root};
-use crate::http::share_root;
+use crate::http::share_root::{self, HistoryView};
 use crate::http::vaults::accessible;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -47,32 +47,28 @@ struct Entry {
 }
 
 // What both routes check first: access to the vault, and a valid note path. On a share
-// root, the owner's repository and path, and the view versions are projected through.
+// root, the owner's repository and path, and how the guest sees the history.
 async fn target(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,
     path: &str,
-) -> Result<(Arc<Git>, PathBuf, VaultPath, Option<ShareView>), ApiError> {
+) -> Result<(Arc<Git>, PathBuf, VaultPath, Option<HistoryView>), ApiError> {
     let path = VaultPath::parse(path)?;
     if is_share_root(vault_id) {
-        let (git, root, owner, view) =
+        let (git, root, owner, guest) =
             share_root::history_target(state, &session.user, vault_id, path).await?;
-        return Ok((git, root, owner, Some(view)));
+        return Ok((git, root, owner, Some(guest)));
     }
     let (vault, _) = accessible(state, session, vault_id).await?;
     Ok((Arc::clone(&state.git), vault.root.clone(), path, None))
 }
 
-// `bytes` as `view` shows them, or as they are without one.
-fn seen(view: Option<&ShareView>, bytes: Vec<u8>) -> Vec<u8> {
-    match view {
-        Some(view) => view
-            .projection()
-            .project(&String::from_utf8_lossy(&bytes))
-            .into_bytes(),
-        None => bytes,
-    }
+// `bytes` as `view` shows them.
+fn projected(view: &ShareView, bytes: &[u8]) -> Vec<u8> {
+    view.projection()
+        .project(&String::from_utf8_lossy(bytes))
+        .into_bytes()
 }
 
 pub async fn page(
@@ -81,7 +77,7 @@ pub async fn page(
     Path(vault_id): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Result<Json<PageResponse>, ApiError> {
-    let (git, root, path, view) = target(&state, &session, &vault_id, &query.path).await?;
+    let (git, root, path, guest) = target(&state, &session, &vault_id, &query.path).await?;
     if let Some(before) = &query.before
         && !is_commit_id(before)
     {
@@ -89,8 +85,13 @@ pub async fn page(
     }
     let page = blocking(move || {
         let before = query.before.as_deref();
-        let seen = |bytes| seen(view.as_ref(), bytes);
-        Ok(history::page_seen(&git, &root, &path, before, seen)?)
+        Ok(match guest {
+            None => history::page(&git, &root, &path, before)?,
+            Some(guest) if guest.remade => HistoryPage::default(),
+            Some(guest) => history::guest_page(&git, &root, &path, before, |bytes| {
+                projected(&guest.view, &bytes)
+            })?,
+        })
     })
     .await?;
     Ok(Json(PageResponse {
@@ -114,15 +115,21 @@ pub async fn blob(
     Path(vault_id): Path<String>,
     Query(query): Query<BlobQuery>,
 ) -> Result<Response, ApiError> {
-    let (git, root, path, view) = target(&state, &session, &vault_id, &query.path).await?;
+    let (git, root, path, guest) = target(&state, &session, &vault_id, &query.path).await?;
     if !is_commit_id(&query.commit) {
         return Err(ApiError::not_found("commit"));
     }
     let is_note = path.is_note();
-    let bytes = blocking(move || Ok(history::version(&git, &root, &path, &query.commit)?))
-        .await?
-        .ok_or_else(|| ApiError::not_found("that version"))?;
-    let bytes = seen(view.as_ref(), bytes);
+    let bytes = blocking(move || {
+        Ok(match guest {
+            None => history::version(&git, &root, &path, &query.commit)?,
+            Some(guest) if guest.remade => None,
+            Some(guest) => history::guest_version(&git, &root, &path, &query.commit)?
+                .map(|bytes| projected(&guest.view, &bytes)),
+        })
+    })
+    .await?
+    .ok_or_else(|| ApiError::not_found("that version"))?;
     let content_type = if is_note {
         "text/markdown; charset=utf-8"
     } else {

@@ -1,11 +1,12 @@
 // A note's Git history, for versions older than a client's 30-day local history
 // (docs/02 §1, docs/03 §4). Blocking: async callers run it on a blocking thread.
 
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use vault_core::{RevHash, VaultPath};
 
-use crate::domain::git::{Git, GitResult};
+use crate::domain::git::{Git, GitResult, HISTORY_PAGE, LogEntry};
 
 // Entries a Recent Changes page holds (docs/06 §8).
 pub const RECENT_CHANGES: usize = 50;
@@ -21,7 +22,7 @@ pub struct NoteVersion {
     pub hash: Option<RevHash>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistoryPage {
     pub entries: Vec<NoteVersion>,
     // Pass as `before` for the next page; `None` on the last.
@@ -35,18 +36,45 @@ pub fn page(
     path: &VaultPath,
     before: Option<&str>,
 ) -> GitResult<HistoryPage> {
-    page_seen(git, repo, path, before, |bytes| bytes)
+    let (log, more) = git.log(repo, path.as_str(), before)?;
+    versions(git, repo, path, log, more, |bytes| bytes)
 }
 
-// `page`, with each version's hash taken of it as `seen` shows it (a guest's projection).
-pub fn page_seen(
+// `page` for a guest: only versions since the note was last missing, as an earlier note at
+// its path isn't theirs to read. Each hash is taken of the version as `seen` shows it.
+pub fn guest_page(
     git: &Git,
     repo: &Path,
     path: &VaultPath,
     before: Option<&str>,
     seen: impl Fn(Vec<u8>) -> Vec<u8>,
 ) -> GitResult<HistoryPage> {
-    let (log, more) = git.log(repo, path.as_str(), before)?;
+    let mut log = since_missing(git, repo, path)?;
+    if let Some(before) = before {
+        let at = log
+            .iter()
+            .position(|entry| entry.commit.starts_with(before));
+        log = log.split_off(at.map_or(log.len(), |at| at + 1));
+    }
+    let more = log.len() > HISTORY_PAGE;
+    log.truncate(HISTORY_PAGE);
+    versions(git, repo, path, log, more, seen)
+}
+
+fn since_missing(git: &Git, repo: &Path, path: &VaultPath) -> GitResult<Vec<LogEntry>> {
+    let mut logs = git.log_since_missing(repo, &[path.as_str().to_owned()])?;
+    Ok(logs.remove(path.as_str()).unwrap_or_default())
+}
+
+// The page of `log`'s versions, each hash taken of the version as `seen` shows it.
+fn versions(
+    git: &Git,
+    repo: &Path,
+    path: &VaultPath,
+    log: Vec<LogEntry>,
+    more: bool,
+    seen: impl Fn(Vec<u8>) -> Vec<u8>,
+) -> GitResult<HistoryPage> {
     let commits: Vec<&str> = log.iter().map(|entry| entry.commit.as_str()).collect();
     let blobs = git.blobs(repo, path.as_str(), &commits)?;
     let next_before = more
@@ -142,4 +170,39 @@ pub fn version(
         .into_iter()
         .next()
         .flatten())
+}
+
+// `version` for a guest: only at the commits `guest_page` lists.
+pub fn guest_version(
+    git: &Git,
+    repo: &Path,
+    path: &VaultPath,
+    commit: &str,
+) -> GitResult<Option<Vec<u8>>> {
+    let log = since_missing(git, repo, path)?;
+    match log.iter().find(|entry| entry.commit.starts_with(commit)) {
+        Some(entry) => version(git, repo, path, &entry.commit),
+        None => Ok(None),
+    }
+}
+
+// Those of `changes` a guest may see: made since the note at their path was last missing.
+pub fn guest_changes(
+    git: &Git,
+    repo: &Path,
+    changes: Vec<VaultChange>,
+) -> GitResult<Vec<VaultChange>> {
+    let paths: BTreeSet<String> = changes.iter().map(|change| change.path.clone()).collect();
+    let logs = git.log_since_missing(repo, &Vec::from_iter(paths))?;
+    let kept: HashSet<(&str, &str)> = logs
+        .iter()
+        .flat_map(|(path, log)| {
+            log.iter()
+                .map(|entry| (path.as_str(), entry.commit.as_str()))
+        })
+        .collect();
+    Ok(changes
+        .into_iter()
+        .filter(|change| kept.contains(&(change.path.as_str(), change.commit.as_str())))
+        .collect())
 }

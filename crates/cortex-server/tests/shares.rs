@@ -933,6 +933,48 @@ async fn a_guest_move_mends_links_in_pages_the_guest_cannot_see() {
     assert_eq!(owner_text(&s.server, visible), visible_text);
 }
 
+// The owner's sub-page the guest hasn't heard of goes along, as both share one folder.
+#[tokio::test]
+async fn a_guest_move_only_in_case_takes_every_sub_page_along() {
+    let s = setup().await;
+    let root = share_acme(&s, "edit").await;
+    let hidden = "work/index.md";
+    let hidden_text = "# Index\n\n[[work/clients/acme/deep]]\n";
+    for (at, body) in [
+        ("work/clients/acme/deep/known.md", "# Known\n"),
+        ("work/clients/acme/deep/new.md", "# New\n"),
+        (hidden, hidden_text),
+    ] {
+        s.server.write(at, body.as_bytes(), ActorKind::Human).await;
+    }
+    for (from, to) in [
+        ("acme/deep.md", "acme/Deep.md"),
+        ("acme/deep/known.md", "acme/Deep/known.md"),
+    ] {
+        let (status, body) = call(
+            &s.server,
+            Method::POST,
+            &format!("{VAULTS}/{root}/sync/move"),
+            &s.bob,
+            Some(json!({ "from": from, "to": to })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{from}: {body}");
+    }
+    let paths = manifest_paths(&s.server, &s.bob, &root).await;
+    let deep = paths
+        .iter()
+        .filter(|at| at.to_lowercase().starts_with("acme/deep"));
+    let mut deep: Vec<&str> = deep.map(String::as_str).collect();
+    deep.sort_unstable();
+    assert_eq!(
+        deep,
+        ["acme/Deep.md", "acme/Deep/known.md", "acme/Deep/new.md"]
+    );
+    // Links ignore case, so still reach it.
+    assert_eq!(owner_text(&s.server, hidden), hidden_text);
+}
+
 // Older clients kept a conflict copy with its page's id, which the copy's new name would
 // make a second page of.
 #[tokio::test]

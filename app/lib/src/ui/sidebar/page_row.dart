@@ -112,7 +112,8 @@ class _PageRowState extends State<PageRow> {
         // Only a right click; the keys above and the row's Options button do the same.
         child: GestureDetector(
           onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
-          child: row,
+          // Tab goes from the name to the row's own buttons, not to the next name.
+          child: FocusArea(child: row),
         ),
       ),
     );

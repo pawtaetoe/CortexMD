@@ -1,7 +1,8 @@
 // A page's history (docs/03 §4): a side sheet over the right of the main area listing past
 // versions, newest first, each restorable. Restoring writes that text as a new version, so
 // it can itself be undone from here. The sheet slides 12 px and fades in over `Motion.view`
-// (at once under reduced motion); Esc or × closes it.
+// (at once under reduced motion); Esc or × closes it. It takes the focus as it opens and gives
+// it back as it closes.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -29,6 +30,10 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
   late final _eased = CurvedAnimation(parent: _shown, curve: Motion.curve);
   // The page shown, kept while the sheet leaves.
   String? _path;
+  final _sheet = FocusScopeNode(debugLabel: 'History');
+  final _close = FocusNode(debugLabel: 'Close history');
+  // What had the focus as the sheet opened.
+  FocusNode? _before;
 
   ValueNotifier<String?> get _history => widget.workspace.history;
 
@@ -45,6 +50,8 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
     widget.workspace.tabs.currentPath.removeListener(_pageChanged);
     _eased.dispose();
     _shown.dispose();
+    _close.dispose();
+    _sheet.dispose();
     super.dispose();
   }
 
@@ -61,9 +68,26 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
     if (path != null) {
       setState(() => _path = path);
       _shown.forward();
+      // Once the sheet is built, and a menu that opened it has given the focus back.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeFocus());
     } else {
       _shown.reverse();
+      _returnFocus();
     }
+  }
+
+  void _takeFocus() {
+    if (!mounted || _history.value == null) return;
+    if (!_sheet.hasFocus) _before = FocusManager.instance.primaryFocus;
+    _close.requestFocus();
+  }
+
+  // Not when a click has taken the focus elsewhere since, nor to what has gone.
+  void _returnFocus() {
+    final before = _before;
+    _before = null;
+    if (!_sheet.hasFocus || before == null) return;
+    if (before.context != null && before.canRequestFocus) before.requestFocus();
   }
 
   @override
@@ -86,6 +110,8 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
               key: ValueKey(_path),
               workspace: widget.workspace,
               path: _path!,
+              focus: _sheet,
+              closeFocus: _close,
               onClose: () => _history.value = null,
             ),
     );
@@ -97,11 +123,15 @@ class HistorySheet extends StatefulWidget {
     super.key,
     required this.workspace,
     required this.path,
+    required this.focus,
+    required this.closeFocus,
     required this.onClose,
   });
 
   final Workspace workspace;
   final String path;
+  final FocusScopeNode focus;
+  final FocusNode closeFocus;
   final VoidCallback onClose;
 
   @override
@@ -137,7 +167,7 @@ class _HistorySheetState extends State<HistorySheet> {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onClose},
       child: FocusScope(
-        autofocus: true,
+        node: widget.focus,
         child: Semantics(
           container: true,
           explicitChildNodes: true,
@@ -177,6 +207,7 @@ class _HistorySheetState extends State<HistorySheet> {
                         ),
                         Pressable(
                           onPressed: widget.onClose,
+                          focusNode: widget.closeFocus,
                           label: 'Close history',
                           padding: const EdgeInsets.all(Space.xs),
                           child: Icon(Icons.close, size: 16, color: palette.muted),

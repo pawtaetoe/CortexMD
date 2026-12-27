@@ -78,8 +78,24 @@ class _ConflictCompareState extends State<ConflictCompare> {
   late Future<List<List<DiffLine>>> _hunks = widget.compare();
   KeptSide? _keeping;
   String? _failure;
+  // Its button takes the focus as the sheet opens; the route gives it back as it closes.
+  final _closeFocus = FocusNode(debugLabel: 'Close compare');
 
   bool get _busy => _keeping != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _closeFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _closeFocus.dispose();
+    super.dispose();
+  }
 
   void _close() {
     if (!_busy) Navigator.of(context).pop();
@@ -119,7 +135,6 @@ class _ConflictCompareState extends State<ConflictCompare> {
           child: CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
             child: FocusScope(
-              autofocus: true,
               child: Semantics(
                 scopesRoute: true,
                 namesRoute: true,
@@ -193,6 +208,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
         ),
         Pressable(
           onPressed: _busy ? null : _close,
+          focusNode: _closeFocus,
           label: 'Close compare',
           padding: const EdgeInsets.all(Space.tight),
           child: Icon(Icons.close, size: 18, color: palette.muted),

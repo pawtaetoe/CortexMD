@@ -4,11 +4,35 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/kit/tokens.dart';
+import '../../ui/layout.dart';
 import '../editor_controller.dart';
 import '../line_handle.dart';
 
 const _desktopHint = 'Type / for blocks, @ to link a page';
 const _phoneHint = 'Tap ⊕ for blocks';
+
+// Read out where Tab is part of the text, as it doesn't lead out of it.
+const _leaveTextHint = 'Press Escape, then Tab, to leave the text.';
+
+// Says how to leave the text on its line while that has the focus; on a touch screen, where
+// there are seldom keys to press, it says nothing.
+class LeaveTextHint extends StatelessWidget {
+  const LeaveTextHint({super.key, required this.focus, required this.child});
+
+  final FocusNode focus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isTouch(context)) return child;
+    return ListenableBuilder(
+      listenable: focus,
+      builder: (context, child) =>
+          Semantics(hint: focus.hasFocus ? _leaveTextHint : null, child: child),
+      child: child,
+    );
+  }
+}
 
 class LineHint extends StatelessWidget {
   const LineHint({

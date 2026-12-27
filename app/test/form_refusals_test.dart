@@ -676,13 +676,18 @@ void main() {
 
     testDesktop('keeps the keyboard in the form once unlocked', (tester) async {
       await openLocked(tester);
-      Focus.of(tester.element(_inPanel(find.text('Unlock for 30 min')))).requestFocus();
+      final button = Focus.of(tester.element(_inPanel(find.text('Unlock for 30 min'))));
+      // Reached from below, so Cancel is where the focus was last.
+      Focus.of(tester.element(_inPanel(find.text('Cancel')))).requestFocus();
+      await tester.pump();
+      button.requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(canCreate(tester), isTrue);
+      // On the field before the button that has gone.
       final focused = FocusManager.instance.primaryFocus!.context!;
-      expect(focused.findAncestorWidgetOfExactType<PanelCard>(), isNotNull);
+      expect(focused.findAncestorWidgetOfExactType<SettingsField>()?.label, 'Description');
       // Escape still reaches the form.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();

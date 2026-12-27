@@ -24,62 +24,71 @@ class _Trees extends StatelessWidget {
             final firstShared = sections.indexWhere((section) => section.kind == SideKind.shared);
             final firstSpace = sections.indexWhere((section) => section.kind == SideKind.space);
             final local = sections.indexWhere((section) => section.kind == SideKind.local);
-            return CustomScrollView(
-              slivers: [
-                PinnedSection(workspace: workspace, onOpen: onOpen, touch: touch),
-                for (final (at, section) in sections.indexed) ...[
-                  if (at == firstShared)
-                    const SliverToBoxAdapter(child: GroupHeading('Shared with me')),
-                  if (at == firstSpace || (at == local && serverOpen && firstSpace < 0)) ...[
+            return FocusArea(
+              child: CustomScrollView(
+                slivers: [
+                  PinnedSection(workspace: workspace, onOpen: onOpen, touch: touch),
+                  for (final (at, section) in sections.indexed) ...[
+                    if (at == firstShared)
+                      const SliverToBoxAdapter(child: GroupHeading('Shared with me')),
+                    if (at == firstSpace || (at == local && serverOpen && firstSpace < 0)) ...[
+                      SliverToBoxAdapter(
+                        child: GroupHeading(
+                          'Spaces',
+                          trailing: Builder(
+                            builder: (button) => Pressable(
+                              onPressed: () => showNewSpace(button, workspace),
+                              label: 'New space',
+                              padding: const EdgeInsets.all(Space.xs),
+                              child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
+                    ],
                     SliverToBoxAdapter(
-                      child: GroupHeading(
-                        'Spaces',
-                        trailing: Builder(
-                          builder: (button) => Pressable(
-                            onPressed: () => showNewSpace(button, workspace),
-                            label: 'New space',
-                            padding: const EdgeInsets.all(Space.xs),
-                            child: Icon(Icons.add, size: 14, color: Palette.of(context).muted),
-                          ),
-                        ),
-                      ),
+                      child: sections.length > 1
+                          ? SectionHeading(workspace: workspace, section: section)
+                          : PagesHeading(workspace: workspace, section: section),
                     ),
-                    if (firstSpace < 0) const SliverToBoxAdapter(child: _NoSpaces()),
-                  ],
-                  SliverToBoxAdapter(
-                    child: sections.length > 1
-                        ? SectionHeading(workspace: workspace, section: section)
-                        : PagesHeading(workspace: workspace, section: section),
-                  ),
-                  GitHubGroup(
-                    key: ValueKey('github:${section.id}'),
-                    workspace: workspace,
-                    section: section,
-                    touch: touch,
-                  ),
-                  SideSection(workspace: workspace, section: section, onOpen: onOpen, touch: touch),
-                ],
-                // With one side, the room below its pages takes a page back to the top level.
-                if (sections.length == 1)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: TopLevelDrop(
+                    GitHubGroup(
+                      key: ValueKey('github:${section.id}'),
                       workspace: workspace,
-                      section: sections.single,
-                      builder: (context, over) => Container(
-                        constraints: BoxConstraints(minHeight: rowExtentOf(context, touch: touch)),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(Space.radiusSm),
-                          border: Border.all(
-                            color: over
-                                ? Palette.of(context).focus
-                                : Palette.of(context).focus.withAlpha(0),
+                      section: section,
+                      touch: touch,
+                    ),
+                    SideSection(
+                      workspace: workspace,
+                      section: section,
+                      onOpen: onOpen,
+                      touch: touch,
+                    ),
+                  ],
+                  // With one side, the room below its pages takes a page back to the top level.
+                  if (sections.length == 1)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: TopLevelDrop(
+                        workspace: workspace,
+                        section: sections.single,
+                        builder: (context, over) => Container(
+                          constraints: BoxConstraints(
+                            minHeight: rowExtentOf(context, touch: touch),
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(Space.radiusSm),
+                            border: Border.all(
+                              color: over
+                                  ? Palette.of(context).focus
+                                  : Palette.of(context).focus.withAlpha(0),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             );
           },
         ),

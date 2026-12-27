@@ -111,9 +111,6 @@ class NoteView extends StatelessWidget {
   }
 }
 
-// The room above a page's column, for the page tools' bar.
-const pageTopRoom = Space.xxl + Space.xl;
-
 // The page's title and editor; public so render-scope tests can count its rebuilds. It
 // builds once per page: another app's change to the page reaches the editor through
 // `didUpdateWidget` rather than a rebuild.

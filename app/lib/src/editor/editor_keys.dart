@@ -61,6 +61,11 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
     if (command && key == LogicalKeyboardKey.keyA) return done(editor.selectAll());
     // Ctrl+V, X, Z and the rest; within one line, EditableText's own refuse to edit.
     if (command) return done(acrossLines);
+    // Nothing to indent here, so Tab leaves at once.
+    if (_leaves(event)) {
+      editor.leaveText(backward: shift);
+      return KeyEventResult.handled;
+    }
     return switch (key) {
       LogicalKeyboardKey.arrowLeft ||
       LogicalKeyboardKey.arrowRight ||
@@ -75,8 +80,7 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       LogicalKeyboardKey.enter ||
       LogicalKeyboardKey.numpadEnter ||
       LogicalKeyboardKey.backspace ||
-      LogicalKeyboardKey.delete ||
-      LogicalKeyboardKey.tab => KeyEventResult.handled,
+      LogicalKeyboardKey.delete => KeyEventResult.handled,
       _ => KeyEventResult.ignored,
     };
   }
@@ -230,10 +234,17 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
 
 // Keys while whole blocks are selected with Esc, which hold the focus meanwhile: Shift+↑/↓
 // reach further, Backspace or Delete deletes them, Ctrl+C copies them as Markdown, Enter
-// goes back to typing after them, Esc where the caret was; any other key back to typing.
+// goes back to typing after them, Esc where the caret was, Tab and Shift+Tab leave the text;
+// any other key back to typing.
 KeyEventResult blocksKey(EditorController editor, KeyEvent event) {
-  if (event is KeyUpEvent || !editor.selectingBlocks) return KeyEventResult.ignored;
+  if (event is KeyUpEvent) return KeyEventResult.ignored;
   final keys = HardwareKeyboard.instance;
+  // After a table's second Esc too, with nothing selected any more.
+  if (editor.blocksFocus.hasPrimaryFocus && _leaves(event)) {
+    editor.leaveText(backward: keys.isShiftPressed);
+    return KeyEventResult.handled;
+  }
+  if (!editor.selectingBlocks) return KeyEventResult.ignored;
   final command = commandHeld;
   switch (event.logicalKey) {
     case LogicalKeyboardKey.arrowUp || LogicalKeyboardKey.arrowDown
@@ -252,6 +263,10 @@ KeyEventResult blocksKey(EditorController editor, KeyEvent event) {
   }
   return KeyEventResult.handled;
 }
+
+// Tab, but not Ctrl+Tab, which switches tabs.
+bool _leaves(KeyEvent event) =>
+    event.logicalKey == LogicalKeyboardKey.tab && !HardwareKeyboard.instance.isControlPressed;
 
 final _modifiers = {
   LogicalKeyboardKey.shiftLeft,

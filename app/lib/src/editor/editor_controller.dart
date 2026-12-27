@@ -91,6 +91,9 @@ class EditorController {
   // Scrolls the page while a drag nears its top or bottom edge; null when it ends. Set by
   // the view.
   void Function(Offset? global)? edgeScroll;
+  // Moves the focus out of the page's lines, to the control after or before them; set by the
+  // view.
+  void Function({required bool backward})? focusPastText;
   // Takes a paste that is a file (the clipboard's image, or an image file's path as
   // `text`); true when it did. Set by the page.
   Future<bool> Function(String? text)? pasteFile;

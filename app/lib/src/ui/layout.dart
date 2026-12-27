@@ -52,3 +52,10 @@ class NoteWidth extends InheritedWidget {
   @override
   bool updateShouldNotify(NoteWidth old) => old.width != width;
 }
+
+// The room above a page's title that its header bar doesn't take: all of it on a phone, which
+// has none, and nothing under a tablet's, a finger tall.
+double pageTopRoom(BuildContext context) {
+  if (isPhone(context)) return Space.xxl + Space.xl;
+  return isTouch(context) ? 0 : Space.lg + Space.xs;
+}

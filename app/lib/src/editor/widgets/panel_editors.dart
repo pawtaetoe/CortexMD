@@ -197,6 +197,7 @@ class _PanelFieldState extends State<_PanelField> {
     final mono = widget.mono;
     return Focus(
       onKeyEvent: _key,
+      skipTraversal: true,
       child: Padding(
         padding: const EdgeInsets.all(Space.xs),
         child: TextField(

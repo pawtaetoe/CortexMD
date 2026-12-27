@@ -30,6 +30,7 @@ import 'history/history_sheet.dart';
 import 'join_sheet.dart';
 import 'keys.dart';
 import 'layout.dart';
+import 'kit/focus_area.dart';
 import 'kit/motion.dart';
 import 'page/breadcrumbs.dart';
 import 'page/look_names.dart';
@@ -157,6 +158,8 @@ class Shell extends StatelessWidget {
       },
       child: Focus(
         autofocus: true,
+        // Holds the focus for the keys above; nothing for Tab to stop at.
+        skipTraversal: true,
         child: ColoredBox(
           color: palette.page,
           child: ShareListener(
@@ -185,21 +188,27 @@ class Shell extends StatelessWidget {
             SidebarPane(
               shown: workspace.sidebar.shown,
               width: sidebarWidth(context, constraints.maxWidth),
-              child: Sidebar(workspace: workspace, onOpen: _open),
+              child: FocusArea(
+                child: Sidebar(workspace: workspace, onOpen: _open),
+              ),
             ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TabStrip(
-                    tabs: workspace.tabs,
-                    icons: workspace.sidebar,
-                    sidebar: workspace.sidebar,
+                  FocusArea(
+                    child: TabStrip(
+                      tabs: workspace.tabs,
+                      icons: workspace.sidebar,
+                      sidebar: workspace.sidebar,
+                    ),
                   ),
                   Expanded(
                     child: Stack(
                       children: [
-                        Positioned.fill(child: MainArea(workspace: workspace)),
+                        Positioned.fill(
+                          child: FocusArea(child: MainArea(workspace: workspace)),
+                        ),
                         Positioned.fill(child: HistoryLayer(workspace: workspace)),
                       ],
                     ),
@@ -324,7 +333,7 @@ class MainArea extends StatelessWidget {
   const MainArea({super.key, required this.workspace, this.pageTools = true, this.empty});
 
   final Workspace workspace;
-  // Whether a page's History and menu float over it; a phone has them in its top bar.
+  // Whether a page has its header bar over it; a phone has its tools in the top bar.
   final bool pageTools;
   // What shows with nothing open; the New tab view by default.
   final Widget? empty;
@@ -426,75 +435,88 @@ class MainArea extends StatelessWidget {
       ? EditingReport(presence: workspace.presence, path: path, child: page)
       : page;
 
-  Widget _pageStack(String path, String title) => Stack(
+  // The page under its header bar, which stays while the page scrolls.
+  Widget _pageStack(String path, String title) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Positioned.fill(
-        child: ValueListenableBuilder<PageMode>(
-          valueListenable: workspace.views.of(path),
-          builder: (context, view, _) => AnimatedSwitcher(
-            duration: Motion.switchFor(context),
-            switchInCurve: Motion.curve,
-            switchOutCurve: Motion.curve,
-            child: view == PageMode.document
-                ? PageLook(
-                    key: const ValueKey(PageMode.document),
-                    workspace: workspace,
-                    path: path,
-                    child: _reportingEditing(
-                      path,
-                      NoteView(
-                        path: path,
-                        title: title,
-                        pages: workspace.pages,
-                        backend: workspace.backend,
-                        spelling: workspace.spelling,
-                        // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
-                        onOpenPage: workspace.openPageIn,
-                        notices: workspace.notices,
-                        vaultChanges: workspace.vaultChanges,
-                        around: PagesAround(
-                          pick: (page) => _blocksTarget(context, page),
-                          made: () => unawaited(workspace.refreshTrees()),
-                          folds: workspace.headingFolds,
+      if (pageTools) _PageBar(workspace: workspace, path: path),
+      Expanded(
+        child: FocusArea(
+          child: ValueListenableBuilder<PageMode>(
+            valueListenable: workspace.views.of(path),
+            builder: (context, view, _) => AnimatedSwitcher(
+              duration: Motion.switchFor(context),
+              switchInCurve: Motion.curve,
+              switchOutCurve: Motion.curve,
+              child: view == PageMode.document
+                  ? PageLook(
+                      key: const ValueKey(PageMode.document),
+                      workspace: workspace,
+                      path: path,
+                      child: _reportingEditing(
+                        path,
+                        NoteView(
+                          path: path,
+                          title: title,
+                          pages: workspace.pages,
+                          backend: workspace.backend,
+                          spelling: workspace.spelling,
+                          // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
+                          onOpenPage: workspace.openPageIn,
+                          notices: workspace.notices,
+                          vaultChanges: workspace.vaultChanges,
+                          around: PagesAround(
+                            pick: (page) => _blocksTarget(context, page),
+                            made: () => unawaited(workspace.refreshTrees()),
+                            folds: workspace.headingFolds,
+                          ),
+                          readOnly: workspace.lockedByVault(path),
+                          conflicts: workspace.conflicts,
                         ),
-                        readOnly: workspace.lockedByVault(path),
-                        conflicts: workspace.conflicts,
                       ),
+                    )
+                  // One key for every folder layout, so a layout change keeps the view's state.
+                  : FolderView(
+                      key: const ValueKey('folder'),
+                      workspace: workspace,
+                      path: path,
+                      title: title,
+                      view: view,
                     ),
-                  )
-                // One key for every folder layout, so a layout change keeps the view's state.
-                : FolderView(
-                    key: const ValueKey('folder'),
-                    workspace: workspace,
-                    path: path,
-                    title: title,
-                    view: view,
-                  ),
+            ),
           ),
         ),
       ),
-      // The page's header bar: its trail on the left, History and ⋯ on the right.
-      if (pageTools)
-        Positioned(
-          top: Space.sm,
-          left: Space.md,
-          right: Space.md,
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Breadcrumbs(workspace: workspace, path: path),
-                ),
-              ),
-              // Others editing it now.
-              EditorsNote(editing: workspace.presence.editing, path: path),
-              const SizedBox(width: Space.sm),
-              PageTools(workspace: workspace, path: path),
-            ],
-          ),
-        ),
     ],
+  );
+}
+
+// A page's header bar: its trail on the left, History and ⋯ on the right.
+class _PageBar extends StatelessWidget {
+  const _PageBar({required this.workspace, required this.path});
+
+  final Workspace workspace;
+  final String path;
+
+  @override
+  Widget build(BuildContext context) => FocusArea(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Breadcrumbs(workspace: workspace, path: path),
+            ),
+          ),
+          // Others editing it now.
+          EditorsNote(editing: workspace.presence.editing, path: path),
+          const SizedBox(width: Space.sm),
+          PageTools(workspace: workspace, path: path),
+        ],
+      ),
+    ),
   );
 }
 

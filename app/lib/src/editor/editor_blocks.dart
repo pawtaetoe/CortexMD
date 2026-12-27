@@ -25,9 +25,11 @@ extension EditorBlocks on EditorController {
     return (math.min(first.$1, last.$1), math.max(first.$2, last.$2));
   }
 
-  // Esc: the block holding the caret is selected whole; false with no caret.
-  bool selectBlock() {
-    final at = _selection == null ? -1 : _doc.indexOf(_selection!.extent.line);
+  // Esc: the block at line `lineId`, else the one holding the caret, is selected whole; false
+  // with neither.
+  bool selectBlock([int? lineId]) {
+    final line = lineId ?? _selection?.extent.line;
+    final at = line == null ? -1 : _doc.indexOf(line);
     if (!editable || at < 0) return false;
     final first = _doc[blockAt(_doc, at).start].id;
     _blocks = (first, first);
@@ -69,21 +71,34 @@ extension EditorBlocks on EditorController {
     if (range != null) Clipboard.setData(ClipboardData(text: linesMarkdown(range.$1, range.$2)));
   }
 
-  // Enter: back to typing, at the end of the last block reached.
+  // Enter: back to typing, at the end of the last block reached; after a table or other block
+  // kept whole, at the start of the text below it.
   void typeAfterBlocks() {
     final blocks = _blocks;
     final head = blocks == null ? -1 : _doc.indexOf(blocks.$2);
     if (head < 0) return;
-    final line = _doc.textLineFrom(_spanOf(head).$2 - 1, -1);
+    final end = _spanOf(head).$2;
+    final below = _doc[end - 1].isText || end == _doc.length ? -1 : _doc.textLineFrom(end, 1);
+    if (below >= 0) return setSelection(DocSelection.collapsed(DocPosition(_doc[below].id, 0)));
+    final line = _doc.textLineFrom(end - 1, -1);
     if (line < 0) return clearBlocks();
     setSelection(DocSelection.collapsed(DocPosition(_doc[line].id, _doc[line].length)));
   }
 
-  // Esc again, or another key: back to typing where the caret was.
+  // Esc again, or another key: back to typing where the caret was. A table or other block
+  // kept whole had none, so nothing moves.
   void clearBlocks() {
-    if (_blocks == null) return;
+    final blocks = _blocks;
+    if (blocks == null) return;
     _dropBlocks();
-    _applySelection(focus: true);
+    if (_doc.byId(blocks.$1)?.isText ?? false) _applySelection(focus: true);
+  }
+
+  // Tab with blocks selected, or on a page that can't be edited: the focus goes to the first
+  // control after the text; Shift+Tab, to the one before it.
+  void leaveText({required bool backward}) {
+    _dropBlocks();
+    focusPastText?.call(backward: backward);
   }
 
   // Tints the rows selected.

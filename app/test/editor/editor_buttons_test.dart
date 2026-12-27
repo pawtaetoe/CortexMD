@@ -329,13 +329,14 @@ void main() {
       expect(tester.getTopLeft(find.byType(SaveLine)).dy, greaterThanOrEqualTo(tools.bottom));
     });
 
-    testWidgets('on a computer it stays at the page’s usual top', (tester) async {
+    testWidgets('on a computer it is at the page’s top', (tester) async {
       await _asDesktop(() async {
         await openPage(tester, doc([p('one')]));
         final tools = tester.getRect(find.bySemanticsLabel('Page menu'));
         expect(tools.height, lessThan(48));
         final page = tester.getTopLeft(find.byType(EditorView)).dy;
-        expect(tester.getTopLeft(find.byType(SaveLine)).dy - page, 36);
+        expect(tester.getTopLeft(find.byType(SaveLine)).dy, page);
+        expect(page, greaterThanOrEqualTo(tools.bottom));
       });
     });
 

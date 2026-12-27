@@ -41,15 +41,14 @@ class ViewColumn extends StatelessWidget {
           ),
           children: [
             if (title case final title?) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              // What is beside the title goes under it where the two don't fit.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                spacing: Space.md,
+                runSpacing: Space.sm,
                 children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(title, style: Font.titleStyle(palette.text)),
-                    ),
-                  ),
+                  Semantics(header: true, child: Text(title, style: Font.titleStyle(palette.text))),
                   ?trailing,
                 ],
               ),

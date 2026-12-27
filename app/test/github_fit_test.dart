@@ -1,7 +1,6 @@
 // GitHub's views in every window and at large text: no layout errors, the actions and the
 // repository's name in the window, titles that can be read, and lists that a swipe or a wheel
 // brings into reach from under the header.
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cortexmd/src/rust/api/github.dart';
@@ -27,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
+import 'support/shown_text.dart';
 import 'support/sweep.dart';
 
 const _issue = 'octo/notes#12';
@@ -36,15 +36,6 @@ const _lastIssue = 'Follow-up number 21 from the review';
 const _leastLetters = 12;
 // The narrowest a computer lets the window get (linux/runner/my_application.cc).
 const _leastWindow = 640.0;
-
-// Real letters: the test font's are far wider than any real one's.
-Future<void> _loadInter() async {
-  final inter = FontLoader(Font.family);
-  for (final face in const ['Regular', 'Medium', 'SemiBold']) {
-    inter.addFont(File('fonts/Inter-$face.ttf').readAsBytes().then(ByteData.sublistView));
-  }
-  await inter.load();
-}
 
 IssueSummary _summary(int number, String title, List<String> labels, List<String> people) =>
     IssueSummary(
@@ -101,15 +92,6 @@ Future<void> _sweep(
   Iterable<double> widths = sweepWidths,
 }) => sweep(tester, open: open, check: check, widths: widths, leastDesktop: _leastWindow);
 
-// How many of a title's letters its row shows, all of them when none is cut.
-int _shownLetters(RenderParagraph title) {
-  final whole = title.text.toPlainText().length;
-  if (!title.didExceedMaxLines) return whole;
-  final end = title.getPositionForOffset(Offset(title.size.width - 1, title.size.height - 1));
-  // The ellipsis takes the last one's place.
-  return end.offset - 1;
-}
-
 void _expectReadable(WidgetTester tester, Type row, String at) {
   for (final element in find.byType(row).evaluate()) {
     final title = find
@@ -119,7 +101,7 @@ void _expectReadable(WidgetTester tester, Type row, String at) {
         .firstWhere((each) => each.text.style?.fontSize == Font.ui + 1);
     final words = title.text.toPlainText();
     expect(
-      _shownLetters(title),
+      shownLetters(title),
       greaterThanOrEqualTo(math.min(words.length, _leastLetters)),
       reason: '"$words" $at',
     );
@@ -229,7 +211,7 @@ final List<_View> _views = [
 ];
 
 void main() {
-  setUpAll(_loadInter);
+  setUpAll(loadInter);
 
   for (final view in _views) {
     testWidgets('${view.name} fits every window at every text size', (tester) async {

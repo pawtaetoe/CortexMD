@@ -2,6 +2,8 @@
 // choice of a select the page defines, always show), a card per sub-page with the properties the view shows. A card dragged to another
 // column takes its value; "No …" clears it. A card opens its page; its menu moves it from
 // the keyboard. "New" at a column's foot adds a page that starts with the column's value.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,11 +16,14 @@ import '../kit/list_motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'new_page_button.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
 const _columnWidth = 264.0;
+// A card's title line as a share of its size.
+const _titleLine = 1.25;
 
 // The key a view groups by: its own, or status.
 String groupOf(FolderState folder) => folder.view.value.group ?? 'status';
@@ -215,9 +220,18 @@ class _Card extends StatelessWidget {
       for (final key in shown)
         if (cellText(row.properties[key]).isNotEmpty) key,
     ];
+    Future<void> moveMenu(BuildContext anchor) => showMenuFrom(anchor, [
+      for (final group in groups)
+        if (group.value != current) MenuEntry('Move to ${group.label}', () => onMove(group.value)),
+    ]);
+    // The title's first line is level with the ⋯ beside it, as far from the card's top as its
+    // words are from the side.
+    const inset = Space.sm + Space.xxs;
+    final line = MediaQuery.textScalerOf(context).scale(Font.ui) * _titleLine;
+    final level = math.max(0.0, (minHit(context) - line) / 2);
     Widget card({bool lifted = false}) => Container(
       width: _columnWidth - 2 * Space.sm,
-      padding: const EdgeInsets.all(Space.sm + Space.xxs),
+      padding: EdgeInsets.fromLTRB(inset, math.max(Space.xxs, inset - level), Space.xxs, inset),
       decoration: BoxDecoration(
         color: palette.raised,
         borderRadius: BorderRadius.circular(Space.radiusSm),
@@ -227,35 +241,55 @@ class _Card extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '${row.icon == null ? '' : '${row.icon} '}${row.title.isEmpty ? 'Untitled' : row.title}',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
-          ),
-          if (present.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final key in present)
-                  PropertyValue(
-                    row: row,
-                    name: key,
-                    onOpen: links.openPage,
-                    defined: folder.schema.of(key),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Whole, as names can differ only at their ends.
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(top: level),
+                  child: Text(
+                    '${row.icon == null ? '' : '${row.icon} '}'
+                    '${row.title.isEmpty ? 'Untitled' : row.title}',
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      height: _titleLine,
+                      fontWeight: FontWeight.w500,
+                      color: palette.text,
+                    ),
                   ),
-              ],
+                ),
+              ),
+              Builder(
+                builder: (button) => Pressable(
+                  onPressed: () => moveMenu(button),
+                  label: 'Move ${row.title}',
+                  padding: const EdgeInsets.all(Space.xs),
+                  child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
+                ),
+              ),
+            ],
+          ),
+          if (present.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: Space.tight, right: Space.sm),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final key in present)
+                    PropertyValue(
+                      row: row,
+                      name: key,
+                      onOpen: links.openPage,
+                      defined: folder.schema.of(key),
+                    ),
+                ],
+              ),
             ),
-          ],
         ],
       ),
     );
-    Future<void> moveMenu(BuildContext anchor) => showMenuFrom(anchor, [
-      for (final group in groups)
-        if (group.value != current) MenuEntry('Move to ${group.label}', () => onMove(group.value)),
-    ]);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: HeldDraggable<FolderRow>(
@@ -270,27 +304,11 @@ class _Card extends StatelessWidget {
               const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
                   moveMenu(cardContext),
             },
-            child: Stack(
-              children: [
-                Pressable(
-                  onPressed: () => links.openRow(row),
-                  label: 'Open ${row.title}',
-                  padding: EdgeInsets.zero,
-                  child: card(),
-                ),
-                Positioned(
-                  top: 2,
-                  right: 2,
-                  child: Builder(
-                    builder: (button) => Pressable(
-                      onPressed: () => moveMenu(button),
-                      label: 'Move ${row.title}',
-                      padding: const EdgeInsets.all(Space.xs),
-                      child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
-                    ),
-                  ),
-                ),
-              ],
+            child: Pressable(
+              onPressed: () => links.openRow(row),
+              label: 'Open ${row.title}',
+              padding: EdgeInsets.zero,
+              child: card(),
             ),
           ),
         ),

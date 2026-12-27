@@ -278,7 +278,8 @@ class PanelHeading extends StatelessWidget {
                 header: true,
                 child: Text(
                   title,
-                  maxLines: 1,
+                  // A page's, person's or pull request's name can be long.
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: Font.heading,

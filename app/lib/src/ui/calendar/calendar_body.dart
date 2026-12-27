@@ -24,6 +24,7 @@ class CalendarBody extends StatefulWidget {
     required this.onOpen,
     this.changes,
     this.revision,
+    this.monthScrolls = true,
   });
 
   final CalendarState calendar;
@@ -33,6 +34,8 @@ class CalendarBody extends StatefulWidget {
   final EventTap onOpen;
   final Listenable? changes;
   final ValueGetter<int>? revision;
+  // Off where the month is in a view that scrolls as one.
+  final bool monthScrolls;
 
   @override
   State<CalendarBody> createState() => _CalendarBodyState();
@@ -103,6 +106,7 @@ class _CalendarBodyState extends State<CalendarBody> {
                 events: events,
                 onNewEvent: widget.onNewEvent,
                 onOpen: widget.onOpen,
+                scrolls: widget.monthScrolls,
               ),
               CalendarMode.week => WeekColumns(
                 calendar: _calendar,

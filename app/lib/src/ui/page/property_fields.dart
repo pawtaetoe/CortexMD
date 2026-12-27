@@ -12,6 +12,7 @@ import '../kit/app_time_picker.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 
 // The statuses offered, as React's STATUSES.
 const statuses = {
@@ -113,9 +114,11 @@ class StatusChip extends StatelessWidget {
             decoration: BoxDecoration(color: tone.ink.withAlpha(204), shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(fontSize: Font.small, color: tone.ink),
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: Font.small, color: tone.ink),
+            ),
           ),
         ],
       ),
@@ -231,7 +234,8 @@ class _TagsFieldState extends State<TagsField> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 3),
+      // None at the right: a phone has little room for a tag beside its ×.
+      padding: const EdgeInsets.only(left: Space.sm, top: 3, bottom: 3),
       child: Wrap(
         spacing: 4,
         runSpacing: 4,
@@ -241,13 +245,14 @@ class _TagsFieldState extends State<TagsField> {
             TagChip(tag: tag, onRemove: () => _remove(at)),
           IntrinsicWidth(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 80),
+              constraints: BoxConstraints(minWidth: 80, minHeight: minHit(context)),
               child: Semantics(
                 label: 'Tags',
                 child: TextField(
                   controller: _text,
                   focusNode: _focus,
                   autofocus: widget.autofocus,
+                  textAlignVertical: TextAlignVertical.center,
                   style: TextStyle(fontSize: Font.ui, color: palette.text),
                   cursorColor: palette.text,
                   onChanged: (text) {
@@ -295,9 +300,12 @@ class TagChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            tag,
-            style: TextStyle(fontSize: Font.small, color: tone.ink),
+          // Whole, on more lines where one is too narrow, as tags can differ only at their ends.
+          Flexible(
+            child: Text(
+              tag,
+              style: TextStyle(fontSize: Font.small, color: tone.ink),
+            ),
           ),
           if (onRemove != null)
             Pressable(

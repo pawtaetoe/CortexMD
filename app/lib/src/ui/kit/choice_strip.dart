@@ -32,6 +32,13 @@ class ChoiceStrip<T> extends StatelessWidget {
   // Scrolls sideways where the choices are wider than the room, the chosen one kept in view.
   final bool scrolls;
 
+  static const _compactSide = Space.sm;
+
+  // How wide a compact strip is whose names are `names` wide: each with its sides, then the
+  // strip's own padding and border.
+  static double compactWidth(Iterable<double> names) =>
+      names.fold(2 * Space.xxs + 2, (sum, name) => sum + name + 2 * _compactSide);
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
@@ -61,7 +68,7 @@ class ChoiceStrip<T> extends StatelessWidget {
                     fill: value == chosen ? palette.raised : null,
                     hoverFill: value == chosen ? palette.raised : null,
                     padding: EdgeInsets.symmetric(
-                      horizontal: compact ? Space.sm : Space.md,
+                      horizontal: compact ? _compactSide : Space.md,
                       vertical: compact ? 3 : 5,
                     ),
                     child: ExcludeSemantics(

@@ -128,6 +128,7 @@ class _BinViewState extends State<BinView> {
                     nameOf: (section) => section.name,
                     chosen: chosen,
                     onChosen: (section) => _workspace.tabs.show(BinTarget(section.id)),
+                    scrolls: true,
                   )
                 : null,
             children: _body(palette, snapshot),
@@ -230,37 +231,43 @@ class _BinRow extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: palette.border)),
       ),
-      child: Row(
+      // The buttons go under the words where they don't fit beside them.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: Space.md,
+        runSpacing: Space.sm,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title.isEmpty ? 'Untitled' : item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.body, color: palette.text),
-                ),
-                Text(
-                  'Deleted $date$inside · gone after $gone',
-                  style: TextStyle(fontSize: Font.small, color: palette.muted),
-                ),
-              ],
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.title.isEmpty ? 'Untitled' : item.title,
+                style: TextStyle(fontSize: Font.body, color: palette.text),
+              ),
+              Text(
+                'Deleted $date$inside · gone after $gone',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+            ],
           ),
-          const SizedBox(width: Space.md),
-          LabelButton('Restore', busy: busy, focusNode: buttons.restore, onPressed: onRestore),
-          const SizedBox(width: Space.sm),
-          Pressable(
-            label: 'Delete forever',
-            focusNode: buttons.forget,
-            onPressed: busy ? null : onForget,
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-            child: Text(
-              'Delete forever…',
-              style: TextStyle(fontSize: Font.ui, color: palette.error),
-            ),
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              LabelButton('Restore', busy: busy, focusNode: buttons.restore, onPressed: onRestore),
+              Pressable(
+                label: 'Delete forever',
+                focusNode: buttons.forget,
+                onPressed: busy ? null : onForget,
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+                child: Text(
+                  'Delete forever…',
+                  style: TextStyle(fontSize: Font.ui, color: palette.error),
+                ),
+              ),
+            ],
           ),
         ],
       ),

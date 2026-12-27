@@ -40,8 +40,8 @@ Future<void> _pick(WidgetTester tester, String spoken) async {
 }
 
 Future<void> _closeMenu(WidgetTester tester) async {
-  // Left of the page menu, which reaches the window's foot.
-  await tester.tapAt(const Offset(800, 880));
+  // Left of the page menu, which reaches the window's foot and is wide in the test font.
+  await tester.tapAt(const Offset(400, 880));
   await tester.pumpAndSettle();
 }
 

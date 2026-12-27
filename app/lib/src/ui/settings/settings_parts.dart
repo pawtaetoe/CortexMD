@@ -445,6 +445,7 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
   // - Done, the panel closes with its result, still busy as it fades.
   // - Failed, it stays and says why, led by "Couldn’t `doing`." unless `bare`.
   // - Closed by the user meanwhile, `notices` says a failure and `onLate` gets a result.
+  // - Asked again while it runs, as by Enter in a field, it does nothing.
   Future<void> runInPanel<T>(
     Notices notices,
     Future<T> Function() work, {
@@ -452,6 +453,8 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
     bool bare = false,
     ValueChanged<T>? onLate,
   }) async {
+    if (busy) return;
+    final panel = ModalRoute.of(context);
     setState(() {
       busy = true;
       failure = null;
@@ -459,7 +462,10 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
     try {
       final result = await work();
       if (mounted && panelOpen(context)) {
-        Navigator.of(context).pop(result);
+        // A menu or picker opened meanwhile lies over the panel, and would take the pop.
+        Navigator.of(context)
+          ..popUntil((route) => route == panel)
+          ..pop(result);
       } else {
         onLate?.call(result);
       }

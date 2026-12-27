@@ -445,6 +445,78 @@ void main() {
     });
   });
 
+  group('While it saves,', () {
+    // Lets the save end; the button's spinner would never let `pumpAndSettle` end before.
+    Future<void> finish(WidgetTester tester, Completer<void> held) async {
+      await tester.pump(const Duration(milliseconds: 400));
+      held.complete();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a picker opened over New event goes with it once it is made', (tester) async {
+      final held = Completer<void>();
+      await pumpShell(tester, backend: _held(held));
+      final workspace = shellWorkspace(tester);
+      final made = showNewEvent(
+        tester.element(find.byType(Shell)),
+        day: '2026-12-28',
+        calendar: workspace.calendar,
+        workspace: workspace,
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)).first,
+        'Dentist',
+      );
+      await tester.tap(find.text('Make event'));
+      await tester.pump();
+      await tester.tap(find.text('All day'));
+      await finish(tester, held);
+      expect(find.byType(PanelCard), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect((await made)?.$2, 'Dentist');
+      expect(_errors(workspace), isEmpty);
+    });
+
+    // Opens New pull request, titled, its save to be held.
+    Future<(FakeBackend, Completer<void>)> newPull(WidgetTester tester) async {
+      final fake = await pumpShell(tester);
+      shellWorkspace(tester).openCode(localSection, CodeItem.branches);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New pull request').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField)).first,
+        'Import from a file',
+      );
+      return (fake, fake.github.createGate = Completer<void>());
+    }
+
+    testWidgets('a menu open in New pull request goes with it once it is made', (tester) async {
+      final (_, held) = await newPull(tester);
+      await tester.tap(find.widgetWithText(LabelButton, 'Create pull request'));
+      await tester.pump();
+      final base = find.descendant(of: find.byType(PanelCard), matching: find.text('main'));
+      await tester.tap(base.first);
+      await finish(tester, held);
+      expect(find.byType(PanelCard), findsNothing);
+      expect(find.byType(PullDetailPane), findsOneWidget);
+    });
+
+    testWidgets('Enter again makes no second pull request', (tester) async {
+      final (fake, held) = await newPull(tester);
+      final title = find.descendant(of: find.byType(PanelCard), matching: find.byType(TextField));
+      for (var press = 0; press < 2; press++) {
+        await tester.showKeyboard(title.first);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+      }
+      await finish(tester, held);
+      expect(fake.github.createdPulls, hasLength(1));
+      expect(find.byType(PanelCard), findsNothing);
+    });
+  });
+
   for (final refused in [false, true]) {
     testWidgets(
       refused

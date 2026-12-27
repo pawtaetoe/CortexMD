@@ -16,7 +16,7 @@ use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::SyncEffects;
 use crate::sync::log;
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
-use crate::vault::{Vault, conflict_copy_bytes};
+use crate::vault::{Vault, conflict_copy_bytes, slug_of};
 
 // Hex digits of a new epoch.
 const EPOCH_LEN: usize = 32;
@@ -182,6 +182,7 @@ impl Vault {
         })?;
         self.refresh_index(vec![path.clone()])?;
         let (hash, seq) = (RevHash::of(&stored), self.logged_seq(path)?);
+        self.folder_follows(path, actor);
         Ok(match stored == bytes {
             true => Pushed::Accepted {
                 hash: Some(hash),
@@ -295,9 +296,11 @@ impl Vault {
             Ok(hash)
         })?;
         self.refresh_index(refreshed)?;
+        let seq = self.logged_seq(to)?;
+        self.folder_follows(to, actor);
         Ok(Pushed::Accepted {
             hash: Some(hash),
-            seq: self.logged_seq(to)?,
+            seq,
         })
     }
 
@@ -309,7 +312,9 @@ impl Vault {
         to: &VaultPath,
         actor: &Actor,
     ) -> Result<Pushed> {
-        // The folders' own names go with the pages they are of.
+        // The folders' own names go with the pages they are of. One that can't follow its page
+        // stays, as for `folder_follows`.
+        let _ = self.respell_folders(to, actor);
         let (from, to) = (self.in_folders_here(from)?, self.in_folders_here(to)?);
         let hash = match (self.read_exact(&from)?, self.read_exact(&to)?) {
             (Some((_, hash)), None) => {
@@ -321,10 +326,21 @@ impl Vault {
             (Some(_), Some(_)) => return Err(VaultError::AlreadyExists(to.as_str().to_owned())),
             (None, None) => return Err(VaultError::NotFound(from.as_str().to_owned())),
         };
+        let seq = self.logged_seq(&to)?;
+        self.folder_follows(&to, actor);
         Ok(Pushed::Accepted {
             hash: Some(hash),
-            seq: self.logged_seq(&to)?,
+            seq,
         })
+    }
+
+    // Gives the sub-page folder of the page now at `path` that page's spelling, so no device is
+    // left with the two apart. Its path stays as the client sent it. A folder that can't be
+    // renamed stays: the page itself is stored, and its next push or the next start tries again.
+    fn folder_follows(&mut self, path: &VaultPath, actor: &Actor) {
+        if path.is_note() {
+            let _ = self.respell_folder(slug_of(path), actor);
+        }
     }
 
     // A note version a client may have pushed on, while the blob store keeps it.

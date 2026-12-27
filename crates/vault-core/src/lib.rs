@@ -63,7 +63,8 @@ pub use store::service::{VaultGone, VaultQueue, VaultService};
 pub use store::state_db::{BinEntry, Binned, HistoryEntry};
 pub use store::writer::{Change, CommitListener, Committed, VaultWriter};
 pub use sync::client::{
-    RemoteError, SyncDevice, SyncError, SyncReport, SyncStep, SyncTransport, SyncVault, sync_once,
+    Held, HeldAnswer, MANY_PAGES, RemoteError, SyncDevice, SyncError, SyncReport, SyncStep,
+    SyncTransport, SyncVault, server_went_back, sync_once,
 };
 pub use sync::client_state::{is_copy_of, unsent_files};
 pub use sync::direct::DirectTransport;

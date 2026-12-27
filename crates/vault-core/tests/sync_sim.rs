@@ -127,6 +127,7 @@ impl Ledger {
 
     // Every token no device deleted is in some file on the server, conflict copies included.
     fn assert_kept(&self, cluster: &Cluster) {
+        assert!(!cluster.went_back, "nothing restored this server");
         let server: Vec<String> = cluster
             .server_files()
             .into_values()

@@ -1,10 +1,10 @@
 // The client side of sync (docs/02 §4): one round of reconciliation between a device's
 // Server-side copy and the server, over any `SyncTransport`.
 
+mod removals;
 mod spelling;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::mpsc;
 
 use thiserror::Error;
 
@@ -14,12 +14,12 @@ use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::path::{VaultPath, fold};
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
+pub use crate::sync::client::removals::{Held, HeldAnswer, MANY_PAGES, server_went_back};
+use crate::sync::client::removals::{Latest, latest, on_vault};
 use crate::sync::client::spelling::take_spelling;
 use crate::sync::client_state::{self, Cursor, PendingMove};
 use crate::sync::effects::{Base, SyncEffects};
-use crate::sync::protocol::{
-    Manifest, ManifestMove, Pushed, RemoteFile, SYNC_VERSION, version_at_least,
-};
+use crate::sync::protocol::{Manifest, ManifestMove, Pushed, RemoteFile};
 use crate::vault::{Vault, conflict_copy_bytes, conflict_copy_path};
 
 // Numbered conflict copies tried before giving up on a free name.
@@ -128,6 +128,10 @@ pub struct SyncReport {
     pub removed: Vec<String>,
     // Local deletes the server took.
     pub deleted: Vec<String>,
+    // Left as they are here until the user answers (`Vault::answer_held`), as removing them, or
+    // going back to an older version, may lose pages. Every client must say so. The next rounds
+    // find them again, and the rest syncs meanwhile.
+    pub held: Vec<Held>,
     // Server moves made here, and local moves the server took, `(from, to)`.
     pub moved_here: Vec<(String, String)>,
     pub moves_sent: Vec<(String, String)>,
@@ -144,10 +148,12 @@ pub struct SyncReport {
     pub unsaved: Vec<(String, String)>,
     // The whole vault was compared, after RESYNC_REQUIRED or on a first sync.
     pub full: bool,
+    // The server was restored from a backup or set up again.
+    pub went_back: bool,
 }
 
 impl SyncReport {
-    // Whether the round changed nothing on either side.
+    // Whether the round changed nothing on either side; files may still be `held`.
     pub fn is_quiet(&self) -> bool {
         self.pulled.is_empty()
             && self.pushed.is_empty()
@@ -182,24 +188,24 @@ pub fn sync_once(
         held: BTreeSet::new(),
     };
     round.send_moves()?;
-    let cursor =
-        round.on_vault(|vault| Ok(client_state::cursor(vault.writer()?.state().conn())?))?;
-    let manifest = round.manifest(&cursor)?;
+    let Latest {
+        manifest,
+        cursor,
+        went_back,
+    } = latest(round.vault, transport)?;
     round.report.full = manifest.full;
-    if !version_at_least(SYNC_VERSION, &manifest.min_client_version) {
-        return Err(SyncError::UpdateRequired {
-            min_client_version: manifest.min_client_version,
-        });
-    }
+    round.report.went_back = went_back;
     let sides = ServerSides::of(&manifest);
     for moved in &manifest.moves {
-        round.apply_move(moved, &sides)?;
+        round.apply_move(moved)?;
     }
     for moved in std::mem::take(&mut round.to_rebase) {
         round.settle_move(moved, MoveOutcome::FromGone)?;
     }
     round.reconcile_all(&sides)?;
-    let clean = round.report.skipped.is_empty() && round.report.failed.is_empty();
+    let report = &round.report;
+    let held = !report.held.is_empty();
+    let clean = report.skipped.is_empty() && report.failed.is_empty() && !held;
     let since = match (clean, manifest.full) {
         (true, _) => manifest.seq,
         (false, true) => 0,
@@ -211,7 +217,11 @@ pub fn sync_once(
     };
     round.on_vault(move |vault| {
         let conn = vault.writer_mut()?.state_mut().conn_mut();
-        Ok(client_state::set_cursor(conn, &next)?)
+        client_state::set_cursor(conn, &next)?;
+        if went_back && !held {
+            client_state::set_went_back(conn, false)?;
+        }
+        Ok(())
     })?;
     Ok(round.report)
 }
@@ -229,8 +239,9 @@ enum Remote {
 // The server's side of every path its manifest names.
 struct ServerSides<'a> {
     by_path: HashMap<&'a str, Remote>,
-    // `fold` of each live path.
+    // `fold` of each live path, and of each deleted one.
     live_folds: HashSet<String>,
+    gone_folds: HashSet<String>,
     full: bool,
 }
 
@@ -250,9 +261,12 @@ impl<'a> ServerSides<'a> {
         let mut sides = Self {
             by_path,
             live_folds: HashSet::new(),
+            gone_folds: HashSet::new(),
             full: manifest.full,
         };
         sides.live_folds = sides.live().map(fold).collect();
+        let gone = manifest.entries.iter().filter(|entry| entry.deleted);
+        sides.gone_folds = gone.map(|entry| fold(&entry.path)).collect();
         sides
     }
 
@@ -269,8 +283,13 @@ impl<'a> ServerSides<'a> {
             .map(|(path, _)| *path)
     }
 
-    fn has_in_any_case(&self, path: &VaultPath) -> bool {
-        self.live_folds.contains(&path.fold_key())
+    // Whether the manifest names `path` only in another case, as deleted: a sub-page deleted
+    // there whose folder has been renamed here since.
+    fn gone_as_spelled(&self, path: &str) -> bool {
+        let key = fold(path);
+        !self.by_path.contains_key(path)
+            && self.gone_folds.contains(&key)
+            && !self.live_folds.contains(&key)
     }
 
     // Whether the server has no file at `path`, as when it names it in another case; `based`:
@@ -292,6 +311,8 @@ enum Action {
     PushDelete(Base),
     // Pull over the local version compared (`None`: nothing here).
     Pull(Option<RevHash>),
+    // The server went back to `server`, a version replaced here by the one compared.
+    GoBack { local: RevHash, server: Base },
     Remove(RevHash),
 }
 
@@ -311,16 +332,11 @@ struct Round<'a> {
 }
 
 impl Round<'_> {
-    // Runs `work` as one step on the device's vault and hands back its result.
     fn on_vault<T: Send + 'static>(
         &mut self,
         work: impl FnOnce(&mut Vault) -> Result<T, SyncError> + Send + 'static,
     ) -> Result<T, SyncError> {
-        let (send, result) = mpsc::sync_channel(1);
-        self.vault.step(Box::new(move |vault| {
-            let _ = send.send(work(vault));
-        }))?;
-        result.recv().map_err(|_| SyncError::VaultClosed)?
+        on_vault(self.vault, work)
     }
 
     // Moves made here, oldest first, before any file is pushed. A refused move is dropped:
@@ -407,27 +423,11 @@ impl Round<'_> {
         })
     }
 
-    // The manifest after the cursor, or the whole vault's after RESYNC_REQUIRED.
-    fn manifest(&mut self, cursor: &Cursor) -> Result<Manifest, SyncError> {
-        let since = if cursor.epoch.is_some() {
-            cursor.since
-        } else {
-            0
-        };
-        match self.transport.manifest(since, cursor.epoch.as_deref()) {
-            Err(RemoteError::Refused {
-                code: ErrorCode::ResyncRequired,
-                ..
-            }) => Ok(self.transport.manifest(0, None)?),
-            result => Ok(result?),
-        }
-    }
-
     // A server move made here, keeping the base, so an edit here merges at the new path
     // (docs/02 §4, Applying a Remote Move). Only for a note whose base predates the move,
     // with nothing at the new path here. A note this device moved from the same `from`
     // follows the server's move instead of its own.
-    fn apply_move(&mut self, moved: &ManifestMove, sides: &ServerSides) -> Result<(), SyncError> {
+    fn apply_move(&mut self, moved: &ManifestMove) -> Result<(), SyncError> {
         let chain = take_chain(&mut self.to_rebase, &moved.from);
         let here = chain.last().map_or(&moved.from, |mine| &mine.to).clone();
         if !chain.is_empty() && here == moved.to {
@@ -445,9 +445,6 @@ impl Round<'_> {
             return self.settle_rebased(chain);
         }
         let only_case = from.fold_key() == to.fold_key();
-        if only_case {
-            self.remove_gone_sub_pages(&from, sides)?;
-        }
         let (seq, actor) = (moved.seq, self.actor.clone());
         let to_report = to.clone();
         let applied = self.on_vault(move |vault| {
@@ -520,6 +517,7 @@ impl Round<'_> {
         if self.follow_spellings(sides, &files, &bases)? {
             (files, bases) = self.on_vault(list_vault)?;
         }
+        let ask = self.must_ask(sides, &files, &bases)?;
         let mut paths: BTreeSet<String> = sides
             .by_path
             .keys()
@@ -537,10 +535,12 @@ impl Round<'_> {
             }
             let side = match sides.get(&path) {
                 Some(side) => side,
-                None if self.recheck.contains(&path) => self.remote_now(&parsed)?,
+                None if self.recheck.contains(&path) || sides.gone_as_spelled(&path) => {
+                    self.remote_now(&parsed)?
+                }
                 None => Remote::Unchanged,
             };
-            self.reconcile(parsed, side, files.contains(&path))?;
+            self.reconcile(parsed, side, files.contains(&path), ask)?;
         }
         Ok(())
     }
@@ -561,20 +561,30 @@ impl Round<'_> {
     }
 
     // Decides on the vault, from the file and base there now, then does what that needs.
-    // `listed`: whether the vault's listing has the file by this exact name.
+    // `listed`: whether the vault's listing has the file by this exact name; `ask`: whether a
+    // removal waits for the user.
     fn reconcile(
         &mut self,
         path: VaultPath,
         remote: Remote,
         listed: bool,
+        ask: bool,
     ) -> Result<(), SyncError> {
-        let at = path.clone();
-        let action = self.on_vault(move |vault| decide(vault, &at, remote, listed))?;
+        let (at, went_back) = (path.clone(), self.report.went_back);
+        let action = self.on_vault(move |vault| decide(vault, &at, remote, listed, went_back))?;
         match action {
             Action::Settled => Ok(()),
             Action::Push { base, behind } => self.push(&path, base.as_ref(), behind),
             Action::PushDelete(base) => self.push_delete(&path, &base),
             Action::Pull(local) => self.pull(&path, local),
+            Action::GoBack { local, server } => {
+                self.report.held.push(Held::new(&path, local, Some(server)));
+                Ok(())
+            }
+            Action::Remove(local) if ask => {
+                self.report.held.push(Held::new(&path, local, None));
+                Ok(())
+            }
             Action::Remove(local) => self.remove(&path, local),
         }
     }
@@ -870,6 +880,7 @@ fn decide(
     path: &VaultPath,
     remote: Remote,
     listed: bool,
+    went_back: bool,
 ) -> Result<Action, SyncError> {
     // A listed name needs no second look, which would list its whole folder for each file.
     let local = match listed {
@@ -904,6 +915,14 @@ fn decide(
     }
     if local.as_ref() == base_hash {
         return Ok(match (remote, local) {
+            (Some(hash), Some(local))
+                if went_back && client_state::replaced_here(conn, path.as_str(), &hash)? =>
+            {
+                Action::GoBack {
+                    local,
+                    server: Base { hash, seq },
+                }
+            }
             (Some(_), local) => Action::Pull(local),
             (None, Some(local)) => Action::Remove(local),
             (None, None) => Action::Settled,

@@ -20,6 +20,10 @@ use crate::sync::protocol::Manifest;
 // `sync_meta` keys: the epoch of the server last synced with, and the `seq` read up to.
 const SERVER_EPOCH: &str = "server_epoch";
 const CURSOR: &str = "cursor";
+// Set while the server went back and what that takes from this copy isn't settled.
+const WENT_BACK: &str = "server_went_back";
+// Set until the app has dealt with the server's other vaults since.
+const WENT_BACK_UNHANDLED: &str = "server_went_back_unhandled";
 
 // A move made here, still to be sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,15 +250,85 @@ pub(crate) fn cursor(conn: &Connection) -> Result<Cursor> {
 
 pub(crate) fn set_cursor(conn: &mut Connection, cursor: &Cursor) -> Result<()> {
     let tx = conn.transaction()?;
-    set_meta(&tx, CURSOR, &cursor.since.to_string())?;
+    write_cursor(&tx, cursor)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn write_cursor(tx: &Transaction, cursor: &Cursor) -> Result<()> {
+    set_meta(tx, CURSOR, &cursor.since.to_string())?;
     match &cursor.epoch {
-        Some(epoch) => set_meta(&tx, SERVER_EPOCH, epoch)?,
+        Some(epoch) => set_meta(tx, SERVER_EPOCH, epoch)?,
         None => {
             tx.execute("DELETE FROM sync_meta WHERE key = ?1", [SERVER_EPOCH])?;
         }
     }
+    Ok(())
+}
+
+// The server went back: nothing the copy read up to `before` is a place in its log any more, so
+// the bases lose theirs and the next manifest is a full one. Unless another round got there
+// first.
+pub(crate) fn note_went_back(conn: &mut Connection, before: &Cursor, after: &Cursor) -> Result<()> {
+    if cursor(conn)? != *before {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    tx.execute("UPDATE sync_bases SET seq = 0", [])?;
+    write_cursor(&tx, after)?;
+    set_went_back(&tx, true)?;
+    set_went_back_unhandled(&tx, true)?;
     tx.commit()?;
     Ok(())
+}
+
+pub(crate) fn went_back(conn: &Connection) -> Result<bool> {
+    Ok(meta(conn, WENT_BACK)?.is_some())
+}
+
+pub(crate) fn set_went_back(conn: &Connection, on: bool) -> Result<()> {
+    set_flag(conn, WENT_BACK, on)
+}
+
+pub(crate) fn went_back_unhandled(conn: &Connection) -> Result<bool> {
+    Ok(meta(conn, WENT_BACK_UNHANDLED)?.is_some())
+}
+
+pub(crate) fn set_went_back_unhandled(conn: &Connection, on: bool) -> Result<()> {
+    set_flag(conn, WENT_BACK_UNHANDLED, on)
+}
+
+fn set_flag(conn: &Connection, key: &str, on: bool) -> Result<()> {
+    if on {
+        return set_meta(conn, key, "1");
+    }
+    conn.execute("DELETE FROM sync_meta WHERE key = ?1", [key])?;
+    Ok(())
+}
+
+// Gives each `(path, hash, base)` still based on `hash` the new base.
+pub(crate) fn rebase<'a>(
+    conn: &mut Connection,
+    files: impl Iterator<Item = (&'a str, &'a RevHash, Option<&'a Base>)>,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    for (path, hash, new) in files {
+        if base(&tx, path)?.is_some_and(|base| base.hash == *hash) {
+            set_base(&tx, path, new)?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+// Whether `path` once had `hash` here, replaced since, as far as history is kept.
+pub(crate) fn replaced_here(conn: &Connection, path: &str, hash: &RevHash) -> Result<bool> {
+    let replaced = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM history WHERE path = ?1 AND hash = ?2)",
+        [path, hash.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(replaced)
 }
 
 #[cfg(test)]

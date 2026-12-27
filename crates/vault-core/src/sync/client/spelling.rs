@@ -9,7 +9,7 @@ use crate::notes::actor::Actor;
 use crate::notes::path::{VaultPath, fold};
 use crate::sync::client_state;
 use crate::sync::effects::Base;
-use crate::vault::{Vault, slug_of};
+use crate::vault::Vault;
 
 impl Round<'_> {
     // Follows the server's spelling where no server move told of it: another app renamed the
@@ -51,7 +51,6 @@ impl Round<'_> {
             let (Ok(from), Ok(to)) = (VaultPath::parse(other), VaultPath::parse(stray)) else {
                 continue;
             };
-            self.remove_gone_sub_pages(&from, sides)?;
             let actor = self.actor.clone();
             let applied = self.on_vault(move |vault| take_spelling(vault, &from, &to, &actor))?;
             if matches!(applied, Applied::Moved) {
@@ -74,39 +73,6 @@ impl Round<'_> {
                 .keys()
                 .filter(|based| based.starts_with(&folder))
                 .all(|based| sides.lacks(based, true))
-    }
-
-    // Removes unedited sub-pages of `page` the server deleted, before their folder is renamed:
-    // under its new name they would look like new pages.
-    pub(super) fn remove_gone_sub_pages(
-        &mut self,
-        page: &VaultPath,
-        sides: &ServerSides,
-    ) -> Result<(), SyncError> {
-        let slug = slug_of(page).to_owned();
-        let unedited = self.on_vault(move |vault| {
-            let mut unedited = Vec::new();
-            if !vault.root().join(&slug).is_dir() {
-                return Ok(unedited);
-            }
-            let folder = format!("{slug}/");
-            for (path, base) in client_state::bases(vault.writer()?.state().conn())? {
-                if !path.starts_with(&folder) {
-                    continue;
-                }
-                let path = VaultPath::parse(&path)?;
-                if local(vault, &path)?.is_some_and(|(_, hash)| hash == base.hash) {
-                    unedited.push((path, base.hash));
-                }
-            }
-            Ok(unedited)
-        })?;
-        for (path, hash) in unedited {
-            if sides.lacks(path.as_str(), true) && !sides.has_in_any_case(&path) {
-                self.remove(&path, hash)?;
-            }
-        }
-        Ok(())
     }
 }
 

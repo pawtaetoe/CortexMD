@@ -7,8 +7,9 @@ use std::fs;
 
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
 use vault_core::{
-    DirectTransport, ErrorCode, Manifest, Pushed, RemoteError, RemoteFile, RevHash, SyncDevice,
-    SyncError, SyncReport, SyncStep, SyncTransport, SyncVault, Vault, VaultPath, sync_once,
+    Actor, ActorKind, DirectTransport, ErrorCode, HeldAnswer, Manifest, Pushed, RemoteError,
+    RemoteFile, RevHash, SyncDevice, SyncError, SyncReport, SyncStep, SyncTransport, SyncVault,
+    Vault, VaultPath, sync_once,
 };
 
 #[test]
@@ -524,8 +525,15 @@ fn a_lost_server_state_makes_devices_resync_without_resurrecting_deletes() {
 
     let report = cluster.sync(0);
     assert!(report.full);
-    assert_eq!(report.removed, ["deleted.md"]);
     assert_eq!(report.pushed, ["new.md"]);
+    // Without its state the server can't tell a deletion from a loss, so the user does.
+    let held: Vec<_> = report.held.iter().map(|held| &*held.path).collect();
+    assert_eq!(held, ["deleted.md"]);
+    let sync = Actor::new(USER, ActorKind::Sync);
+    let device = cluster.device(0);
+    device
+        .answer_held(&report.held, HeldAnswer::Remove, &sync)
+        .unwrap();
     cluster.settle();
     cluster.assert_converged();
     let server = cluster.server_files();

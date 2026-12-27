@@ -23,6 +23,8 @@ pub struct Device {
 pub struct Cluster {
     pub server: Mutex<Vault>,
     pub devices: Vec<Device>,
+    // Whether any round took the server for one that went back.
+    pub went_back: bool,
     _server_dir: tempfile::TempDir,
 }
 
@@ -58,13 +60,16 @@ impl Cluster {
         Self {
             server: Mutex::new(server),
             devices,
+            went_back: false,
             _server_dir: server_dir,
         }
     }
 
     pub fn sync(&mut self, device: usize) -> SyncReport {
         let transport = DirectTransport::new(&self.server, USER);
-        sync_over(&mut self.devices[device], &transport)
+        let report = sync_over(&mut self.devices[device], &transport);
+        self.went_back |= report.went_back;
+        report
     }
 
     // Syncs every device in turn until a whole cycle changes nothing.

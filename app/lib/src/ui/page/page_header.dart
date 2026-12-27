@@ -214,8 +214,9 @@ class SaveLine extends StatelessWidget {
             SaveRunning() => 'Saving…',
             SaveDone(merged: false) => 'Saved',
             SaveDone(merged: true) => 'Saved, with changes made elsewhere',
-            // Notices under the properties and above the view say these, with what to do.
-            SaveIdle() || SaveConflict() || SaveDeleted() || SaveFailed() => '',
+            // Notices under the properties and above the view say a copy or a failure, with
+            // what to do.
+            SaveIdle() || SaveFailed() => '',
           },
           // Left, clear of the History button at the page's top right.
           textAlign: TextAlign.left,

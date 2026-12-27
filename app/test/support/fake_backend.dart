@@ -380,9 +380,11 @@ class FakeBackend implements Backend {
   // Revs of pages changed elsewhere, by path.
   final revs = <String, String>{};
 
-  // Errors the next saves throw, in order; then copies the next saves overlap into.
+  // Errors the next saves throw, in order; then copies the next saves overlap into; then what
+  // the next saves merge to, as document JSON.
   final saveFailures = <BridgeError>[];
   final saveConflicts = <String>[];
+  final saveMerges = <String>[];
   // Fails every save until cleared, as a full disk does; `saveGate` holds saves until completed.
   BridgeError? saveFails;
   Completer<void>? saveGate;
@@ -420,6 +422,11 @@ class FakeBackend implements Backend {
     saved.add(body);
     savedFrontmatter.add(frontmatter);
     savedOver.add(base.rev);
+    if (saveMerges.isNotEmpty) {
+      bodies[path] = saveMerges.removeAt(0);
+      final page = await readPage(path);
+      return SaveOutcome(status: SaveStatus.merged, note: page.note, docJson: page.docJson);
+    }
     return SaveOutcome(
       status: SaveStatus.saved,
       note: NoteBase(
@@ -1967,7 +1974,8 @@ class FakeBackend implements Backend {
   PageDoc Function(String path)? answerThreads;
   // Fails the next thread operation or import with this message.
   String? failNext;
-  // Imports, as (path, rev, at, name, size); `fileGate` holds them until completed.
+  // Imports, as (path, rev, at, name, size); `fileGate` holds them, thread operations and
+  // block moves until completed.
   final imports = <(String, String, int?, String?, int)>[];
   Completer<void>? fileGate;
   Uint8List? clipboardPng;
@@ -1983,6 +1991,7 @@ class FakeBackend implements Backend {
   }
 
   Future<PageDoc> _threadOp(String op) async {
+    await fileGate?.future;
     _maybeFail();
     threadOps.add(op);
     final path = op.split(' ')[1];

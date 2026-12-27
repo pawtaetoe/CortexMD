@@ -17,9 +17,6 @@ import '../rust/api/page.dart';
 // null while none has.
 typedef NotSaved = ({String path, String? title, String? words, bool open});
 
-// The copy app-core put text in, as its page was deleted or changed in the same places.
-typedef KeptCopy = ({String path, bool deleted});
-
 class UnsavedText {
   UnsavedText(
     this._backend, {
@@ -30,12 +27,14 @@ class UnsavedText {
 
   final Backend _backend;
   final void Function(PageDoc page) _onSaved;
-  // Kept text went to a copy, as its page isn't there any more.
+  // Text went to a copy, as its page isn't there any more.
   final void Function(String path) _onGone;
   // Text left in a page couldn't be saved, and waits here.
   final void Function(UnsavedEdit edit) _onKept;
   // Text that was kept went into its page, or into `copy`.
   void Function(UnsavedEdit edit, KeptCopy? copy)? onLateSave;
+  // A page, by its title as typed, was left with text in a copy the user wasn't told of.
+  void Function(String path, String? title, KeptCopy copy)? onLeftCopy;
 
   // The pages whose last save failed, open or left.
   final failed = ValueNotifier<List<NotSaved>>(const []);
@@ -86,7 +85,7 @@ class UnsavedText {
     saver.state.removeListener(_tell);
     _tell();
     if (!saver.hasUnsaved) {
-      unawaited(saver.leave());
+      unawaited(_leave(saver));
       return;
     }
     _leaving.add(saver);
@@ -123,9 +122,14 @@ class UnsavedText {
   }
 
   Future<void> _leave(NoteSaver saver) async {
-    final edit = await saver.leave();
+    // As typed; a save that overlaps takes the page's own.
+    final title = saver.title;
+    final (:unsaved, :copy) = await saver.leave();
     _leaving.remove(saver);
-    if (edit != null) _kept.add(edit);
+    if (unsaved != null) _kept.add(unsaved);
+    if (copy == null || _disposed) return;
+    if (copy.deleted) _onGone(saver.path);
+    onLeftCopy?.call(saver.path, title, copy);
   }
 
   Future<void> _try(String path) {

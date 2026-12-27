@@ -9,6 +9,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, params};
 use crate::error::Result;
 use crate::notes::actor::ActorKind;
 use crate::notes::folder::CORTEX_DIR;
+use crate::notes::path::VIEWS_SUFFIX;
 use crate::store::hash::RevHash;
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log::{meta, set_meta};
@@ -145,6 +146,18 @@ pub(crate) fn move_base(conn: &mut Connection, from: &str, to: &str) -> Result<(
     Ok(())
 }
 
+// Moves the bases of page `from`'s views file and of all under it to `to`, its name in another
+// case. Views files and sub-pages deleted here have no move of their own.
+pub(crate) fn respell_bases(conn: &Connection, from: &str, to: &str) -> Result<()> {
+    let slug = |page: &str| page.strip_suffix(".md").unwrap_or(page).to_owned();
+    conn.execute(
+        "UPDATE OR IGNORE sync_bases SET path = ?2 || substr(path, length(?1) + 1)
+         WHERE substr(path, 1, length(?1) + 1) = ?1 || '/' OR path = ?1 || ?3",
+        [&slug(from), &slug(to), VIEWS_SUFFIX],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn pending_moves(conn: &Connection) -> Result<Vec<PendingMove>> {
     let mut statement =
         conn.prepare("SELECT id, from_path, to_path FROM sync_moves ORDER BY id")?;
@@ -169,6 +182,22 @@ pub(crate) fn last_move(conn: &Connection) -> Result<i64> {
 // Unqueues the moves queued after `id`.
 pub(crate) fn drop_moves_after(tx: &Transaction, id: i64) -> Result<()> {
     tx.execute("DELETE FROM sync_moves WHERE id > ?1", [id])?;
+    Ok(())
+}
+
+// Takes back a queued move of a rename that was undone, its base with it.
+pub(crate) fn undo_move(tx: &Transaction, from: &str, to: &str) -> Result<()> {
+    let dropped = tx.execute(
+        "DELETE FROM sync_moves WHERE id =
+             (SELECT MAX(id) FROM sync_moves WHERE from_path = ?1 AND to_path = ?2)",
+        [from, to],
+    )?;
+    if dropped > 0 {
+        tx.execute(
+            "UPDATE sync_bases SET path = ?1 WHERE path = ?2",
+            [from, to],
+        )?;
+    }
     Ok(())
 }
 

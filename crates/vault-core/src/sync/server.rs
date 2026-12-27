@@ -116,7 +116,26 @@ impl Vault {
         self.push(path, bytes, base, actor, None)
     }
 
+    // A page renamed only in case may come as deletes and creates, from an app that sends no
+    // such move, while another device's sub-page keeps the folder's old name. The folder then
+    // follows the page.
     fn push(
+        &mut self,
+        path: &VaultPath,
+        bytes: &[u8],
+        base: Option<&RevHash>,
+        actor: &Actor,
+        merge: Option<MergeFn>,
+    ) -> Result<Pushed> {
+        match self.push_as_spelled(path, bytes, base, actor, merge) {
+            Err(VaultError::AlreadyExists(_)) if self.respell_folders(path, actor)? => {
+                self.push_as_spelled(path, bytes, base, actor, merge)
+            }
+            pushed => pushed,
+        }
+    }
+
+    fn push_as_spelled(
         &mut self,
         path: &VaultPath,
         bytes: &[u8],
@@ -132,7 +151,7 @@ impl Vault {
             bytes.to_vec()
         };
         let stored = self.writer_mut()?.locked(|locked| {
-            let Some(current) = locked.read(path)? else {
+            let Some(current) = locked.read_exact(path)? else {
                 if let Some(base) = base {
                     locked.state().flag_as_before(path, base)?;
                 }
@@ -186,7 +205,7 @@ impl Vault {
     ) -> Result<Pushed> {
         self.serving()?;
         self.writer_mut()?.locked(|locked| {
-            let Some(current) = locked.read(path)? else {
+            let Some(current) = locked.read_exact(path)? else {
                 return Ok(());
             };
             let current = RevHash::of(&current);
@@ -212,12 +231,13 @@ impl Vault {
 
     // A client's move of one note, logged as a rename (docs/02 §4, Renames). It moves the
     // server's version, whatever edits it has; sub-pages and links follow as their own
-    // moves and edits from the client.
+    // moves and edits from the client, except in `sync_move_case`.
     pub fn sync_move(&mut self, from: &VaultPath, to: &VaultPath, actor: &Actor) -> Result<Pushed> {
         self.sync_move_with(from, to, Vec::new(), actor)
     }
 
-    // `sync_move` committing `extra` changes in the same commit.
+    // `sync_move` committing `extra` changes, link rewrites, in the same commit. A move only
+    // in case leaves them out, as links ignore case.
     pub(crate) fn sync_move_with(
         &mut self,
         from: &VaultPath,
@@ -232,6 +252,9 @@ impl Vault {
                 reason: "only notes can be moved",
             });
         }
+        if from != to && from.fold_key() == to.fold_key() {
+            return self.sync_move_case(from, to, actor);
+        }
         let mut refreshed = vec![from.clone(), to.clone()];
         refreshed.extend(extra.iter().map(|change| change.path().clone()));
         let copied_id = self.has_copied_id(from, to)?;
@@ -240,7 +263,7 @@ impl Vault {
         }
         let hash = self.writer_mut()?.locked(|locked| {
             let mut bytes = locked
-                .read(from)?
+                .read_exact(from)?
                 .ok_or_else(|| VaultError::NotFound(from.as_str().to_owned()))?;
             if !locked.is_free(to)? {
                 return Err(VaultError::AlreadyExists(to.as_str().to_owned()));
@@ -275,6 +298,32 @@ impl Vault {
         Ok(Pushed::Accepted {
             hash: Some(hash),
             seq: self.logged_seq(to)?,
+        })
+    }
+
+    // A move only in case takes the page's sub-pages along, other devices' too, as they share
+    // one folder. The client's own moves of them then find it done.
+    fn sync_move_case(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        actor: &Actor,
+    ) -> Result<Pushed> {
+        // The folders' own names go with the pages they are of.
+        let (from, to) = (self.in_folders_here(from)?, self.in_folders_here(to)?);
+        let hash = match (self.read_exact(&from)?, self.read_exact(&to)?) {
+            (Some((_, hash)), None) => {
+                self.rename_case(&from, &to, &hash, actor)?;
+                hash
+            }
+            (None, Some((_, hash))) => hash,
+            (Some((_, hash)), Some(_)) if from == to => hash,
+            (Some(_), Some(_)) => return Err(VaultError::AlreadyExists(to.as_str().to_owned())),
+            (None, None) => return Err(VaultError::NotFound(from.as_str().to_owned())),
+        };
+        Ok(Pushed::Accepted {
+            hash: Some(hash),
+            seq: self.logged_seq(&to)?,
         })
     }
 

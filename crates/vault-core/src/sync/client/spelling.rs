@@ -111,8 +111,8 @@ impl Round<'_> {
 }
 
 // Gives the page at `from` the spelling `to`, its sub-page folder and views file along, and
-// moves its base there. The base follows in its own step: a crash between leaves the file at
-// `to` and the base at `from`, which the next round takes from here.
+// moves their bases there. The bases follow in their own step: a crash between leaves the file
+// at `to` and the base at `from`, which the next round takes from here.
 pub(super) fn take_spelling(
     vault: &mut Vault,
     from: &VaultPath,
@@ -137,5 +137,6 @@ pub(super) fn take_spelling(
     if client_state::base(conn, to.as_str())?.is_none() {
         client_state::move_base(conn, from.as_str(), to.as_str())?;
     }
+    client_state::respell_bases(conn, from.as_str(), to.as_str())?;
     Ok(Applied::Moved)
 }

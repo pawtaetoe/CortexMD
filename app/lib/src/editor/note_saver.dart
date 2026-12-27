@@ -8,6 +8,7 @@
 //   saving.
 // - Another app's change shows at once unless edits wait to be saved, which then merge it.
 // - A note another app holds open (FILE_IN_USE) is tried again every few seconds.
+// - Edits still unsaved as the editor closes are handed back, for the page store to keep.
 import 'dart:async';
 import 'dart:convert';
 
@@ -21,6 +22,9 @@ import 'model/document.dart';
 
 const saveDelay = Duration(milliseconds: 800);
 const inUseRetry = Duration(seconds: 5);
+// No version of the editor's text is saved.
+const _neverSaved = -1;
+const _unknownFailure = 'Something went wrong. Try again.';
 
 sealed class SaveState {
   const SaveState();
@@ -60,6 +64,41 @@ class SaveFailed extends SaveState {
   final String words;
 }
 
+// What a page was left with that couldn't be saved, and the note it was typed over.
+class UnsavedEdit {
+  const UnsavedEdit({
+    required this.path,
+    required this.base,
+    required this.frontmatter,
+    required this.properties,
+    required this.docJson,
+    required this.words,
+  });
+
+  final String path;
+  final NoteBase base;
+  final String frontmatter;
+  // Those in `frontmatter`; null when it can't be read.
+  final Map<String, Object?>? properties;
+  final String docJson;
+  // Why the last save failed.
+  final String words;
+
+  String? get title => titleIn(properties);
+
+  // The page as it was left.
+  PageDoc get page => PageDoc(path: path, title: title, note: base, docJson: docJson);
+
+  UnsavedEdit failedAgain(String words) => UnsavedEdit(
+    path: path,
+    base: base,
+    frontmatter: frontmatter,
+    properties: properties,
+    docJson: docJson,
+    words: words,
+  );
+}
+
 class NoteSaver {
   NoteSaver({
     required this.path,
@@ -95,16 +134,28 @@ class NoteSaver {
   String? _shownBody;
   int _savedVersion;
   Timer? _timer;
+  // The save running, and those it leads to.
   Future<void>? _running;
   var _again = false;
   var _closed = false;
   var _retrying = false;
   // A write of its own (a thread answered, a file put in) runs; saves wait for it.
   var _held = false;
+  // This editor has written the note.
+  var _wrote = false;
+  String? _failure;
+  // The text as the page was left, whose editor is gone; null while it is open.
+  String? _leftJson;
 
   bool get _dirty => editor.version != _savedVersion || _frontmatter != _base.frontmatter;
 
-  String? get _title => properties.value?['title'] as String?;
+  String? get title => titleIn(properties.value);
+
+  // Why the last save failed, until one works.
+  String? get failure => _failure;
+
+  // Nothing was typed or saved here, so other text may take its place.
+  bool get untouched => !_closed && !_held && !_dirty && !_wrote;
 
   // Sets property `key` (removes it on null), saved with the body; app-core refuses a value
   // of the wrong shape, which throws.
@@ -126,45 +177,66 @@ class NoteSaver {
     _timer = Timer(delay, flush);
   }
 
-  // Saves now, or right after the save running.
-  Future<void> flush() async {
+  // Saves now, or right after the save running; done once all typed so far was tried.
+  Future<void> flush() {
     _timer?.cancel();
-    if (_closed) return;
-    final running = _running;
-    if (running != null) {
+    _retrying = false;
+    if (_closed) return Future.value();
+    if (_running case final running?) {
       _again = true;
       return running;
     }
-    if (!_dirty) return;
-    final run = _run();
-    _running = run;
+    return _dirty ? _running = _saves() : Future.value();
+  }
+
+  Future<void> _saves() async {
     try {
-      await run;
+      do {
+        _again = false;
+        try {
+          await _run();
+        } on Object catch (error) {
+          _failed(error);
+        }
+      } while (_again && hasUnsaved);
     } finally {
       _running = null;
     }
-    if (_again) {
-      _again = false;
-      await flush();
-    }
   }
 
-  // Saves now after a failed save, as its Retry asks, without waiting for the next try.
-  Future<void> retry() {
-    _retrying = false;
-    return flush();
+  // Saves what is left as the editor closes, and gives back what still isn't saved.
+  Future<UnsavedEdit?> leave() async {
+    if (hasUnsaved) _leftJson = editor.toJsonString();
+    await flush();
+    _timer?.cancel();
+    final docJson = _leftJson;
+    final edit = docJson == null || !hasUnsaved
+        ? null
+        : UnsavedEdit(
+            path: path,
+            base: _base,
+            frontmatter: _frontmatter,
+            properties: properties.value,
+            docJson: docJson,
+            words: _failure ?? _unknownFailure,
+          );
+    _closed = true;
+    state.dispose();
+    properties.dispose();
+    review.dispose();
+    return edit;
   }
 
-  // Saves what is left as the editor closes, without trying again after.
-  Future<void> leave() {
-    _retrying = false;
-    return flush().whenComplete(() {
-      _timer?.cancel();
-      _closed = true;
-      state.dispose();
-      properties.dispose();
-      review.dispose();
-    });
+  // Shows text the page was left with, and saves it over the note it was typed over.
+  void resume(UnsavedEdit edit) {
+    _adopt(edit.base);
+    _frontmatter = edit.frontmatter;
+    properties.value = edit.properties;
+    _shownBody = edit.base.body;
+    _show(edit.docJson);
+    _savedVersion = _neverSaved;
+    _fail(edit.words);
+    unawaited(flush());
   }
 
   // Runs `write` from the note as saved, edits flushed first and saves held meanwhile, then
@@ -178,7 +250,8 @@ class NoteSaver {
     _held = true;
     try {
       final page = await write(_base.rev);
-      if (!_closed) _replaceWith(page);
+      // Once left, what was typed is saved on its own and merges with this.
+      _leftJson != null || _closed ? onSaved(page) : _replaceWith(page);
     } finally {
       _held = false;
       if (!_closed && _dirty) schedule();
@@ -214,9 +287,11 @@ class NoteSaver {
   }
 
   void _show(String docJson) {
-    editor.replaceDocument(
-      EditorDocument.fromJson((jsonDecode(docJson) as Map).cast<String, Object?>()),
-    );
+    if (_leftJson == null) {
+      editor.replaceDocument(
+        EditorDocument.fromJson((jsonDecode(docJson) as Map).cast<String, Object?>()),
+      );
+    }
     _savedVersion = editor.version;
   }
 
@@ -226,69 +301,78 @@ class NoteSaver {
   Future<void> _run() async {
     final version = editor.version;
     final frontmatter = _frontmatter;
-    final json = editor.toJsonString();
+    final json = _leftJson ?? editor.toJsonString();
     final body = await backend.pageMarkdown(json);
-    if (_closed) return;
     if (body == await _bodyShown() && frontmatter == _base.frontmatter) {
       _savedVersion = version;
+      // Typed back to what is saved after a failure.
+      if (_failure != null) _done(const SaveIdle());
       return;
     }
-    _retrying = false;
     state.value = const SaveRunning();
-    final SaveOutcome outcome;
-    try {
-      outcome = await backend.savePage(path, _base, frontmatter, body);
-    } on Object catch (error) {
-      _failed(error);
-      return;
-    }
-    if (_closed) return;
+    final outcome = await backend.savePage(path, _base, frontmatter, body);
     final note = outcome.note;
+    // The page as it is now, when the save didn't leave it as typed.
+    final disk = outcome.docJson;
+    final diskBody = disk == null ? null : await backend.pageMarkdown(disk);
     // Property edits made while saving stay to be saved next.
     final edited = _frontmatter != frontmatter;
     switch (outcome.status) {
       case SaveStatus.saved:
+        _wrote = true;
         _base = note!;
         if (!edited) _adopt(note);
         _shownBody = body;
         _savedVersion = version;
-        state.value = const SaveDone(merged: false);
-        onSaved(PageDoc(path: path, title: _title, note: note, docJson: json));
-      case SaveStatus.merged when editor.version == version && !edited:
-        _adopt(note!);
-        _shownBody = await backend.pageMarkdown(outcome.docJson!);
-        if (_closed) return;
-        _show(outcome.docJson!);
-        state.value = const SaveDone(merged: true);
-        onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
-      case SaveStatus.merged:
-        // Edited meanwhile: keep the old base, so the next save merges against disk again.
+        _done(const SaveDone(merged: false));
+        onSaved(PageDoc(path: path, title: title, note: note, docJson: json));
+      case _ when edited || editor.version != version:
+        // Edited meanwhile: keep the old base, so the next save merges against disk again, or
+        // puts all of it in the copy.
         _again = true;
-      case SaveStatus.conflict:
+      case SaveStatus.merged || SaveStatus.conflict:
+        _wrote = true;
         _adopt(note!);
-        _shownBody = await backend.pageMarkdown(outcome.docJson!);
-        if (_closed) return;
-        _show(outcome.docJson!);
-        state.value = SaveConflict(outcome.copy!);
-        onSaved(PageDoc(path: path, title: _title, note: note, docJson: outcome.docJson!));
+        _shownBody = diskBody;
+        _show(disk!);
+        _done(
+          outcome.status == SaveStatus.merged
+              ? const SaveDone(merged: true)
+              : SaveConflict(outcome.copy!),
+        );
+        onSaved(PageDoc(path: path, title: title, note: note, docJson: disk));
       case SaveStatus.deleted:
         _closed = true;
-        state.value = SaveDeleted(outcome.copy!);
+        _done(SaveDeleted(outcome.copy!));
     }
   }
 
+  void _done(SaveState now) {
+    _failure = null;
+    state.value = now;
+  }
+
+  void _fail(String words) {
+    _failure = words;
+    state.value = SaveFailed(words);
+  }
+
   void _failed(Object error) {
-    state.value = SaveFailed(failureWords(error));
-    if (error is BridgeError && error.code == 'FILE_IN_USE' && !_closed) {
+    _fail(failureWords(error));
+    // Once left, the page store tries again.
+    if (error is BridgeError && error.code == 'FILE_IN_USE' && _leftJson == null) {
       _retrying = true;
       _timer?.cancel();
-      _timer = Timer(inUseRetry, () {
-        _retrying = false;
-        flush();
-      });
+      _timer = Timer(inUseRetry, flush);
     }
   }
 }
+
+// The title among a page's properties; null when it has none written as text.
+String? titleIn(Map<String, Object?>? properties) => switch (properties?['title']) {
+  final String title => title,
+  _ => null,
+};
 
 // Properties as app-core sends them (a JSON object), or null when unreadable.
 Map<String, Object?>? propertiesOf(String? json) =>

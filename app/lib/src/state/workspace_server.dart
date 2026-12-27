@@ -55,6 +55,7 @@ mixin _WorkspaceServer on _WorkspaceCore {
 
   // Makes the Server page and its sub-pages into a new space, following its progress.
   Future<bool> makeSpace(String path, String name) async {
+    if (!await savedFirst(path)) return false;
     spaceProgress.value = (0, 0);
     try {
       final space = await backend.makeSpace(path, name);

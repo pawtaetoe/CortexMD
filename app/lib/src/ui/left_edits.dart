@@ -33,7 +33,7 @@ Future<bool> _confirmLeaving(BuildContext context, LeftEdits edits) {
       _ => 'Sign in to ${_host(edits.nextUrl)}?',
     },
     body:
-        '$user ${_unsynced(edits.pages)} in ${_listed(edits.places)}. If you go on, CortexMD '
+        '$user ${_unsynced(edits.pages)} in ${listedNames(edits.places)}. If you go on, CortexMD '
         'stops showing those edits, even after $user signs in again. Nothing is deleted: their '
         'files stay on this device.\n\n'
         'To sync them first, cancel, then go online signed in as $user$where and answer any '
@@ -52,7 +52,7 @@ String _unsynced(int pages) => switch (pages) {
 };
 
 // Up to three names, else the first two and how many more.
-String _listed(List<String> names) {
+String listedNames(List<String> names) {
   final shown = names.length > 3 ? [...names.take(2), '${names.length - 2} more'] : names;
   if (shown.length == 1) return shown.single;
   return '${shown.take(shown.length - 1).join(', ')} and ${shown.last}';

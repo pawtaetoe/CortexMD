@@ -24,10 +24,9 @@ class _Members extends StatefulWidget {
 
 class _MembersState extends State<_Members> with RunsBusy<_Members> {
   late Future<List<SpaceMember>> _members = _read();
-  late var _people = _readPeople();
+  final _people = ValueNotifier<List<PickPerson>>(const []);
   // Why the people on the server couldn't be read; Add then asks for an email and reads again.
   Object? _peopleError;
-  final _who = TextEditingController();
   var _role = 'editor';
   SentInvite? _invite;
 
@@ -35,20 +34,25 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
 
   Future<List<SpaceMember>> _read() => widget.workspace.backend.spaceMembers(widget.space.slug);
 
-  Future<List<PickPerson>> _readPeople() => widget.workspace.backend.peopleToPick().then(
-    (people) {
+  @override
+  void initState() {
+    super.initState();
+    if (_owner) _readPeople();
+  }
+
+  Future<void> _readPeople() async {
+    try {
+      final people = await widget.workspace.backend.peopleToPick();
       _peopleError = null;
-      return people;
-    },
-    onError: (Object error) {
+      if (mounted) _people.value = people;
+    } on Object catch (error) {
       _peopleError = error;
-      return const <PickPerson>[];
-    },
-  );
+    }
+  }
 
   @override
   void dispose() {
-    _who.dispose();
+    _people.dispose();
     super.dispose();
   }
 
@@ -62,40 +66,34 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
     }, doing: doing);
   }
 
-  Future<void> _add() async {
-    final typed = _who.text.trim();
-    if (_peopleError != null) _people = _readPeople();
-    final people = await _people;
-    if (!mounted) return;
-    final known = people
-        .where(
-          (person) =>
-              person.user != null &&
-              (person.email.toLowerCase() == typed.toLowerCase() ||
-                  person.name.toLowerCase() == typed.toLowerCase()),
-        )
-        .firstOrNull;
-    if (known == null && !isEmail(typed)) {
+  Future<bool> _add(PickPerson? person, String typed) async {
+    if (person == null && !isEmail(typed)) {
+      if (_peopleError != null) await _readPeople();
+      if (!mounted) return false;
       final error = _peopleError;
       setState(
         () => failure = error == null
-            ? 'Type the name of someone on the server, or an email address.'
+            ? pickSomeone
             : 'Couldn’t look up people on the server. ${failureWords(error)} '
                   'Type their email address instead.',
       );
-      return;
+      return false;
     }
+    var done = false;
     await _run('add $typed', () async {
+      final user = person?.user;
       final added = await widget.workspace.backend.addSpaceMember(
         widget.space.slug,
-        user: known?.user,
-        email: known == null ? typed : null,
+        user: user,
+        email: user == null ? person?.email ?? typed : null,
+        name: person?.name,
         role: _role,
       );
       final sent = added.invite;
       _invite = sent != null && !sent.emailed ? sent : null;
-      _who.clear();
+      done = true;
     });
+    return done;
   }
 
   @override
@@ -119,28 +117,20 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
             if (failure != null) FailureLine(failure!),
             if (_owner) ...[
               const SizedBox(height: Space.lg),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: SettingsField(
-                      controller: _who,
-                      label: 'Name or email',
-                      onSubmitted: (_) => _add(),
-                    ),
-                  ),
-                  const SizedBox(width: Space.sm),
-                  MenuButton(
-                    roleName(_role),
-                    name: 'Role',
-                    entries: [
-                      for (final (role, name) in _roles)
-                        MenuEntry(name, () => setState(() => _role = role), checked: role == _role),
-                    ],
-                  ),
-                  const SizedBox(width: Space.sm),
-                  LabelButton('Add', tone: ButtonTone.primary, busy: busy, onPressed: _add),
-                ],
+              InviteField(
+                people: _people,
+                action: 'Add',
+                busy: busy,
+                guestDetail: 'With no account on the server yet, they get a guest account.',
+                onInvite: _add,
+                level: MenuButton(
+                  roleName(_role),
+                  name: 'Role',
+                  entries: [
+                    for (final (role, name) in _roles)
+                      MenuEntry(name, () => setState(() => _role = role), checked: role == _role),
+                  ],
+                ),
               ),
               if (_invite != null)
                 CopyBox(

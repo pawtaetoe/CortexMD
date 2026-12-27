@@ -121,33 +121,53 @@ extension EditorMenus on EditorController {
       return;
     }
     if (query == menu.query) return;
-    final next = menu.copyWith(query: query, index: 0);
+    final links = menu.kind == MenuKind.link;
+    final next = menu.copyWith(query: query, index: 0, search: links ? MenuSearch.waiting : null);
     inlineMenu.value = next;
-    if (next.kind == MenuKind.link) _searchLinks(next);
+    if (links) _searchLinks(next);
   }
 
   Future<void> _searchLinks(InlineMenu menu) async {
     final query = menu.query.trim();
-    final hits = query.isEmpty ? const <SearchHit>[] : await backend.search(query);
+    List<SearchHit>? hits;
+    try {
+      hits = query.isEmpty ? const [] : await backend.search(query);
+    } on Object {
+      hits = null;
+    }
+    if (_disposed) return;
     final now = inlineMenu.value;
     if (now == null || now.lineId != menu.lineId || now.query != menu.query) return;
+    if (hits == null) {
+      inlineMenu.value = now.copyWith(
+        hits: const [],
+        creates: false,
+        index: 0,
+        search: MenuSearch.failed,
+      );
+      return;
+    }
     final shown = [
       for (final hit in hits)
         if (hit.path != pagePath) hit,
     ].take(8).toList();
     // Create, for a title no page found has; not for an embed.
     final named = shown.any((hit) => hit.title.toLowerCase() == query.toLowerCase());
-    inlineMenu.value = now.copyWith(
-      hits: shown,
-      creates: pages != null && !menu.embeds && query.isNotEmpty && !named,
+    inlineMenu.value = now.answeredWith(
+      shown,
+      creates: pages != null && !now.embeds && query.isNotEmpty && !named,
     );
+    // Not into text an input method has begun since.
+    final composing = _handles[now.lineId]?.controller?.composing ?? false;
+    if (now.search == MenuSearch.queued && !composing) runMenu();
   }
 
   // Arrow keys in an open menu.
   void moveMenu(int step) {
     final menu = inlineMenu.value;
     if (menu == null || menu.count == 0) return;
-    inlineMenu.value = menu.copyWith(index: (menu.index + step) % menu.count);
+    final from = menu.index < 0 && step < 0 ? 0 : menu.index;
+    inlineMenu.value = menu.copyWith(index: (from + step) % menu.count);
   }
 
   void highlightMenu(int index) {
@@ -155,11 +175,18 @@ extension EditorMenus on EditorController {
     if (menu != null && index != menu.index) inlineMenu.value = menu.copyWith(index: index);
   }
 
-  // Enter in an open menu: runs its highlighted entry; false when it has none.
+  // Enter in an open menu, or a press on entry `index`: runs it; false when there is none.
+  // While a search is out, Enter and Create wait for its answer, as in the command palette;
+  // a page pressed is linked at once.
   bool runMenu([int? index]) {
     final menu = inlineMenu.value;
     if (menu == null) return false;
     final at = index ?? menu.index;
+    if (menu.searching && (index == null || at >= menu.hits.length)) {
+      inlineMenu.value = menu.copyWith(index: at, search: MenuSearch.queued);
+      return true;
+    }
+    if (at < 0) return true;
     if (at >= menu.count) return false;
     closeMenu();
     return switch (menu.kind) {

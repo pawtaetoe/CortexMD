@@ -1,6 +1,7 @@
 // The app's root: the theme, then a quiet opening screen while app-core opens the vault,
 // fading into the shell.
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import '../core/backend.dart';
 import '../state/appearance.dart';
 import '../state/updates.dart';
 import '../state/workspace.dart';
+import 'close_guard.dart';
 import 'kit/app_progress.dart';
 import 'kit/motion.dart';
 import 'kit/notice_layer.dart';
@@ -151,8 +153,21 @@ class _BootState extends State<Boot> {
         _workspace?.backend.foreground();
         _workspace?.dayClock.check();
       },
+      // A phone may end a hidden app without a word.
+      onHide: () => unawaited(_workspace?.pages.saveAll()),
+      onExitRequested: () async =>
+          await _mayClose() ? AppExitResponse.exit : AppExitResponse.cancel,
     );
     _open();
+  }
+
+  // The answer being worked out, which closing again while it asks shares.
+  Future<bool>? _closing;
+
+  Future<bool> _mayClose() async {
+    final workspace = _workspace;
+    if (workspace == null) return true;
+    return _closing ??= mayClose(context, workspace).whenComplete(() => _closing = null);
   }
 
   // The backend started once; a vault switch opens the window again over it.
@@ -174,6 +189,7 @@ class _BootState extends State<Boot> {
       _updates ??= widget.updates?.call(backend)?..start();
       workspace = Workspace(backend)
         ..restart = _restart
+        ..mayClose = _mayClose
         ..updates = _updates
         ..vaultNotices.held.value = held ?? const [];
       await workspace.start();

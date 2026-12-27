@@ -162,6 +162,8 @@ class EditorController {
   final dropAt = ValueNotifier<(int, bool)?>(null);
   // The slash or page-link menu open at the caret.
   final inlineMenu = ValueNotifier<InlineMenu?>(null);
+  // A page search can answer after this.
+  var _disposed = false;
   // The block menu, or another menu or editor floating over the page.
   final panel = ValueNotifier<EditorPanel?>(null);
   // Toggles shown open; closed as read (md-codec keeps no open state).
@@ -946,6 +948,7 @@ class EditorController {
   }
 
   void dispose() {
+    _disposed = true;
     review = null;
     _spell?.dispose();
     for (final handle in _handles.values) {

@@ -6,7 +6,6 @@ class _Header extends StatelessWidget {
     required this.title,
     required this.renaming,
     required this.saving,
-    required this.onRetry,
     required this.editable,
     required this.onTitle,
     required this.onEnter,
@@ -21,7 +20,6 @@ class _Header extends StatelessWidget {
   final ValueListenable<String> title;
   final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
-  final VoidCallback onRetry;
   final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
@@ -41,7 +39,7 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SaveLine(saving: saving, onRetry: onRetry),
+          SaveLine(saving: saving),
           art,
           _TitleField(
             title: title,
@@ -196,67 +194,35 @@ class _OneLine extends TextInputFormatter {
   }
 }
 
-// What the last save did, in a quiet line above the title; read out when it goes wrong. A
-// failed save offers Retry, which saves at once. Public so tests can count its rebuilds.
+// What the last save did, in a quiet line above the title. Public so tests can count its
+// rebuilds.
 class SaveLine extends StatelessWidget {
-  const SaveLine({super.key, required this.saving, required this.onRetry});
+  const SaveLine({super.key, required this.saving});
 
   final ValueListenable<SaveState> saving;
-  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    // At least a line tall at the reader's text size; a failed save's Retry is a finger's size
-    // on touch, and the line grows to it.
+    // At least a line tall at the reader's text size.
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: MediaQuery.textScalerOf(context).scale(20)),
       child: ValueListenableBuilder<SaveState>(
         valueListenable: saving,
-        builder: (context, state, _) {
-          final (words, problem) = switch (state) {
-            SaveIdle() => ('', false),
-            SaveRunning() => ('Saving…', false),
-            SaveDone(merged: false) => ('Saved', false),
-            SaveDone(merged: true) => ('Saved, with changes made elsewhere', false),
-            // The notice under the properties says these, with what to do.
-            SaveConflict() || SaveDeleted() => ('', false),
-            SaveFailed(:final words) => ('Couldn’t save. $words', true),
-          };
-          final line = Semantics(
-            liveRegion: problem,
-            child: Text(
-              words,
-              // Left, clear of the History button at the page's top right.
-              textAlign: TextAlign.left,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: Font.small,
-                color: problem ? palette.error : palette.faint,
-              ),
-            ),
-          );
-          if (state is! SaveFailed) return line;
-          return Row(
-            children: [
-              Flexible(child: line),
-              const SizedBox(width: Space.xs),
-              Pressable(
-                onPressed: onRetry,
-                padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-                child: Text(
-                  'Retry',
-                  style: TextStyle(
-                    fontSize: Font.small,
-                    fontWeight: FontWeight.w500,
-                    color: palette.error,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+        builder: (context, state, _) => Text(
+          switch (state) {
+            SaveRunning() => 'Saving…',
+            SaveDone(merged: false) => 'Saved',
+            SaveDone(merged: true) => 'Saved, with changes made elsewhere',
+            // Notices under the properties and above the view say these, with what to do.
+            SaveIdle() || SaveConflict() || SaveDeleted() || SaveFailed() => '',
+          },
+          // Left, clear of the History button at the page's top right.
+          textAlign: TextAlign.left,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: Font.small, color: palette.faint),
+        ),
       ),
     );
   }

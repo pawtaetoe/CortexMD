@@ -1,6 +1,7 @@
 // The editor's menus as React has them: the toolbar's Turn into, block selection keys,
 // heading folds, the slash menu's Page, File and Due date, Create page in the page-link
 // menu, and the block menu's Turn into page and Move to.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cortexmd/src/editor/editor_controller.dart';
@@ -9,10 +10,12 @@ import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/page_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/editor_harness.dart';
@@ -42,6 +45,24 @@ Future<void> outlastNotices(WidgetTester tester) async {
 Future<void> openBlockMenu(WidgetTester tester, int index) async {
   await tester.tap(find.byType(BlockHandle).at(index));
   await tester.pumpAndSettle();
+}
+
+// Answers the searches in `ready` at once; the others wait for `answer` or `fail`.
+class _SlowSearch extends FakeBackend {
+  _SlowSearch(this.ready);
+
+  final Map<String, List<SearchHit>> ready;
+  final _waiting = <String, Completer<List<SearchHit>>>{};
+
+  @override
+  Future<List<SearchHit>> search(String query) async =>
+      ready[query] ?? await _waiting.putIfAbsent(query, Completer.new).future;
+
+  void answer(String query, List<SearchHit> hits) => _waiting[query]!.complete(hits);
+
+  void fail(String query) => _waiting[query]!.completeError(
+    const BridgeError(code: 'IO', message: 'The search index can’t be read.'),
+  );
 }
 
 void main() {
@@ -356,6 +377,173 @@ void main() {
 
       expect(find.textContaining('Create'), findsNothing);
       expect(find.text('Reading list'), findsWidgets);
+    });
+
+    group('while its search is out,', () {
+      const recipes = SearchHit(path: 'Recipes.md', title: 'Recipes', snippet: '');
+      const reading = SearchHit(path: 'Reading list.md', title: 'Reading list', snippet: '');
+      const recaps = SearchHit(path: 'Recaps.md', title: 'Recaps', snippet: '');
+      Map<String, Object?> linkTo(String target) => doc([
+        node('paragraph', [link(target)]),
+      ]);
+
+      // `Re` typed and answered with Reading list, then `Recipes`; then `c`, whose answer
+      // is held back.
+      Future<(EditorController, _SlowSearch)> typeRec(WidgetTester tester) async {
+        final backend = _SlowSearch({
+          'R': [reading, recipes],
+          'Re': [reading, recipes],
+        });
+        final (editor, _) = await openPage(tester, doc([p('')]), backend: backend);
+        await caret(tester, editor, 0, 0);
+        await typeAsPlatform(tester, '[[Re');
+        await tester.pumpAndSettle();
+        await typeInto(tester, '[[Rec', 5);
+        return (editor, backend);
+      }
+
+      testWidgets('Enter waits, then links the page found for all that was typed', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), doc([p('[[Rec')]));
+
+        backend.answer('Rec', [recipes]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), linkTo('Recipes'));
+        expect(editor.inlineMenu.value, isNull);
+      });
+
+      testWidgets('a double Enter links once and breaks no line', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.enter);
+        await press(tester, LogicalKeyboardKey.enter);
+
+        backend.answer('Rec', [recipes]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), linkTo('Recipes'));
+      });
+
+      testWidgets('Enter before the first answer breaks no line', (tester) async {
+        final backend = _SlowSearch({});
+        final (editor, _) = await openPage(tester, doc([p('')]), backend: backend);
+        await caret(tester, editor, 0, 0);
+        await typeAsPlatform(tester, '[[R');
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), doc([p('[[R')]));
+
+        backend.answer('R', [reading]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), linkTo('Reading list'));
+      });
+
+      testWidgets('typing on forgets the Enter', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.enter);
+        await typeInto(tester, '[[Reca', 6);
+
+        backend
+          ..answer('Rec', [recipes])
+          ..answer('Reca', [recaps]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), doc([p('[[Reca')]));
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), linkTo('Recaps'));
+      });
+
+      testWidgets('an answer after Esc links nothing and keeps the menu shut', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.enter);
+        await press(tester, LogicalKeyboardKey.escape);
+
+        backend.answer('Rec', [recipes]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), doc([p('[[Rec')]));
+        expect(editor.inlineMenu.value, isNull);
+      });
+
+      testWidgets('an answer after the page closed is quiet', (tester) async {
+        final (_, backend) = await typeRec(tester);
+        await tester.pumpWidget(const SizedBox());
+
+        backend.answer('Rec', [recipes]);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        await outlastNotices(tester);
+      });
+
+      testWidgets('the row chosen by the arrows stays that page as the answer moves it', (
+        tester,
+      ) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        backend.answer('Rec', [reading, recaps, recipes]);
+        await tester.pumpAndSettle();
+
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), linkTo('Recipes'));
+      });
+
+      testWidgets('a chosen row the answer leaves out links nothing until another is chosen', (
+        tester,
+      ) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        await press(tester, LogicalKeyboardKey.enter);
+        backend.answer('Rec', [reading, recaps]);
+        await tester.pumpAndSettle();
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), doc([p('[[Rec')]));
+
+        // Up from none is the last row, Create, then the page over it.
+        await press(tester, LogicalKeyboardKey.arrowUp);
+        await press(tester, LogicalKeyboardKey.arrowUp);
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(bodyOf(editor), linkTo('Recaps'));
+      });
+
+      testWidgets('a page pressed in the list is the one linked', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await tester.tap(find.text('Recipes'));
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), linkTo('Recipes'));
+
+        backend.answer('Rec', [reading]);
+        await tester.pumpAndSettle();
+        expect(bodyOf(editor), linkTo('Recipes'));
+      });
+
+      testWidgets('Create makes no second page with a name one has', (tester) async {
+        final (_, backend) = await typeRec(tester);
+        await tester.tap(find.text('Create “Rec”'));
+        await tester.pumpAndSettle();
+
+        backend.answer('Rec', [const SearchHit(path: 'Rec.md', title: 'Rec', snippet: '')]);
+        await tester.pumpAndSettle();
+        expect(backend.pages['local'], isNot(contains('Journal/Rec.md')));
+      });
+
+      testWidgets('Create waits, then makes and links the page once', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await tester.tap(find.text('Create “Rec”'));
+        await tester.tap(find.text('Create “Rec”'));
+        await tester.pump();
+
+        backend.answer('Rec', [recipes]);
+        await tester.pumpAndSettle();
+        expect(backend.pages['local'], contains('Journal/Rec.md'));
+        expect(bodyOf(editor), linkTo('Journal/Rec'));
+      });
+
+      testWidgets('a search that fails says so and links nothing', (tester) async {
+        final (editor, backend) = await typeRec(tester);
+        await press(tester, LogicalKeyboardKey.enter);
+        backend.fail('Rec');
+        await tester.pumpAndSettle();
+
+        expect(bodyOf(editor), doc([p('[[Rec')]));
+        expect(find.text('Reading list'), findsNWidgets(1), reason: 'only in the sidebar');
+        expect(find.text('Couldn’t search your pages'), findsOneWidget);
+      });
     });
   });
 

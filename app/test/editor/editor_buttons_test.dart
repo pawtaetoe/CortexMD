@@ -1,6 +1,6 @@
 // The editor's buttons and handles on touch and with a keyboard: what takes Tab and Enter,
 // the hit areas, what a hidden control lets through, the formatting keys, and the save
-// line's Retry.
+// line's room.
 import 'package:cortexmd/src/editor/inline_menu.dart';
 import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
@@ -339,10 +339,8 @@ void main() {
       });
     });
 
-    testWidgets('does not overflow at a text scale of 2.0, and grows to hold Retry', (
-      tester,
-    ) async {
-      final saving = ValueNotifier<SaveState>(const SaveFailed('The disk is full.'));
+    testWidgets('stays one line at a text scale of 2.0', (tester) async {
+      final saving = ValueNotifier<SaveState>(const SaveDone(merged: true));
       await tester.pumpWidget(
         MaterialApp(
           builder: (context, child) => MediaQuery(
@@ -351,18 +349,18 @@ void main() {
           ),
           home: Align(
             alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 280,
-              child: SaveLine(saving: saving, onRetry: () {}),
-            ),
+            child: SizedBox(width: 280, child: SaveLine(saving: saving)),
           ),
         ),
       );
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Retry'), findsOneWidget);
-      expect(tester.getSize(find.byType(SaveLine)).height, greaterThanOrEqualTo(48));
-      expect(tester.getRect(find.text('Retry')).right, lessThanOrEqualTo(280));
+      expect(tester.getSize(find.byType(SaveLine)).height, 40);
+      // The notice above the view says a failed save, and the line keeps its room.
+      saving.value = const SaveFailed('The disk is full.');
+      await tester.pump();
+      expect(find.textContaining('The disk is full.'), findsNothing);
+      expect(tester.getSize(find.byType(SaveLine)).height, 40);
     });
   });
 

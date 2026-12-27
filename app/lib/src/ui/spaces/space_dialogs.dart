@@ -17,6 +17,7 @@ import '../kit/menu_button.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
+import '../share/invite_field.dart';
 import '../share/share_dialog.dart';
 import '../kit/tokens.dart';
 

@@ -7,12 +7,15 @@ import 'dart:io';
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
+import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/vault_notices.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/vault_notice_stack.dart';
+import 'package:flutter/material.dart' show TextField;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -83,6 +86,31 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
     expect(backend.vaultsOpened, ['reopened']);
+  });
+
+  testWidgets('Try again keeps what a table cell held, before the vault changes', (tester) async {
+    final backend = _fellBack()..properties['Projects/Native app.md'] = {'priority': 2};
+    await pumpShell(tester, backend: backend);
+    _workspace(tester).views.set('Projects.md', PageMode.table);
+    await _workspace(tester).openPage('Projects.md', 'Projects');
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(RegExp('^Priority of Native app')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(of: find.byType(FolderCell), matching: find.byType(TextField)),
+      '5',
+    );
+    final gate = backend.reopening = Completer<void>();
+    // Pressed from the keyboard's side: a tap would end the edit first.
+    tester.widget<Pressable>(find.widgetWithText(Pressable, 'Try again')).onPressed!();
+    await tester.pump();
+    await tester.pump();
+    expect(backend.vaultsOpened, isEmpty);
+    expect(backend.properties['Projects/Native app.md']!['priority'], 5);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(backend.vaultsOpened, ['reopened']);
+    expect(backend.propertyEdits, hasLength(1));
   });
 
   testWidgets('with no fallback there is no Try again', (tester) async {

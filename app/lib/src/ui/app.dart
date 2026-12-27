@@ -153,8 +153,9 @@ class _BootState extends State<Boot> {
         _workspace?.backend.foreground();
         _workspace?.dayClock.check();
       },
-      // A phone may end a hidden app without a word.
-      onHide: () => unawaited(_workspace?.pages.saveAll()),
+      // A phone may end a hidden app without a word. The fields, told of it after this, keep
+      // what was typed in them first.
+      onHide: () => scheduleMicrotask(() => _workspace?.pages.saveAll()),
       onExitRequested: () async =>
           await _mayClose() ? AppExitResponse.exit : AppExitResponse.cancel,
     );

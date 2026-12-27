@@ -135,7 +135,9 @@ class _RenderAnchored extends RenderShiftedBox {
     size = constraints.biggest;
     final child = this.child;
     if (child == null) return;
-    child.layout(constraints.loosen(), parentUsesSize: true);
+    // No wider than the room between the margins it is placed in.
+    final room = constraints.loosen().deflate(const EdgeInsets.symmetric(horizontal: Space.sm));
+    child.layout(room, parentUsesSize: true);
     final card = child.size;
     final x = _anchor.left.clamp(
       Space.sm,

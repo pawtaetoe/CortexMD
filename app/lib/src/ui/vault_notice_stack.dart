@@ -129,9 +129,13 @@ class VaultNoticeStack extends StatelessWidget {
                             RetryRefused(:final words) => words,
                           },
                           retry: retry,
-                          onRetry: () => notices.retryFallback(
-                            () => workspace.switchVault(workspace.backend.reopenVault),
-                          ),
+                          onRetry: () => notices.retryFallback(() async {
+                            // A field keeps what was typed in it, in this vault, as it loses
+                            // the focus a microtask later.
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            await null;
+                            await workspace.switchVault(workspace.backend.reopenVault);
+                          }),
                           onChoose: workspace.chooseVaultFolder,
                           onDismiss: notices.dismissFallback,
                         ),

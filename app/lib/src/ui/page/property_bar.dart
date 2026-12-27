@@ -4,6 +4,7 @@
 // menu's Properties and Add property open the same choices, pickers and fields here.
 // app-core edits the frontmatter and refuses a value of the wrong shape, which shows under
 // the field. A page whose frontmatter can't be read says so instead.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -165,6 +166,8 @@ class _PropertyBarState extends State<PropertyBar> {
   final _tagsFocus = FocusNode(debugLabel: 'tags');
   // The typed fields of the parent's own properties, for the keyboard to go to.
   final _typed = <String, FocusNode>{};
+  // The whole bar is going, as when its page is left, rather than one row.
+  var _leaving = false;
 
   List<PropertyDefinition> get _defined => widget.schema?.definitions.value ?? const [];
 
@@ -177,6 +180,18 @@ class _PropertyBarState extends State<PropertyBar> {
     widget.asked?.addListener(_askedChanged);
     // Asked for before the page showed.
     WidgetsBinding.instance.addPostFrameCallback((_) => _askedChanged());
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _leaving = false;
+  }
+
+  @override
+  void deactivate() {
+    _leaving = true;
+    super.deactivate();
   }
 
   @override
@@ -286,6 +301,23 @@ class _PropertyBarState extends State<PropertyBar> {
     } on BridgeError catch (error) {
       setState(() => _problems[key] = error.message);
     }
+  }
+
+  // What was still typed in a field that went: the page's last save takes it. Not in a row
+  // removed or changed to another type, which would put the property back.
+  void _left(String key, Typed typed) {
+    if (!_leaving) return;
+    var problem = typed.problem;
+    if (problem == null) {
+      try {
+        return widget.saver.setProperty(key, typed.value);
+      } on BridgeError catch (error) {
+        problem = error.message;
+      }
+    }
+    final notices = widget.notices;
+    // Once the tree, locked as fields go, can redraw.
+    scheduleMicrotask(() => notices?.error('Couldn’t change ${propertyLabel(key)}. $problem'));
   }
 
   // A value that was set comes back with Undo; an empty row being filled in had none to lose.
@@ -422,6 +454,7 @@ class _PropertyBarState extends State<PropertyBar> {
         autofocus: fresh,
         focusNode: _tagsFocus,
         onChanged: (tags) => _set(key, tags.isEmpty ? null : tags),
+        onLeft: (tags) => _left(key, (value: tags, problem: null)),
       ),
       _ => DateField(
         kind: key == 'time' || key == 'end_time' ? DateKind.time : DateKind.date,
@@ -468,6 +501,7 @@ class _PropertyBarState extends State<PropertyBar> {
         autofocus: fresh,
         focusNode: _typed.putIfAbsent(key, () => FocusNode(debugLabel: key)),
         onChanged: (value) => _set(key, value),
+        onLeft: (typed) => _left(key, typed),
         onProblem: (problem) {
           if (problem == null && !_problems.containsKey(key)) return;
           setState(() => problem == null ? _problems.remove(key) : _problems[key] = problem);

@@ -1,5 +1,7 @@
 // The editor's selection, held in the model across lines: each line shows its own slice,
 // and one focused line takes the input.
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import 'document.dart';
@@ -83,4 +85,37 @@ class OrderedRange {
         ? TextSelection(baseOffset: from, extentOffset: to)
         : TextSelection(baseOffset: to, extentOffset: from);
   }
+}
+
+// `range` of `from` over the same lines of `next`, another version of the page: those before
+// the first line that differs or after the last, or else the only ones that read the same.
+// Null when they changed, or more than one run of lines could be them.
+DocSelection? selectionIn(EditorDocument next, EditorDocument from, OrderedRange range) {
+  final shorter = math.min(from.length, next.length);
+  bool same(int at, int to) => from[at].kind == next[to].kind && from[at].text == next[to].text;
+  var above = 0;
+  while (above < shorter && same(above, above)) {
+    above++;
+  }
+  final grown = next.length - from.length;
+  var below = 0;
+  while (below < shorter - above && same(from.length - 1 - below, next.length - 1 - below)) {
+    below++;
+  }
+  final span = range.endLine - range.startLine;
+  final starts = [
+    if (range.endLine < above)
+      range.startLine
+    else if (range.startLine >= from.length - below)
+      range.startLine + grown
+    else
+      for (var start = above; start + span < next.length - below; start++)
+        if ([for (var at = 0; at <= span; at++) at]
+            .every((at) => same(range.startLine + at, start + at)))
+          start,
+  ];
+  if (starts.length != 1) return null;
+  final first = DocPosition(next[starts.single].id, range.startOffset);
+  final last = DocPosition(next[starts.single + span].id, range.endOffset);
+  return range.forward ? DocSelection(first, last) : DocSelection(last, first);
 }

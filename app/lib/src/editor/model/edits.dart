@@ -265,8 +265,9 @@ DocPosition? joinForward(Edit edit, int index) {
   return DocPosition(line.id, line.length);
 }
 
-// Adds `mark` to the selected text, or takes it off when all of it has it already.
-bool markRange(Edit edit, OrderedRange range, Mark mark) {
+// Adds `mark` to the selected text in place of one of its type, or takes that type off with
+// `remove`: by default, when all of the text has it already.
+bool markRange(Edit edit, OrderedRange range, Mark mark, {bool? remove}) {
   final doc = edit.doc;
   final parts = <(int, int, int)>[];
   for (var at = range.startLine; at <= range.endLine; at++) {
@@ -277,10 +278,11 @@ bool markRange(Edit edit, OrderedRange range, Mark mark) {
     if (from < to) parts.add((at, from, to));
   }
   if (parts.isEmpty) return false;
-  final remove = parts.every((part) => doc[part.$1].inline.hasMark(part.$2, part.$3, mark.type));
+  final off =
+      remove ?? parts.every((part) => doc[part.$1].inline.hasMark(part.$2, part.$3, mark.type));
   for (final (at, from, to) in parts) {
     final line = doc[at];
-    edit.set(at, line.copyWith(inline: line.inline.withMark(from, to, mark, remove: remove)));
+    edit.set(at, line.copyWith(inline: line.inline.withMark(from, to, mark, remove: off)));
   }
   return true;
 }

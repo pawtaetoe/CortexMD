@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
 import '../folder/folder_rows.dart';
+import '../folder/property_types.dart';
 import '../folder/saved_views.dart';
 import '../rust/api/saved_views.dart';
 import '../rust/api/views.dart';
@@ -59,6 +60,8 @@ class FolderState implements PropertyChanges {
   ValueChanged<PageMode>? onLayout;
   // Called when another saved view opens, with its name.
   ValueChanged<String>? onOpened;
+  // Told why an edit failed once the view has closed, with no place above it to say so.
+  ValueChanged<String>? onLateFailure;
   var _saved = <SavedFolderView>[];
   String? _rev;
   // The layout the page was opened in, until the views are first read.
@@ -398,19 +401,33 @@ class FolderState implements PropertyChanges {
   Future<void> edit(FolderRow row, String key, Object? value, {List<RelatedPage>? related}) =>
       editAll(row, {key: value}, related: related);
 
-  // Sets each key of `changes` on `row` in one write; `related` for a single relation key.
+  // Sets `key` of `row` to what was typed in its cell, or says why that can't be kept.
+  void editTyped(FolderRow row, String key, Typed typed) {
+    if (typed.problem case final problem?) return _editFailed(row, key, problem);
+    unawaited(edit(row, key, typed.value));
+  }
+
+  void _editFailed(FolderRow row, String key, String why) {
+    final words = 'Couldn’t change ${columnLabel(key)} of “${row.title}”. $why';
+    _disposed ? onLateFailure?.call(words) : failure.value = words;
+  }
+
+  // Sets each key of `changes` on `row` in one write; `related` for a single relation key. An
+  // edit left in a cell as the view closed is only written.
   Future<void> editAll(FolderRow row, Map<String, Object?> changes, {List<RelatedPage>? related}) {
-    failure.value = null;
-    rows.value = [
-      for (final each in rows.value)
-        if (each.path == row.path)
-          changes.entries.fold(
+    if (!_disposed) {
+      failure.value = null;
+      rows.value = [
+        for (final each in rows.value)
+          if (each.path == row.path)
+            changes.entries.fold(
+              each,
+              (shown, change) => shown.withProperty(change.key, change.value, related: related),
+            )
+          else
             each,
-            (shown, change) => shown.withProperty(change.key, change.value, related: related),
-          )
-        else
-          each,
-    ];
+      ];
+    }
     final done = _editing.then((_) async {
       try {
         await _backend.editProperties(row.path, [
@@ -418,11 +435,7 @@ class FolderState implements PropertyChanges {
             PropertyEdit(key: key, valueJson: value == null ? null : jsonEncode(value)),
         ]);
       } on Object catch (error) {
-        if (!_disposed) {
-          failure.value =
-              'Couldn’t change ${columnLabel(changes.keys.first)} of “${row.title}”. '
-              '${failureWords(error)}';
-        }
+        _editFailed(row, changes.keys.first, failureWords(error));
       }
       await query();
     });

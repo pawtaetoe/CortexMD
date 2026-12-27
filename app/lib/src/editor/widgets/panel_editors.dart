@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/buttons.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -130,8 +131,9 @@ class _LanguagePickerState extends State<LanguagePicker> {
   }
 }
 
-// A one-line field in a panel: Enter submits, Esc closes, arrows move a list below it.
-class _PanelField extends StatelessWidget {
+// A one-line field in a panel: Enter submits, Esc closes, arrows move a list below it. It takes
+// the focus from the line the panel was opened on, which `autofocus` doesn't.
+class _PanelField extends StatefulWidget {
   const _PanelField({
     required this.controller,
     required this.hint,
@@ -153,30 +155,56 @@ class _PanelField extends StatelessWidget {
   final bool mono;
 
   @override
+  State<_PanelField> createState() => _PanelFieldState();
+}
+
+class _PanelFieldState extends State<_PanelField> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final onArrow = widget.onArrow;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.escape:
+        widget.onClose();
+      case LogicalKeyboardKey.arrowDown when onArrow != null:
+        onArrow(1);
+      case LogicalKeyboardKey.arrowUp when onArrow != null:
+        onArrow(-1);
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final mono = widget.mono;
     return Focus(
-      onKeyEvent: (node, event) {
-        if (event is KeyUpEvent) return KeyEventResult.ignored;
-        switch (event.logicalKey) {
-          case LogicalKeyboardKey.escape:
-            onClose();
-          case LogicalKeyboardKey.arrowDown when onArrow != null:
-            onArrow!(1);
-          case LogicalKeyboardKey.arrowUp when onArrow != null:
-            onArrow!(-1);
-          default:
-            return KeyEventResult.ignored;
-        }
-        return KeyEventResult.handled;
-      },
+      onKeyEvent: _key,
       child: Padding(
         padding: const EdgeInsets.all(Space.xs),
         child: TextField(
-          controller: controller,
-          autofocus: true,
-          onChanged: onChanged,
-          onSubmitted: (_) => onSubmitted(),
+          controller: widget.controller,
+          focusNode: _focus,
+          onChanged: widget.onChanged,
+          // In place of the field's own handling, which would drop the focus.
+          onEditingComplete: widget.onSubmitted,
           style: TextStyle(
             fontSize: Font.ui,
             color: palette.text,
@@ -186,9 +214,9 @@ class _PanelField extends StatelessWidget {
           cursorColor: palette.text,
           decoration: InputDecoration(
             isDense: true,
-            hintText: hint,
+            hintText: widget.hint,
             labelText: null,
-            semanticCounterText: label,
+            semanticCounterText: widget.label,
             hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
             contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
             filled: true,
@@ -353,7 +381,8 @@ class _MathEditorState extends State<MathEditor> {
   }
 }
 
-// The link on the selected text; empty takes it off.
+// The address the selected text links to, chosen whole to be typed over; Enter with nothing
+// typed changes nothing, and a button takes the link off. Empty for several links.
 class LinkEditor extends StatefulWidget {
   const LinkEditor({super.key, required this.editor});
 
@@ -364,7 +393,10 @@ class LinkEditor extends StatefulWidget {
 }
 
 class _LinkEditorState extends State<LinkEditor> {
-  final _url = TextEditingController();
+  late final Set<String> _links = widget.editor.selectionLinks();
+  late final _linked = _links.length == 1 ? _links.single : '';
+  late final _url = TextEditingController(text: _linked)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: _linked.length);
   String? _problem;
 
   @override
@@ -373,8 +405,23 @@ class _LinkEditorState extends State<LinkEditor> {
     super.dispose();
   }
 
+  // The selected text is gone: another app changed it while the box was open.
+  bool get _textGone => widget.editor.selection?.isCollapsed ?? true;
+
   void _apply() {
-    if (widget.editor.setLink(_url.text)) {
+    final text = _url.text;
+    final untouched = text == _linked && (_textGone || widget.editor.selectionHasMark('link'));
+    untouched || text.trim().isEmpty ? widget.editor.closePanel() : _set(text);
+  }
+
+  // Links the text to `url`, or to nothing when empty.
+  void _set(String url) {
+    if (_textGone) {
+      setState(
+        () => _problem =
+            'The text you selected has changed. Copy the link, then select the text again.',
+      );
+    } else if (widget.editor.setLink(url)) {
       widget.editor.closePanel();
     } else {
       setState(() => _problem = 'Links start with http://, https:// or mailto:');
@@ -384,31 +431,47 @@ class _LinkEditorState extends State<LinkEditor> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return MenuCard(
-      width: 320,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _PanelField(
-            controller: _url,
-            hint: 'https://…',
-            label: 'Link',
-            onSubmitted: _apply,
-            onClose: widget.editor.closePanel,
-          ),
-          if (_problem != null)
-            Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.xs),
-                child: Text(
-                  _problem!,
-                  style: TextStyle(fontSize: Font.small, color: palette.error),
+    // Tab goes from the field to the button, and Esc closes from both.
+    return FocusTraversalGroup(
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.editor.closePanel},
+        child: MenuCard(
+          width: 320,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _PanelField(
+                  controller: _url,
+                  hint: 'https://…',
+                  label: 'Link',
+                  onSubmitted: _apply,
+                  onClose: widget.editor.closePanel,
                 ),
-              ),
+                if (_problem != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.xs),
+                      child: Text(
+                        _problem!,
+                        style: TextStyle(fontSize: Font.small, color: palette.error),
+                      ),
+                    ),
+                  ),
+                if (_links.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(Space.xs),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: LabelButton('Remove link', onPressed: () => _set('')),
+                    ),
+                  ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

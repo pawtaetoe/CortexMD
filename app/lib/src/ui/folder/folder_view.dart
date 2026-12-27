@@ -70,6 +70,7 @@ class _FolderViewState extends State<FolderView> {
     );
     _folder.onLayout = (mode) => _workspace.views.set(widget.path, mode);
     _folder.onOpened = (name) => _workspace.openViews.set(widget.path, name);
+    _folder.onLateFailure = _workspace.notices.error;
     _links = FolderLinks.of(context, _workspace, _folder);
     unawaited(_folder.load());
     _changes = _workspace.vaultChanges.listen(_folder.changed);

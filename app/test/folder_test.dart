@@ -1,6 +1,7 @@
 // A page's sub-pages as a Table and a Kanban board: the row maths, the page menu's view
 // switch, sorting, filtering, inline edits, grouping, moves and render scope.
 import 'package:cortexmd/src/folder/folder_rows.dart';
+import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/folder_state.dart';
@@ -33,6 +34,9 @@ FakeBackend _projects() => FakeBackend()
     'priority': 2,
   }
   ..properties['Projects/Editor spike.md'] = {'status': 'backlog', 'priority': 10};
+
+// The cell being edited.
+final _cellField = find.descendant(of: find.byType(FolderCell), matching: find.byType(TextField));
 
 Future<void> _showAs(WidgetTester tester, String view) async {
   await tester.tap(find.text('Projects'));
@@ -442,6 +446,145 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(backend.properties['Projects/Editor spike.md']!['status'], 'done');
+  });
+
+  group('a cell left with its edit open', () {
+    // Priority of Native app being typed as `text`, in the page's table at `size`.
+    Future<FakeBackend> typing(
+      WidgetTester tester,
+      String text, {
+      String column = 'Priority',
+      Size size = const Size(1440, 900),
+      FakeBackend? backend,
+    }) async {
+      final opened = await pumpShell(tester, backend: backend ?? _projects(), size: size);
+      shellWorkspace(tester).views.set('Projects.md', PageMode.table);
+      await shellWorkspace(tester).openPage('Projects.md', 'Projects');
+      await tester.pumpAndSettle();
+      final cell = find.bySemanticsLabel(RegExp('^$column of Native app'));
+      await tester.ensureVisible(cell);
+      await tester.tap(cell);
+      await tester.pumpAndSettle();
+      await tester.enterText(_cellField, text);
+      return opened;
+    }
+
+    Future<void> leave(WidgetTester tester) async {
+      await shellWorkspace(tester).openPage('Journal.md', 'Journal');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FolderTable), findsNothing);
+    }
+
+    Object? priority(FakeBackend backend) =>
+        backend.properties['Projects/Native app.md']!['priority'];
+
+    testWidgets('keeps it as another page opens', (tester) async {
+      final backend = await typing(tester, '5');
+      await leave(tester);
+      expect(priority(backend), 5);
+    });
+
+    testWidgets('keeps it on Back on a phone', (tester) async {
+      final backend = await typing(tester, '5', size: const Size(390, 844));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FolderTable), findsNothing);
+      expect(priority(backend), 5);
+    });
+
+    testWidgets('keeps it as the page takes another layout', (tester) async {
+      final backend = await typing(tester, '5');
+      shellWorkspace(tester).views.set('Projects.md', PageMode.list);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(FolderList), findsOneWidget);
+      expect(priority(backend), 5);
+    });
+
+    testWidgets('keeps it as the focus moves on', (tester) async {
+      final backend = await typing(tester, '5');
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.pumpAndSettle();
+      expect(_cellField, findsNothing);
+      expect(priority(backend), 5);
+    });
+
+    testWidgets('leaves its Link a page button to Tab', (tester) async {
+      final backend = _projects()..properties['Projects/Native app.md']!['owner'] = 'Ada';
+      await typing(tester, 'Grace', column: 'Owner', backend: backend);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(_cellField, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Link a page to Owner of “Native app”'), findsOneWidget);
+      expect(backend.properties['Projects/Native app.md']!['owner'], 'Ada');
+    });
+
+    testWidgets('writes nothing when nothing was typed', (tester) async {
+      final backend = await typing(tester, 'flutter', column: 'Tags');
+      await leave(tester);
+      expect(backend.propertyEdits, isEmpty);
+    });
+
+    testWidgets('says why an edit failed after the page closed', (tester) async {
+      final backend = await typing(tester, '5');
+      backend.failEdit = 'The page changed elsewhere.';
+      await leave(tester);
+      expect(
+        find.text('Couldn’t change Priority of “Native app”. The page changed elsewhere.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('says that text isn’t a number', (tester) async {
+      final backend = _projects()
+        ..propertyDefs['Projects.md'] = [definition('priority', PropertyType.number)];
+      await typing(tester, '4x', backend: backend);
+      await leave(tester);
+      expect(
+        find.text('Couldn’t change Priority of “Native app”. “4x” isn’t a number.'),
+        findsOneWidget,
+      );
+      expect(priority(backend), 2);
+    });
+  });
+
+  testWidgets('removing a filter leaves the next one showing its own value', (tester) async {
+    FolderViewFilter contains(String property, String value) =>
+        FolderViewFilter(property: property, condition: 'contains', value: value);
+    final backend = _projects()
+      ..savedViews['Projects.md'] = [
+        SavedFolderView(
+          name: 'All',
+          layout: 'table',
+          filters: [contains('title', 'Ada'), contains('tags', 'infra')],
+          sorts: const [],
+        ),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _showAs(tester, 'table');
+    await tester.tap(find.text('Filter (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Remove the filter on Name'));
+    await tester.pumpAndSettle();
+
+    final value = find.widgetWithText(TextField, 'infra');
+    expect(value, findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Ada'), findsNothing);
+    // Typed on, the caret stays where it was put.
+    await tester.showKeyboard(value);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: 'inXfra', selection: TextSelection.collapsed(offset: 3)),
+    );
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.widgetWithText(TextField, 'inXfra'));
+    expect(field.controller!.selection.baseOffset, 3);
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    expect(backend.viewSaves.last.$2.single.filters.single.value, 'inXfra');
   });
 
   testWidgets('a failed edit says which page and property, and the cell goes back', (tester) async {

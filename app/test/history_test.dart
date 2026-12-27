@@ -38,6 +38,17 @@ List<DiffLine> _added(int lines) => [
   for (var at = 0; at < lines; at++) DiffLine(kind: 'added', text: 'Line $at'),
 ];
 
+// Counts the saves each restore came after.
+class _Restores extends FakeBackend {
+  final after = <int>[];
+
+  @override
+  Future<void> restoreVersion(String path, String hash) {
+    after.add(saved.length);
+    return super.restoreVersion(path, hash);
+  }
+}
+
 int _drawnLines(WidgetTester tester) => tester
     .widgetList<DiffHunk>(find.byType(DiffHunk))
     .fold(0, (sum, hunk) => sum + hunk.lines.length);
@@ -209,6 +220,36 @@ void main() {
     await shellWorkspace(tester).pages.saveAll();
     await tester.pumpAndSettle();
     expect(_said(_notCompared), findsNothing);
+  });
+
+  testWidgets('what was typed is saved before a version is restored', (tester) async {
+    final backend = _Restores();
+    await openHistory(tester, backend: backend);
+    await toggle(tester);
+    shellWorkspace(tester).pages.setProperty(editorPage, 'status', 'done');
+    await tester.ensureVisible(_restore);
+    await tester.tap(_restore);
+    await tester.pumpAndSettle();
+    expect(backend.after, [1]);
+    // Nothing is left to save over the restored version.
+    await tester.pump(saveDelay);
+    await tester.pumpAndSettle();
+    expect(backend.saveTries, hasLength(1));
+  });
+
+  testWidgets('nothing is restored when what was typed can’t be saved', (tester) async {
+    final backend = await openHistory(tester);
+    await toggle(tester);
+    backend.saveFails = const BridgeError(code: 'IO', message: 'The disk is full.');
+    shellWorkspace(tester).pages.setProperty(editorPage, 'status', 'done');
+    await tester.ensureVisible(_restore);
+    await tester.tap(_restore);
+    await tester.pumpAndSettle();
+    expect(backend.restoredVersions, isEmpty);
+    expect(find.textContaining('Couldn’t save what you typed in Journal'), findsOneWidget);
+    expect(shellWorkspace(tester).pages.propertiesOf(editorPage), containsPair('status', 'done'));
+    backend.saveFails = null;
+    expect(await shellWorkspace(tester).pages.saveAll(), isTrue);
   });
 
   testDesktop('restoring keeps the version open, now the same as the page', (tester) async {

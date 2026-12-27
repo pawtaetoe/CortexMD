@@ -34,7 +34,7 @@ class CopyNotice extends StatelessWidget {
         final compare = kept.deleted ? null : onCompare;
         return NoticeBox(
           words: kept.deleted
-              ? 'This page was deleted elsewhere. What you typed was kept as a copy.'
+              ? 'This page was moved or deleted. What you typed was kept as a copy.'
               : 'This page changed elsewhere while you were typing, and the changes overlapped. '
                     'Your version was kept as a copy, and this shows the page as it is now.',
           actions: [

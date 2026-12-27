@@ -45,12 +45,7 @@ class PageStore {
   // In the order last watched, so the first is the least recent.
   final _pages = <String, ValueNotifier<PageState>>{};
   // What was typed in the pages open, or left with a save that failed.
-  late final unsaved = UnsavedText(
-    _backend,
-    onSaved: saved,
-    onGone: (path) => changed([path]),
-    onKept: _kept,
-  );
+  late final unsaved = UnsavedText(_backend, onSaved: saved, onGone: _gone, onKept: _kept);
   // The page whose title should take the cursor, selected, once it shows (Rename).
   final renaming = ValueNotifier<String?>(null);
 
@@ -132,6 +127,15 @@ class PageStore {
       final page = _pages[path];
       if (page != null) _read(path, page);
     }
+  }
+
+  // Reads the page at `path` again, as a save found it gone. Once closed, it isn't shown from
+  // memory meanwhile, as typing there would replace the copy.
+  void _gone(String path) {
+    final page = _pages[path];
+    if (page == null) return;
+    if (page.value is PageLoaded && unsaved.saverOf(path) == null) page.value = const PageLoading();
+    unawaited(_read(path, page));
   }
 
   // Keeps `page` as the editor just saved it, so the page opened again shows the edits.

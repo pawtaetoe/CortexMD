@@ -5025,6 +5025,52 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_conflict_copy_keeps_what_was_written_in_it_in_history() {
+        let (dir, mut vault) = setup();
+        let path = note("notes/a.md");
+        let base = vault.save(&path, b"a\n", None, &human()).unwrap();
+        vault
+            .writer_mut()
+            .unwrap()
+            .delete(&path, &base, &sync())
+            .unwrap();
+        let save = |vault: &mut Vault, typed: &[u8]| match vault
+            .save_editor(&path, (b"a\n", &base), typed, "me", &human())
+            .unwrap()
+        {
+            EditorSave::Deleted { copy } => copy,
+            other => panic!("{other:?}"),
+        };
+        let copy = save(&mut vault, b"typed\n");
+        let (_, rev) = vault.read(&copy).unwrap();
+        vault
+            .save(&copy, b"typed, then an hour more\n", Some(&rev), &human())
+            .unwrap();
+        save(&mut vault, b"a and a word\n");
+        std::fs::write(dir.path().join(copy.as_str()), "by another program\n").unwrap();
+        save(&mut vault, b"a and two words\n");
+
+        assert_eq!(text(&vault, copy.as_str()), "a and two words\n");
+        let versions: Vec<_> = vault
+            .history(&copy)
+            .unwrap()
+            .iter()
+            .map(|entry| vault.note_version(&copy, &entry.hash).unwrap())
+            .collect();
+        for written in [
+            "typed\n",
+            "typed, then an hour more\n",
+            "a and a word\n",
+            "by another program\n",
+        ] {
+            assert!(
+                versions.iter().any(|version| version == written.as_bytes()),
+                "{written:?} isn't in history",
+            );
+        }
+    }
+
+    #[test]
     fn conflict_copies_are_told_by_name() {
         assert!(is_conflict_copy(&note("notes/a.conflict-me-laptop.md")));
         assert!(is_conflict_copy(&note("a.conflict-d.conflict-d.md")));

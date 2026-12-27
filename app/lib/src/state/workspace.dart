@@ -515,10 +515,11 @@ abstract class _WorkspaceCore {
     changed: 'while you were typing, and the changes overlapped',
   );
 
-  // `changed` says when the page changed elsewhere, if it wasn't deleted.
+  // `changed` says when the page changed elsewhere, if it is still there. One that isn't may
+  // have been moved or deleted here too, while its text was typed.
   void _sayCopied(String name, KeptCopy copy, {required String changed}) => notices.say(
     copy.deleted
-        ? '“$name” was deleted elsewhere. What you typed was kept as a copy.'
+        ? '“$name” was moved or deleted. What you typed was kept as a copy.'
         : '“$name” changed elsewhere $changed. Your version was kept as a copy.',
     tone: NoticeTone.error,
     actionLabel: 'Open copy',

@@ -355,12 +355,14 @@ class _PageBodyState extends State<PageBody> {
         return backend.compareNotes(path, copy);
       },
       keep: (side) async {
-        await _saver.exclusive((rev) async {
+        // A window resized meanwhile shows the page in a new editor.
+        final saver = widget.pages.unsaved.saverOf(path) ?? _saver;
+        await saver.exclusive((rev) async {
           if (side == KeptSide.mine) return backend.keepCopy(path, rev, copy, copyRev);
           await backend.keepTheirs(path, rev, copy, copyRev);
           return backend.readPage(path);
         });
-        if (_saver.copy.value?.path == copy) _copyDealtWith();
+        if (saver.copy.value?.path == copy) saver.copy.value = null;
         await widget.conflicts?.binned(copy);
         widget.notices?.say(
           side == KeptSide.mine ? 'Kept your version.' : 'Kept the page as it was.',

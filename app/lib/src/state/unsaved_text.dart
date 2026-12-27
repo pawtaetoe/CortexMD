@@ -124,12 +124,12 @@ class UnsavedText {
   Future<void> _leave(NoteSaver saver) async {
     // As typed; a save that overlaps takes the page's own.
     final title = saver.title;
-    final (:unsaved, :copy) = await saver.leave();
+    final (:unsaved, :copy, :gone) = await saver.leave();
     _leaving.remove(saver);
     if (unsaved != null) _kept.add(unsaved);
-    if (copy == null || _disposed) return;
-    if (copy.deleted) _onGone(saver.path);
-    onLeftCopy?.call(saver.path, title, copy);
+    if (_disposed) return;
+    if (gone) _onGone(saver.path);
+    if (copy != null) onLeftCopy?.call(saver.path, title, copy);
   }
 
   Future<void> _try(String path) {

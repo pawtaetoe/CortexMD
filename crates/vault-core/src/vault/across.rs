@@ -454,6 +454,31 @@ mod tests {
         );
     }
 
+    // Undo restores the source and bins the moved page, which has what was written since.
+    #[test]
+    fn undoing_a_move_leaves_later_edits_in_the_targets_bin() {
+        let (_dir, mut local, mut server) = sides();
+        let path = note("plan.md");
+        let rev = put(&mut local, "plan.md", "Plan\n");
+        local
+            .move_across(&path, &rev, &mut server, None, &me())
+            .unwrap();
+        let moved = server.read(&path).unwrap().1;
+        let edited = server
+            .save(&path, b"Plan and more\n", Some(&moved), &me())
+            .unwrap();
+
+        let source = local.bin_entries().unwrap()[0].batch;
+        local.restore_binned(source, &me()).unwrap();
+        server.bin_page(&path, &edited, &me()).unwrap();
+        assert_eq!(text(&local, "plan.md"), "Plan\n");
+        assert!(!exists(&server, "plan.md"));
+
+        let copy = server.bin_entries().unwrap()[0].batch;
+        server.restore_binned(copy, &me()).unwrap();
+        assert_eq!(text(&server, "plan.md"), "Plan and more\n");
+    }
+
     #[test]
     fn a_page_changed_since_it_was_read_moves_nowhere() {
         let (_dir, mut local, mut server) = sides();

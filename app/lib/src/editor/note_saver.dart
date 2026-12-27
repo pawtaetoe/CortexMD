@@ -28,12 +28,14 @@ const inUseRetry = Duration(seconds: 5);
 const _neverSaved = -1;
 const _unknownFailure = 'Something went wrong. Try again.';
 const _writingNow = 'Wait for the change running to finish.';
+const _closedFirst = 'The page closed first, so nothing was changed.';
 
 // The copy app-core put text in, as its page was deleted or changed in the same places.
 typedef KeptCopy = ({String path, bool deleted});
 
-// What a page is left with: text that still isn't saved, and a copy the user wasn't told of.
-typedef LeftBehind = ({UnsavedEdit? unsaved, KeptCopy? copy});
+// What a page is left with: text that still isn't saved, a copy the user wasn't told of, and
+// whether its last save found it gone.
+typedef LeftBehind = ({UnsavedEdit? unsaved, KeptCopy? copy, bool gone});
 
 sealed class SaveState {
   const SaveState();
@@ -146,6 +148,8 @@ class NoteSaver {
   Future<void>? _writing;
   // This editor has written the note or its copy.
   var _wrote = false;
+  // The last save found no page at `path`, whatever became of the copy's notice.
+  var _gone = false;
   String? _failure;
   // The text as the page was left, whose editor is gone; null while it is open, or when
   // nothing was to be saved or written.
@@ -227,7 +231,7 @@ class NoteSaver {
             docJson: docJson,
             words: _failure ?? _unknownFailure,
           );
-    final left = (unsaved: unsaved, copy: copy.value);
+    final left = (unsaved: unsaved, copy: copy.value, gone: _gone);
     _closed = true;
     state.dispose();
     copy.dispose();
@@ -250,11 +254,12 @@ class NoteSaver {
 
   // Runs `write` from the note as saved, edits flushed first and saves held meanwhile, then
   // shows the page it returns, as the React editor's answers to reviews do. Throws when
-  // edits couldn't be saved first, or when `write` does.
+  // edits couldn't be saved first, when the editor closed before `write` began, or when `write`
+  // does.
   Future<void> exclusive(Future<PageDoc> Function(String rev) write) async {
-    if (_closed || _writing != null) throw StateError(_writingNow);
+    if (_writing != null) throw StateError(_writingNow);
     await flush();
-    if (_closed) return;
+    if (_closed) throw StateError(_closedFirst);
     // Another write waited for the same save, and began first.
     if (_writing != null) throw StateError(_writingNow);
     if (_dirty) throw StateError('Your edits aren’t saved yet. Try again once they are.');
@@ -339,6 +344,7 @@ class NoteSaver {
     // Property edits made while saving stay to be saved next.
     final edited = _frontmatter != frontmatter;
     _wrote = true;
+    _gone = outcome.status == SaveStatus.deleted;
     if (outcome.copy case final path?) {
       copy.value = (path: path, deleted: outcome.status == SaveStatus.deleted);
     }

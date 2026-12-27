@@ -10,6 +10,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/updates.dart';
 import 'package:cortexmd/src/state/page_actions.dart';
 import 'package:cortexmd/src/state/updates.dart';
+import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,23 @@ const _notice =
     'Couldn’t save “Journal”. The disk is full. Free some space, then try again. What you typed '
     'is kept while CortexMD stays open.';
 const _typed = 'An hour of writing.';
+
+// Holds moves, to the Bin too, until `moving` completes.
+class _SlowMoves extends FakeBackend {
+  final moving = Completer<void>();
+
+  @override
+  Future<PageMoves> movePage(String path, {String? parent, String? side}) async {
+    await moving.future;
+    return super.movePage(path, parent: parent, side: side);
+  }
+
+  @override
+  Future<void> binPage(String path) async {
+    await moving.future;
+    return super.binPage(path);
+  }
+}
 
 Finder _line(String words) => find.textContaining(words, findRichText: true);
 
@@ -236,7 +254,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       expect(
-        find.text('“Journal” was deleted elsewhere. What you typed was kept as a copy.'),
+        find.text('“Journal” was moved or deleted. What you typed was kept as a copy.'),
         findsOneWidget,
       );
       await _open(tester, _journal, 'Journal');
@@ -288,6 +306,50 @@ void main() {
     expect(backend.saveTries.first, (_journal, 'rev-0'));
     expect(backend.saved.single, contains(_typed));
     expect(backend.pages['local'], isNot(contains('Journal.conflict-1.md')));
+  });
+
+  group('typed while its page goes, it is kept in a copy, without blaming someone else:', () {
+    for (final (name, go) in <(String, Future<void> Function(Workspace))>[
+      ('moved', (workspace) => workspace.movePage(_journal, parent: 'Reading list.md')),
+      ('to the Bin', (workspace) => workspace.binPage(_journal)),
+    ]) {
+      testWidgets(name, (tester) async {
+        final backend = _SlowMoves();
+        await pumpShell(tester, backend: backend);
+        await _open(tester, _journal, 'Journal');
+        final workspace = shellWorkspace(tester);
+        unawaited(go(workspace));
+        await tester.pump();
+        await _write(tester, 'Body of Journal.', _typed);
+        backend.moving.complete();
+        await tester.pumpAndSettle();
+        expect(backend.bodies['Journal.conflict-1.md'], contains(_typed));
+        final said = [for (final notice in workspace.notices.shown.value) notice.words];
+        expect(
+          said,
+          contains('“Journal” was moved or deleted. What you typed was kept as a copy.'),
+        );
+      });
+    }
+  });
+
+  testWidgets('Undo of a move to another side says where what was typed since is', (tester) async {
+    final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+    await _open(tester, _journal, 'Journal');
+    unawaited(shellWorkspace(tester).movePage(_journal, side: 'server'));
+    await tester.pumpAndSettle();
+    backend.saveMerges.add(jsonEncode(doc([p(_typed)])));
+    await _write(tester, 'Body of Journal.', _typed);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+
+    expect(backend.bodies['server:Journal.md'], contains(_typed));
+    expect(backend.binned['server']!.single.path, 'server:Journal.md');
+    expect(_line('Body of Journal.'), findsOneWidget);
+    expect(
+      find.text('Moved Journal back. Anything changed since the move is in the Synced Bin.'),
+      findsOneWidget,
+    );
   });
 
   group('a save running as the page is left', () {

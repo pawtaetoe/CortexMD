@@ -1,12 +1,16 @@
 // Conflict copies (docs/03 §2, Overlap): a save whose edits overlapped says so with Compare
 // and Open copy; a copy is marked in the sidebar and names its page; Compare shows both and
 // keeps one, the copy going to the Bin. The notice stays until answered, typing in a page
-// deleted elsewhere goes on into the copy, and leaving with a copy unseen says so.
+// deleted elsewhere goes on into the copy and that page stays gone, and leaving with a copy
+// unseen says so.
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:cortexmd/src/editor/editor_controller.dart';
+import 'package:cortexmd/src/editor/model/document.dart';
+import 'package:cortexmd/src/editor/note_saver.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
+import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/page/conflict_compare.dart';
 import 'package:cortexmd/src/ui/page/conflict_notices.dart';
@@ -41,8 +45,8 @@ FakeBackend _withCopy({bool original = true}) {
   return backend;
 }
 
-const _deleted = 'This page was deleted elsewhere. What you typed was kept as a copy.';
-const _leftDeleted = '“Journal” was deleted elsewhere. What you typed was kept as a copy.';
+const _deleted = 'This page was moved or deleted. What you typed was kept as a copy.';
+const _leftDeleted = '“Journal” was moved or deleted. What you typed was kept as a copy.';
 const _leftOverlapped =
     '“Journal” changed elsewhere while you were typing, and the changes overlapped. Your version '
     'was kept as a copy.';
@@ -289,8 +293,122 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Before and after.', findRichText: true), findsOneWidget);
       // It was looked at, so nothing more is said.
-      expect(find.textContaining('was deleted elsewhere'), findsNothing);
+      expect(find.textContaining('was moved or deleted'), findsNothing);
     });
+  });
+
+  // No `vault-changed` tells the app: a phone has no file watcher.
+  group('a page a save found gone stays gone', () {
+    Future<FakeBackend> typedInGone(WidgetTester tester) async {
+      final (editor, backend) = await _opened(tester);
+      backend.pages['local']!.remove(editorPage);
+      await _type(tester, editor, 'Mine.');
+      await _pause(tester);
+      return backend;
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      unawaited(shellWorkspace(tester).openPage(editorPage, 'Journal'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('once its copy was opened', (tester) async {
+      final backend = await typedInGone(tester);
+      await tester.tap(find.text('Open copy'));
+      await tester.pumpAndSettle();
+      final tries = backend.saveTries.length;
+      await back(tester);
+      expect(find.textContaining('Couldn’t open this page.'), findsOneWidget);
+      expect(find.textContaining('Body of Journal.', findRichText: true), findsNothing);
+      expect(backend.saveTries, hasLength(tries));
+      expect(backend.bodies[_copy], contains('Mine.'));
+    });
+
+    testWidgets('once its notice was dismissed', (tester) async {
+      await typedInGone(tester);
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+      await _leave(tester);
+      await back(tester);
+      expect(find.textContaining('Couldn’t open this page.'), findsOneWidget);
+    });
+
+    testWidgets('but text its copy couldn’t take still shows', (tester) async {
+      final backend = await typedInGone(tester);
+      await tester.tap(find.text('Dismiss'));
+      backend.saveFails = const BridgeError(code: 'IO', message: 'The disk is full.');
+      final editor = shellWorkspace(tester).pages.editorOf(editorPage)!;
+      await _type(tester, editor, 'Typed after.');
+      await _leave(tester);
+      await back(tester);
+      expect(find.textContaining('Typed after.', findRichText: true), findsOneWidget);
+
+      backend.saveFails = null;
+      expect(await shellWorkspace(tester).pages.saveAll(), isTrue);
+      await tester.pumpAndSettle();
+      expect(backend.bodies[_copy], contains('Typed after.'));
+    });
+
+    testWidgets('until it is back', (tester) async {
+      final backend = await typedInGone(tester);
+      await tester.tap(find.text('Dismiss'));
+      await _leave(tester);
+      backend.pages['local']![editorPage] = 'Journal';
+      await back(tester);
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Body of Journal.', findRichText: true), findsOneWidget);
+    });
+  });
+
+  testWidgets('Compare keeps a version after the window became a phone’s', (tester) async {
+    final (editor, backend) = await _opened(tester);
+    backend.saveConflicts.add(_copy);
+    await _type(tester, editor, 'Mine.');
+    await _pause(tester);
+    await tester.tap(find.text('Compare'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(600, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use my copy'));
+    await tester.pumpAndSettle();
+    expect(backend.kept.single.$1, 'mine');
+    expect(find.byType(ConflictCompare), findsNothing);
+    expect(find.text('Kept your version.'), findsOneWidget);
+    expect(find.textContaining('Mine.', findRichText: true), findsOneWidget);
+  });
+
+  test('a change asked for as the page closes fails, as nothing was written', () async {
+    final backend = FakeBackend()..saveGate = Completer();
+    final page = await backend.readPage(editorPage);
+    final editor = EditorController(
+      document: EditorDocument.fromJson((jsonDecode(page.docJson) as Map).cast<String, Object?>()),
+      backend: backend,
+      look: const NoteInlineLook(),
+    );
+    addTearDown(editor.dispose);
+    final saver = NoteSaver(
+      path: editorPage,
+      page: page,
+      backend: backend,
+      editor: editor,
+      onSaved: (_) {},
+    )..setProperty('status', 'done');
+    final leaving = saver.leave();
+    var written = false;
+    final change = saver.exclusive((_) async {
+      written = true;
+      return page;
+    });
+    final failed = expectLater(
+      change,
+      throwsA(isA<StateError>().having((error) => error.message, 'words', contains('closed'))),
+    );
+    backend.saveGate!.complete();
+    await failed;
+    expect(written, isFalse);
+    expect((await leaving).unsaved, isNull);
+    expect(backend.saved, hasLength(1));
   });
 
   group('a page left with a copy nobody saw says so, with Open copy:', () {

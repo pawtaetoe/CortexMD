@@ -272,10 +272,11 @@ mixin _WorkspacePages on _WorkspaceCore {
   }
 
   // A move within a side moves back; one across sides brings the source back from its
-  // side's Bin and bins the copy.
+  // side's Bin as it was, and bins the copy with what was typed since.
   Future<void> _undoMove(String from, String now) async {
     if (!await savedFirst(now)) return;
     final side = sideOf(from);
+    var left = '';
     try {
       if (side == sideOf(now)) {
         final back = await backend.movePage(now, parent: parentOf(from), side: side);
@@ -293,8 +294,9 @@ mixin _WorkspacePages on _WorkspaceCore {
         final back = [MovedPage(from: now, to: restored)];
         _followMoves(back);
         await refreshTrees(moves: back);
+        left = ' Anything changed since the move is in the ${_sideName(sideOf(now))} Bin.';
       }
-      notices.say('Moved ${pageName(from)} back.');
+      notices.say('Moved ${pageName(from)} back.$left');
     } on Object catch (error) {
       notices.error('Couldn’t undo the move. ${failureWords(error)}');
     }
@@ -328,8 +330,9 @@ mixin _WorkspacePages on _WorkspaceCore {
     }
   }
 
-  // Writes a past version back as a new one, so the current text stays in history.
+  // Writes a past version back as a new one, so the current text, saved first, stays in history.
   Future<bool> restoreVersion(String path, PageVersion version, String when) async {
+    if (!await savedFirst(path)) return false;
     try {
       await backend.restoreVersion(path, version.hash);
       await pages.retry(path);

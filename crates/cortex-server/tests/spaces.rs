@@ -15,7 +15,7 @@ use cortex_server::domain::events::{PresenceUser, ServerEvent};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
-use vault_core::{Actor, ActorKind, RevHash, VaultPath};
+use vault_core::{Actor, ActorKind, RevHash, Vault, VaultPath};
 
 const SPACES: &str = "/api/v1/spaces";
 const VAULTS: &str = "/api/v1/vaults";
@@ -933,6 +933,341 @@ async fn recent_changes_name_who_changed_each_file_and_how() {
         .await;
     assert_eq!(bad.status(), StatusCode::NOT_FOUND);
     assert!(!bytes(bad).await.is_empty());
+}
+
+const PLAN: &str = "plan.md";
+const SECRET_NOTE: &str = "# Plan\n\nSecret sums.\n";
+
+// Alice's space, with an editor and a viewer.
+struct Team {
+    server: TestServer,
+    vault_id: String,
+    owner: String,
+    editor: String,
+    viewer: String,
+}
+
+async fn team() -> Team {
+    let server = TestServer::start(&["bob", "vera"], idle_worker()).await;
+    let owner = server.paired_token(ADMIN, "Laptop").await;
+    let vault_id = create_space(&server, &owner, "Team").await;
+    for (user, role) in [("bob", "editor"), ("vera", "viewer")] {
+        let member = json!({ "user": user, "role": role });
+        add_member(&server, &owner, &vault_id, member).await;
+    }
+    Team {
+        editor: server.paired_token("bob", "Phone").await,
+        viewer: server.paired_token("vera", "Phone").await,
+        server,
+        vault_id,
+        owner,
+    }
+}
+
+impl Team {
+    // Runs `work` on the space's vault thread.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Vault) -> T + Send + 'static,
+    ) -> T {
+        let vault = self.server.vaults.get_or_open(&self.vault_id).await;
+        vault.unwrap().service.run(work).await.unwrap()
+    }
+
+    async fn commit(&self) {
+        self.server.commit(&self.vault_id).await;
+    }
+
+    // Saves `text` to the page at `path`, new or not, and commits it.
+    async fn committed(&self, path: &str, text: &str) {
+        let (path, text) = (VaultPath::parse(path).unwrap(), text.to_owned());
+        self.run(move |vault| {
+            let current = vault.read(&path).ok().map(|(_, rev)| rev);
+            let actor = Actor::new(ADMIN, ActorKind::Human);
+            vault.save(&path, text.as_bytes(), current.as_ref(), &actor)
+        })
+        .await
+        .unwrap();
+        self.commit().await;
+    }
+
+    async fn delete(&self, path: &str) {
+        let path = VaultPath::parse(path).unwrap();
+        self.run(move |vault| {
+            let rev = vault.read(&path).unwrap().1;
+            vault.sync_delete(&path, &rev, &Actor::new("bob", ActorKind::Sync))
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn push_as_editor(&self, path: &str, text: &str) {
+        assert_eq!(
+            push(&self.server, &self.editor, &self.vault_id, path, text).await,
+            StatusCode::OK
+        );
+    }
+
+    // The commits the history route lists for `path` where the file was there, newest first.
+    async fn commits(&self, token: &str, path: &str, query: &str) -> Vec<String> {
+        let uri = format!("{VAULTS}/{}/history?path={path}{query}", self.vault_id);
+        let response = self.server.get(&uri, Some(token)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = json(response).await;
+        let entries = page["entries"].as_array().unwrap().iter();
+        entries
+            .filter(|entry| !entry["hash"].is_null())
+            .map(|entry| entry["commit"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    // The text of `path` at `commit`, if the server gives it.
+    async fn version(&self, token: &str, path: &str, commit: &str) -> Option<String> {
+        let space = format!("{VAULTS}/{}", self.vault_id);
+        let uri = format!("{space}/history/blob?path={path}&commit={commit}");
+        let response = self.server.get(&uri, Some(token)).await;
+        match response.status() {
+            StatusCode::OK => Some(String::from_utf8(bytes(response).await).unwrap()),
+            status => {
+                assert_eq!(status, StatusCode::NOT_FOUND);
+                None
+            }
+        }
+    }
+
+    // The commits Recent Changes lists for `path`, newest first.
+    async fn changes(&self, token: &str, path: &str) -> Vec<String> {
+        let uri = format!("{VAULTS}/{}/changes", self.vault_id);
+        let changes = json(self.server.get(&uri, Some(token)).await).await;
+        let changes = changes.as_array().unwrap().iter();
+        changes
+            .filter(|change| change["path"] == path)
+            .map(|change| change["commit"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    // Asserts both members read only `texts` of `path`, newest first, by any route, and nothing
+    // at the commits `old`, where the owner still reads each text.
+    async fn assert_members_read(&self, path: &str, texts: &[&str], old: &[(String, &str)]) {
+        for token in [&self.editor, &self.viewer] {
+            let commits = self.commits(token, path, "").await;
+            let mut read = Vec::new();
+            for commit in &commits {
+                read.push(self.version(token, path, commit).await.unwrap());
+            }
+            assert_eq!(read, texts, "{path}");
+            assert_eq!(self.changes(token, path).await, commits, "{path}");
+            for (commit, _) in old {
+                // The start of a commit id names it too.
+                for id in [commit.as_str(), &commit[..12]] {
+                    assert_eq!(self.version(token, path, id).await, None, "{path}");
+                }
+                let older = self
+                    .commits(token, path, &format!("&before={commit}"))
+                    .await;
+                assert_eq!(older, [""; 0], "{path}");
+            }
+        }
+        let all = self.commits(&self.owner, path, "").await;
+        let changes = self.changes(&self.owner, path).await;
+        for (commit, text) in old {
+            assert!(all.contains(commit), "{path}");
+            assert!(changes.contains(commit), "{path}");
+            assert_eq!(
+                self.version(&self.owner, path, commit).await.as_deref(),
+                Some(*text)
+            );
+        }
+    }
+
+    // The owner's newest commit of `path`.
+    async fn newest(&self, path: &str) -> String {
+        self.commits(&self.owner, path, "").await.remove(0)
+    }
+}
+
+#[tokio::test]
+async fn members_read_nothing_of_a_deleted_file_but_the_owner_reads_it_all() {
+    let team = team().await;
+    let image = ".attachments/plan.png";
+    team.push_as_editor(image, "Secret chart").await;
+    team.committed(PLAN, "# Plan\n").await;
+    let first = team.newest(PLAN).await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let page = [(team.newest(PLAN).await, SECRET_NOTE), (first, "# Plan\n")];
+    let file = [(team.newest(image).await, "Secret chart")];
+
+    team.delete(PLAN).await;
+    team.delete(image).await;
+    team.assert_members_read(PLAN, &[], &page).await;
+    team.assert_members_read(image, &[], &file).await;
+    team.commit().await;
+    team.assert_members_read(PLAN, &[], &page).await;
+    team.assert_members_read(image, &[], &file).await;
+}
+
+#[tokio::test]
+async fn members_read_nothing_of_a_page_another_app_removed_from_the_server() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = team.newest(PLAN).await;
+    std::fs::remove_file(team.server.data.vault_root(&team.vault_id).join(PLAN)).unwrap();
+    assert_eq!(team.commits(&team.viewer, PLAN, "").await, [""; 0]);
+    assert_eq!(team.version(&team.viewer, PLAN, &old).await, None);
+    assert_eq!(
+        team.version(&team.owner, PLAN, &old).await.as_deref(),
+        Some(SECRET_NOTE)
+    );
+}
+
+// A page is deleted and made again by the editor; with `commit_deletion`, its deletion is
+// committed before it is back.
+async fn remake(commit_deletion: bool) {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.delete(PLAN).await;
+    if commit_deletion {
+        team.commit().await;
+    }
+    team.push_as_editor(PLAN, "# Mine\n").await;
+    team.assert_members_read(PLAN, &[], &old).await;
+
+    team.commit().await;
+    team.assert_members_read(PLAN, &["# Mine\n"], &old).await;
+    team.committed(PLAN, "# Mine\n\nMore.\n").await;
+    team.assert_members_read(PLAN, &["# Mine\n\nMore.\n", "# Mine\n"], &old)
+        .await;
+}
+
+#[tokio::test]
+async fn a_member_never_reads_a_page_whose_deletion_was_committed_by_making_it_again() {
+    remake(true).await;
+}
+
+#[tokio::test]
+async fn a_member_never_reads_a_page_deleted_and_made_again_between_commits() {
+    remake(false).await;
+}
+
+#[tokio::test]
+async fn a_member_never_reads_a_page_moved_away_by_making_one_at_its_old_path() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    let response = team
+        .server
+        .call(
+            Method::POST,
+            &format!("{VAULTS}/{}/sync/move", team.vault_id),
+            Some(&team.owner),
+            Some(json!({ "from": PLAN, "to": "moved.md" })),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    team.assert_members_read(PLAN, &[], &old).await;
+    team.push_as_editor(PLAN, "# Mine\n").await;
+    team.commit().await;
+
+    team.assert_members_read(PLAN, &["# Mine\n"], &old).await;
+    // At its new path the page's history starts with the move.
+    team.assert_members_read("moved.md", &[SECRET_NOTE], &[])
+        .await;
+}
+
+#[tokio::test]
+async fn a_page_back_from_the_bin_starts_its_history_again_for_members() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.run(|vault| {
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        let path = VaultPath::parse(PLAN).unwrap();
+        let rev = vault.read(&path).unwrap().1;
+        vault.bin_page(&path, &rev, &actor).unwrap();
+        let batch = vault.bin_entries().unwrap()[0].batch;
+        vault.restore_binned(batch, &actor).unwrap();
+    })
+    .await;
+    team.assert_members_read(PLAN, &[], &old).await;
+    team.commit().await;
+    team.assert_members_read(PLAN, &[SECRET_NOTE], &old).await;
+}
+
+#[tokio::test]
+async fn members_read_every_version_of_a_page_that_was_never_missing() {
+    let team = team().await;
+    let texts = ["# Three\n", "# Two\n", "# One\n"];
+    for text in texts.iter().rev() {
+        team.committed(PLAN, text).await;
+        // Another page coming and going changes nothing for this one.
+        team.committed("other.md", text).await;
+        team.delete("other.md").await;
+    }
+    // Neither does an edit not committed yet.
+    team.run(|vault| {
+        let path = VaultPath::parse(PLAN).unwrap();
+        let rev = vault.read(&path).unwrap().1;
+        let actor = Actor::new(ADMIN, ActorKind::Human);
+        vault.save(&path, b"# Four\n", Some(&rev), &actor)
+    })
+    .await
+    .unwrap();
+
+    team.assert_members_read(PLAN, &texts, &[]).await;
+    let all = team.commits(&team.owner, PLAN, "").await;
+    assert_eq!(team.commits(&team.viewer, PLAN, "").await, all);
+    let before = format!("&before={}", all[0]);
+    assert_eq!(team.commits(&team.viewer, PLAN, &before).await, all[1..]);
+}
+
+#[tokio::test]
+async fn a_deleted_pages_history_follows_the_spaces_ownership() {
+    let mut team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.delete(PLAN).await;
+    team.commit().await;
+    team.assert_members_read(PLAN, &[], &old).await;
+
+    let response = team
+        .server
+        .call(
+            Method::POST,
+            &format!("{VAULTS}/{}/transfer", team.vault_id),
+            Some(&team.owner),
+            Some(json!({ "user": "bob" })),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    std::mem::swap(&mut team.owner, &mut team.editor);
+    team.assert_members_read(PLAN, &[], &old).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_members_agent_never_finds_a_deleted_pages_text() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let token = team
+        .server
+        .directory
+        .create_agent_token("bob", "claude")
+        .unwrap();
+    let mut agent = McpClient::connect(&team.server, token.token).await;
+    let query = json!({ "query": "sums", "space": "team" });
+    let (_, found) = agent.call("kb_search", query.clone()).await;
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+
+    team.delete(PLAN).await;
+    let (_, found) = agent.call("kb_search", query.clone()).await;
+    assert_eq!(found, json!([]));
+    let (failed, _) = agent.call("kb_read", json!({ "path": "@team/plan" })).await;
+    assert!(failed);
+    team.push_as_editor(PLAN, "# Mine\n").await;
+    let (_, found) = agent.call("kb_search", query).await;
+    assert_eq!(found, json!([]));
+    let (failed, read) = agent.call("kb_read", json!({ "path": "@team/plan" })).await;
+    assert!(!failed && !read.to_string().contains("Secret"), "{read}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

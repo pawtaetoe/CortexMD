@@ -23,7 +23,7 @@ use crate::db::users::UserRow;
 use crate::domain::directory::{DeviceSession, Directory};
 use crate::domain::events::ServerEvent;
 use crate::domain::git::Git;
-use crate::domain::history::{self, VaultChange};
+use crate::domain::history::{self, HistoryView, VaultChange};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
 use crate::domain::vault_host::HostedVault;
@@ -746,15 +746,6 @@ fn present_note(vault: &Vault, view: &ShareView, guest: &VaultPath) -> Result<Va
     Ok(owner)
 }
 
-// How a guest sees a note's history.
-pub struct HistoryView {
-    // What versions are projected through.
-    pub view: ShareView,
-    // The note is new at its path since the last Git commit, so all of Git's is an earlier
-    // note's.
-    pub remade: bool,
-}
-
 // What the history routes need for guest note `path`: the owner's repository and path, and
 // how the guest sees it. Only pages the share holds now have a history.
 pub async fn history_target(
@@ -768,8 +759,8 @@ pub async fn history_target(
         .run(state, move |vault, view| {
             let owner = present_note(vault, view, &path)?;
             let seen = HistoryView {
-                view: view.clone(),
-                remade: vault.uncommitted_deletions()?.contains(owner.as_str()),
+                projected: Some(view.clone()),
+                earlier: vault.uncommitted_deletions()?.contains(owner.as_str()),
             };
             Ok((owner, seen))
         })
@@ -781,9 +772,6 @@ pub async fn history_target(
         seen,
     ))
 }
-
-// Pages of hidden changes one guest read passes over before answering with none.
-const HIDDEN_PAGES_SKIPPED: usize = 10;
 
 // Recent changes under guest note `under` (the whole root when None), newest first, at guest
 // paths: only commits touching the root's namespace are read, and only pages the share holds
@@ -817,27 +805,9 @@ pub async fn changes(
     let (git, repo) = (Arc::clone(&state.git), root.hosted.root.clone());
     blocking(move || {
         let under = history::page_and_below(&owner);
-        let mut before = before;
-        // A page of only hidden changes is skipped, so the guest's cursor can move on.
-        for _ in 0..HIDDEN_PAGES_SKIPPED {
-            let mut page = history::recent_changes(&git, &repo, before.as_deref(), &under)?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            before = Some(last.commit.clone());
-            page.retain(|change| present.contains_key(&change.path));
-            let visible: Vec<VaultChange> = history::guest_changes(&git, &repo, page)?
-                .into_iter()
-                .filter_map(|change| {
-                    let path = present.get(&change.path)?.clone();
-                    Some(VaultChange { path, ..change })
-                })
-                .collect();
-            if !visible.is_empty() {
-                return Ok(visible);
-            }
-        }
-        Ok(Vec::new())
+        Ok(history::changes_since_missing(
+            &git, &repo, before, &under, &present,
+        )?)
     })
     .await
 }

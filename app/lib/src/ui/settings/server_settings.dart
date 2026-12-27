@@ -126,7 +126,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
   Future<ServerState?> _set(bool enabled, String? url) =>
       askAboutLeftEdits(context, _backend, _backend.setServer(enabled: enabled, url: url));
 
-  void _turn(bool on) => _run(
+  Future<void> _turn(bool on) => _run(
     () => _set(on, _address.text.trim().isEmpty ? null : _address.text.trim()),
     done: on ? 'Server turned on.' : 'Server turned off. Pages under This device stay here.',
   );
@@ -164,7 +164,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
     await _read();
   }
 
-  void _saveAddress() =>
+  Future<void> _saveAddress() =>
       _run(() => _set(true, _address.text.trim()), done: 'Server address saved.');
 
   // Asks the server whether it has an admin yet, then shows how to sign in to it.
@@ -216,14 +216,14 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
     final palette = Palette.of(context);
     final signedIn = state != null && state.signedIn;
     final target = _target;
-    void submitAddress() {
+    Future<void> submitAddress() async {
       if (_isLink(_address.text)) return _offerJoin();
       if (!signedIn) {
-        _continue();
+        await _continue();
       } else if (state.enabled) {
-        _saveAddress();
+        await _saveAddress();
       } else {
-        _turn(true);
+        await _turn(true);
       }
     }
 

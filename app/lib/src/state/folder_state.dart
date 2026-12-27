@@ -55,7 +55,9 @@ class FolderState implements PropertyChanges {
   // Sub-pages before the filters; whether the page holds more than a view lists.
   var total = 0;
   var more = false;
-  String readFailure = '';
+  // Why the last read of the rows failed, so those shown may not be the ones asked for; null once
+  // a read works.
+  final readFailure = ValueNotifier<String?>(null);
   // Called when the open view's layout changes, to show the page in it.
   ValueChanged<PageMode>? onLayout;
   // Called when another saved view opens, with its name.
@@ -94,6 +96,7 @@ class FolderState implements PropertyChanges {
       search,
       warnings,
       failure,
+      readFailure,
       properties,
     ]) {
       notifier.dispose();
@@ -103,6 +106,8 @@ class FolderState implements PropertyChanges {
 
   // Reads the saved views, then the open one's rows.
   Future<void> load() async {
+    // Try again: the rows are being read, no longer failed.
+    if (status.value == FolderStatus.failed) status.value = FolderStatus.loading;
     try {
       final set = await _backend.folderViews(path);
       if (_disposed) return;
@@ -169,10 +174,12 @@ class FolderState implements PropertyChanges {
       final next = inNameOrder([for (final row in listed.rows) FolderRow.of(row)], shown.sorts);
       rows.value = next;
       _learn(next);
+      readFailure.value = null;
       status.value = FolderStatus.ready;
     } on Object catch (error) {
       if (_disposed || reading != _reading) return;
-      readFailure = failureWords(error);
+      final doing = search.value.isEmpty ? 'list the sub-pages' : 'search these pages';
+      readFailure.value = 'Couldn’t $doing. ${failureWords(error)}';
       if (status.value != FolderStatus.ready) status.value = FolderStatus.failed;
     }
   }

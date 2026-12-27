@@ -994,6 +994,83 @@ void main() {
     });
   });
 
+  group('A first live read GitHub refuses', () {
+    const refusal = BridgeError(code: 'GITHUB', message: 'GitHub answered with an error (502).');
+    const unread = 'Couldn’t read whether it can merge. GitHub answered with an error (502).';
+
+    testWidgets('is said in the Merge box, and Try again reads it', (tester) async {
+      final fake = FakeBackend()..github.liveRefusal = refusal;
+      await _openPull(tester, backend: fake);
+      expect(_inPane(unread), findsOneWidget);
+      expect(_inPane('Reading whether it can merge…'), findsNothing);
+
+      // Refused once more, it stays for another go.
+      await _tapPane(tester, 'Try again');
+      expect(_inPane(unread), findsOneWidget);
+
+      fake.github.liveRefusal = null;
+      await _tapPane(tester, 'Try again');
+      expect(_inPane(unread), findsNothing);
+      expect(_button(tester, 'Merge pull request').onPressed, isNotNull);
+    });
+
+    testWidgets('is said in Files changed, and Try again brings the diff', (tester) async {
+      final fake = FakeBackend()..github.liveRefusal = refusal;
+      await _openPull(tester, backend: fake);
+      await _tapPane(tester, 'Files changed');
+      expect(
+        _inPane('Couldn’t read the changed files. GitHub answered with an error (502).'),
+        findsOneWidget,
+      );
+      fake.github.liveRefusal = null;
+      await tester.tap(_inPane('Try again').last);
+      await tester.pumpAndSettle();
+      expect(_inPane('lib/week.dart'), findsOneWidget);
+    });
+
+    testWidgets('gives way to the connection’s note once offline', (tester) async {
+      final fake = FakeBackend()..github.liveRefusal = refusal;
+      await _openPull(tester, backend: fake);
+      fake.github
+        ..liveRefusal = null
+        ..liveOffline = true;
+      await _tapPane(tester, 'Try again');
+      expect(_inPane(unread), findsNothing);
+      expect(_inPane('Needs a connection.'), findsNWidgets(2));
+    });
+
+    testWidgets('fits any room and text size', (tester) async {
+      for (final scale in [1.0, 1.3, 1.6, 2.0]) {
+        for (var width = 240.0; width <= 560; width += 20) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: MediaQuery.withClampedTextScaling(
+                minScaleFactor: scale,
+                maxScaleFactor: scale,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: BesideRetry(const FailureLine(unread), onRetry: () async {}),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final reason = '$width at $scale';
+          expect(tester.takeException(), isNull, reason: reason);
+          for (final words in [unread, 'Try again']) {
+            expect(
+              tester.getRect(find.text(words)).right,
+              lessThanOrEqualTo(width),
+              reason: reason,
+            );
+          }
+        }
+      }
+    });
+  });
+
   group('Offline', () {
     testWidgets('turns every live button off with the reason, and comments still queue', (
       tester,

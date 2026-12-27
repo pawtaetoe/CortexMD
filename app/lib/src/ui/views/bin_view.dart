@@ -13,6 +13,7 @@ import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../confirm.dart';
 import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'simple_views.dart';
 
@@ -137,6 +138,7 @@ class _BinViewState extends State<BinView> {
   }
 
   List<Widget> _body(Palette palette, AsyncSnapshot<List<BinEntry>> snapshot) {
+    if (firstRead(snapshot)) return const [Skeleton(label: 'Reading the Bin')];
     if (snapshot.hasError) {
       return [
         Text(
@@ -156,7 +158,6 @@ class _BinViewState extends State<BinView> {
         ),
       ];
     }
-    if (!snapshot.hasData) return const [];
     final items = _listed = [
       for (final item in snapshot.data!)
         if (!_gone.contains(item.id)) item,

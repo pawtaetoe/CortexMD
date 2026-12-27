@@ -74,7 +74,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
         issues.mirrorChanged();
       }
       widget.workspace.notices.say('Queued “$title”. It reaches GitHub the next time it syncs.');
-      if (mounted) Navigator.of(context).pop(queued);
+      if (mounted && panelOpen(context)) Navigator.of(context).pop(queued);
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));
     } finally {

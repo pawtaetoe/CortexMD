@@ -139,6 +139,65 @@ void main() {
     );
   });
 
+  testWidgets('a picture that fails leaves the others and the text, said once the page is open', (
+    tester,
+  ) async {
+    final fake = await pumpShell(tester);
+    await _share(
+      tester,
+      IncomingShare(text: _link, images: [_picture('site.png'), _picture('dog.png')]),
+    );
+    fake.failNext = 'The disk is full. Free some space, then try again.';
+    await tester.tap(find.text('Save as new page'));
+    await tester.pumpAndSettle();
+
+    expect(fake.sharedIn, [('A great read.md', _link)]);
+    expect([for (final import in fake.imports) import.$4], ['dog.png']);
+    // The sheet is closed, so nothing is left to press a second time.
+    expect(find.byType(ShareSheet), findsNothing);
+    expect(shellWorkspace(tester).tabs.currentPath.value, 'A great read.md');
+    expect(
+      find.text(
+        'Saved the text to “A great read”. Couldn’t add site.png: The disk is full. Free some '
+        'space, then try again.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a picture without text that fails is never called saved', (tester) async {
+    final fake = await pumpShell(tester);
+    await _share(tester, IncomingShare(text: '', images: [_picture('cat.png')]));
+    fake.failNext = 'The disk is full.';
+    await tester.tap(find.text('Save as new page'));
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t add cat.png to “cat.png”: The disk is full.'), findsOneWidget);
+    expect(find.textContaining('Saved'), findsNothing);
+  });
+
+  testWidgets('a picture too large refuses the whole share before anything is written', (
+    tester,
+  ) async {
+    final fake = await pumpShell(tester);
+    final IncomingFile large = (
+      name: 'huge.png',
+      size: () async => maxAttachmentBytes + 1,
+      read: () async => throw StateError('Read a picture that is too large.'),
+    );
+    await _share(tester, IncomingShare(text: _link, images: [_picture('cat.png'), large]));
+    await tester.tap(find.text('Save as new page'));
+    await tester.pumpAndSettle();
+    expect(fake.sharedIn, isEmpty);
+    expect(fake.imports, isEmpty);
+    expect(
+      find.text(
+        'Couldn’t save what was shared. “huge.png” is larger than 100 MB, the most a file can be.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(ShareSheet), findsOneWidget);
+  });
+
   testWidgets('a page search that fails says so with Try again, not that no page exists', (
     tester,
   ) async {

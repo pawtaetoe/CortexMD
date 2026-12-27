@@ -38,6 +38,7 @@ class MergeBox extends StatefulWidget {
     required this.workspace,
     required this.pull,
     required this.live,
+    required this.liveFailure,
     required this.offline,
     required this.onMerged,
     required this.onRefresh,
@@ -45,8 +46,10 @@ class MergeBox extends StatefulWidget {
 
   final Workspace workspace;
   final PullSummary pull;
-  // What GitHub says about merging it now; null while that is being read.
+  // What GitHub says about merging it now; null while that is being read, or when it couldn't
+  // be, which `liveFailure` or `offline` then says.
   final PullLive? live;
+  final String? liveFailure;
   final bool offline;
   // Hears the pull request as it is after a merge.
   final ValueChanged<PullDetail> onMerged;
@@ -206,6 +209,11 @@ class _MergeBoxState extends State<MergeBox> {
     } else if (live == null) {
       content = widget.offline
           ? NeedsConnectionNote(onRetry: widget.onRefresh)
+          : widget.liveFailure != null
+          ? BesideRetry(
+              FailureLine('Couldn’t read whether it can merge. ${widget.liveFailure}'),
+              onRetry: widget.onRefresh,
+            )
           : Text(
               'Reading whether it can merge…',
               style: TextStyle(fontSize: Font.ui, color: palette.muted),

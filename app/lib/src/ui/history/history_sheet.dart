@@ -12,6 +12,7 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
+import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 
 const _sheetWidth = 360.0;
@@ -241,6 +242,12 @@ class _HistorySheetState extends State<HistorySheet> {
 
   Widget _list(BuildContext context, Palette palette, AsyncSnapshot<List<PageVersion>> snapshot) {
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
+    if (firstRead(snapshot)) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
+        child: Skeleton(label: 'Reading history'),
+      );
+    }
     if (snapshot.hasError) {
       return Padding(
         padding: const EdgeInsets.all(Space.lg),
@@ -257,7 +264,6 @@ class _HistorySheetState extends State<HistorySheet> {
         ),
       );
     }
-    if (!snapshot.hasData) return const SizedBox.shrink();
     final versions = snapshot.data!;
     if (versions.isEmpty) {
       return Padding(

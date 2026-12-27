@@ -79,6 +79,15 @@ mixin _WorkspacePages on _WorkspaceCore {
   // The side New page uses: the first shown, Server while a server is open.
   String get defaultSide => sidebar.sections.value.firstOrNull?.id ?? 'local';
 
+  // The Bin of `side`; else of the side a page last went there from, while that side has a Bin
+  // to show, else of the side New page uses.
+  void openBin([String? side]) {
+    final last = lastBinnedSide;
+    final section = last == null ? null : sidebar.section(last);
+    final shows = section != null && section.writable && section.kind != SideKind.shared;
+    tabs.openView(BinTarget(side ?? (shows ? section.id : defaultSide)));
+  }
+
   // A new Untitled page on `side`, opened with the cursor in its title.
   Future<void> newPage([String? side]) async {
     try {
@@ -86,7 +95,7 @@ mixin _WorkspacePages on _WorkspaceCore {
       await refreshTrees();
       await openToName(path, 'Untitled');
     } on Object catch (error) {
-      notices.error('Couldn’t make a page.${failureWords(error)}');
+      notices.error('Couldn’t make a page. ${failureWords(error)}');
     }
   }
 
@@ -126,22 +135,61 @@ mixin _WorkspacePages on _WorkspaceCore {
   }
 
   // What another app shared, at the end of `page` or in a new page `title` where New page
-  // puts them; its pictures go in after the text, then the page opens. True once saved.
+  // puts them; its pictures go in after the text, then the page opens. True once the text is in,
+  // even when a picture isn't, as saving again would put it in twice.
   Future<bool> takeShare(IncomingShare share, {String? page, required String title}) async {
+    final SharedPage shared;
     try {
-      final shared = await backend.shareInto(
+      for (final image in share.images) {
+        if (await image.size() > maxAttachmentBytes) {
+          throw StateError(
+            '“${_pictureName(image)}” is larger than 100 MB, the most a file can be.',
+          );
+        }
+      }
+      shared = await backend.shareInto(
         page: page,
         side: defaultSide,
         title: title,
         text: share.text,
         subject: share.subject,
       );
-      var rev = shared.rev;
-      for (final image in share.images) {
-        final name = image.name ?? 'the picture';
-        if (await image.size() > maxAttachmentBytes) {
-          throw StateError('“$name” is larger than 100 MB, the most a file can be.');
-        }
+    } on StateError catch (error) {
+      notices.error('Couldn’t save what was shared. ${error.message}');
+      return false;
+    } on Object catch (error) {
+      notices.error('Couldn’t save what was shared. ${failureWords(error)}');
+      return false;
+    }
+    final missing = await _addPictures(shared, share.images);
+    await refreshTrees();
+    final name = sidebar.titleOf(shared.path) ?? title;
+    await openPage(shared.path, name);
+    if (missing.isEmpty) {
+      notices.say('Saved to “$name”.');
+      return true;
+    }
+    // A share of pictures only has no text to call saved.
+    final hasText = share.text.trim().isNotEmpty;
+    notices.error(
+      [
+        if (hasText) 'Saved the text to “$name”.',
+        for (final MapEntry(key: reason, value: names) in missing.entries)
+          'Couldn’t add ${_names(names)}${hasText ? '' : ' to “$name”'}: $reason',
+      ].join(' '),
+    );
+    return true;
+  }
+
+  // Puts the pictures into the page, past any that fail; those by why they failed.
+  Future<Map<String, List<String>>> _addPictures(
+    SharedPage shared,
+    List<IncomingFile> images,
+  ) async {
+    final missing = <String, List<String>>{};
+    var rev = shared.rev;
+    for (final image in images) {
+      try {
         final imported = await backend.importFile(
           shared.path,
           rev,
@@ -149,18 +197,14 @@ mixin _WorkspacePages on _WorkspaceCore {
           bytes: await image.read(),
         );
         rev = imported.page.note.rev;
+      } on Object catch (error) {
+        missing.putIfAbsent(failureWords(error), () => []).add(_pictureName(image));
       }
-      await refreshTrees();
-      await openPage(shared.path, sidebar.titleOf(shared.path) ?? title);
-      notices.say('Saved to “${sidebar.titleOf(shared.path) ?? title}”.');
-      return true;
-    } on StateError catch (error) {
-      notices.error('Couldn’t save what was shared. ${error.message}');
-    } on Object catch (error) {
-      notices.error('Couldn’t save what was shared. ${failureWords(error)}');
     }
-    return false;
+    return missing;
   }
+
+  static String _pictureName(IncomingFile image) => image.name ?? 'the picture';
 
   // Moves `page` inside `parent`, or to the top level of `side`; says what it did with Undo
   // (docs/03 §4, Moving Across).

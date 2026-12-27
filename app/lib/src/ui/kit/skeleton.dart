@@ -4,6 +4,11 @@ import 'package:flutter/widgets.dart';
 
 import 'tokens.dart';
 
+// Whether `snapshot` has nothing to show until its read answers, as at first and when one that
+// failed is tried again.
+bool firstRead(AsyncSnapshot<Object?> snapshot) =>
+    !snapshot.hasData && snapshot.connectionState != ConnectionState.done;
+
 class Skeleton extends StatelessWidget {
   const Skeleton({super.key, required this.label, this.rows = 6, this.lineHeight = 18});
 

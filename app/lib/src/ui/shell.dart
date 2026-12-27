@@ -472,6 +472,10 @@ class MainArea extends StatelessWidget {
                           ),
                           readOnly: workspace.lockedByVault(path),
                           conflicts: workspace.conflicts,
+                          syncWait: (
+                            changes: workspace.syncChanges,
+                            now: () => workspace.waitsToSync(path),
+                          ),
                         ),
                       ),
                     )

@@ -32,6 +32,9 @@ Future<void> _pageMenu(WidgetTester tester) async {
 
 // Picks a choice on one of the open menu's strips by what screen readers say for it.
 Future<void> _pick(WidgetTester tester, String spoken) async {
+  // The menu may scroll.
+  await tester.ensureVisible(find.bySemanticsLabel(spoken).last);
+  await tester.pumpAndSettle();
   await tester.tap(find.bySemanticsLabel(spoken).last);
   await tester.pumpAndSettle();
 }

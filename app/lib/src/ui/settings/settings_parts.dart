@@ -1,12 +1,16 @@
 // The pieces Settings' sections share: a section with its heading and note, a labelled row,
 // a text field and a password field, a row of fields that adds something, a line saying what
 // failed, and a mixin reading what a section shows.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../state/notices.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/app_switch.dart';
 import '../kit/buttons.dart';
+import '../kit/popup.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
@@ -142,7 +146,7 @@ class SettingsLabel extends StatelessWidget {
   );
 }
 
-class SettingsField extends StatelessWidget {
+class SettingsField extends StatefulWidget {
   const SettingsField({
     super.key,
     required this.controller,
@@ -177,7 +181,8 @@ class SettingsField extends StatelessWidget {
   // Named above the field and to screen readers.
   final String label;
   final String? hint;
-  final ValueChanged<String>? onSubmitted;
+  // What Enter does. Its future ends once it's done, when a refused save gets the focus back.
+  final FutureOr<void> Function(String text)? onSubmitted;
   final bool monospace;
   // The keyboard a phone opens for the field, such as one with @ for email.
   final TextInputType? keyboardType;
@@ -187,6 +192,30 @@ class SettingsField extends StatelessWidget {
   final Widget? suffix;
 
   @override
+  State<SettingsField> createState() => _SettingsFieldState();
+}
+
+class _SettingsFieldState extends State<SettingsField> {
+  FocusNode? _own;
+
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
+
+  // Enter drops the focus, so a second one can't save twice. Text still there afterwards wasn't
+  // taken, so the field has the focus back, unless the form closed or something else took it.
+  Future<void> _submit(String text) async {
+    await widget.onSubmitted?.call(text);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !panelOpen(context) || widget.controller.text != text) return;
+    if (_focus.enclosingScope?.hasPrimaryFocus ?? false) _focus.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     OutlineInputBorder border(Color colour) => OutlineInputBorder(
@@ -194,40 +223,40 @@ class SettingsField extends StatelessWidget {
       borderSide: BorderSide(color: colour),
     );
     return SettingsLabel(
-      label,
+      widget.label,
       child: Semantics(
-        label: label,
+        label: widget.label,
         child: TextField(
-          controller: controller,
-          focusNode: focusNode,
-          onSubmitted: onSubmitted,
-          onChanged: onChanged,
-          autofocus: autofocus,
-          obscureText: obscure,
-          maxLength: maxLength,
-          minLines: minLines,
-          maxLines: obscure ? 1 : maxLines,
-          keyboardType: maxLines == 1 ? keyboardType : TextInputType.multiline,
-          autofillHints: autofillHints,
+          controller: widget.controller,
+          focusNode: _focus,
+          onSubmitted: widget.onSubmitted == null ? null : _submit,
+          onChanged: widget.onChanged,
+          autofocus: widget.autofocus,
+          obscureText: widget.obscure,
+          maxLength: widget.maxLength,
+          minLines: widget.minLines,
+          maxLines: widget.obscure ? 1 : widget.maxLines,
+          keyboardType: widget.maxLines == 1 ? widget.keyboardType : TextInputType.multiline,
+          autofillHints: widget.autofillHints,
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
           enableSuggestions: false,
           style: TextStyle(
             fontSize: Font.ui,
             color: palette.text,
-            fontFamily: monospace ? Font.mono : null,
-            fontFamilyFallback: monospace ? Font.monoFallback : null,
+            fontFamily: widget.monospace ? Font.mono : null,
+            fontFamilyFallback: widget.monospace ? Font.monoFallback : null,
           ),
           decoration: InputDecoration(
             isDense: true,
-            hintText: hint,
+            hintText: widget.hint,
             hintStyle: TextStyle(color: palette.faint),
             filled: true,
             fillColor: palette.raised,
             contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
             enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
-            suffixIcon: suffix,
+            suffixIcon: widget.suffix,
             suffixIconConstraints: const BoxConstraints(),
           ),
         ),
@@ -287,7 +316,7 @@ class PasswordField extends StatefulWidget {
   final TextEditingController controller;
   final String label;
   final bool newPassword;
-  final ValueChanged<String>? onSubmitted;
+  final FutureOr<void> Function(String text)? onSubmitted;
   final FocusNode? focusNode;
 
   @override
@@ -411,6 +440,19 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
       if (mounted) setState(() => busy = false);
     }
   }
+
+  // `runBusy` in a panel, which closes once `work` is done or stays and says why not. Closed
+  // by the user meanwhile, it has no form left to say a failure, so `notices` does.
+  Future<void> runInPanel(Notices notices, Future<void> Function() work, {required String doing}) =>
+      runBusy(() async {
+        try {
+          await work();
+        } on Object catch (error) {
+          if (mounted && panelOpen(context)) rethrow;
+          return notices.error('Couldn’t $doing. ${failureWords(error)}');
+        }
+        if (mounted && panelOpen(context)) Navigator.of(context).pop();
+      }, doing: doing);
 }
 
 // What went wrong, with Try again under it.

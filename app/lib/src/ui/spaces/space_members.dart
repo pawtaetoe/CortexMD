@@ -143,6 +143,9 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
             FutureBuilder<List<SpaceMember>>(
               future: _members,
               builder: (context, snapshot) {
+                if (firstRead(snapshot)) {
+                  return const Skeleton(label: 'Reading members', rows: 3);
+                }
                 if (snapshot.hasError) {
                   return Row(
                     children: [
@@ -160,11 +163,11 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
                     ],
                   );
                 }
-                final members = snapshot.data;
-                if (members == null) return const SizedBox(height: 48);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [for (final member in members) _member(context, palette, member)],
+                  children: [
+                    for (final member in snapshot.data!) _member(context, palette, member),
+                  ],
                 );
               },
             ),

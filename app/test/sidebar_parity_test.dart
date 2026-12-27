@@ -1,10 +1,13 @@
 // The sidebar's parity with the React app: Calendar and Settings marked current, Collapse
 // all, a page dropped back to the top level, a folded page unfolding under a resting drag,
 // and a side's heading buttons at its right edge.
+import 'package:cortexmd/src/state/page_actions.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:cortexmd/src/ui/views/bin_view.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -150,7 +153,46 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('^Bin in ')), findsNothing);
     await tester.tap(find.text('Bin'));
     await tester.pumpAndSettle();
+    expect(find.text('Bin in Synced'), findsOneWidget);
+  });
+
+  testWidgets('the Bin opens on the side a page last went there from', (tester) async {
+    final fake = await pumpShell(tester, backend: FakeBackend(paired: true));
+    final workspace = shellWorkspace(tester);
+    await workspace.binPage('Journal.md');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bin'));
+    await tester.pumpAndSettle();
     expect(find.text('Bin in This device'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(BinView), matching: find.text('Journal')),
+      findsOneWidget,
+    );
+
+    await workspace.binPage('server:Team notes.md');
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('Bin')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bin in Synced'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(BinView), matching: find.text('Team notes')),
+      findsOneWidget,
+    );
+
+    // Signed out since: that side has no Bin to show.
+    fake.pages.remove('server');
+    await workspace.refreshTrees();
+    workspace.openBin();
+    await tester.pumpAndSettle();
+    expect(workspace.tabs.current.value, const BinTarget('local'));
+  });
+
+  testWidgets('a page that couldn’t be made says why after a space', (tester) async {
+    final fake = await pumpShell(tester);
+    fake.failNext = 'The disk is full.';
+    await shellWorkspace(tester).newPage();
+    await tester.pumpAndSettle();
+    expect(find.text('Couldn’t make a page. The disk is full.'), findsOneWidget);
   });
 }
 

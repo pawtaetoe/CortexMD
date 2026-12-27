@@ -234,25 +234,17 @@ class _EditPeerPanelState extends State<_EditPeerPanel> with RunsBusy<_EditPeerP
       setState(() => failure = problem);
       return;
     }
-    final doing = 'save ${widget.peer.name}';
     final notices = widget.workspace.notices;
-    await runBusy(() async {
-      try {
-        await widget.workspace.backend.people.editPeer(
-          widget.peer.id,
-          name: name,
-          email: email,
-          githubLogin: _login.text.trim(),
-        );
-      } on Object catch (error) {
-        if (mounted && panelOpen(context)) rethrow;
-        // Closed meanwhile, so there is no form left to say it.
-        return notices.error('Couldn’t $doing. ${failureWords(error)}');
-      }
+    await runInPanel(notices, () async {
+      await widget.workspace.backend.people.editPeer(
+        widget.peer.id,
+        name: name,
+        email: email,
+        githubLogin: _login.text.trim(),
+      );
       notices.say('Saved $name.');
       widget.onSaved();
-      if (mounted && panelOpen(context)) Navigator.of(context).pop();
-    }, doing: doing);
+    }, doing: 'save ${widget.peer.name}');
   }
 
   @override

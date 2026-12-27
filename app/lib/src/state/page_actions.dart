@@ -190,6 +190,7 @@ extension PageActions on Workspace {
       notices.error('Couldn’t move $title to the Bin. ${failureWords(error)}');
       return;
     }
+    lastBinnedSide = sideOf(path);
     final shown = history.value;
     if (shown != null && isWithin(shown, path)) history.value = null;
     tabs.closeWithin(path);

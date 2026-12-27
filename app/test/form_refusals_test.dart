@@ -8,9 +8,11 @@ import 'package:cortexmd/src/state/property_schema.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
+import 'package:cortexmd/src/ui/github/branch_actions.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/github/lock_scope.dart';
 import 'package:cortexmd/src/ui/github/new_issue_dialog.dart';
+import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/notice_layer.dart';
@@ -565,6 +567,262 @@ void main() {
       expect(schema.takeFailure(), 'Couldn’t add Owner. $_full');
       expect(schema.failure.value, isNull);
       schema.dispose();
+    });
+  });
+
+  group('Manage repository', () {
+    Future<FakeBackend> openArea(WidgetTester tester, String area) async {
+      final fake = await pumpShell(tester);
+      shellWorkspace(tester).openAdmin(_repo);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text(area).first);
+      fake.repoAdmin.saveRefusal = _offline;
+      return fake;
+    }
+
+    testWidgets('a secret refused keeps its name and value, cleared once it is saved', (
+      tester,
+    ) async {
+      final fake = await openArea(tester, 'Secrets');
+      await tester.enterText(_field('Name'), 'API_KEY');
+      await tester.enterText(_field('Value'), 'hunter2');
+      await _tap(tester, find.text('Add secret'));
+      expect(_toast(_offline), findsOneWidget);
+      expect(_textIn(tester, 'Name'), 'API_KEY');
+      expect(_textIn(tester, 'Value'), 'hunter2');
+
+      fake.repoAdmin.saveRefusal = null;
+      await _tap(tester, find.text('Add secret'));
+      expect(fake.repoAdmin.calls, contains('set secret API_KEY'));
+      expect(_textIn(tester, 'Name'), '');
+      expect(_textIn(tester, 'Value'), '');
+    });
+
+    testWidgets('a secret’s new value refused stays in its panel, with why', (tester) async {
+      final fake = await openArea(tester, 'Secrets');
+      await tester.enterText(_field('Value'), 'for another');
+      await _tap(tester, find.text('Replace…').first);
+      await tester.enterText(_field('New value'), 'hunter2');
+      await _tap(tester, find.text('Save secret'));
+      expect(_inPanel(find.text('Couldn’t save the secret DEPLOY_KEY. $_offline')), findsOneWidget);
+      expect(_textIn(tester, 'New value'), 'hunter2');
+
+      fake.repoAdmin.saveRefusal = null;
+      await _tap(tester, find.text('Save secret'));
+      expect(find.byType(PanelCard), findsNothing);
+      expect(fake.repoAdmin.calls, contains('set secret DEPLOY_KEY'));
+      expect(_toast('Saved the secret DEPLOY_KEY.'), findsOneWidget);
+      // What waited in the row for a new secret is still there.
+      expect(_textIn(tester, 'Value'), 'for another');
+    });
+
+    testWidgets('a variable refused keeps its name and value', (tester) async {
+      await openArea(tester, 'Variables');
+      await tester.enterText(_field('Name'), 'NODE_VERSION');
+      await tester.enterText(_field('Value'), '24');
+      await _tap(tester, find.text('Save variable'));
+      expect(_toast(_offline), findsOneWidget);
+      expect(_textIn(tester, 'Name'), 'NODE_VERSION');
+      expect(_textIn(tester, 'Value'), '24');
+    });
+
+    testWidgets('a workflow refused keeps the branch typed, with why', (tester) async {
+      final fake = await openArea(tester, 'Actions');
+      await _tap(tester, find.text('Run workflow…'));
+      await tester.enterText(_field('Branch or tag'), 'release/0.6');
+      await _tap(tester, find.text('Run workflow'));
+      expect(_inPanel(find.text('Couldn’t start Release. $_offline')), findsOneWidget);
+      expect(_textIn(tester, 'Branch or tag'), 'release/0.6');
+
+      fake.repoAdmin.saveRefusal = null;
+      await _tap(tester, find.text('Run workflow'));
+      expect(find.byType(PanelCard), findsNothing);
+      expect(fake.repoAdmin.calls, contains('dispatch 5 on release/0.6'));
+    });
+
+    testWidgets('a workflow refused after its panel closed says so on the page', (tester) async {
+      final fake = await openArea(tester, 'Actions');
+      await _tap(tester, find.text('Run workflow…'));
+      final gate = fake.repoAdmin.saveGate = Completer();
+      await tester.tap(find.text('Run workflow'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 20));
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(PanelCard), findsNothing);
+      expect(find.byType(Shell), findsOneWidget);
+      expect(_toast('Couldn’t start Release. $_offline'), findsOneWidget);
+    });
+
+    testWidgets('a webhook refused keeps its address and secret', (tester) async {
+      final fake = await openArea(tester, 'Webhooks');
+      await tester.enterText(_field('Address'), 'https://hooks.example.com/a');
+      await tester.enterText(_field('Secret (optional)'), 'hunter2');
+      await _tap(tester, find.text('Add webhook'));
+      expect(_textIn(tester, 'Address'), 'https://hooks.example.com/a');
+      expect(_textIn(tester, 'Secret (optional)'), 'hunter2');
+
+      fake.repoAdmin.saveRefusal = null;
+      await _tap(tester, find.text('Add webhook'));
+      expect(_textIn(tester, 'Address'), '');
+      expect(_textIn(tester, 'Secret (optional)'), '');
+    });
+
+    for (final (area, field, button) in [
+      ('Secrets', 'Value', 'Add secret'),
+      ('Variables', 'Value', 'Save variable'),
+      ('Webhooks', 'Address', 'Add webhook'),
+    ]) {
+      testWidgets('$area saved after the view closed breaks nothing', (tester) async {
+        final fake = await openArea(tester, area);
+        fake.repoAdmin.saveRefusal = null;
+        final gate = fake.repoAdmin.saveGate = Completer();
+        if (area != 'Webhooks') await tester.enterText(_field('Name'), 'API_KEY');
+        await tester.enterText(_field(field), 'https://hooks.example.com');
+        await tester.ensureVisible(find.text(button));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(button));
+        await tester.pump();
+        final tabs = shellWorkspace(tester).tabs;
+        tabs.close(tabs.activeId.value);
+        await tester.pumpAndSettle();
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('A save that ends as its panel closes', () {
+    for (final (name, open, field, button) in [
+      (
+        'New issue',
+        (BuildContext context, Workspace workspace) =>
+            showNewIssue(context, workspace, workspace.issuesOf(localSection)),
+        'Title',
+        'Create issue',
+      ),
+      (
+        'New pull request',
+        (BuildContext context, Workspace workspace) => showNewPull(
+          context,
+          workspace,
+          section: localSection,
+          repos: const [_repo],
+          repo: _repo,
+          head: 'feature/import',
+        ),
+        'Title',
+        'Create pull request',
+      ),
+      (
+        'New branch',
+        (BuildContext context, Workspace workspace) =>
+            showNewBranch(context, workspace, repo: _repo, branches: const ['main'], start: 'main'),
+        'Name',
+        'Create branch',
+      ),
+    ]) {
+      testWidgets('$name leaves the page under it', (tester) async {
+        final fake = await pumpShell(tester);
+        final workspace = shellWorkspace(tester);
+        await workspace.issuesOf(localSection).open();
+        unawaited(open(tester.element(find.byType(Shell)), workspace));
+        await tester.pumpAndSettle();
+        await tester.enterText(_field(field), 'something');
+        final gate = fake.github.createGate = Completer();
+        await tester.ensureVisible(_inPanel(find.text(button)));
+        await tester.pumpAndSettle();
+        await tester.tap(_inPanel(find.text(button)));
+        await tester.pump();
+        // Escape starts the fade; the save ends before it is over.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.byType(PanelCard), findsOneWidget);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(PanelCard), findsNothing);
+        expect(find.byType(Shell), findsOneWidget);
+      });
+    }
+  });
+
+  group('Enter in a field', () {
+    bool focused(WidgetTester tester, String label) =>
+        tester.widget<TextField>(_field(label)).focusNode?.hasPrimaryFocus ??
+        tester
+            .state<EditableTextState>(
+              find.descendant(of: _field(label), matching: find.byType(EditableText)),
+            )
+            .widget
+            .focusNode
+            .hasPrimaryFocus;
+
+    Future<FakeBackend> openReplace(WidgetTester tester) async {
+      final fake = await pumpShell(tester);
+      shellWorkspace(tester).openAdmin(_repo);
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('Replace…').first);
+      await tester.enterText(_field('New value'), 'hunter2');
+      return fake;
+    }
+
+    testWidgets('has the focus back when the save is refused, and not before', (tester) async {
+      final fake = await openReplace(tester);
+      final gate = fake.repoAdmin.saveGate = Completer();
+      fake.repoAdmin.saveRefusal = _offline;
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.pump();
+      expect(focused(tester, 'New value'), isFalse);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(focused(tester, 'New value'), isTrue);
+      expect(_textIn(tester, 'New value'), 'hunter2');
+    });
+
+    testWidgets('has it back when the form finds something wrong at once', (tester) async {
+      await pumpShell(tester);
+      final workspace = shellWorkspace(tester);
+      await workspace.issuesOf(localSection).open();
+      unawaited(
+        showNewIssue(
+          tester.element(find.byType(Shell)),
+          workspace,
+          workspace.issuesOf(localSection),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(_field('Title'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Give the issue a title.'), findsOneWidget);
+      expect(focused(tester, 'Title'), isTrue);
+    });
+
+    testWidgets('leaves the focus where the user put it meanwhile', (tester) async {
+      final fake = await pumpShell(tester);
+      shellWorkspace(tester).tabs.open(const SettingsTarget());
+      await _openGitHub(tester);
+      fake.repoAdmin.tokenFailure = _offline;
+      await tester.enterText(_field('Replace the admin token'), 'github_pat_admin');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.showKeyboard(_field('Replace the token'));
+      await tester.pumpAndSettle();
+      expect(focused(tester, 'Replace the token'), isTrue);
+    });
+
+    testWidgets('has no focus in a field its save emptied', (tester) async {
+      final fake = FakeBackend();
+      fake.github.token = 'none';
+      await pumpShell(tester, backend: fake);
+      await _openGitHub(tester);
+      await tester.enterText(_field('Token'), 'github_pat_test');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(_textIn(tester, 'Replace the token'), '');
+      expect(focused(tester, 'Replace the token'), isFalse);
     });
   });
 

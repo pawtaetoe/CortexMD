@@ -6,6 +6,7 @@ class _Header extends StatelessWidget {
     required this.title,
     required this.renaming,
     required this.saving,
+    required this.syncWait,
     required this.editable,
     required this.onTitle,
     required this.onEnter,
@@ -20,6 +21,7 @@ class _Header extends StatelessWidget {
   final ValueListenable<String> title;
   final ValueNotifier<String?> renaming;
   final ValueListenable<SaveState> saving;
+  final SyncWait? syncWait;
   final bool editable;
   final ValueChanged<String> onTitle;
   final VoidCallback onEnter;
@@ -39,7 +41,7 @@ class _Header extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SaveLine(saving: saving),
+          SaveLine(saving: saving, syncWait: syncWait),
           art,
           _TitleField(
             title: title,
@@ -198,34 +200,53 @@ class _OneLine extends TextInputFormatter {
 // What the last save did, in a quiet line above the title. Public so tests can count its
 // rebuilds.
 class SaveLine extends StatelessWidget {
-  const SaveLine({super.key, required this.saving});
+  const SaveLine({super.key, required this.saving, this.syncWait});
 
   final ValueListenable<SaveState> saving;
+  final SyncWait? syncWait;
+
+  static const _onlyHere = 'Saved on this device. Syncs when you’re back online.';
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
+    final style = TextStyle(fontSize: Font.small, color: Palette.of(context).faint);
     // At least a line tall at the reader's text size.
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: MediaQuery.textScalerOf(context).scale(20)),
-      child: ValueListenableBuilder<SaveState>(
-        valueListenable: saving,
-        builder: (context, state, _) => Text(
-          switch (state) {
+      child: ListenableBuilder(
+        listenable: Listenable.merge([saving, syncWait?.changes]),
+        builder: (context, _) {
+          final waits = syncWait?.now() ?? false;
+          final words = switch (saving.value) {
             SaveRunning() => 'Saving…',
-            SaveDone(merged: false) => 'Saved',
+            SaveDone(merged: false) => waits ? _onlyHere : 'Saved',
             SaveDone(merged: true) => 'Saved, with changes made elsewhere',
             // Notices under the properties and above the view say a copy or a failure, with
             // what to do.
             SaveIdle() || SaveFailed() => '',
-          },
-          // Left, clear of the History button at the page's top right.
-          textAlign: TextAlign.left,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: Font.small, color: palette.faint),
-        ),
+          };
+          if (words == _onlyHere) return Text(words, style: style);
+          final line = Text(
+            words,
+            // Left, clear of the History button at the page's top right.
+            textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+          if (!waits) return line;
+          // The longer words may wrap; their room is kept so typing doesn't move the page.
+          return Stack(
+            children: [
+              Visibility.maintain(visible: false, child: Text(_onlyHere, style: style)),
+              line,
+            ],
+          );
+        },
       ),
     );
   }
 }
+
+// Whether what was saved still waits on this device to sync, and what changes that.
+typedef SyncWait = ({Listenable changes, bool Function() now});

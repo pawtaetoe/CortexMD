@@ -59,6 +59,7 @@ class NoteView extends StatelessWidget {
     this.around,
     this.readOnly = false,
     this.conflicts,
+    this.syncWait,
   });
 
   final String path;
@@ -80,6 +81,8 @@ class NoteView extends StatelessWidget {
   final bool readOnly;
   // Conflict copies, for the notices above the page and Compare.
   final Conflicts? conflicts;
+  // For the save line, so it doesn't sound synced while offline.
+  final SyncWait? syncWait;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +102,7 @@ class NoteView extends StatelessWidget {
           around: around,
           readOnly: readOnly,
           conflicts: conflicts,
+          syncWait: syncWait,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -128,6 +132,7 @@ class PageBody extends StatefulWidget {
     this.around,
     this.readOnly = false,
     this.conflicts,
+    this.syncWait,
   });
 
   final PageDoc doc;
@@ -141,6 +146,7 @@ class PageBody extends StatefulWidget {
   final PagesAround? around;
   final bool readOnly;
   final Conflicts? conflicts;
+  final SyncWait? syncWait;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -247,6 +253,7 @@ class _PageBodyState extends State<PageBody> {
         title: _title,
         renaming: widget.pages.renaming,
         saving: _saver.state,
+        syncWait: widget.syncWait,
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,

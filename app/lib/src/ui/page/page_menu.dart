@@ -13,6 +13,7 @@ import '../../state/appearance.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
 import '../../folder/saved_views.dart';
@@ -140,7 +141,12 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       if (workspace.pages.editorOf(path) != null)
         MenuEntry('Outline…', () => showOutline(context, workspace.pages, path)),
     ],
-    [if (canShare(path)) MenuEntry('Share…', () => showShareDialog(context, workspace, path))],
+    [
+      if (canShare(path))
+        MenuEntry('Share…', () => showShareDialog(context, workspace, path))
+      else if (side == 'local' && placed)
+        MenuEntry('Share…', () => _shareFromDevice(context, workspace, path)),
+    ],
     [
       // A personal shortcut, so read-only pages take it too.
       MenuEntry(
@@ -241,6 +247,32 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
       ...group,
     ],
   ];
+}
+
+// Share… on a page of This device, which can't be shared where it is: offers the move to
+// Synced, or the server that takes first.
+Future<void> _shareFromDevice(BuildContext context, Workspace workspace, String path) async {
+  if (workspace.serverShown) {
+    final move = await confirm(
+      context,
+      title: 'Move this page to Synced to share it?',
+      body:
+          'Pages on This device stay on this device, so they can’t be shared. Moving '
+          '“${workspace.sidebar.titleOf(path) ?? 'Untitled'}” to Synced sends it to your server.',
+      action: 'Move to Synced',
+      destructive: false,
+    );
+    if (move) await workspace.movePage(path, side: 'server');
+    return;
+  }
+  final settings = await confirm(
+    context,
+    title: 'Sharing needs a server',
+    body: 'Set one up in Settings, then move this page to Synced.',
+    action: 'Open Settings',
+    destructive: false,
+  );
+  if (settings) workspace.openSettings(SettingsPart.server);
 }
 
 // The open page's properties, each with its value, opening its choices, picker or field

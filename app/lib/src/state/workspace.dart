@@ -22,6 +22,7 @@ import '../rust/api/import.dart';
 import '../rust/api/people.dart';
 import '../rust/api/review.dart';
 import '../rust/api/settings.dart';
+import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
@@ -208,6 +209,8 @@ abstract class _WorkspaceCore {
   // the Server side shows.
   var guest = false;
   var _guestRead = false;
+  // The side a page was last moved to the Bin from, which the Bin opens on.
+  String? lastBinnedSide;
   StreamSubscription<AppEvent>? _events;
   Timer? _treesSoon;
   String? _root;
@@ -356,6 +359,16 @@ abstract class _WorkspaceCore {
 
   // Whether the Server side shows, which Local's paths are told apart from by agents.
   bool get serverShown => sidebar.sections.value.any((section) => section.id == 'server');
+
+  // What `waitsToSync` depends on.
+  late final Listenable syncChanges = Listenable.merge([sync.view, vaultNotices.unsaved]);
+
+  // Whether what was saved in `path` is only on this device until sync is back online. Not said
+  // of a page the server refuses, as being online wouldn't send it.
+  bool waitsToSync(String path) =>
+      sideOf(path) != 'local' &&
+      sync.view.value?.look == SyncLook.offline &&
+      !vaultNotices.unsaved.value.any((page) => page.path == path);
 
   // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
   bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
@@ -554,8 +567,6 @@ abstract class _WorkspaceCore {
       unawaited(repoLocks.read());
     }
   }
-
-  void openBin([String side = 'local']) => tabs.openView(BinTarget(side));
 
   // The open page's history panel.
   void openHistory() {

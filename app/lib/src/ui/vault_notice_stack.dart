@@ -79,12 +79,17 @@ class VaultNoticeStack extends StatelessWidget {
                         label: 'Sync needs you',
                         words: view?.problem ?? 'This device isn’t syncing.',
                         actions: [
-                          LabelButton(switch (view?.fix) {
-                            SettingsPart.signIn => 'Sign in again',
-                            // The phone has no update row to see.
-                            SettingsPart.updates when workspace.updates != null => 'See the update',
-                            _ => 'Open Settings',
-                          }, onPressed: () => workspace.openSettings(view?.fix)),
+                          // A round that failed: Settings has nothing to put right.
+                          if (view?.fix == SettingsPart.server)
+                            LabelButton('Try again', onPressed: workspace.backend.foreground)
+                          else
+                            LabelButton(switch (view?.fix) {
+                              SettingsPart.signIn => 'Sign in again',
+                              // The phone has no update row to see.
+                              SettingsPart.updates when workspace.updates != null =>
+                                'See the update',
+                              _ => 'Open Settings',
+                            }, onPressed: () => workspace.openSettings(view?.fix)),
                         ],
                       )
                     : const SizedBox.shrink(),

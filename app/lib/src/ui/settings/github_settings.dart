@@ -88,17 +88,21 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
 
   // Saves the token pasted in `field`, which empties once it is kept, unless another was
   // pasted meanwhile.
-  void _save(_Part part, TextEditingController field, Future<String> Function(String) save) {
+  Future<void> _save(
+    _Part part,
+    TextEditingController field,
+    Future<String> Function(String) save,
+  ) async {
     final token = field.text.trim();
     if (token.isEmpty) return _tell(part, 'Paste a token first.');
-    _run(part, () async {
+    await _run(part, () async {
       final done = await save(token);
       if (mounted && field.text.trim() == token) field.clear();
       return done;
     });
   }
 
-  void _saveToken() => _save(_Part.token, _token, (token) async {
+  Future<void> _saveToken() => _save(_Part.token, _token, (token) async {
     final settings = await _backend.github.setToken(token);
     return settings.repos.isEmpty
         ? 'GitHub token saved. Link a repository next.'
@@ -121,7 +125,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     });
   }
 
-  void _saveAdminToken() => _save(_Part.admin, _adminToken, (token) async {
+  Future<void> _saveAdminToken() => _save(_Part.admin, _adminToken, (token) async {
     await _backend.repoAdmin.setToken(token);
     return 'Admin token saved.';
   });
@@ -330,7 +334,7 @@ class _TokenRow extends StatelessWidget {
   final bool busy;
   final String? problem;
   final VoidCallback onTyped;
-  final VoidCallback onSave;
+  final Future<void> Function() onSave;
 
   @override
   Widget build(BuildContext context) => Column(

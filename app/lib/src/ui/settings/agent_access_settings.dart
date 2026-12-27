@@ -84,10 +84,10 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     return port != null && port >= _minPort && port <= _maxPort ? port : null;
   }
 
-  void _applyPort() {
+  Future<void> _applyPort() async {
     final port = _typedPort;
     if (port == null || port == loaded?.port) return;
-    _run(() => _backend.setAgentPort(port));
+    await _run(() => _backend.setAgentPort(port));
   }
 
   Future<AgentAccess?> _copyConfig() async {

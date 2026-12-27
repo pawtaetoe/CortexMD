@@ -5,13 +5,16 @@
 // Arrows move the day cursor and Enter makes an event there. A cursor move redraws the two
 // days it touches; the grid redraws only when the days shown or their events change
 // (docs/05 §6).
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
+import '../kit/app_progress.dart';
 import '../kit/buttons.dart';
+import '../kit/motion.dart';
 import '../kit/tokens.dart';
 import 'calendar_body.dart';
 import 'calendar_list_panel.dart';
@@ -20,6 +23,30 @@ import 'event_popover.dart';
 import 'new_event_dialog.dart';
 
 export 'event_chip.dart';
+
+const _lineHeight = 2.0;
+
+// A sliding line over the grid while its days are read; its room stays, so nothing moves. It
+// fades in, so a quick read hardly shows it.
+class _ReadingLine extends StatelessWidget {
+  const _ReadingLine({required this.reading});
+
+  final ValueListenable<bool> reading;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: _lineHeight,
+    child: ValueListenableBuilder<bool>(
+      valueListenable: reading,
+      builder: (context, shows, _) => AnimatedSwitcher(
+        duration: Motion.switchFor(context),
+        child: shows
+            ? const AppProgress.bar(size: _lineHeight, label: 'Reading the calendar')
+            : const SizedBox.shrink(),
+      ),
+    ),
+  );
+}
 
 class CalendarView extends StatefulWidget {
   const CalendarView({super.key, required this.workspace, this.only});
@@ -36,9 +63,15 @@ class CalendarView extends StatefulWidget {
 class _CalendarViewState extends State<CalendarView> {
   CalendarState get _calendar => widget.workspace.calendar;
 
+  var _attached = false;
+
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Set before the first read, which else misses the grid's first day in some locales.
+    _calendar.weekStart = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+    if (_attached) return;
+    _attached = true;
     _calendar.attach();
   }
 
@@ -73,7 +106,7 @@ class _CalendarViewState extends State<CalendarView> {
         ValueListenableBuilder<String?>(
           valueListenable: _calendar.failure,
           builder: (context, failure, _) => failure == null
-              ? const SizedBox(height: Space.md)
+              ? const SizedBox(height: Space.md - _lineHeight)
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: Space.sm),
                   child: Row(
@@ -94,6 +127,7 @@ class _CalendarViewState extends State<CalendarView> {
                   ),
                 ),
         ),
+        _ReadingLine(reading: _calendar.reading),
         Expanded(
           child: CalendarBody(
             calendar: _calendar,

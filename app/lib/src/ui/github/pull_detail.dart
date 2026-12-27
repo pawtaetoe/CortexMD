@@ -61,6 +61,8 @@ class _PullDetailPaneState extends State<PullDetailPane> {
   PullLive? _live;
   // Whether GitHub couldn't be reached when last asked, which turns the live buttons off.
   var _offline = false;
+  // Why GitHub, though reached, hasn't answered yet; null while it is first asked.
+  String? _liveFailure;
   var _tab = _Tab.conversation;
   // The tabs shown so far: each is built when first shown and then kept.
   final _seen = {_Tab.conversation};
@@ -104,18 +106,23 @@ class _PullDetailPaneState extends State<PullDetailPane> {
       setState(() {
         _live = live;
         _offline = false;
+        _liveFailure = null;
       });
     } on Object catch (error) {
       if (!mounted || reading != _liveReads) return;
-      setState(() => _offline = isOffline(error));
+      setState(() {
+        _offline = isOffline(error);
+        _liveFailure = _offline ? null : failureWords(error);
+      });
       if (!_offline && !quiet) widget.workspace.notices.error(failureWords(error));
     }
   }
 
-  // Refresh, or a sync in the background, which isn't worth a notice while an answer stands.
+  // Refresh, or a sync in the background, which isn't worth a notice while an answer or why
+  // there is none stands.
   void _mirrorChanged() {
     _read();
-    _readLive(quiet: _live != null);
+    _readLive(quiet: _live != null || _liveFailure != null);
   }
 
   // A live write's answer: the pull request as mirrored now.
@@ -239,6 +246,7 @@ class _PullDetailPaneState extends State<PullDetailPane> {
       pulls: widget.pulls,
       detail: detail,
       live: _live,
+      liveFailure: _liveFailure,
       offline: _offline,
       onMerged: _changed,
       onRefresh: _refresh,
@@ -258,12 +266,18 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     if (live != null) {
       return PullFilesTab(workspace: widget.workspace, pull: widget.pull, headSha: live.headSha);
     }
+    final failure = _liveFailure;
     return Padding(
       padding: const EdgeInsets.all(Space.lg),
-      child: _offline
+      child: _offline || failure != null
           ? Align(
               alignment: Alignment.topLeft,
-              child: NeedsConnectionNote(onRetry: _refresh),
+              child: failure == null
+                  ? NeedsConnectionNote(onRetry: _refresh)
+                  : BesideRetry(
+                      FailureLine('Couldn’t read the changed files. $failure'),
+                      onRetry: _refresh,
+                    ),
             )
           : const Skeleton(label: 'Reading the changed files', rows: 3),
     );

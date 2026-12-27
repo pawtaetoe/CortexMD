@@ -109,7 +109,7 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
     try {
       final made = await widget.workspace.backend.github.createBranch(widget.repo, name, _from);
       widget.workspace.notices.say('Created $name from $_from.');
-      if (mounted) Navigator.of(context).pop(made);
+      if (mounted && panelOpen(context)) Navigator.of(context).pop(made);
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));
     } finally {

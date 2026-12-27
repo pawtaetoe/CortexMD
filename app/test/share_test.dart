@@ -7,6 +7,7 @@ import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/share_state.dart';
+import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/chosen_row.dart';
@@ -106,14 +107,52 @@ void main() {
     );
   });
 
-  testDesktop('a Local page has no Share in its menu', (tester) async {
-    await pumpShell(tester, backend: FakeBackend(paired: true));
-    await tester.tap(find.text('Journal'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Page menu'));
-    await tester.pumpAndSettle();
-    expect(find.text('Share…'), findsNothing);
-    expect(find.text('Layout'), findsOneWidget);
+  group('Share… on a This device page', () {
+    Future<FakeBackend> openShare(WidgetTester tester, {required bool paired}) async {
+      final fake = await pumpShell(tester, backend: FakeBackend(paired: paired));
+      await tester.tap(find.text('Journal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Page menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share…'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareDialog), findsNothing);
+      return fake;
+    }
+
+    testDesktop('offers the move to Synced, which only the button makes', (tester) async {
+      final fake = await openShare(tester, paired: true);
+      expect(find.text('Move this page to Synced to share it?'), findsOneWidget);
+      expect(
+        find.text(
+          'Pages on This device stay on this device, so they can’t be shared. Moving '
+          '“Journal” to Synced sends it to your server.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(fake.pages['local'], contains('Journal.md'));
+
+      await tester.tap(find.bySemanticsLabel('Page menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Move to Synced'));
+      await tester.pumpAndSettle();
+      expect(fake.pages['local'], isNot(contains('Journal.md')));
+      expect(fake.pages['server'], contains('server:Journal.md'));
+    });
+
+    testDesktop('without a server, says it needs one and opens where to set it up', (tester) async {
+      final fake = await openShare(tester, paired: false);
+      expect(find.text('Sharing needs a server'), findsOneWidget);
+      expect(find.text('Set one up in Settings, then move this page to Synced.'), findsOneWidget);
+      await tester.tap(find.text('Open Settings'));
+      await tester.pumpAndSettle();
+      expect(shellWorkspace(tester).tabs.current.value, const SettingsTarget());
+      expect(fake.pages['local'], contains('Journal.md'));
+    });
   });
 
   testDesktop('a Server page has Share beside History, which opens the dialog', (tester) async {

@@ -230,7 +230,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
         body: _body.text,
         draft: _draft,
       );
-      if (mounted) Navigator.of(context).pop(pull);
+      if (mounted && panelOpen(context)) Navigator.of(context).pop(pull);
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));
     } finally {

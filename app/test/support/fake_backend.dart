@@ -530,6 +530,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> createPage(String side) async {
+    _maybeFail();
     created++;
     final path = '${_prefix(side)}Untitled $created.md';
     _side(side)[path] = 'Untitled';
@@ -692,8 +693,21 @@ class FakeBackend implements Backend {
         );
   }
 
+  // Holds a read until completed, and refuses it, each while set, by name: bin, history,
+  // calendar, viewRows or members.
+  final readGates = <String, Completer<void>>{};
+  final readFailures = <String, BridgeError>{};
+
+  Future<void> _reading(String name) async {
+    await readGates[name]?.future;
+    if (readFailures[name] case final failure?) throw failure;
+  }
+
   @override
-  Future<List<BinEntry>> bin(String side) async => [...?binned[side]];
+  Future<List<BinEntry>> bin(String side) async {
+    await _reading('bin');
+    return [...?binned[side]];
+  }
 
   @override
   Future<String> restoreBinned(String side, int id) async {
@@ -839,7 +853,10 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<List<PageVersion>> history(String path) async => [...?versions[path]];
+  Future<List<PageVersion>> history(String path) async {
+    await _reading('history');
+    return [...?versions[path]];
+  }
 
   @override
   Future<void> restoreVersion(String path, String hash) async => restoredVersions.add((path, hash));
@@ -1173,6 +1190,7 @@ class FakeBackend implements Backend {
   @override
   Future<CalendarRange> calendar(String from, String to, String today) async {
     calendarReads.add((from, to));
+    await _reading('calendar');
     bool within(String day) => day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
     return CalendarRange(
       events: [
@@ -1436,6 +1454,7 @@ class FakeBackend implements Backend {
     String search = '',
     bool previews = false,
   }) async {
+    await _reading('viewRows');
     final inside = '${_key(path)}/';
     final side = pages[sideOf(path)] ?? const {};
     final children = [
@@ -1724,6 +1743,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<List<SpaceMember>> spaceMembers(String slug) async {
+    await _reading('members');
     if (memberFailures.isNotEmpty) throw memberFailures.removeAt(0);
     return [...?members[slug]];
   }
@@ -1979,7 +1999,10 @@ class FakeBackend implements Backend {
   Stream<AppEvent> get events => eventSink.stream;
 
   @override
-  void foreground() {}
+  void foreground() => foregrounds++;
+
+  // Times the app asked to catch up with the server.
+  var foregrounds = 0;
 
   // Rights by page path (Edit, no new threads otherwise); review blocks by page path, and
   // the threads each block holds, keyed by the block's text.

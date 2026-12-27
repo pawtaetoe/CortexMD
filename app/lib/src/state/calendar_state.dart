@@ -75,6 +75,10 @@ class CalendarState {
   final data = ValueNotifier<CalendarData>(const CalendarData());
   // Why the last change failed, above the grid; null when nothing did.
   final failure = ValueNotifier<String?>(null);
+  // Whether some of the days in view are still being read, so their entries don't show yet.
+  final reading = ValueNotifier<bool>(false);
+  // The first and last day `data` was read for.
+  (String, String)? _have;
   // The read failure last shown, so a good read clears it but not a move's or a tick's.
   String? _readFailure;
   // Changes run one after another.
@@ -102,6 +106,7 @@ class CalendarState {
     cursor.dispose();
     data.dispose();
     failure.dispose();
+    reading.dispose();
     list.dispose();
   }
 
@@ -154,11 +159,14 @@ class CalendarState {
 
   // Reads the days in view; a newer read wins, and the last data shows until it lands.
   Future<void> reload() async {
-    final reading = ++_reading;
+    final turn = ++_reading;
     final days = viewDays(mode.value, day.value, weekStart);
+    reading.value = !_has(days);
     try {
       final range = await _backend.calendar(days.first, days.last, today);
-      if (reading != _reading) return;
+      if (turn != _reading) return;
+      _have = (days.first, days.last);
+      reading.value = false;
       data.value = CalendarData(
         events: range.events,
         tasks: range.tasks,
@@ -167,9 +175,17 @@ class CalendarState {
       );
       if (readFailed) failure.value = null;
     } on Object catch (error) {
-      if (reading != _reading) return;
+      if (turn != _reading) return;
+      reading.value = false;
       failure.value = _readFailure = 'Couldn’t read the calendar. ${failureWords(error)}';
     }
+  }
+
+  // Whether `data` was read for all of `days`.
+  bool _has(List<String> days) {
+    final have = _have;
+    if (have == null) return false;
+    return have.$1.compareTo(days.first) <= 0 && have.$2.compareTo(days.last) >= 0;
   }
 
   Future<T> _inTurn<T>(Future<T> Function() change) {

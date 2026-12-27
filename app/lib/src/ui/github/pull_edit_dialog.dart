@@ -13,14 +13,23 @@ import '../kit/tokens.dart';
 import 'lock_parts.dart';
 
 // The pull request as mirrored after the edit, or null when cancelled or nothing changed.
-Future<PullDetail?> showEditPull(BuildContext context, Workspace workspace, PullDetail detail) =>
-    showPanel<PullDetail>(context, (context) => _EditPanel(workspace: workspace, detail: detail));
+// `savedLate` gets it instead when the dialog was closed while saving.
+Future<PullDetail?> showEditPull(
+  BuildContext context,
+  Workspace workspace,
+  PullDetail detail, {
+  required ValueChanged<PullDetail> savedLate,
+}) => showPanel<PullDetail>(
+  context,
+  (context) => _EditPanel(workspace: workspace, detail: detail, savedLate: savedLate),
+);
 
 class _EditPanel extends StatefulWidget {
-  const _EditPanel({required this.workspace, required this.detail});
+  const _EditPanel({required this.workspace, required this.detail, required this.savedLate});
 
   final Workspace workspace;
   final PullDetail detail;
+  final ValueChanged<PullDetail> savedLate;
 
   @override
   State<_EditPanel> createState() => _EditPanelState();
@@ -60,10 +69,16 @@ class _EditPanelState extends State<_EditPanel> {
     });
     try {
       final saved = await widget.workspace.backend.github.editPull(was.summary.pull, edit);
-      if (mounted && panelOpen(context)) Navigator.of(context).pop(saved);
+      if (mounted && panelOpen(context)) {
+        Navigator.of(context).pop(saved);
+      } else {
+        widget.savedLate(saved);
+      }
     } on Object catch (error) {
-      if (mounted) {
+      if (mounted && panelOpen(context)) {
         setState(() => _failure = failureWords(error));
+      } else {
+        widget.workspace.notices.error('Couldn’t save the pull request. ${failureWords(error)}');
       }
     } finally {
       if (mounted) setState(() => _busy = false);

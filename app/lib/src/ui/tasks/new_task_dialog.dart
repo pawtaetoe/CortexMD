@@ -82,17 +82,20 @@ class _NewTaskState extends State<_NewTask> {
         due: _due.isEmpty ? null : _due,
         page: _page,
       );
-      if (!mounted) return;
+      if (!mounted || !panelOpen(context)) return;
       final title = _page == null
           ? widget.workspace.sidebar.titleOf(path) ?? 'today’s note'
           : where;
       Navigator.of(context).pop((path, title));
     } on Object catch (error) {
-      if (mounted) {
+      final words = 'Couldn’t add the task. ${failureWords(error)}';
+      if (mounted && panelOpen(context)) {
         setState(() {
           _busy = false;
-          _failure = 'Couldn’t add the task. ${failureWords(error)}';
+          _failure = words;
         });
+      } else {
+        widget.workspace.notices.error(words);
       }
     }
   }

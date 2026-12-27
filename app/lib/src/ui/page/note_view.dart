@@ -349,6 +349,7 @@ class _PageBodyState extends State<PageBody> {
     await showConflictCompare(
       context,
       title: _title.value,
+      notices: widget.notices,
       compare: () async {
         copyRev = (await backend.readPage(copy)).note.rev;
         return backend.compareNotes(path, copy);

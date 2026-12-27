@@ -324,6 +324,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) async {
+    await changeGate?.future;
     _conflictMaybeFails();
     kept.add(('mine', path, copy, rev, copyRev));
     bodies[path] = (await readPage(copy)).docJson;
@@ -606,6 +607,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> newFromTemplate(String template, String title) async {
+    await changeGate?.future;
     if (title == 'fail') {
       throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
     }
@@ -629,7 +631,8 @@ class FakeBackend implements Backend {
 
   // Text shared in from other apps, as (page, text).
   final sharedIn = <(String, String)>[];
-  // Set to hold shareInto, createCalendar, createSpace and transferSpace back until it completes.
+  // Set to hold shareInto, createCalendar, createSpace, transferSpace, newFromTemplate, addTask,
+  // openKnownVault and keepCopy back until it completes.
   Completer<void>? changeGate;
 
   @override
@@ -1303,6 +1306,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> addTask(String text, {String? due, String? page}) async {
+    await changeGate?.future;
     addedTasks.add((text, due, page));
     final path = page ?? await openToday();
     taskItems.add(
@@ -1935,6 +1939,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> openKnownVault(String root) async {
+    await changeGate?.future;
     if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
     vaultsOpened.add(root);
   }

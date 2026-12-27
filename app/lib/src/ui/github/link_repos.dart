@@ -64,7 +64,11 @@ class _LinkReposState extends State<_LinkRepos> {
       await widget.workspace.linkRepos(widget.section, names);
       if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
+      if (mounted && panelOpen(context)) {
+        setState(() => _failure = failureWords(error));
+      } else {
+        widget.workspace.notices.error('Couldn’t link ${names.join(', ')}. ${failureWords(error)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

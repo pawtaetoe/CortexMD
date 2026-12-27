@@ -134,11 +134,14 @@ class _NewCalendarState extends State<_NewCalendar> {
       );
       if (mounted && panelOpen(context)) Navigator.of(context).pop(path);
     } on Object catch (error) {
-      if (mounted) {
+      final words = 'Couldn’t make the calendar. ${failureWords(error)}';
+      if (mounted && panelOpen(context)) {
         setState(() {
           _busy = false;
-          _failure = 'Couldn’t make the calendar. ${failureWords(error)}';
+          _failure = words;
         });
+      } else {
+        widget.workspace.notices.error(words);
       }
     }
   }

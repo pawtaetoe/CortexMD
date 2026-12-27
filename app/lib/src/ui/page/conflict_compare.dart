@@ -8,9 +8,11 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/spaces.dart';
+import '../../state/notices.dart';
 import '../compared_lines.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
+import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
@@ -32,6 +34,7 @@ Future<void> showConflictCompare(
   required String title,
   required Future<List<List<DiffLine>>> Function() compare,
   required Future<void> Function(KeptSide side) keep,
+  Notices? notices,
 }) {
   final palette = Palette.of(context);
   return showGeneralDialog<void>(
@@ -52,7 +55,8 @@ Future<void> showConflictCompare(
         ),
       );
     },
-    pageBuilder: (context, _, _) => ConflictCompare(title: title, compare: compare, keep: keep),
+    pageBuilder: (context, _, _) =>
+        ConflictCompare(title: title, compare: compare, keep: keep, notices: notices),
   );
 }
 
@@ -62,11 +66,14 @@ class ConflictCompare extends StatefulWidget {
     required this.title,
     required this.compare,
     required this.keep,
+    this.notices,
   });
 
   final String title;
   final Future<List<List<DiffLine>>> Function() compare;
   final Future<void> Function(KeptSide side) keep;
+  // Says why a keep was refused once the sheet is closed.
+  final Notices? notices;
 
   @override
   State<ConflictCompare> createState() => _ConflictCompareState();
@@ -107,13 +114,17 @@ class _ConflictCompareState extends State<ConflictCompare> {
     });
     try {
       await widget.keep(side);
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (!mounted) return;
       final stale = error is BridgeError && error.code == 'STALE_REV';
+      final words = stale ? _stale : 'Couldn’t keep that version. ${failureWords(error)}';
+      if (!mounted || !panelOpen(context)) {
+        widget.notices?.error(words);
+        return;
+      }
       setState(() {
         _keeping = null;
-        _failure = stale ? _stale : 'Couldn’t keep that version. ${failureWords(error)}';
+        _failure = words;
         if (stale) _hunks = widget.compare();
       });
     }

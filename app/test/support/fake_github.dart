@@ -1497,6 +1497,9 @@ class FakePeople implements PeopleCalls {
   @override
   void joinLinkArrived(String text) => waiting = readJoinLink(text);
 
+  // Holds a join until completed, when set.
+  Completer<void>? joinGate;
+
   @override
   Future<ServerState> joinServer(
     String server,
@@ -1504,6 +1507,7 @@ class FakePeople implements PeopleCalls {
     String password,
     String deviceName,
   ) async {
+    await joinGate?.future;
     if (code == 'USED') {
       throw const BridgeError(
         code: 'NOT_FOUND',

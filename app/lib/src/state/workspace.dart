@@ -13,6 +13,7 @@ import '../core/pick_folder.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
+import '../editor/note_saver.dart';
 import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
 import '../folder/saved_views.dart';
@@ -59,6 +60,7 @@ import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
 import 'tasks_state.dart';
+import 'unsaved_text.dart';
 import 'updates.dart';
 import 'vault_notices.dart';
 
@@ -84,6 +86,7 @@ abstract class _WorkspaceCore {
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    pages.unsaved.onLateSave = _savedLate;
     dayClock.addListener(_dayChanged);
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
@@ -163,6 +166,9 @@ abstract class _WorkspaceCore {
   Future<String?> Function() pickFolder = pickVaultFolder;
   // Starts the window over on the vault now open, as the app's root does it.
   Future<void> Function()? restart;
+  // Saves what was typed before the app closes and asks when it can't, as the app's root does
+  // it; false to stay open.
+  Future<bool> Function()? mayClose;
   // Desktop updates, kept by the app's root across vaults; null on a phone and in tests.
   UpdateController? updates;
   // What other apps share in, from the phone's share sheet; tests give their own.
@@ -258,7 +264,7 @@ abstract class _WorkspaceCore {
     links.changes.addListener(_linksChanged);
     unawaited(links.read());
     unawaited(repoLocks.read());
-    updates?.showIn(notices, saveFirst: pages.saveAll);
+    updates?.showIn(notices, saveFirst: mayClose ?? pages.saveAll);
   }
 
   void dispose() {
@@ -280,6 +286,7 @@ abstract class _WorkspaceCore {
     tasks.dispose();
     pageSearch.dispose();
     _vaultChanges.close();
+    pages.dispose();
   }
 
   void _dayChanged() {
@@ -457,6 +464,34 @@ abstract class _WorkspaceCore {
 
   // The page's title for notices, or "the page" while it has none.
   String pageName(String path) => sidebar.titleOf(path) ?? 'the page';
+
+  // The name of a page whose text isn't saved: its title as typed, else as listed.
+  String unsavedName(String path, String? typed) => typed ?? sidebar.titleOf(path) ?? 'Untitled';
+
+  // Saves what was typed in `page` or its sub-pages; says so and returns false when it can't.
+  Future<bool> savedFirst(String page) async {
+    if (await pages.saveWithin(page)) return true;
+    notices.error(
+      'Couldn’t save what you typed in ${pageName(page)}, so nothing changed. Your edits are '
+      'still there.',
+    );
+    return false;
+  }
+
+  // Text a page was left with was saved after all, or went to a copy.
+  void _savedLate(UnsavedEdit edit, KeptCopy? copy) {
+    final name = unsavedName(edit.path, edit.title);
+    if (copy == null) return notices.say('Saved “$name”.');
+    notices.say(
+      copy.deleted
+          ? '“$name” was deleted elsewhere. What you typed was kept as a copy.'
+          : '“$name” changed elsewhere before your text could be saved. Your version was kept as '
+                'a copy.',
+      tone: NoticeTone.error,
+      actionLabel: 'Open copy',
+      action: () => openPage(copy.path, conflicts.titleOf(copy.path)),
+    );
+  }
 
   String _sideName(String side) => sidebar.section(side)?.name ?? side;
 

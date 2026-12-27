@@ -370,25 +370,45 @@ class FakeBackend implements Backend {
         frontmatter: '---\n$json\n---\n',
         body: doc,
         review: reviews[path] ?? '',
-        rev: 'rev-0',
+        rev: revs[path] ?? 'rev-0',
         properties: json,
       ),
       docJson: doc,
     );
   }
 
+  // Revs of pages changed elsewhere, by path.
+  final revs = <String, String>{};
+
   // Errors the next saves throw, in order; then copies the next saves overlap into.
   final saveFailures = <BridgeError>[];
   final saveConflicts = <String>[];
+  // Fails every save until cleared, as a full disk does; `saveGate` holds saves until completed.
+  BridgeError? saveFails;
+  Completer<void>? saveGate;
+  // Every save asked for, as (path, base rev), and the base revs of those that went through.
+  final saveTries = <(String, String)>[];
+  final savedOver = <String>[];
 
   @override
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
+    saveTries.add((path, base.rev));
+    await saveGate?.future;
+    if (saveFails case final fails?) throw fails;
     if (saveFailures.isNotEmpty) throw saveFailures.removeAt(0);
+    if (_titleOf(path) == null) {
+      // The page has gone, so the whole text goes to a copy beside where it was.
+      final copy = '${_key(path)}.conflict-1.md';
+      _side(sideOf(path))[copy] = 'Copy of ${_key(path)}';
+      bodies[copy] = body;
+      return SaveOutcome(status: SaveStatus.deleted, copy: copy);
+    }
     if (saveConflicts.isNotEmpty) {
       // The edits go to a copy beside the note, which stays as it was.
       final copy = saveConflicts.removeAt(0);
       _side(sideOf(path))[copy] = _titleOf(path) ?? 'Untitled';
       conflicts[copy] = path;
+      bodies[copy] = body;
       final page = await readPage(path);
       return SaveOutcome(
         status: SaveStatus.conflict,
@@ -399,6 +419,7 @@ class FakeBackend implements Backend {
     }
     saved.add(body);
     savedFrontmatter.add(frontmatter);
+    savedOver.add(base.rev);
     return SaveOutcome(
       status: SaveStatus.saved,
       note: NoteBase(

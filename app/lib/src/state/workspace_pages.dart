@@ -172,6 +172,7 @@ mixin _WorkspacePages on _WorkspaceCore {
         : side != null && side != sideOf(page)
         ? 'to ${_sideName(side)}'
         : 'to the top level';
+    if (!await savedFirst(page)) return;
     if (!await _accessKept(page, parent: parent, side: side)) return;
     final PageMoves moved;
     try {
@@ -229,6 +230,7 @@ mixin _WorkspacePages on _WorkspaceCore {
   // A move within a side moves back; one across sides brings the source back from its
   // side's Bin and bins the copy.
   Future<void> _undoMove(String from, String now) async {
+    if (!await savedFirst(now)) return;
     final side = sideOf(from);
     try {
       if (side == sideOf(now)) {

@@ -161,8 +161,8 @@ impl Worker {
             .context
             .service
             .run(move |vault| {
-                vault.with_write_lock(|root| {
-                    stage_and_commit(&git, root, &pending, &owner, |user| {
+                vault.with_git_commit(|root, deleted| {
+                    stage_and_commit(&git, root, deleted, &pending, &owner, |user| {
                         emails.get(user).cloned()
                     })
                 })

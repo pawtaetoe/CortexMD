@@ -457,7 +457,7 @@ impl Round<'_> {
                 return Ok(Applied::NotHere);
             }
             if only_case {
-                let applied = take_spelling(vault, &from, &to, &actor)?;
+                let applied = take_spelling(vault, &from, &to, true, &actor)?;
                 if !matches!(applied, Applied::NotHere) {
                     return Ok(applied);
                 }
@@ -542,7 +542,20 @@ impl Round<'_> {
             };
             self.reconcile(parsed, side, files.contains(&path), ask)?;
         }
+        self.forget_freed_names();
         Ok(())
+    }
+
+    // A note refused for a name that a delete sent this round has freed is not unsaved: an
+    // older server takes a rename only in case as that delete and a create, which goes next.
+    fn forget_freed_names(&mut self) {
+        let report = &mut self.report;
+        let freed: HashSet<String> = report.deleted.iter().map(|path| fold(path)).collect();
+        let taken = |path: &String| {
+            let refusal = (path.clone(), ErrorCode::AlreadyExists);
+            report.failed.contains(&refusal) && freed.contains(&fold(path))
+        };
+        report.unsaved.retain(|(path, _)| !taken(path));
     }
 
     // The server's side of a path asked for directly, when the cursor can't be trusted for it.
@@ -652,6 +665,12 @@ impl Round<'_> {
                 };
                 self.unsaved(at, code, message);
             }
+            // The server has the name in another case, and this note couldn't take that one.
+            Err(RemoteError::Refused {
+                code: ErrorCode::AlreadyExists,
+                message,
+                ..
+            }) if path.is_note() => self.unsaved(path, ErrorCode::AlreadyExists, message),
             Err(error) => self.refused(path, error)?,
         }
         Ok(())

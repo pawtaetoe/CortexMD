@@ -731,3 +731,150 @@ fn a_case_only_move_on_the_server_logs_its_views_files() {
         ]
     );
 }
+
+// The server logs the deletion under the folder's old name, which the other device has left.
+#[test]
+fn a_sub_page_deleted_elsewhere_goes_from_a_device_that_renamed_its_page_in_case() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    move_on(cluster.device(0), "plan/step.md", "plan/Step.md");
+    bin(cluster.device(0), "plan/Step.md");
+    move_on(cluster.device(1), "plan.md", "Plan.md");
+    cluster.settle();
+    assert_everywhere(&cluster, &[("Plan.md", "# Plan\n")]);
+}
+
+// The page here keeps the deleted one's name in other capitals, over a sub-page deleted with it.
+#[test]
+fn an_edit_reaches_the_server_when_its_page_was_deleted_and_made_again_in_another_case() {
+    let mut cluster = Cluster::new(3);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    move_on(cluster.device(1), "plan/step.md", "plan/STEP.md");
+    bin(cluster.device(1), "plan/STEP.md");
+    cluster.sync(1);
+    cluster.sync(0);
+    move_on(cluster.device(2), "plan.md", "Plan.md");
+    put(cluster.device(0), "plan/step.md", "# Step again\n");
+    put(cluster.device(2), "Plan/step.md", "# Step\nmine\n");
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    let texts = server
+        .values()
+        .map(|bytes| std::str::from_utf8(bytes).unwrap());
+    assert_eq!(texts.filter(|text| text.contains("mine\n")).count(), 1);
+    assert!(server.contains_key("Plan/step.md"), "{:?}", server.keys());
+}
+
+// `plan.md`, `plan/step.md` and `plan/step/deep.md` everywhere.
+fn step_everywhere(devices: usize) -> (Cluster, Option<tempfile::TempDir>) {
+    let (mut cluster, dir) = cluster_with_device_ignoring_case(devices);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    (cluster, dir)
+}
+
+// The rename comes last, as a new page beside the folder an edit kept on the server.
+#[test]
+fn a_folder_the_server_spells_apart_from_its_page_takes_that_name_alone_here() {
+    let (mut cluster, _dir) = step_everywhere(3);
+    move_on(cluster.device(0), "plan/step.md", "plan/Step.md");
+    bin(cluster.device(1), "plan/step.md");
+    put(cluster.device(2), "plan/step/deep.md", "# Deep\nmine\n");
+    for device in [2, 1, 0] {
+        cluster.sync(device);
+    }
+    cluster.settle();
+    assert_everywhere(
+        &cluster,
+        &[
+            ("plan.md", "# Plan\n"),
+            ("plan/Step.md", "# Step\n"),
+            ("plan/step/deep.md", "# Deep\nmine\n"),
+        ],
+    );
+}
+
+// The server keeps the old folder for the edited sub-page, so only the page is renamed here.
+#[test]
+fn an_edit_reaches_a_page_made_again_beside_its_old_folder() {
+    let (mut cluster, _dir) = step_everywhere(2);
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\nmine\n");
+    cluster.sync(0);
+    move_on(cluster.device(1), "plan/step.md", "plan/STEP.md");
+    bin(cluster.device(1), "plan/STEP.md");
+    put(cluster.device(1), "plan/step.md", "# Step again\n");
+    put(cluster.device(0), "plan/step.md", "# Step\nphone\n");
+    cluster.sync(1);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    let texts = server
+        .values()
+        .map(|bytes| std::str::from_utf8(bytes).unwrap());
+    assert_eq!(texts.filter(|text| text.contains("phone\n")).count(), 1);
+    let deep = server.get("plan/STEP/deep.md").map(Vec::as_slice);
+    assert_eq!(
+        deep,
+        Some("# Deep\nmine\n".as_bytes()),
+        "{:?}",
+        server.keys()
+    );
+    assert!(server.contains_key("plan/step.md"), "{:?}", server.keys());
+}
+
+// Only on a disk that tells capitals apart. Neither folder is merged into the other.
+#[test]
+fn a_page_in_a_second_folder_named_alike_but_for_case_stays_here_and_is_reported() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    let root = cluster.device(0).root().to_path_buf();
+    if fs::create_dir(root.join("plan/Step")).is_err() {
+        return;
+    }
+    fs::write(root.join("plan/Step/other.md"), "# Other\n").unwrap();
+    for _ in 0..2 {
+        let report = cluster.sync(0);
+        let unsaved: Vec<&str> = report.unsaved.iter().map(|(at, _)| at.as_str()).collect();
+        assert_eq!(unsaved, ["plan/Step/other.md"]);
+        assert!(report.removed.is_empty() && report.moved_here.is_empty());
+    }
+    let here = files(cluster.device(0));
+    assert_eq!(here["plan/step/deep.md"], b"# Deep\n");
+    assert_eq!(here["plan/Step/other.md"], b"# Other\n");
+    let server: Vec<String> = cluster.server_files().into_keys().collect();
+    assert_eq!(server, ["plan.md", "plan/step.md", "plan/step/deep.md"]);
+}
+
+// The page's own old name holds the new one on the server until its delete, sent the same round.
+#[test]
+fn a_case_only_move_a_server_refuses_is_never_reported_as_unsynced() {
+    for (from, to) in RENAMES {
+        let mut cluster = Cluster::new(1);
+        put(cluster.device(0), from, "# Plan\n");
+        put(
+            cluster.device(0),
+            &from.replace(".md", "/step.md"),
+            "# Step\n",
+        );
+        cluster.settle();
+        move_on(cluster.device(0), from, to);
+        for _ in 0..3 {
+            let report = sync_with(&mut cluster, 0, App::WithoutCaseMoves);
+            assert_eq!(report.unsaved, [], "{from} to {to}");
+        }
+        let step = to.replace(".md", "/step.md");
+        assert_everywhere(&cluster, &[(to, "# Plan\n"), (&step, "# Step\n")]);
+    }
+}

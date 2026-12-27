@@ -991,6 +991,29 @@ impl Vault {
         expected: &RevHash,
         actor: &Actor,
     ) -> Result<Vec<Moved>> {
+        self.rename_in_case(from, to, expected, true, actor)
+    }
+
+    // As `rename_case`, leaving the sub-page folder as it is spelled.
+    pub(crate) fn rename_case_alone(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<Vec<Moved>> {
+        self.rename_in_case(from, to, expected, false, actor)
+    }
+
+    // `with_folder`: whether the sub-page folder takes the new name too.
+    fn rename_in_case(
+        &mut self,
+        from: &VaultPath,
+        to: &VaultPath,
+        expected: &RevHash,
+        with_folder: bool,
+        actor: &Actor,
+    ) -> Result<Vec<Moved>> {
         let (from_slug, to_slug) = (slug_of(from), slug_of(to));
         let folder = |slug: &str| slug.rsplit_once('/').map(|(folder, _)| folder.to_owned());
         if folder(from_slug) != folder(to_slug) {
@@ -999,19 +1022,23 @@ impl Vault {
                 reason: "only a folder's capitalisation changed; a move renames only the page",
             });
         }
-        let moved = self.moved_pages(from_slug, to_slug)?;
+        let mut moved = self.moved_pages(from_slug, to_slug)?;
         let mut renames = vec![Move::new(from.as_str(), to.as_str())];
-        match fs::symlink_metadata(self.root.join(from_slug)) {
-            Ok(meta) if meta.is_symlink() => {
-                return Err(VaultError::PathInvalid {
-                    path: from.as_str().to_owned(),
-                    reason: "path goes through a symlink",
-                });
+        if with_folder {
+            match fs::symlink_metadata(self.root.join(from_slug)) {
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(VaultError::PathInvalid {
+                        path: from.as_str().to_owned(),
+                        reason: "path goes through a symlink",
+                    });
+                }
+                Ok(meta) if meta.is_dir() => renames.push(Move::new(from_slug, to_slug)),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            Ok(meta) if meta.is_dir() => renames.push(Move::new(from_slug, to_slug)),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+        } else {
+            moved.truncate(1);
         }
         if let (Some(from_views), Some(to_views)) = (from.views_file(), to.views_file())
             && from_views.to_fs_path(&self.root).is_file()
@@ -1056,13 +1083,36 @@ impl Vault {
             if self.read_exact(&page.to)?.is_none() || self.read_exact(&page.from)?.is_some() {
                 break;
             }
-            let renames = [Move::new(&old, slug)];
-            self.writer_mut()?
-                .locked(|locked| locked.rename(&renames, None, actor))?;
-            self.index().renamed(sub_pages)?;
+            self.rename_folder(&old, slug, sub_pages, actor)?;
             respelled = true;
         }
         Ok(respelled)
+    }
+
+    // Gives the folder `slug`, spelled otherwise here, that very name, its page staying as it
+    // is. Returns the name it had; `None` when a folder here has this one, or none is here.
+    pub(crate) fn respell_folder(&mut self, slug: &str, actor: &Actor) -> Result<Option<String>> {
+        let Some(old) = self.folder_spelling(slug)?.filter(|old| old != slug) else {
+            return Ok(None);
+        };
+        let moved = self.moved_pages(&old, slug)?;
+        self.rename_folder(&old, slug, &moved[1..], actor)?;
+        Ok(Some(old))
+    }
+
+    // Moves the folder `old` whole to `slug`, its name in another case, never onto another
+    // entry; `sub_pages`: the notes in it.
+    fn rename_folder(
+        &mut self,
+        old: &str,
+        slug: &str,
+        sub_pages: &[Moved],
+        actor: &Actor,
+    ) -> Result<()> {
+        let renames = [Move::new(old, slug)];
+        self.writer_mut()?
+            .locked(|locked| locked.rename(&renames, None, actor))?;
+        self.index().renamed(sub_pages)
     }
 
     // Moves a page and its sub-pages inside `parent`, or to the top level with `None`

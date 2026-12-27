@@ -63,18 +63,19 @@ class _PullDetailPaneState extends State<PullDetailPane> {
   // The tabs shown so far: each is built when first shown and then kept.
   final _seen = {_Tab.conversation};
   var _acting = false;
+  // Counts the live reads: a newer one wins.
+  var _liveReads = 0;
 
   @override
   void initState() {
     super.initState();
-    widget.pulls.revision.addListener(_read);
-    _read();
-    _readLive();
+    widget.pulls.revision.addListener(_mirrorChanged);
+    _refresh();
   }
 
   @override
   void dispose() {
-    widget.pulls.revision.removeListener(_read);
+    widget.pulls.revision.removeListener(_mirrorChanged);
     super.dispose();
   }
 
@@ -91,22 +92,28 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     }
   }
 
-  Future<void> _readLive() async {
+  // A failed read keeps the last answer, so a dropped connection doesn't take the diff away.
+  // `quiet` leaves a refusal unsaid.
+  Future<void> _readLive({bool quiet = false}) async {
+    final reading = ++_liveReads;
     try {
       final live = await widget.workspace.backend.github.pullLive(widget.pull);
-      if (!mounted) return;
+      if (!mounted || reading != _liveReads) return;
       setState(() {
         _live = live;
         _offline = false;
       });
     } on Object catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _live = null;
-        _offline = isOffline(error);
-      });
-      if (!_offline) widget.workspace.notices.error(failureWords(error));
+      if (!mounted || reading != _liveReads) return;
+      setState(() => _offline = isOffline(error));
+      if (!_offline && !quiet) widget.workspace.notices.error(failureWords(error));
     }
+  }
+
+  // Refresh, or a sync in the background, which isn't worth a notice while an answer stands.
+  void _mirrorChanged() {
+    _read();
+    _readLive(quiet: _live != null);
   }
 
   // A live write's answer: the pull request as mirrored now.
@@ -114,13 +121,9 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     if (!mounted) return;
     setState(() => _detail = detail);
     widget.pulls.mirrorChanged();
-    _readLive();
   }
 
-  void _refresh() {
-    _read();
-    _readLive();
-  }
+  Future<void> _refresh() => Future.wait([_read(), _readLive()]);
 
   Future<void> _edit(PullDetail detail) async {
     final saved = await showEditPull(context, widget.workspace, detail);
@@ -187,6 +190,7 @@ class _PullDetailPaneState extends State<PullDetailPane> {
               acting: _acting,
               onEdit: () => _edit(detail),
               onState: (next) => _setState(detail, next),
+              onRefresh: _refresh,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.sm),
@@ -248,7 +252,10 @@ class _PullDetailPaneState extends State<PullDetailPane> {
     return Padding(
       padding: const EdgeInsets.all(Space.lg),
       child: _offline
-          ? const Align(alignment: Alignment.topLeft, child: NeedsConnectionNote())
+          ? Align(
+              alignment: Alignment.topLeft,
+              child: NeedsConnectionNote(onRetry: _refresh),
+            )
           : const Skeleton(label: 'Reading the changed files', rows: 3),
     );
   }
@@ -263,6 +270,7 @@ class _Header extends StatelessWidget {
     required this.acting,
     required this.onEdit,
     required this.onState,
+    required this.onRefresh,
   });
 
   final Workspace workspace;
@@ -271,6 +279,7 @@ class _Header extends StatelessWidget {
   final bool acting;
   final VoidCallback onEdit;
   final ValueChanged<String> onState;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -324,7 +333,7 @@ class _Header extends StatelessWidget {
                       busy: acting,
                       onPressed: () => onState(summary.state == 'open' ? 'closed' : 'open'),
                     ),
-                  if (offline) const NeedsConnectionNote(),
+                  if (offline) NeedsConnectionNote(onRetry: onRefresh),
                 ],
               ),
             ),

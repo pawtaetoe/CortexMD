@@ -8,6 +8,7 @@ import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/log_view.dart';
 import 'package:cortexmd/src/ui/github/run_detail.dart';
 import 'package:cortexmd/src/ui/github/runs_view.dart';
+import 'package:cortexmd/src/ui/github/status_chip.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
@@ -297,6 +298,53 @@ void main() {
     });
   });
 
+  group('How a run ended, by its jobs', () {
+    for (final (ends, words, tone) in [
+      (['success', 'success'], 'Succeeded', ChipTone.good),
+      (['success', 'skipped'], 'Succeeded', ChipTone.good),
+      (['skipped', 'skipped'], 'Skipped', ChipTone.neutral),
+      (['neutral'], 'Neutral', ChipTone.neutral),
+      (['skipped', 'neutral'], 'Neutral', ChipTone.neutral),
+      (['success', 'action_required'], 'Action required', ChipTone.neutral),
+      (['action_required', 'cancelled'], 'Cancelled', ChipTone.neutral),
+      (['success', 'cancelled'], 'Cancelled', ChipTone.neutral),
+      (['cancelled', 'timed_out'], 'Timed out', ChipTone.bad),
+      (['timed_out', 'failure'], 'Failed', ChipTone.bad),
+    ]) {
+      testWidgets('${ends.join(' and ')} reads “$words”', (tester) async {
+        final fake = _withJobs();
+        fake.github.jobsOf[301] = [
+          for (final (at, end) in ends.indexed) _job(7001 + at, 'job $at', conclusion: end),
+        ];
+        await _openRun(tester, backend: fake);
+        // The first chip is the run's; the open job's comes after it.
+        final chip = tester.widget<StatusChip>(
+          find.descendant(of: find.byType(RunDetailView), matching: find.byType(StatusChip)).first,
+        );
+        expect((chip.text, chip.tone), (words, tone));
+        // Only jobs that failed can be run again on their own.
+        expect(_inRun('Re-run failed jobs'), tone == ChipTone.bad ? findsOneWidget : findsNothing);
+      });
+    }
+
+    testWidgets('a job that timed out is the one opened, in red', (tester) async {
+      final fake = _withJobs();
+      fake.github.jobsOf[301] = [
+        _job(7002, 'lint', conclusion: 'success'),
+        _job(7001, 'build', conclusion: 'timed_out'),
+      ];
+      await _openRun(tester, backend: fake);
+      expect(_inRun(_errorLine), findsOneWidget);
+      final chips = tester.widgetList<StatusChip>(
+        find.descendant(of: find.byType(RunDetailView), matching: find.byType(StatusChip)),
+      );
+      expect(
+        [for (final chip in chips) (chip.text, chip.tone)],
+        [('Timed out', ChipTone.bad), ('Timed out', ChipTone.bad)],
+      );
+    });
+  });
+
   group('A running job', () {
     testWidgets('reads again every 5 s while its tab shows', (tester) async {
       final fake = await _openRun(tester, run: 300);
@@ -435,6 +483,28 @@ void main() {
       expect(_button(tester, 'Re-run all jobs').onPressed, isNull);
       expect(_button(tester, 'Re-run failed jobs').onPressed, isNull);
       expect(_inRun('Needs a connection.'), findsOneWidget);
+      expect(fake.github.runActions, isEmpty);
+    });
+
+    testWidgets('Try again turns the buttons back on once GitHub can be reached', (tester) async {
+      final fake = await _openRun(tester);
+      fake.github.liveOffline = true;
+      await tester.tap(_inRun('Re-run all jobs'));
+      await tester.pumpAndSettle();
+
+      // Still out of reach: the note stays, for another go.
+      await tester.tap(_inRun('Try again'));
+      await tester.pumpAndSettle();
+      expect(_inRun('Needs a connection.'), findsOneWidget);
+      expect(_button(tester, 'Re-run all jobs').onPressed, isNull);
+
+      fake.github.liveOffline = false;
+      await tester.tap(_inRun('Try again'));
+      await tester.pumpAndSettle();
+      expect(_inRun('Needs a connection.'), findsNothing);
+      expect(_button(tester, 'Re-run all jobs').onPressed, isNotNull);
+      expect(_button(tester, 'Re-run failed jobs').onPressed, isNotNull);
+      // It read the run; it re-ran nothing by itself.
       expect(fake.github.runActions, isEmpty);
     });
 

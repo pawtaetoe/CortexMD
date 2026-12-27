@@ -57,11 +57,7 @@ class ReviewBar extends StatelessWidget {
               tone: ButtonTone.primary,
               onPressed: offline ? null : () => _finish(context),
             ),
-            if (offline)
-              Text(
-                needsConnection,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
+            if (offline) ReviewOffline(review: review),
           ],
         );
       },
@@ -172,9 +168,9 @@ class _FinishPanelState extends State<_FinishPanel> {
                     if (offline)
                       Padding(
                         padding: const EdgeInsets.only(top: Space.sm),
-                        child: Text(
-                          needsConnection,
-                          style: TextStyle(fontSize: Font.small, color: palette.muted),
+                        child: ReviewOffline(
+                          review: review,
+                          onRetry: _failure == null || needsWords ? null : _send,
                         ),
                       ),
                     const SizedBox(height: Space.lg),

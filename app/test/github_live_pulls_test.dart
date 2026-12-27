@@ -9,6 +9,9 @@ import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
+import 'package:cortexmd/src/ui/github/diff_comments.dart';
+import 'package:cortexmd/src/ui/github/diff_view.dart';
+import 'package:cortexmd/src/ui/github/live_parts.dart';
 import 'package:cortexmd/src/ui/github/merge_box.dart';
 import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
 import 'package:cortexmd/src/ui/github/pull_parts.dart';
@@ -16,11 +19,14 @@ import 'package:cortexmd/src/ui/github/pull_conversation.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
+import 'package:cortexmd/src/ui/github/review_bar.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
+import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fake_github.dart';
 import 'support/shell_harness.dart';
 
 const _week = 'Week view keeps all-day events';
@@ -104,6 +110,42 @@ Future<void> _tapPane(WidgetTester tester, String text) async {
   await tester.tap(_inPane(text).first);
   await tester.pumpAndSettle();
 }
+
+// Words inside a comment's card, and the box in it.
+Finder _inCard<T extends Widget>(String text) =>
+    find.descendant(of: find.byType(T), matching: find.text(text)).last;
+
+Finder _fieldOf<T extends Widget>() =>
+    find.descendant(of: find.byType(T), matching: find.byType(TextField));
+
+// Opens the box on the diff's added line `number` and writes `words` in it.
+Future<void> _writeOnLine(WidgetTester tester, String words, {int number = 11}) async {
+  final row = find.byWidgetPredicate(
+    (widget) => widget is DiffLineRow && widget.line.old == null && widget.line.new_ == number,
+  );
+  await tester.tap(find.descendant(of: row, matching: find.text('$number')));
+  await tester.pumpAndSettle();
+  await tester.enterText(_fieldOf<ComposerCard>(), words);
+  await tester.pumpAndSettle();
+}
+
+// The Refresh at the top, and the event app-core ends a sync with.
+Future<void> _refreshAll(WidgetTester tester, FakeBackend fake) async {
+  await tester.tap(find.bySemanticsLabel('Refresh'));
+  fake.eventSink.add(const AppEvent(name: 'github-changed', payload: ''));
+  await tester.pumpAndSettle();
+}
+
+const _question = LineComment(
+  id: 7,
+  path: 'lib/week.dart',
+  line: 12,
+  side: 'RIGHT',
+  author: 'ada',
+  body: 'Why seven?',
+  createdAt: '2026-12-13T09:00:00Z',
+  outdated: false,
+);
 
 // A branch pushed `minutes` ago.
 BranchInfo _pushed(String name, int minutes) => BranchInfo(
@@ -743,6 +785,75 @@ void main() {
       expect(merged.message, contains('* Fix the week header'));
     });
 
+    testWidgets('a message written here stays through another method, a rebase and a new head', (
+      tester,
+    ) async {
+      final fake = await _openPull(tester);
+      TextField field(String label) => tester.widget<TextField>(
+        find.descendant(
+          of: find.ancestor(of: find.text(label), matching: find.byType(SettingsField)),
+          matching: find.byType(TextField),
+        ),
+      );
+      String titled() => field('Commit title').controller!.text;
+      String said() => field('Commit message').controller!.text;
+      Future<void> choose(String method) async {
+        await tester.ensureVisible(find.text(method));
+        await tester.tap(find.text(method));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.controller?.text == fake.github.defaultLive.mergeMessage,
+        ),
+        'Why it changed.',
+      );
+      await choose('Squash');
+      // The title wasn't touched, so it follows the method.
+      expect((titled(), said()), ('Week view keeps all-day events (#21)', 'Why it changed.'));
+      await choose('Rebase');
+      await choose('Merge commit');
+      expect(
+        (titled(), said()),
+        ('Merge pull request #21 from octo/feature/week', 'Why it changed.'),
+      );
+
+      fake.github.writeFailures['mergePull'] = const BridgeError(
+        code: 'CONFLICT',
+        message: 'Head branch was modified. Review and try merging again.',
+      );
+      fake.github.liveOf[_pull] = _live(sha: 'new0sha5678');
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(said(), 'Why it changed.');
+      await tester.tap(merge('Merge pull request'));
+      await tester.pumpAndSettle();
+      expect(fake.github.merges.single.message, 'Why it changed.');
+    });
+
+    testWidgets('a message emptied on purpose stays empty', (tester) async {
+      final fake = await _openPull(tester);
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.controller?.text == fake.github.defaultLive.mergeMessage,
+        ),
+        '',
+      );
+      for (final method in ['Rebase', 'Squash']) {
+        await tester.ensureVisible(find.text(method));
+        await tester.tap(find.text(method));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(merge('Squash and merge'));
+      await tester.pumpAndSettle();
+      expect(fake.github.merges.single.message, isEmpty);
+    });
+
     for (final reason in [
       'This branch has conflicts.',
       'Checks failed on a protected branch.',
@@ -937,6 +1048,344 @@ void main() {
       await tester.tap(_in(PullsView, _week));
       await tester.pumpAndSettle();
       expect(_button(tester, 'Edit').onPressed, isNotNull);
+    });
+
+    for (final (where, at) in [('header', 0), ('Merge box', 1)]) {
+      testWidgets('Try again in the $where turns the buttons on without reopening', (tester) async {
+        final fake = FakeBackend()..github.liveOffline = true;
+        await _openPull(tester, backend: fake);
+        // Still out of reach: the note stays, for another go.
+        await tester.tap(_inPane('Try again').at(at));
+        await tester.pumpAndSettle();
+        expect(_inPane('Needs a connection.'), findsNWidgets(2));
+
+        fake.github.liveOffline = false;
+        await tester.tap(_inPane('Try again').at(at));
+        await tester.pumpAndSettle();
+        expect(_inPane('Needs a connection.'), findsNothing);
+        expect(_button(tester, 'Edit').onPressed, isNotNull);
+        expect(_button(tester, 'Close pull request').onPressed, isNotNull);
+        expect(_button(tester, 'Merge pull request').onPressed, isNotNull);
+      });
+    }
+
+    testWidgets('the note and its Try again fit narrow rooms and large text', (tester) async {
+      for (final scale in [1.0, 1.3, 1.6, 2.0]) {
+        // A phone's room less its margins, up to a pane's.
+        for (var width = 280.0; width <= 560; width += 20) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: MediaQuery.withClampedTextScaling(
+                minScaleFactor: scale,
+                maxScaleFactor: scale,
+                child: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: NeedsConnectionNote(onRetry: () async {}),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final reason = '$width at $scale';
+          expect(tester.takeException(), isNull, reason: reason);
+          // The far edges count as inside.
+          final note = tester.getRect(find.byType(NeedsConnectionNote)).inflate(0.5);
+          for (final words in ['Needs a connection.', 'Try again']) {
+            final shown = tester.getRect(find.text(words));
+            expect(note.contains(shown.topLeft), isTrue, reason: '$words, $reason');
+            expect(note.contains(shown.bottomRight), isTrue, reason: '$words, $reason');
+          }
+        }
+      }
+    });
+
+    testWidgets('Try again in Files changed brings the diff', (tester) async {
+      final fake = FakeBackend()..github.liveOffline = true;
+      await _openPull(tester, backend: fake);
+      await _tapPane(tester, 'Files changed');
+      fake.github.liveOffline = false;
+      await tester.tap(_inPane('Try again').last);
+      await tester.pumpAndSettle();
+      expect(_inPane('lib/week.dart'), findsOneWidget);
+    });
+
+    testWidgets('Refresh turns the buttons back on too', (tester) async {
+      final fake = FakeBackend()..github.liveOffline = true;
+      await _openPull(tester, backend: fake);
+      fake.github.liveOffline = false;
+      await _refreshAll(tester, fake);
+      expect(_button(tester, 'Edit').onPressed, isNotNull);
+      expect(_button(tester, 'Merge pull request').onPressed, isNotNull);
+      expect(fake.github.liveReads, hasLength(1));
+    });
+
+    testWidgets('a sync that can’t reach GitHub leaves the open diff in place', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Files changed');
+      fake.github.liveOffline = true;
+      await _refreshAll(tester, fake);
+      expect(_button(tester, 'Edit').onPressed, isNull);
+      expect(_inPane('lib/week.dart'), findsOneWidget);
+    });
+
+    testWidgets('a comment GitHub couldn’t be reached for is sent by Try again', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Files changed');
+      await _writeOnLine(tester, 'Use a const.');
+      fake.github.liveOffline = true;
+      await _tapPane(tester, 'Add single comment');
+      expect(fake.github.singleComments, isEmpty);
+      expect(_inCard<ComposerCard>('Try again'), findsOneWidget);
+
+      fake.github.liveOffline = false;
+      await tester.tap(_inCard<ComposerCard>('Try again'));
+      await tester.pumpAndSettle();
+      expect(fake.github.singleComments.single.$3.body, 'Use a const.');
+      expect(find.byType(ComposerCard), findsNothing);
+      expect(_inPane('Needs a connection'), findsNothing);
+    });
+
+    testWidgets('Try again in the review bar asks GitHub and posts nothing', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Files changed');
+      await _writeOnLine(tester, 'Use a const.');
+      fake.github.liveOffline = true;
+      await _tapPane(tester, 'Add single comment');
+
+      fake.github.liveOffline = false;
+      await tester.tap(
+        find.descendant(of: find.byType(ReviewBar), matching: find.text('Try again')),
+      );
+      await tester.pumpAndSettle();
+      expect(_button(tester, 'Finish review').onPressed, isNotNull);
+      expect(_button(tester, 'Add single comment').onPressed, isNotNull);
+      expect(fake.github.singleComments, isEmpty);
+      expect(find.text('Use a const.'), findsOneWidget);
+    });
+
+    testWidgets('a review GitHub couldn’t be reached for is sent by Try again', (tester) async {
+      final fake = await _openPull(tester);
+      await _tapPane(tester, 'Files changed');
+      await _writeOnLine(tester, 'Use a const.');
+      await _tapPane(tester, 'Add to review');
+      await _tapPane(tester, 'Finish review');
+      fake.github.liveOffline = true;
+      await tester.tap(_inPanel('Submit review'));
+      await tester.pumpAndSettle();
+      expect(fake.github.reviews, isEmpty);
+
+      fake.github.liveOffline = false;
+      await tester.tap(_inPanel('Try again'));
+      await tester.pumpAndSettle();
+      expect(fake.github.reviews.single.$4.single.body, 'Use a const.');
+      expect(find.byType(PanelCard), findsNothing);
+    });
+
+    testWidgets('a reply GitHub couldn’t be reached for is sent by Try again', (tester) async {
+      final fake = FakeBackend()..github.lineCommentList = [_question];
+      await _openPull(tester, backend: fake);
+      await _tapPane(tester, 'Files changed');
+      await _tapPane(tester, 'Reply');
+      await tester.enterText(_fieldOf<ThreadCard>(), 'Because a week.');
+      await tester.pumpAndSettle();
+      fake.github.liveOffline = true;
+      await tester.tap(_inCard<ThreadCard>('Reply'));
+      await tester.pumpAndSettle();
+      expect(fake.github.replies, isEmpty);
+
+      fake.github.liveOffline = false;
+      await tester.tap(_inCard<ThreadCard>('Try again'));
+      await tester.pumpAndSettle();
+      expect(fake.github.replies, [(_pull, 7, 'Because a week.')]);
+      expect(_fieldOf<ThreadCard>(), findsNothing);
+    });
+  });
+
+  group('A review being written', () {
+    Future<FakeBackend> openFiles(WidgetTester tester, {FakeBackend? backend}) async {
+      final fake = await _openPull(tester, backend: backend);
+      await _tapPane(tester, 'Files changed');
+      return fake;
+    }
+
+    // Looks at Tasks, then comes back to the pull request's files.
+    Future<void> leaveAndReturn(WidgetTester tester) async {
+      shellWorkspace(tester).openTasks();
+      await tester.pumpAndSettle();
+      expect(find.byType(PullFilesTab), findsNothing);
+      shellWorkspace(tester).openPulls(localSection);
+      await tester.pumpAndSettle();
+      await _tapPane(tester, 'Files changed');
+    }
+
+    testWidgets('keeps its waiting comments when another tab is looked at', (tester) async {
+      final fake = await openFiles(tester);
+      await _writeOnLine(tester, 'Use a const.');
+      await _tapPane(tester, 'Add to review');
+      await leaveAndReturn(tester);
+      expect(_inPane('1 pending comment'), findsOneWidget);
+      expect(_inPane('Use a const.'), findsOneWidget);
+
+      await _tapPane(tester, 'Finish review');
+      await tester.tap(_inPanel('Submit review'));
+      await tester.pumpAndSettle();
+      expect(fake.github.reviews.single.$4.single.body, 'Use a const.');
+
+      // Sent, so it isn't waiting again on the next visit.
+      await leaveAndReturn(tester);
+      expect(_inPane('1 pending comment'), findsNothing);
+      expect(find.byType(PendingCard), findsNothing);
+    });
+
+    testWidgets('keeps them when another pull request is looked at', (tester) async {
+      await openFiles(tester);
+      await _writeOnLine(tester, 'Use a const.');
+      await _tapPane(tester, 'Add to review');
+      final pulls = shellWorkspace(tester).pullsOf(localSection);
+      pulls.selected.value = 'octo/notes#19';
+      await tester.pumpAndSettle();
+      await _tapPane(tester, 'Files changed');
+      expect(_inPane('1 pending comment'), findsNothing);
+
+      pulls.selected.value = _pull;
+      await tester.pumpAndSettle();
+      await _tapPane(tester, 'Files changed');
+      expect(_inPane('1 pending comment'), findsOneWidget);
+    });
+
+    testWidgets('doesn’t bring back a comment that was taken back', (tester) async {
+      await openFiles(tester);
+      await _writeOnLine(tester, 'Never mind.');
+      await _tapPane(tester, 'Add to review');
+      await leaveAndReturn(tester);
+      await tester.tap(find.bySemanticsLabel('Remove pending comment'));
+      await tester.pumpAndSettle();
+      await leaveAndReturn(tester);
+      expect(find.byType(PendingCard), findsNothing);
+    });
+
+    testWidgets('keeps the words in an open box, without taking the keyboard', (tester) async {
+      await openFiles(tester);
+      await _writeOnLine(tester, 'Half a thought');
+      await leaveAndReturn(tester);
+      final box = tester.widget<TextField>(_fieldOf<ComposerCard>());
+      expect(box.controller!.text, 'Half a thought');
+      expect(
+        tester
+            .state<EditableTextState>(
+              find.descendant(of: _fieldOf<ComposerCard>(), matching: find.byType(EditableText)),
+            )
+            .widget
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
+
+      // What is added after coming back is kept as well.
+      await tester.enterText(_fieldOf<ComposerCard>(), 'Half a thought, and more');
+      await leaveAndReturn(tester);
+      expect(_inCard<ComposerCard>('Half a thought, and more'), findsOneWidget);
+
+      await tester.tap(_inCard<ComposerCard>('Cancel'));
+      await tester.pumpAndSettle();
+      await leaveAndReturn(tester);
+      expect(find.byType(ComposerCard), findsNothing);
+    });
+
+    testWidgets('keeps a reply being written', (tester) async {
+      final fake = FakeBackend()..github.lineCommentList = [_question];
+      await openFiles(tester, backend: fake);
+      await _tapPane(tester, 'Reply');
+      await tester.enterText(_fieldOf<ThreadCard>(), 'Because a week.');
+      await leaveAndReturn(tester);
+      expect(_inCard<ThreadCard>('Because a week.'), findsOneWidget);
+      await tester.tap(_inCard<ThreadCard>('Reply'));
+      await tester.pumpAndSettle();
+      expect(fake.github.replies, [(_pull, 7, 'Because a week.')]);
+    });
+
+    testWidgets('says on return why a comment sent on the way out didn’t go', (tester) async {
+      final fake = await openFiles(tester);
+      await _writeOnLine(tester, 'Use a const.');
+      fake.github.writeFailures['lineComment'] = _denied('Pull requests');
+      await tester.tap(_inCard<ComposerCard>('Add single comment'));
+      await leaveAndReturn(tester);
+      expect(_inCard<ComposerCard>('Use a const.'), findsOneWidget);
+      expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
+    });
+
+    testWidgets('stays on the diff it was written on when the head moves', (tester) async {
+      final fake = await openFiles(tester);
+      await _writeOnLine(tester, 'Use a const.');
+      await _tapPane(tester, 'Add to review');
+      fake.github.liveOf[_pull] = _live(sha: 'new0sha5678');
+      fake.github.pullFileList = const [];
+      await leaveAndReturn(tester);
+      expect(_inPane('Use a const.'), findsOneWidget);
+      expect(_inPane('lib/week.dart'), findsOneWidget);
+
+      // With nothing left to lose, the next visit reads the new head.
+      await tester.tap(find.bySemanticsLabel('Remove pending comment'));
+      await tester.pumpAndSettle();
+      await leaveAndReturn(tester);
+      expect(_inPane('No files changed.'), findsOneWidget);
+    });
+
+    testWidgets('keeps a waiting comment in sight in a long file', (tester) async {
+      final fake = FakeBackend()..github.pullFileList = [bigDiffFile('long.dart', 401)];
+      await openFiles(tester, backend: fake);
+      await _tapPane(tester, 'Load diff');
+      await _writeOnLine(tester, 'Up here.', number: 4);
+      await _tapPane(tester, 'Add to review');
+      await leaveAndReturn(tester);
+      expect(_inPane('Up here.'), findsOneWidget);
+    });
+
+    testWidgets('the comment box and what GitHub answers fit every width and text size', (
+      tester,
+    ) async {
+      final fake = await pumpShell(tester);
+      final workspace = shellWorkspace(tester);
+      // The tab alone: the pages round it have widths of their own to answer for.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.all(16),
+              child: PullFilesTab(workspace: workspace, pull: _pull, headSha: 'f00dfeed1234'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _writeOnLine(tester, 'Use a const.');
+      fake.github.liveOffline = true;
+      await tester.tap(_inCard<ComposerCard>('Add single comment'));
+      await tester.pumpAndSettle();
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      for (final scale in [1.0, 1.3, 1.6, 2.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        for (var width = 320.0; width <= 2560; width += 80) {
+          tester.view.physicalSize = Size(width, 1800);
+          await tester.pumpAndSettle();
+          final reason = '$width at $scale';
+          expect(tester.takeException(), isNull, reason: reason);
+          final card = tester.getRect(find.byType(ComposerCard));
+          for (final words in ['Add single comment', 'Try again']) {
+            final button = tester.getRect(_inCard<ComposerCard>(words));
+            expect(card.contains(button.topLeft), isTrue, reason: '$words, $reason');
+            expect(card.contains(button.bottomRight), isTrue, reason: '$words, $reason');
+          }
+          // The words being written stay readable: a line of them at the least.
+          expect(
+            tester.getSize(_fieldOf<ComposerCard>()).height,
+            greaterThan(30 * scale),
+            reason: reason,
+          );
+        }
+      }
     });
   });
 }

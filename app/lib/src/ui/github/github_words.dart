@@ -30,11 +30,15 @@ String runStateWords(String? status, String? conclusion) => switch ((status, con
   (_, 'success') => 'Succeeded',
   (_, 'failure') => 'Failed',
   (_, 'cancelled') => 'Cancelled',
-  (_, final String other) => other.replaceAll('_', ' '),
+  (_, final String other) => _sentence(other),
   ('in_progress', _) => 'Running',
   ('queued', _) => 'Queued',
   _ => 'Waiting',
 };
+
+// GitHub's `timed_out` as "Timed out".
+String _sentence(String code) =>
+    code.isEmpty ? code : '${code[0].toUpperCase()}${code.substring(1).replaceAll('_', ' ')}';
 
 // The page of a pull request (`owner/name#7`) on github.com.
 String pullUrl(String pull) {

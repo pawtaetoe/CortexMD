@@ -101,6 +101,33 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
     await reload();
   }
 
+  // Add secret: a name already in use asks first, as its old value is gone for good.
+  Future<void> _add() async {
+    final (name, value) = (_name.text.trim(), _value.text);
+    // GitHub keeps names in capitals.
+    final stored = name.toUpperCase();
+    final taken = loaded?.any((each) => each.name.toUpperCase() == stored) ?? false;
+    if (taken && value.isNotEmpty) {
+      final sure = await confirm(
+        context,
+        title: 'Replace $stored?',
+        body: 'Its old value can’t be brought back.',
+        action: 'Replace',
+      );
+      if (!sure || !mounted) return;
+    }
+    await _set(name, value);
+  }
+
+  // Another place's secrets; the old list goes, as its names aren't this place's.
+  void _show(VoidCallback choose) {
+    setState(() {
+      choose();
+      loaded = null;
+    });
+    reload();
+  }
+
   Future<void> _replace(SecretName secret) async {
     final value = await showPanel<String>(context, (context) => _NewValuePanel(name: secret.name));
     if (value != null) await _set(secret.name, value);
@@ -145,20 +172,14 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
                 values: const ['actions', 'dependabot'],
                 nameOf: (kind) => kind == 'actions' ? 'Actions' : 'Dependabot',
                 chosen: _kind,
-                onChosen: (kind) {
-                  setState(() => _kind = kind);
-                  reload();
-                },
+                onChosen: (kind) => _show(() => _kind = kind),
               ),
             ),
             if (_kind == 'actions' && _environments.isNotEmpty)
               _EnvironmentButton(
                 environments: _environments,
                 chosen: _environment,
-                onChosen: (environment) {
-                  setState(() => _environment = environment);
-                  reload();
-                },
+                onChosen: (environment) => _show(() => _environment = environment),
               ),
           ],
         ),
@@ -208,7 +229,8 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
               repo: widget.repo,
               tone: ButtonTone.primary,
               busy: _busy,
-              onPressed: () => _set(_name.text.trim(), _value.text),
+              // Until the names are read, a name in use can't be told.
+              onPressed: secrets == null ? null : _add,
             ),
           ],
         ),

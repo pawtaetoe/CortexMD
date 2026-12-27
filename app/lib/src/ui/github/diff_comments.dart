@@ -1,7 +1,7 @@
 // The comments set in among a diff's lines (Phase D): those already on the pull request with
-// their replies, those waiting for the review, and the box a new one is written in. The box has
-// a fixed height, so the rows below can slide down by exactly its room when it opens. Buttons
-// that go to GitHub at once are off, with the reason beside them, while GitHub can't be reached.
+// their replies, those waiting for the review, and the box a new one is written in. The box opens
+// at a known height, so the rows below can slide down by exactly its room. Buttons that go to
+// GitHub at once are off, with the reason beside them, while GitHub can't be reached.
 import 'package:flutter/material.dart';
 
 import '../../core/github_calls.dart';
@@ -14,13 +14,15 @@ import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'github_words.dart';
+import 'live_parts.dart' show BesideRetry;
 import 'lock_parts.dart';
 import 'status_chip.dart';
 
 // The gap round a comment box, above and below.
 const composerGap = 12.0;
 
-// The height of a new comment's box: taller on a phone, where its buttons wrap.
+// The height a new comment's box opens at: taller on a phone, where its buttons wrap. It grows
+// where its text or GitHub's answer needs more.
 double composerExtentOf(BuildContext context) => isPhone(context) ? 232 : 184;
 
 // Where a card begins across: under the code, past the line numbers.
@@ -82,42 +84,68 @@ class CommentField extends StatelessWidget {
   }
 }
 
-// Why a live button is off, or what a live write answered, beside the buttons.
-class _Aside extends StatelessWidget {
-  const _Aside({required this.review, this.failure});
+// Why the review's live buttons are off, and nothing while they are on. Try again runs
+// `onRetry`, what last failed here, else asks GitHub anew. A diff that couldn't be read has a
+// Try again of its own.
+class ReviewOffline extends StatelessWidget {
+  const ReviewOffline({super.key, required this.review, this.onRetry});
 
   final ReviewState review;
-  final String? failure;
+  final Future<void> Function()? onRetry;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([review.offline, review.unreachable, review.failure]),
+    builder: (context, _) {
+      if (!review.offline.value) return const SizedBox.shrink();
+      final words = Semantics(
+        liveRegion: true,
+        child: Text(
+          needsConnection,
+          style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
+        ),
+      );
+      return review.unreachable.value && review.failure.value == null
+          ? BesideRetry(words, onRetry: onRetry ?? review.check)
+          : words;
+    },
+  );
+}
+
+// Why a live button is off, or what a live write answered, by the buttons.
+class _Aside extends StatelessWidget {
+  const _Aside({required this.review, required this.draft, required this.onSend});
+
+  final ReviewState review;
+  final CommentDraft draft;
+  // Sends the draft; null while it has no words.
+  final Future<void> Function()? onSend;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return ValueListenableBuilder<bool>(
-      valueListenable: review.offline,
-      builder: (context, offline, _) {
-        final failed = failure;
-        if (failed == null && !offline) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([review.offline, draft.failure]),
+      builder: (context, _) {
+        final failed = draft.failure.value;
+        if (failed == null && !review.offline.value) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.only(bottom: Space.xs),
-          child: Semantics(
-            liveRegion: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (failed != null)
-                  Text(
+          padding: const EdgeInsets.only(bottom: Space.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (failed != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
                     failed,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: Font.small, color: palette.error),
                   ),
-                if (offline)
-                  Text(
-                    needsConnection,
-                    style: TextStyle(fontSize: Font.small, color: palette.muted),
-                  ),
-              ],
-            ),
+                ),
+              ReviewOffline(review: review, onRetry: failed == null ? null : onSend),
+            ],
           ),
         );
       },
@@ -143,28 +171,19 @@ class ComposerCard extends StatefulWidget {
 }
 
 class _ComposerCardState extends State<ComposerCard> {
-  final _body = TextEditingController();
-  String? _failure;
-  var _busy = false;
+  late final _draft = widget.review.draft;
+  late final _body = TextEditingController(text: _draft.words);
+
+  @override
+  void initState() {
+    super.initState();
+    _body.addListener(() => _draft.words = _body.text);
+  }
 
   @override
   void dispose() {
     _body.dispose();
     super.dispose();
-  }
-
-  Future<void> _single() async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    final failure = await widget.review.addSingle(_body.text);
-    if (mounted) {
-      setState(() {
-        _busy = false;
-        _failure = failure;
-      });
-    }
   }
 
   String get _where {
@@ -180,53 +199,72 @@ class _ComposerCardState extends State<ComposerCard> {
     final palette = Palette.of(context);
     final review = widget.review;
     return Container(
-      height: composerExtentOf(context),
+      constraints: BoxConstraints(minHeight: composerExtentOf(context)),
       margin: EdgeInsets.fromLTRB(_cardInset(context), composerGap / 2, Space.md, composerGap / 2),
       padding: const EdgeInsets.all(Space.md),
       decoration: _cardLook(palette),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            _where,
-            style: TextStyle(
-              fontSize: Font.small,
-              fontWeight: FontWeight.w600,
-              color: palette.muted,
+      child: IntrinsicHeight(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _where,
+              style: TextStyle(
+                fontSize: Font.small,
+                fontWeight: FontWeight.w600,
+                color: palette.muted,
+              ),
             ),
-          ),
-          const SizedBox(height: Space.xs),
-          Expanded(
-            child: CommentField(controller: _body, label: _where, fills: true, autofocus: true),
-          ),
-          const SizedBox(height: Space.sm),
-          _Aside(review: review, failure: _failure),
-          ListenableBuilder(
-            listenable: Listenable.merge([review.offline, _body]),
-            builder: (context, _) {
-              final empty = _body.text.trim().isEmpty;
-              return Wrap(
-                spacing: Space.sm,
-                runSpacing: Space.sm,
-                children: [
-                  LabelButton('Cancel', onPressed: review.cancelComposer),
-                  LabelButton(
-                    'Add to review',
-                    onPressed: empty ? null : () => review.addToReview(_body.text),
-                  ),
-                  LockedButton(
-                    'Add single comment',
-                    workspace: widget.workspace,
-                    repo: issueRepo(review.pull),
-                    tone: ButtonTone.primary,
-                    busy: _busy,
-                    onPressed: empty || review.offline.value ? null : _single,
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
+            const SizedBox(height: Space.xs),
+            Expanded(
+              child: ConstrainedBox(
+                // A line of words and its padding stay in sight.
+                constraints: BoxConstraints(
+                  minHeight: MediaQuery.textScalerOf(context).scale(Font.ui * 1.5) + 2 * Space.snug,
+                ),
+                // A box that came back with its words doesn't take the focus.
+                child: CommentField(
+                  controller: _body,
+                  label: _where,
+                  fills: true,
+                  autofocus: !_draft.hasWords,
+                ),
+              ),
+            ),
+            const SizedBox(height: Space.sm),
+            ListenableBuilder(
+              listenable: Listenable.merge([review.offline, _draft.sending, _body]),
+              builder: (context, _) {
+                final send = _body.text.trim().isEmpty ? null : review.addSingle;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _Aside(review: review, draft: _draft, onSend: send),
+                    Wrap(
+                      spacing: Space.sm,
+                      runSpacing: Space.sm,
+                      children: [
+                        LabelButton('Cancel', onPressed: review.cancelComposer),
+                        LabelButton(
+                          'Add to review',
+                          onPressed: send == null ? null : review.addToReview,
+                        ),
+                        LockedButton(
+                          'Add single comment',
+                          workspace: widget.workspace,
+                          repo: issueRepo(review.pull),
+                          tone: ButtonTone.primary,
+                          busy: _draft.sending.value,
+                          onPressed: review.offline.value ? null : send,
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -297,10 +335,20 @@ class ThreadCard extends StatefulWidget {
 }
 
 class _ThreadCardState extends State<ThreadCard> {
-  final _reply = TextEditingController();
-  var _replying = false;
-  var _busy = false;
-  String? _failure;
+  late final _root = widget.thread.first.id;
+  // Keeps its words after Cancel, for the next Reply.
+  late final _reply = TextEditingController(text: _draft?.words);
+  // Whether Reply was pressed here: a box that came back with its words doesn't take the focus.
+  var _opened = false;
+
+  // The open reply box's; null while it is closed.
+  CommentDraft? get _draft => widget.review.replies[_root];
+
+  @override
+  void initState() {
+    super.initState();
+    _reply.addListener(() => _draft?.words = _reply.text);
+  }
 
   @override
   void dispose() {
@@ -308,27 +356,23 @@ class _ThreadCardState extends State<ThreadCard> {
     super.dispose();
   }
 
+  void _open() => setState(() {
+    _opened = true;
+    widget.review.replies[_root] = CommentDraft()..words = _reply.text;
+  });
+
+  void _cancel() => setState(() => widget.review.replies.remove(_root));
+
   Future<void> _send() async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    final failure = await widget.review.reply(widget.thread.first.id, _reply.text);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _failure = failure;
-      if (failure == null) {
-        _reply.clear();
-        _replying = false;
-      }
-    });
+    await widget.review.reply(_root);
+    if (mounted && _draft == null) setState(_reply.clear);
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final review = widget.review;
+    final draft = _draft;
     return Container(
       margin: EdgeInsets.fromLTRB(_cardInset(context), Space.xs, Space.md, Space.xs),
       padding: const EdgeInsets.all(Space.md),
@@ -344,27 +388,35 @@ class _ThreadCardState extends State<ThreadCard> {
               _CommentLine(comment: comment),
             ],
             const SizedBox(height: Space.sm),
-            if (_replying) ...[
-              CommentField(controller: _reply, label: 'Reply', autofocus: true),
+            if (draft != null) ...[
+              CommentField(controller: _reply, label: 'Reply', autofocus: _opened),
               const SizedBox(height: Space.sm),
-              _Aside(review: review, failure: _failure),
               ListenableBuilder(
-                listenable: Listenable.merge([review.offline, _reply]),
-                builder: (context, _) => Wrap(
-                  spacing: Space.sm,
-                  runSpacing: Space.sm,
-                  children: [
-                    LabelButton('Cancel', onPressed: () => setState(() => _replying = false)),
-                    LockedButton(
-                      'Reply',
-                      workspace: widget.workspace,
-                      repo: issueRepo(review.pull),
-                      tone: ButtonTone.primary,
-                      busy: _busy,
-                      onPressed: _reply.text.trim().isEmpty || review.offline.value ? null : _send,
-                    ),
-                  ],
-                ),
+                listenable: Listenable.merge([review.offline, draft.sending, _reply]),
+                builder: (context, _) {
+                  final send = _reply.text.trim().isEmpty ? null : _send;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _Aside(review: review, draft: draft, onSend: send),
+                      Wrap(
+                        spacing: Space.sm,
+                        runSpacing: Space.sm,
+                        children: [
+                          LabelButton('Cancel', onPressed: _cancel),
+                          LockedButton(
+                            'Reply',
+                            workspace: widget.workspace,
+                            repo: issueRepo(review.pull),
+                            tone: ButtonTone.primary,
+                            busy: draft.sending.value,
+                            onPressed: review.offline.value ? null : send,
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
               ),
             ] else
               Align(
@@ -373,7 +425,7 @@ class _ThreadCardState extends State<ThreadCard> {
                   'Reply',
                   workspace: widget.workspace,
                   repo: issueRepo(review.pull),
-                  onPressed: () => setState(() => _replying = true),
+                  onPressed: _open,
                 ),
               ),
           ],

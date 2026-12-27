@@ -1174,8 +1174,14 @@ class FakeRepoAdmin implements RepoAdminCalls {
   @override
   Future<List<String>> environments(String repo) async => const ['production'];
 
+  // Set to hold the next reads of the secrets back until it completes.
+  Future<void>? secretsHeld;
+
   @override
-  Future<List<SecretName>> secrets(String repo, SecretPlace place) async => [...secretNames];
+  Future<List<SecretName>> secrets(String repo, SecretPlace place) async {
+    await secretsHeld;
+    return [...secretNames];
+  }
 
   @override
   Future<void> setSecret(String repo, SecretPlace place, String name, String value) async {

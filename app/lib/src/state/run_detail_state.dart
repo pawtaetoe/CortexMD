@@ -10,6 +10,12 @@ import '../rust/api/github_live.dart';
 // How often a running run is read again.
 const runPollEvery = Duration(seconds: 5);
 
+// What decides a run's conclusion when any of its jobs ended so, first to last.
+const _decisive = ['failure', 'timed_out', 'cancelled', 'action_required', 'success'];
+
+// Whether a run or job ended so that its failed jobs can be re-run.
+bool didFail(String? conclusion) => conclusion == 'failure' || conclusion == 'timed_out';
+
 class RunDetailState {
   RunDetailState(this._github, this.repo, this.run);
 
@@ -29,6 +35,8 @@ class RunDetailState {
   // Whether any job is queued or going, and whether any failed.
   final running = ValueNotifier<bool>(false);
   final failed = ValueNotifier<bool>(false);
+  // How the run ended, worked out from its jobs.
+  final conclusion = ValueNotifier<String?>(null);
   // Counts the reads, for an open log of a running job to read again.
   final reads = ValueNotifier<int>(0);
 
@@ -67,8 +75,18 @@ class RunDetailState {
     _jobs.removeWhere((id, _) => !ids.contains(id));
     if (!listEquals(ids, order.value)) order.value = ids;
     running.value = jobs.any((each) => each.status != 'completed');
-    failed.value = jobs.any((each) => each.conclusion == 'failure');
+    failed.value = jobs.any((each) => didFail(each.conclusion));
+    conclusion.value = _conclusionOf(jobs);
     if (!ids.contains(selected.value)) selected.value = _firstToShow(jobs);
+  }
+
+  // Never says success unless a job succeeded: skipped jobs alone make a skipped run.
+  static String? _conclusionOf(List<JobInfo> jobs) {
+    final ends = {for (final each in jobs) ?each.conclusion};
+    for (final each in _decisive) {
+      if (ends.contains(each)) return each;
+    }
+    return ends.length > 1 ? 'neutral' : ends.firstOrNull;
   }
 
   // Whether a read brought nothing new for a job; the steps are compared one by one.
@@ -85,7 +103,7 @@ class RunDetailState {
   // The failed job, else one still going, else the first.
   static int? _firstToShow(List<JobInfo> jobs) {
     if (jobs.isEmpty) return null;
-    final failed = jobs.where((each) => each.conclusion == 'failure');
+    final failed = jobs.where((each) => didFail(each.conclusion));
     if (failed.isNotEmpty) return failed.first.id;
     final going = jobs.where((each) => each.status != 'completed');
     return (going.isNotEmpty ? going.first : jobs.first).id;
@@ -93,7 +111,17 @@ class RunDetailState {
 
   void dispose() {
     _disposed = true;
-    for (final notifier in [order, reading, failure, offline, selected, running, failed, reads]) {
+    for (final notifier in [
+      order,
+      reading,
+      failure,
+      offline,
+      selected,
+      running,
+      failed,
+      conclusion,
+      reads,
+    ]) {
       notifier.dispose();
     }
     for (final job in _jobs.values) {

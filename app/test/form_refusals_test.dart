@@ -87,7 +87,7 @@ Future<void> _sweepSection(
   Future<void> Function()? act,
 }) => sweep(
   tester,
-  widths: _windowWidths,
+  leastDesktop: 640,
   open: () async {
     tester.view
       ..physicalSize = const Size(1440, 900)
@@ -113,11 +113,6 @@ Future<void> _sweepSection(
   },
   check: check,
 );
-
-// Up to 768 beside a sidebar, SettingsRow and AddRow don't stack yet at twice the text.
-// Asks for the platform at each width, as the sweep changes it.
-Iterable<double> get _windowWidths =>
-    sweepWidths.where((width) => touchPlatform ? width != 768 : width > 768);
 
 // Expects `words` once, below `above` and over `below`.
 void _expectBetween(WidgetTester tester, String words, {required Finder above, Finder? below}) {

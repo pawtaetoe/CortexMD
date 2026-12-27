@@ -17,18 +17,23 @@ class Skeleton extends StatelessWidget {
     final palette = Palette.of(context);
     return Semantics(
       label: label,
-      child: Column(
-        children: [
-          for (var at = 0; at < rows; at++)
-            Container(
-              height: lineHeight,
-              margin: const EdgeInsets.symmetric(vertical: Space.snug),
-              decoration: BoxDecoration(
-                color: palette.codeFill,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
+      // Never scrolls: a pane too short for the bars cuts them off.
+      child: SingleChildScrollView(
+        primary: false,
+        physics: const NeverScrollableScrollPhysics(),
+        child: Column(
+          children: [
+            for (var at = 0; at < rows; at++)
+              Container(
+                height: lineHeight,
+                margin: const EdgeInsets.symmetric(vertical: Space.snug),
+                decoration: BoxDecoration(
+                  color: palette.codeFill,
+                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

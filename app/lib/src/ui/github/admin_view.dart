@@ -14,6 +14,7 @@ import '../kit/flip_column.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
 import 'admin_access.dart';
@@ -62,6 +63,8 @@ class AdminView extends StatefulWidget {
 
 class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettings> {
   final _area = ValueNotifier(AdminArea.secrets);
+  // Keeps what is typed as a resize moves the areas from beside it to above it.
+  final _chosen = GlobalKey();
   var _unlocking = false;
 
   @override
@@ -92,56 +95,63 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final admin = loaded;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              widget.repo,
-              style: TextStyle(
-                fontSize: Font.title - 6,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.5,
-                color: palette.text,
+    final side = EdgeInsets.symmetric(horizontal: viewSide(context));
+    return ScrollAwayHeader(
+      header: Padding(
+        padding: side.copyWith(top: Space.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                widget.repo,
+                style: TextStyle(
+                  fontSize: Font.title - 6,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.5,
+                  color: palette.text,
+                ),
               ),
             ),
-          ),
-          if (admin?.login != null)
-            Text(
-              'Managing as ${admin!.login}',
-              style: TextStyle(fontSize: Font.small, color: palette.muted),
-            ),
-          const SizedBox(height: Space.lg),
-          LockBar(workspace: widget.workspace, repos: [widget.repo]),
-          ...loadState(context),
-          if (admin != null)
-            Expanded(
-              child: admin.token == 'none'
-                  ? _Gate(
-                      words: 'Add an admin token in Settings → Advanced to manage repositories.',
-                      action: 'Open Settings',
-                      onAction: widget.workspace.openSettings,
-                    )
-                  : admin.locked
-                  ? _Gate(
-                      words: 'Unlock to manage repositories. It stays unlocked for 5 minutes.',
-                      action: 'Unlock',
-                      busy: _unlocking,
-                      onAction: _unlock,
-                    )
-                  : _areas(context),
-            ),
-        ],
+            if (admin?.login != null)
+              Text(
+                'Managing as ${admin!.login}',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+            const SizedBox(height: Space.lg),
+            LockBar(workspace: widget.workspace, repos: [widget.repo]),
+            ...loadState(context),
+          ],
+        ),
+      ),
+      body: Padding(
+        padding: side,
+        child: admin == null
+            ? const SizedBox.shrink()
+            : admin.token == 'none'
+            ? _Gate(
+                words: 'Add an admin token in Settings → Advanced to manage repositories.',
+                action: 'Open Settings',
+                onAction: widget.workspace.openSettings,
+              )
+            : admin.locked
+            ? _Gate(
+                words: 'Unlock to manage repositories. It stays unlocked for 5 minutes.',
+                action: 'Unlock',
+                busy: _unlocking,
+                onAction: _unlock,
+              )
+            : LayoutBuilder(builder: _areas),
       ),
     );
   }
 
-  // The areas to pick from and the one chosen: a column beside it, or on a phone a strip above.
-  Widget _areas(BuildContext context) {
+  // The areas to pick from and the one chosen: a column beside it, or a strip above on a phone
+  // and where the column would leave the area too narrow to read.
+  Widget _areas(BuildContext context, BoxConstraints box) {
     final chosen = ValueListenableBuilder<AdminArea>(
+      key: _chosen,
       valueListenable: _area,
       builder: (context, area, _) => AnimatedSwitcher(
         duration: Motion.switchFor(context),
@@ -150,13 +160,17 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
         child: KeyedSubtree(key: ValueKey(area), child: _areaView(area)),
       ),
     );
-    if (isPhone(context)) {
+    final beside = box.maxWidth - _AreaList.width - Space.xl;
+    if (isPhone(context) || beside < ems(context, _leastAreaEms)) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _AreaStrip(area: _area),
           const SizedBox(height: Space.md),
-          Expanded(child: chosen),
+          // A short area stays under the strip.
+          Expanded(
+            child: Align(alignment: Alignment.topCenter, child: chosen),
+          ),
         ],
       );
     }
@@ -186,7 +200,10 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
   }
 }
 
-// A phone's areas: a strip that scrolls sideways.
+// The least width of an area beside the column that picks it.
+const _leastAreaEms = 20.0;
+
+// The areas where there is no room for a column: a strip that scrolls sideways.
 class _AreaStrip extends StatelessWidget {
   const _AreaStrip({required this.area});
 
@@ -211,51 +228,56 @@ class _AreaStrip extends StatelessWidget {
 class _AreaList extends StatelessWidget {
   const _AreaList({required this.area});
 
+  static const width = 180.0;
+
   final ValueNotifier<AdminArea> area;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    // Scrolls by itself in a window shorter than the column.
     return SizedBox(
-      width: 180,
-      child: ValueListenableBuilder<AdminArea>(
-        valueListenable: area,
-        builder: (context, chosen, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final each in AdminArea.values)
-              Semantics(
-                selected: each == chosen,
-                child: Pressable(
+      width: width,
+      child: SingleChildScrollView(
+        child: ValueListenableBuilder<AdminArea>(
+          valueListenable: area,
+          builder: (context, chosen, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final each in AdminArea.values)
+                Semantics(
                   selected: each == chosen,
-                  fill: each == chosen ? palette.selected : null,
-                  onPressed: () => area.value = each,
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-                  child: Row(
-                    children: [
-                      Icon(
-                        each.icon,
-                        size: 16,
-                        color: each == chosen ? palette.text : palette.muted,
-                      ),
-                      const SizedBox(width: Space.sm),
-                      Expanded(
-                        child: Text(
-                          each.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: Font.ui,
-                            fontWeight: each == chosen ? FontWeight.w600 : FontWeight.w400,
-                            color: palette.text,
+                  child: Pressable(
+                    selected: each == chosen,
+                    fill: each == chosen ? palette.selected : null,
+                    onPressed: () => area.value = each,
+                    padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+                    child: Row(
+                      children: [
+                        Icon(
+                          each.icon,
+                          size: 16,
+                          color: each == chosen ? palette.text : palette.muted,
+                        ),
+                        const SizedBox(width: Space.sm),
+                        Expanded(
+                          child: Text(
+                            each.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: Font.ui,
+                              fontWeight: each == chosen ? FontWeight.w600 : FontWeight.w400,
+                              color: palette.text,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -280,19 +302,21 @@ class _Gate extends StatelessWidget {
     final palette = Palette.of(context);
     return Align(
       alignment: const Alignment(0, -0.5),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.lock_outline, size: 28, color: palette.faint),
-          const SizedBox(height: Space.md),
-          Text(
-            words,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
-          ),
-          const SizedBox(height: Space.lg),
-          LabelButton(action, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
-        ],
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.lock_outline, size: 28, color: palette.faint),
+            const SizedBox(height: Space.md),
+            Text(
+              words,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
+            ),
+            const SizedBox(height: Space.lg),
+            LabelButton(action, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
+          ],
+        ),
       ),
     );
   }

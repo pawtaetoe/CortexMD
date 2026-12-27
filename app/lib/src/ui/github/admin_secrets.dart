@@ -191,8 +191,9 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
             SettingsRow(
               label: secret.name,
               detail: 'Updated ${isoDate(context, secret.updatedAt)}',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LockedButton(
                     'Replace…',
@@ -200,7 +201,6 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
                     repo: widget.repo,
                     onPressed: () => _replace(secret),
                   ),
-                  const SizedBox(width: Space.sm),
                   LockedButton(
                     'Delete…',
                     workspace: widget.workspace,
@@ -396,8 +396,9 @@ class _VariablesAreaState extends State<VariablesArea>
             SettingsRow(
               label: variable.name,
               detail: variable.value,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LabelButton(
                     'Edit',
@@ -406,7 +407,6 @@ class _VariablesAreaState extends State<VariablesArea>
                       _value.text = variable.value;
                     },
                   ),
-                  const SizedBox(width: Space.sm),
                   LockedButton(
                     'Delete…',
                     workspace: widget.workspace,

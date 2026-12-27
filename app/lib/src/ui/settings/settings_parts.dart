@@ -62,6 +62,9 @@ class SettingsSection extends StatelessWidget {
 class SettingsRow extends StatelessWidget {
   const SettingsRow({super.key, required this.label, required this.child, this.detail});
 
+  // The narrowest row, in ems of its text, that keeps the control beside its words.
+  static const _sideBySideEms = 36.0;
+
   final String label;
   final String? detail;
   final Widget child;
@@ -83,32 +86,34 @@ class SettingsRow extends StatelessWidget {
           ),
       ],
     );
-    // A phone stacks the control under its words, so the explanation keeps the full width.
-    final row = isPhone(context)
-        ? Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                words,
-                const SizedBox(height: Space.sm),
-                Align(alignment: Alignment.centerLeft, child: child),
-              ],
-            ),
-          )
-        : Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Row(
-              children: [
-                Expanded(child: words),
-                const SizedBox(width: Space.md),
-                child,
-              ],
-            ),
-          );
+    // A phone and a row too narrow for both stack the control under its words, so the
+    // explanation keeps the full width. A lone switch or box always fits beside them.
+    final small = child is AppSwitch || child is AppCheckbox;
+    final least = small ? 0.0 : ems(context, _sideBySideEms);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: LayoutBuilder(
+        builder: (context, box) => isPhone(context) || box.maxWidth < least
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  words,
+                  const SizedBox(height: Space.sm),
+                  Align(alignment: Alignment.centerLeft, child: child),
+                ],
+              )
+            : Row(
+                children: [
+                  Expanded(child: words),
+                  const SizedBox(width: Space.md),
+                  child,
+                ],
+              ),
+      ),
+    );
     // A lone switch, box or value is read out once, with its name. Rows of several
     // controls, like a strip of choices, keep a node for each.
-    final single = child is AppSwitch || child is AppCheckbox || child is SettingsValue;
+    final single = small || child is SettingsValue;
     return single ? MergeSemantics(child: row) : row;
   }
 }
@@ -231,31 +236,36 @@ class SettingsField extends StatelessWidget {
   }
 }
 
-// Fields side by side with their button at the end, for adding a row; on a phone, one under
-// the other, each across the width.
+// Fields side by side with their button at the end, for adding a row; on a phone and in a
+// narrow area, one under the other, each across the width.
 class AddRow extends StatelessWidget {
   const AddRow({super.key, required this.children});
 
-  // The fields may be wrapped in Expanded to share a row's width; a phone's column drops that.
+  // The fields may be wrapped in Expanded to share a row's width; a column drops that.
   final List<Widget> children;
 
+  // The narrowest row, in ems of its text, that keeps the fields side by side.
+  static const _sideBySideEms = 28.0;
+
   @override
-  Widget build(BuildContext context) {
-    final phone = isPhone(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.lg),
-      child: Flex(
-        direction: phone ? Axis.vertical : Axis.horizontal,
-        crossAxisAlignment: phone ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
-        children: [
-          for (final (at, child) in children.indexed) ...[
-            if (at > 0) SizedBox(width: phone ? 0 : Space.sm, height: phone ? Space.sm : 0),
-            phone && child is Expanded ? child.child : child,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: Space.lg),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final stacked = isPhone(context) || box.maxWidth < ems(context, _sideBySideEms);
+        return Flex(
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
+          children: [
+            for (final (at, child) in children.indexed) ...[
+              if (at > 0) SizedBox(width: stacked ? 0 : Space.sm, height: stacked ? Space.sm : 0),
+              stacked && child is Expanded ? child.child : child,
+            ],
           ],
-        ],
-      ),
-    );
-  }
+        );
+      },
+    ),
+  );
 }
 
 // Shown under a new password; the server's own rule says when one is refused.

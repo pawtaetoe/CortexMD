@@ -14,6 +14,7 @@ import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'branch_actions.dart';
 import 'github_words.dart';
+import 'issue_parts.dart';
 import 'lock_parts.dart';
 import 'lock_scope.dart';
 import 'new_pull_dialog.dart';
@@ -174,86 +175,92 @@ class BranchRow extends StatelessWidget {
           children: [
             Icon(Icons.account_tree_outlined, size: 16, color: palette.muted),
             const SizedBox(width: Space.sm),
+            // The actions go under the branch where they don't fit beside it.
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: Space.sm,
+                runSpacing: Space.xs,
                 children: [
-                  Text(
-                    branch.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Font.ui + 1,
-                      fontWeight: branch.isDefault ? FontWeight.w600 : FontWeight.w400,
-                      color: palette.text,
-                    ),
-                  ),
-                  const SizedBox(height: Space.xs),
-                  Wrap(
-                    spacing: Space.xs,
-                    runSpacing: Space.xs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (branch.isDefault)
-                        const StatusChip(icon: Icons.star_outline, text: 'Default'),
-                      if (branch.protected)
-                        const StatusChip(icon: Icons.lock_outline, text: 'Protected'),
-                      if (_distance case final distance?)
-                        StatusChip(icon: Icons.swap_vert, text: distance),
-                      Text(
-                        'Last commit $sha, ${agoWords(branch.committedAt, DateTime.now())}',
-                        style: detail,
+                      RowTitle(
+                        branch.name,
+                        weight: branch.isDefault ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                      const SizedBox(height: Space.xs),
+                      Wrap(
+                        spacing: Space.xs,
+                        runSpacing: Space.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (branch.isDefault)
+                            const StatusChip(icon: Icons.star_outline, text: 'Default'),
+                          if (branch.protected)
+                            const StatusChip(icon: Icons.lock_outline, text: 'Protected'),
+                          if (_distance case final distance?)
+                            StatusChip(icon: Icons.swap_vert, text: distance),
+                          Text(
+                            'Last commit $sha, ${agoWords(branch.committedAt, DateTime.now())}',
+                            style: detail,
+                          ),
+                        ],
                       ),
                     ],
                   ),
+                  if (open != null || onNewPull != null || onDelete != null)
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: Space.xs,
+                      children: [
+                        if (open != null)
+                          Pressable(
+                            label: 'Open pull request ${open.title}',
+                            onPressed: () => onOpenPull(open),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.call_split, size: 15, color: palette.accent),
+                                const SizedBox(width: Space.xs),
+                                Flexible(
+                                  child: ExcludeSemantics(
+                                    child: Text(
+                                      'Pull request ${issueNumber(open.pull)}',
+                                      style: TextStyle(fontSize: Font.ui, color: palette.accent),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (onNewPull != null)
+                          LockedPressable(
+                            workspace: workspace,
+                            repo: branch.repo,
+                            label: 'New pull request from ${branch.name}',
+                            onPressed: onNewPull,
+                            child: ExcludeSemantics(
+                              child: Text(
+                                'New pull request',
+                                style: TextStyle(fontSize: Font.ui, color: palette.accentText),
+                              ),
+                            ),
+                          ),
+                        if (onDelete != null)
+                          LockedPressable(
+                            workspace: workspace,
+                            repo: branch.repo,
+                            label: 'Delete branch ${branch.name}',
+                            onPressed: onDelete,
+                            child: Icon(Icons.delete_outline, size: 18, color: palette.muted),
+                          ),
+                      ],
+                    ),
                 ],
               ),
             ),
-            if (open != null) ...[
-              const SizedBox(width: Space.sm),
-              Pressable(
-                label: 'Open pull request ${open.title}',
-                onPressed: () => onOpenPull(open),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.call_split, size: 15, color: palette.accent),
-                    const SizedBox(width: Space.xs),
-                    ExcludeSemantics(
-                      child: Text(
-                        'Pull request ${issueNumber(open.pull)}',
-                        style: TextStyle(fontSize: Font.ui, color: palette.accent),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (onNewPull != null) ...[
-              const SizedBox(width: Space.sm),
-              LockedPressable(
-                workspace: workspace,
-                repo: branch.repo,
-                label: 'New pull request from ${branch.name}',
-                onPressed: onNewPull,
-                child: ExcludeSemantics(
-                  child: Text(
-                    'New pull request',
-                    style: TextStyle(fontSize: Font.ui, color: palette.accentText),
-                  ),
-                ),
-              ),
-            ],
-            if (onDelete != null) ...[
-              const SizedBox(width: Space.xs),
-              LockedPressable(
-                workspace: workspace,
-                repo: branch.repo,
-                label: 'Delete branch ${branch.name}',
-                onPressed: onDelete,
-                child: Icon(Icons.delete_outline, size: 18, color: palette.muted),
-              ),
-            ],
           ],
         ),
       ),

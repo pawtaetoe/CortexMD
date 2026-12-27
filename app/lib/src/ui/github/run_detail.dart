@@ -1,8 +1,9 @@
 // One CI run in a tab of its own (Phase D): its jobs on the left, the chosen job's steps and
-// log on the right, stacked on a phone. The failed job is chosen and its failed step open.
+// log on the right, stacked where both don't fit. The failed job is chosen and its failed step open.
 // Re-run all, Re-run failed and Cancel use the everyday token. A running run reads again every
 // 5 s, only while this tab shows and the window is in front.
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -14,6 +15,7 @@ import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
 import '../kit/selector.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -23,6 +25,10 @@ import 'lock_parts.dart';
 import 'log_view.dart';
 import 'run_parts.dart';
 import 'section_parts.dart';
+
+const _jobsWidth = 280.0;
+// The least width of a job's log beside the jobs; under it, as on a phone, the jobs go above.
+const _leastLogEms = 20.0;
 
 class RunDetailView extends StatefulWidget {
   const RunDetailView({
@@ -46,6 +52,8 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
   late final _state = RunDetailState(widget.workspace.backend.github, widget.repo, widget.run);
   Timer? _poll;
   var _inFront = true;
+  // Keeps the log as a resize moves it from beside the jobs to under them.
+  final _pane = GlobalKey();
   // The action in flight, to show it working and keep it from being pressed twice.
   String? _acting;
 
@@ -170,77 +178,91 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
     final phone = isPhone(context);
     final jobs = _JobList(state: _state);
     final job = ValueListenableBuilder<int?>(
+      key: _pane,
       valueListenable: _state.selected,
       builder: (context, id, _) => id == null
           ? const SizedBox.shrink()
           : _JobPane(key: ValueKey(id), workspace: widget.workspace, state: _state, id: id),
     );
-    return Padding(
-      padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              '${widget.workflow ?? 'Run'} #${widget.run}',
-              style: TextStyle(
-                fontSize: Font.title - 6,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.5,
-                color: palette.text,
-              ),
-            ),
-          ),
-          const SizedBox(height: Space.xs),
-          Row(
-            children: [
-              _RunChip(state: _state),
-              const SizedBox(width: Space.sm),
-              Flexible(
-                child: Text(
-                  widget.repo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.body, color: palette.muted),
+    final side = EdgeInsets.symmetric(horizontal: viewSide(context));
+    return ScrollAwayHeader(
+      always: phone,
+      header: Padding(
+        padding: side.copyWith(top: Space.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                '${widget.workflow ?? 'Run'} #${widget.run}',
+                style: TextStyle(
+                  fontSize: Font.title - 6,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.5,
+                  color: palette.text,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: Space.md),
-          LockBar(workspace: widget.workspace, repos: [widget.repo]),
-          _actions(),
-          const SizedBox(height: Space.md),
-          Expanded(
-            child: ListenableBuilder(
-              listenable: Listenable.merge([_state.reading, _state.failure, _state.order]),
-              builder: (context, _) {
-                if (_state.reading.value) {
-                  return const Skeleton(label: 'Reading the run');
-                }
-                final failure = _state.failure.value;
-                if (failure != null && _state.order.value.isEmpty) {
-                  return EmptyNotice(
-                    words: failure,
-                    icon: Icons.play_circle_outline,
-                    action: 'Try again',
-                    onAction: _state.read,
-                  );
-                }
-                if (_state.order.value.isEmpty) {
-                  return const EmptyNotice(
-                    words: 'This run has no jobs yet.',
-                    icon: Icons.play_circle_outline,
-                    action: null,
-                    onAction: _noop,
-                  );
-                }
-                return phone
+            ),
+            const SizedBox(height: Space.xs),
+            Row(
+              children: [
+                _RunChip(state: _state),
+                const SizedBox(width: Space.sm),
+                Flexible(
+                  child: Text(
+                    widget.repo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: Font.body, color: palette.muted),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.md),
+            LockBar(workspace: widget.workspace, repos: [widget.repo]),
+            _actions(),
+            const SizedBox(height: Space.md),
+          ],
+        ),
+      ),
+      body: Padding(
+        padding: side,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_state.reading, _state.failure, _state.order]),
+          builder: (context, _) {
+            if (_state.reading.value) {
+              return const Skeleton(label: 'Reading the run');
+            }
+            final failure = _state.failure.value;
+            if (failure != null && _state.order.value.isEmpty) {
+              return EmptyNotice(
+                words: failure,
+                icon: Icons.play_circle_outline,
+                action: 'Try again',
+                onAction: _state.read,
+              );
+            }
+            if (_state.order.value.isEmpty) {
+              return const EmptyNotice(
+                words: 'This run has no jobs yet.',
+                icon: Icons.play_circle_outline,
+                action: null,
+                onAction: _noop,
+              );
+            }
+            return LayoutBuilder(
+              builder: (context, box) {
+                final beside = box.maxWidth - _jobsWidth - Space.lg;
+                return phone || beside < ems(context, _leastLogEms)
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          // The log keeps most of a short window.
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 180),
+                            constraints: BoxConstraints(
+                              maxHeight: math.min(180, box.maxHeight / 3),
+                            ),
                             child: jobs,
                           ),
                           const SizedBox(height: Space.sm),
@@ -250,15 +272,15 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
                     : Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SizedBox(width: 280, child: jobs),
+                          SizedBox(width: _jobsWidth, child: jobs),
                           const SizedBox(width: Space.lg),
                           Expanded(child: job),
                         ],
                       );
               },
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -293,6 +315,8 @@ class _JobList extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<List<int>>(
     valueListenable: state.order,
     builder: (context, ids, _) => ListView(
+      // Above the log it takes only the height its jobs need.
+      shrinkWrap: true,
       children: [for (final id in ids) _JobTile(key: ValueKey(id), state: state, id: id)],
     ),
   );
@@ -369,10 +393,10 @@ class _JobPane extends StatelessWidget {
         border: Border.all(color: palette.border),
       ),
       padding: const EdgeInsets.all(Space.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ValueListenableBuilder<JobInfo>(
+      child: ScrollAwayHeader(
+        header: Padding(
+          padding: const EdgeInsets.only(bottom: Space.sm),
+          child: ValueListenableBuilder<JobInfo>(
             valueListenable: listenable,
             builder: (context, job, _) => Wrap(
               spacing: Space.sm,
@@ -394,16 +418,8 @@ class _JobPane extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: Space.sm),
-          Expanded(
-            child: LogView(
-              workspace: workspace,
-              repo: state.repo,
-              job: listenable,
-              reads: state.reads,
-            ),
-          ),
-        ],
+        ),
+        body: LogView(workspace: workspace, repo: state.repo, job: listenable, reads: state.reads),
       ),
     );
   }

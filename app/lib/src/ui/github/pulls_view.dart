@@ -69,7 +69,18 @@ class _PullsViewState extends State<PullsView> {
         ),
         RefreshButton(refresh: _pulls.refresh),
       ],
-      lock: SectionLockBar(workspace: widget.workspace, scope: _pulls.scope),
+      lock: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionLockBar(workspace: widget.workspace, scope: _pulls.scope),
+          PushedBanner(
+            branches: _pulls.pushed,
+            onCreate: _createPull,
+            onEdit: _newPull,
+            onDismiss: _pulls.dismissPushed,
+          ),
+        ],
+      ),
       options: Align(
         alignment: Alignment.centerLeft,
         child: ValueListenableBuilder<String>(
@@ -84,31 +95,21 @@ class _PullsViewState extends State<PullsView> {
             },
             chosen: state,
             onChosen: _pulls.showState,
+            scrolls: true,
           ),
         ),
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PushedBanner(
-            branches: _pulls.pushed,
-            onCreate: _createPull,
-            onEdit: _newPull,
-            onDismiss: _pulls.dismissPushed,
-          ),
-          Expanded(
-            child: ListWithDetail(
-              selected: _pulls.selected,
-              list: listing,
-              detail: (selected) => PullDetailPane(
-                key: ValueKey(selected),
-                workspace: widget.workspace,
-                pulls: _pulls,
-                pull: selected,
-              ),
-            ),
-          ),
-        ],
+      body: ListWithDetail(
+        selected: _pulls.selected,
+        list: listing,
+        // Wide enough for a diff.
+        detailWidth: 560,
+        detail: (selected) => PullDetailPane(
+          key: ValueKey(selected),
+          workspace: widget.workspace,
+          pulls: _pulls,
+          pull: selected,
+        ),
       ),
     );
   }

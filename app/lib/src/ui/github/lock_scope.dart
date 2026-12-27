@@ -157,14 +157,26 @@ class ReadOnlyNote extends StatefulWidget {
 }
 
 class _ReadOnlyNoteState extends State<ReadOnlyNote> with RunsBusy<ReadOnlyNote> {
+  final _button = FocusNode(debugLabel: 'Unlock');
+
+  @override
+  void dispose() {
+    _button.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(ReadOnlyNote old) {
     super.didUpdateWidget(old);
     if (old.repo != widget.repo) failure = null;
   }
 
-  Future<void> _unlock(String repo) =>
-      runBusy(() => widget.workspace.repoLocks.unlock(repo), doing: 'unlock $repo');
+  Future<void> _unlock(String repo) async {
+    await runBusy(() => widget.workspace.repoLocks.unlock(repo), doing: 'unlock $repo');
+    // The button goes once it worked. Its focus goes back to the field before it, as Cancel is
+    // next and a second Enter there would lose what was typed.
+    if (mounted && failure == null && _button.hasFocus) _button.previousFocus();
+  }
 
   @override
   Widget build(BuildContext context) => WhenEditable(
@@ -198,7 +210,12 @@ class _ReadOnlyNoteState extends State<ReadOnlyNote> with RunsBusy<ReadOnlyNote>
                 style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
               ),
             ),
-            LabelButton('Unlock for 30 min', busy: busy, onPressed: () => _unlock(repo)),
+            LabelButton(
+              'Unlock for 30 min',
+              busy: busy,
+              focusNode: _button,
+              onPressed: () => _unlock(repo),
+            ),
           ],
         ),
         if (failure case final failure?) FailureLine(failure),

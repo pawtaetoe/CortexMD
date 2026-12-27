@@ -101,7 +101,7 @@ class _FolderViewState extends State<FolderView> {
       child: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(side, 56, side, 0),
+            padding: EdgeInsets.fromLTRB(side, pageTopRoom(context), side, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

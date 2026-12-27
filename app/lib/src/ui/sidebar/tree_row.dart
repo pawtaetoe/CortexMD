@@ -15,6 +15,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../kit/cut_text.dart';
 import '../kit/flip.dart';
+import '../kit/focus_area.dart';
 import '../kit/held_draggable.dart';
 import '../keys.dart';
 import '../layout.dart';

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../../ui/layout.dart';
 import '../../ui/kit/app_progress.dart';
+import '../../ui/kit/focus_area.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
@@ -29,8 +30,8 @@ import 'threads_panel.dart';
 
 // How near an edge a drag starts the page scrolling, and its fastest step per frame.
 const _edge = 56.0;
-// The page's top margin where the page tools are small.
-const _pageTop = 36.0;
+// A phone's margin above the header's save line; elsewhere the page's header bar is there.
+const _phoneTop = 36.0;
 const _fastest = 18.0;
 // The space under the last line that a click puts the caret at its end from.
 const _belowLines = 120.0;
@@ -71,6 +72,7 @@ class _EditorViewState extends State<EditorView> {
     _editor
       ..revealIndex = _reveal
       ..edgeScroll = _edgeScroll
+      ..focusPastText = _focusPastText
       ..keyHandler = (handle, event) => editorKey(_editor, handle, event);
   }
 
@@ -94,6 +96,26 @@ class _EditorViewState extends State<EditorView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _editor.handleOf(id) != null) _editor.reveal(id);
     });
+  }
+
+  // Moves the focus to the first control after the page's lines, or the last before them. The
+  // lines are left out of the Tab order meanwhile, so none is stopped at or scrolled to.
+  void _focusPastText({required bool backward}) {
+    final inLines = [
+      for (final node in _editor.blocksFocus.traversalDescendants)
+        if (node.context?.findAncestorWidgetOfExactType<LineRow>() != null) node,
+    ];
+    final from = inLines.firstOrNull;
+    if (from == null) return;
+    for (final node in inLines) {
+      node.skipTraversal = true;
+    }
+    // The move starts at a line and takes the focus on at once, before the line gets it.
+    from.requestFocus();
+    backward ? from.previousFocus() : from.nextFocus();
+    for (final node in inLines) {
+      node.skipTraversal = false;
+    }
   }
 
   // A drag at `global` (null: it ended); each frame it stays near an edge the page scrolls,
@@ -213,10 +235,6 @@ class _EditorViewState extends State<EditorView> {
                     gutter + Space.xs,
                     double.infinity,
                   );
-            // The header's save line takes the top 20 of the page's usual 56. On a tablet the
-            // page tools' row, a finger tall under its inset, reaches further, so the page
-            // starts below it and keeps the save line's Retry in reach.
-            final top = phone ? _pageTop : math.max(_pageTop, Space.sm + minHit(context));
             return ListView.custom(
               controller: _scroll,
               // Each row's block handle (and fold caret) stands in the left margin, its
@@ -224,7 +242,7 @@ class _EditorViewState extends State<EditorView> {
               // finger's margin, so it is the margin.
               padding: EdgeInsets.fromLTRB(
                 side - gutter,
-                top,
+                phone ? _phoneTop : 0,
                 phone ? 0 : side - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
@@ -259,11 +277,15 @@ class _EditorViewState extends State<EditorView> {
       },
     );
     list = NotificationListener<ScrollNotification>(onNotification: _scrolled, child: list);
-    // Blocks selected with Esc hold the focus here, around the rows, for their keys.
-    list = Focus(
-      focusNode: _editor.blocksFocus,
-      onKeyEvent: (_, event) => blocksKey(_editor, event),
-      child: list,
+    // Blocks selected with Esc hold the focus here, around the rows, for their keys. Tab goes
+    // through the whole list, then to the comments over it.
+    list = FocusArea(
+      child: Focus(
+        focusNode: _editor.blocksFocus,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => blocksKey(_editor, event),
+        child: list,
+      ),
     );
     final files = widget.files;
     // Widget tests have no OS drop destination to attach to.

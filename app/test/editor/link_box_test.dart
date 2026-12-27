@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
+import 'package:cortexmd/src/editor/widgets/floating_menu.dart';
 import 'package:cortexmd/src/editor/widgets/panel_editors.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
@@ -130,6 +131,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(_field, findsNothing);
       expect(_links(editor), {'guide': _docs});
+    });
+
+    testWidgets('its field is one stop for Shift+Tab, with none empty before it', (tester) async {
+      final (editor, _) = await openPage(tester, _page());
+      await _openBox(tester, editor, 9, 14);
+      BuildContext focused() => FocusManager.instance.primaryFocus!.context!;
+      expect(focused().findAncestorWidgetOfExactType<TextField>(), isNotNull);
+      await press(tester, LogicalKeyboardKey.tab, shift: true);
+      expect(focused().findAncestorWidgetOfExactType<MenuCard>(), isNull);
     });
   });
 

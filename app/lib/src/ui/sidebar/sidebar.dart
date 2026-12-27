@@ -14,6 +14,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
 import '../layout.dart';
+import '../kit/focus_area.dart';
 import '../kit/motion.dart';
 import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
@@ -164,8 +165,10 @@ class _Foot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _footShare),
-    child: SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    child: FocusArea(
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      ),
     ),
   );
 }

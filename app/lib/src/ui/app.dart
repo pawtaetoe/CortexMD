@@ -12,6 +12,7 @@ import '../state/updates.dart';
 import '../state/workspace.dart';
 import 'close_guard.dart';
 import 'kit/app_progress.dart';
+import 'kit/focus_area.dart';
 import 'kit/motion.dart';
 import 'kit/notice_layer.dart';
 import 'layout.dart';
@@ -103,12 +104,13 @@ class _CortexMdAppState extends State<CortexMdApp> {
       theme: _theme(Palette.light, Brightness.light),
       darkTheme: _theme(Palette.dark, Brightness.dark),
       // Above the navigator, so dialogs and overlays take the chosen theme too, and the
-      // notices show over their backdrops.
+      // notices show over their backdrops. The navigator takes the area's way of moving the
+      // focus, so dialogs scroll to what Tab reaches too.
       builder: (context, child) {
         final hosted = NoticeHost(
           notices: workspace?.notices,
           importing: workspace?.notionProgress,
-          child: child!,
+          child: FocusArea(child: child!),
         );
         return chosen == null ? hosted : Themed(theme: chosen, child: hosted);
       },

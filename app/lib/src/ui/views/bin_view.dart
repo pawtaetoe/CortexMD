@@ -31,8 +31,22 @@ class _BinViewState extends State<BinView> {
   // Items restored or deleted while shown; they leave the list at once.
   final _gone = <int>{};
   final _busy = <int>{};
+  // The items shown, newest first.
+  var _listed = const <BinEntry>[];
+  // Each item's Restore and Delete forever, so the focus can go on to the next row's.
+  final _buttons = <int, _RowButtons>{};
 
   Workspace get _workspace => widget.workspace;
+
+  _RowButtons _buttonsOf(BinEntry item) => _buttons.putIfAbsent(item.id, _RowButtons.new);
+
+  @override
+  void dispose() {
+    for (final buttons in _buttons.values) {
+      buttons.dispose();
+    }
+    super.dispose();
+  }
 
   Future<List<BinEntry>> _read() => _workspace.backend.bin(widget.side);
 
@@ -49,10 +63,31 @@ class _BinViewState extends State<BinView> {
 
   Future<void> _restore(BinEntry item) async {
     setState(() => _busy.add(item.id));
-    final done = await _workspace.restoreFromBin(widget.side, item);
-    if (mounted) {
-      setState(() => done ? _gone.add(item.id) : _busy.remove(item.id));
+    _answered(item, done: await _workspace.restoreFromBin(widget.side, item));
+  }
+
+  // Takes the item's row out when `done`, else gives its buttons back.
+  void _answered(BinEntry item, {required bool done}) {
+    if (!mounted) return;
+    if (done) _passFocusOn(item);
+    setState(() => done ? _gone.add(item.id) : _busy.remove(item.id));
+  }
+
+  // Before the item's row goes: the focus it has goes to the same button of the next row, else
+  // of the one before, else to the control before the list.
+  void _passFocusOn(BinEntry item) {
+    final from = _buttonsOf(item);
+    if (!from.restore.hasFocus && !from.forget.hasFocus) return;
+    final at = _listed.indexWhere((each) => each.id == item.id);
+    final near = _listed.elementAtOrNull(at + 1) ?? (at > 0 ? _listed[at - 1] : null);
+    if (near == null) {
+      from.restore
+        ..requestFocus()
+        ..previousFocus();
+      return;
     }
+    final to = _buttonsOf(near);
+    (from.restore.hasFocus ? to.restore : to.forget).requestFocus();
   }
 
   Future<void> _forget(BinEntry item) async {
@@ -66,10 +101,7 @@ class _BinViewState extends State<BinView> {
     );
     if (!sure || !mounted) return;
     setState(() => _busy.add(item.id));
-    final done = await _workspace.deleteForever(widget.side, item);
-    if (mounted) {
-      setState(() => done ? _gone.add(item.id) : _busy.remove(item.id));
-    }
+    _answered(item, done: await _workspace.deleteForever(widget.side, item));
   }
 
   // The sides that have a Bin: Local, Server and the spaces.
@@ -126,7 +158,10 @@ class _BinViewState extends State<BinView> {
       ];
     }
     if (!snapshot.hasData) return const [];
-    final items = snapshot.data!.where((item) => !_gone.contains(item.id)).toList();
+    final items = _listed = [
+      for (final item in snapshot.data!)
+        if (!_gone.contains(item.id)) item,
+    ];
     if (items.isEmpty) {
       return [
         Text('The Bin is empty. Deleted pages wait here for 30 days.', style: viewWords(palette)),
@@ -143,10 +178,22 @@ class _BinViewState extends State<BinView> {
           key: ValueKey(item.id),
           item: item,
           busy: _busy.contains(item.id),
+          buttons: _buttonsOf(item),
           onRestore: () => _restore(item),
           onForget: () => _forget(item),
         ),
     ];
+  }
+}
+
+// The focus of a row's two buttons.
+class _RowButtons {
+  final restore = FocusNode(debugLabel: 'Restore');
+  final forget = FocusNode(debugLabel: 'Delete forever');
+
+  void dispose() {
+    restore.dispose();
+    forget.dispose();
   }
 }
 
@@ -155,12 +202,14 @@ class _BinRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.busy,
+    required this.buttons,
     required this.onRestore,
     required this.onForget,
   });
 
   final BinEntry item;
   final bool busy;
+  final _RowButtons buttons;
   final VoidCallback onRestore;
   final VoidCallback onForget;
 
@@ -206,9 +255,10 @@ class _BinRow extends StatelessWidget {
             runSpacing: Space.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              LabelButton('Restore', busy: busy, onPressed: onRestore),
+              LabelButton('Restore', busy: busy, focusNode: buttons.restore, onPressed: onRestore),
               Pressable(
                 label: 'Delete forever',
+                focusNode: buttons.forget,
                 onPressed: busy ? null : onForget,
                 padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
                 child: Text(

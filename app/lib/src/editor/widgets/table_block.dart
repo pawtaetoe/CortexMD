@@ -1,6 +1,6 @@
 // An editable table: cells show their text with its marks and links; a click edits one
 // in place. Tab and Shift+Tab move between cells (Tab past the last adds a row), Enter
-// goes down a row, Esc stops editing, Ctrl+/ (⌘/) opens the block menu with the cell's Row
+// goes down a row, Esc selects the table, Ctrl+/ (⌘/) opens the block menu with the cell's Row
 // and Column. A cell's menu inserts, duplicates, clears and deletes rows and columns; the
 // bars along the bottom and right add one, or several when dragged. A column's right border drags to set
 // its width, kept as md-codec keeps widths. Each change is an undoable edit.
@@ -20,6 +20,7 @@ import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';
 import '../model/table_ops.dart';
+import 'line_hint.dart';
 import 'web_pictures.dart';
 
 part 'table_bars.dart';
@@ -140,8 +141,9 @@ class _TableBlockState extends State<TableBlock> {
         _step(shift ? -1 : 1);
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter when !shift:
         _step(columnCount(widget.node));
+      // The table is selected whole, as a line's block is, so Tab can leave it.
       case LogicalKeyboardKey.escape:
-        _focus.unfocus();
+        _editor.selectBlock(widget.lineId);
       // The block menu, with this cell's Row and Column.
       case LogicalKeyboardKey.slash when commandHeld:
         final (row, column) = _editing!;
@@ -347,14 +349,17 @@ class _TableBlockState extends State<TableBlock> {
     final editing = _editing == (row, column);
     final Widget content;
     if (editing) {
-      content = TextField(
-        controller: _text,
-        focusNode: _focus,
-        maxLines: null,
-        style: shown,
-        cursorColor: palette.text,
-        decoration: const InputDecoration.collapsed(hintText: null),
-        onChanged: _typed,
+      content = LeaveTextHint(
+        focus: _focus,
+        child: TextField(
+          controller: _text,
+          focusNode: _focus,
+          maxLines: null,
+          style: shown,
+          cursorColor: palette.text,
+          decoration: const InputDecoration.collapsed(hintText: null),
+          onChanged: _typed,
+        ),
       );
     } else {
       final inline = Inline.fromJson(cellContent(widget.node, row, column));

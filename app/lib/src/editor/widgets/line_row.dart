@@ -276,7 +276,7 @@ class LineBody extends StatelessWidget {
         selected: handle.selected,
       );
     }
-    final editable = gestures.buildGestureDetector(
+    final line = gestures.buildGestureDetector(
       behavior: HitTestBehavior.translucent,
       child: MouseRegion(
         cursor: SystemMouseCursors.text,
@@ -308,6 +308,7 @@ class LineBody extends StatelessWidget {
         ),
       ),
     );
+    final editable = editor.editable ? LeaveTextHint(focus: handle.focusNode!, child: line) : line;
     final text = switch (shape.kind) {
       LineKind.code => CodeBox(
         text: '',

@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, text};
 use vault_core::{
     Actor, ActorKind, DirectTransport, HeldAnswer, MANY_PAGES, SyncReport, Vault, server_went_back,
+    unsent_files,
 };
 
 fn copy_folder(from: &Path, to: &Path) {
@@ -156,6 +157,33 @@ fn removed_pages_leave_every_device_as_the_restored_server() {
     }
 }
 
+// Each page takes the name of the next, and the last name is taken there meanwhile.
+#[test]
+fn renames_refused_in_a_row_dont_look_like_a_restored_server() {
+    let mut cluster = Cluster::new(2);
+    for (at, body) in [("b.md", "b\n"), ("a.md", "a\n")] {
+        put(cluster.device(0), at, body);
+        cluster.settle();
+    }
+    put(cluster.device(0), "c.md", "c\n");
+    cluster.sync(0);
+    for (from, to) in [("a.md", "c.md"), ("b.md", "a.md")] {
+        let device = cluster.device(1);
+        let current = rev(device, from);
+        device
+            .move_note(&path(from), &path(to), &current, &human())
+            .unwrap();
+    }
+    assert!(!cluster.sync(1).went_back);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    for body in ["a\n", "b\n", "c\n"] {
+        let kept = |file: &Vec<u8>| String::from_utf8_lossy(file).contains(body);
+        assert!(server.values().any(kept), "{body}");
+    }
+}
+
 #[test]
 fn an_empty_server_removes_nothing_until_the_answer() {
     for answered in [HeldAnswer::Keep, HeldAnswer::Remove] {
@@ -223,6 +251,66 @@ fn a_question_outlives_a_server_that_caught_up() {
         cluster.sync(0);
     }
     assert_eq!(held(&cluster.sync(1)), ["after.md", "plan.md"]);
+}
+
+// A deletion leaves no file to compare with the server's log.
+#[test]
+fn a_restored_server_that_caught_up_is_noticed_after_a_deletion() {
+    let backup = tempfile::tempdir().unwrap().keep().join("vault");
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "v1\n");
+    cluster.settle();
+    back_up(&mut cluster, &backup);
+    put(cluster.device(1), "plan.md", "v2\n");
+    put(cluster.device(1), "after.md", "written after the backup\n");
+    put(cluster.device(1), "draft.md", "draft\n");
+    cluster.sync(1);
+    delete(cluster.device(1), "draft.md");
+    cluster.sync(1);
+    // Asked again with the deletion as the newest change, it sees nothing wrong.
+    for _ in 0..3 {
+        assert!(!cluster.sync(1).went_back);
+    }
+    swap_server(&mut cluster, || open(&backup));
+    for n in 0..12 {
+        put(cluster.device(0), &page(n), "later\n");
+        cluster.sync(0);
+    }
+    let report = cluster.sync(1);
+    assert!(report.went_back);
+    assert_eq!(held(&report), ["after.md", "plan.md"]);
+}
+
+fn unsent(cluster: &mut Cluster, n: usize) -> usize {
+    unsent_files(cluster.device(n).root()).unwrap().len()
+}
+
+// They may be the only copies left, so leaving this device's copy behind asks about them.
+#[test]
+fn held_pages_count_as_unsent_until_the_answer_is_carried_out() {
+    for lost in [true, false] {
+        for answered in [HeldAnswer::Keep, HeldAnswer::Remove] {
+            let mut cluster = synced(2, MANY_PAGES);
+            assert_eq!(unsent(&mut cluster, 1), 0);
+            match lost {
+                true => empty_server(&mut cluster),
+                false => {
+                    delete_pages(cluster.device(0), MANY_PAGES);
+                    cluster.sync(0);
+                }
+            }
+            let report = cluster.sync(1);
+            assert_eq!(unsent(&mut cluster, 1), MANY_PAGES, "{lost}");
+            answer(&mut cluster, 1, &report, answered);
+            let left = match answered {
+                HeldAnswer::Keep => MANY_PAGES,
+                HeldAnswer::Remove => 0,
+            };
+            assert_eq!(unsent(&mut cluster, 1), left, "{lost}");
+            cluster.settle();
+            assert_eq!(unsent(&mut cluster, 1), 0, "{lost}");
+        }
+    }
 }
 
 #[test]

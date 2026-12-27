@@ -17,7 +17,7 @@ use crate::store::writer::Change;
 pub use crate::sync::client::removals::{Held, HeldAnswer, MANY_PAGES, server_went_back};
 use crate::sync::client::removals::{Latest, latest, on_vault};
 use crate::sync::client::spelling::take_spelling;
-use crate::sync::client_state::{self, Cursor, PendingMove};
+use crate::sync::client_state::{self, Cursor, CursorRow, PendingMove};
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::protocol::{Manifest, ManifestMove, Pushed, RemoteFile};
 use crate::vault::{Vault, conflict_copy_bytes, conflict_copy_path};
@@ -204,21 +204,24 @@ pub fn sync_once(
     }
     round.reconcile_all(&sides)?;
     let report = &round.report;
-    let held = !report.held.is_empty();
-    let clean = report.skipped.is_empty() && report.failed.is_empty() && !held;
-    let since = match (clean, manifest.full) {
-        (true, _) => manifest.seq,
-        (false, true) => 0,
-        (false, false) => cursor.since,
+    let held = report.held.clone();
+    let clean = report.skipped.is_empty() && report.failed.is_empty() && held.is_empty();
+    let (since, row) = match (clean, manifest.full) {
+        (true, _) => (manifest.seq, CursorRow::newest(&manifest)),
+        (false, true) => (0, None),
+        (false, false) => (cursor.since, cursor.row),
     };
     let next = Cursor {
         since,
         epoch: Some(manifest.epoch),
+        row,
     };
     round.on_vault(move |vault| {
         let conn = vault.writer_mut()?.state_mut().conn_mut();
         client_state::set_cursor(conn, &next)?;
-        if went_back && !held {
+        let paths: Vec<&str> = held.iter().map(|held| &*held.path).collect();
+        client_state::set_held(conn, &paths)?;
+        if went_back && held.is_empty() {
             client_state::set_went_back(conn, false)?;
         }
         Ok(())
@@ -416,7 +419,10 @@ impl Round<'_> {
                     client_state::respell_bases(conn, &moved.from, &moved.to)?;
                 }
                 MoveOutcome::Taken => {}
-                MoveOutcome::ToTaken => client_state::move_base(conn, &to, &moved.from)?,
+                MoveOutcome::ToTaken => {
+                    client_state::move_base(conn, &to, &moved.from)?;
+                    client_state::forget_seq(conn, &moved.from)?;
+                }
                 MoveOutcome::FromGone => client_state::set_base(conn, &to, None)?,
             }
             Ok(client_state::drop_move(conn, moved.id)?)
@@ -692,18 +698,7 @@ impl Round<'_> {
     // Deletes the local file the server deleted, through history (docs/03 §2).
     fn remove(&mut self, path: &VaultPath, local: RevHash) -> Result<(), SyncError> {
         let (at, actor) = (path.clone(), self.actor.clone());
-        let removed = self.on_vault(move |vault| {
-            // Renamed in case since it was compared, it isn't the file the server deleted.
-            if vault.read_exact(&at)?.is_none() {
-                return Ok(false);
-            }
-            let delete = Change::Delete {
-                path: at.clone(),
-                expected: local,
-                op: None,
-            };
-            commit(vault, vec![delete], vec![(at, None)], &actor)
-        })?;
+        let removed = self.on_vault(move |vault| remove_synced(vault, at, local, &actor))?;
         match removed {
             true => self.report.removed.push(path.as_str().to_owned()),
             false => self.report.skipped.push(path.as_str().to_owned()),
@@ -953,6 +948,25 @@ fn commit(
         ..SyncEffects::default()
     };
     landed(vault.commit_synced(changes, &effects, actor))
+}
+
+// Deletes the file at `path` with its base while it is still `expected`, through history.
+fn remove_synced(
+    vault: &mut Vault,
+    path: VaultPath,
+    expected: RevHash,
+    actor: &Actor,
+) -> Result<bool, SyncError> {
+    // Renamed in case since it was compared, it isn't the file the server lacks.
+    if vault.read_exact(&path)?.is_none() {
+        return Ok(false);
+    }
+    let delete = Change::Delete {
+        path: path.clone(),
+        expected,
+        op: None,
+    };
+    commit(vault, vec![delete], vec![(path, None)], actor)
 }
 
 // Whether a write landed; `false` when the files weren't as compared.

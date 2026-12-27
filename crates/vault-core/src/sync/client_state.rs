@@ -15,11 +15,17 @@ use crate::notes::path::{VIEWS_SUFFIX, VaultPath};
 use crate::store::hash::RevHash;
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log::{meta, set_meta};
-use crate::sync::protocol::Manifest;
+use crate::sync::protocol::{Manifest, ManifestEntry};
 
 // `sync_meta` keys: the epoch of the server last synced with, and the `seq` read up to.
 const SERVER_EPOCH: &str = "server_epoch";
 const CURSOR: &str = "cursor";
+// The log's row at the cursor, as `<seq> <hash> <path>`, the hash `-` for a deletion. An app from
+// before it moves the cursor alone, so the `seq` tells whether it still belongs there.
+const CURSOR_ROW: &str = "cursor_row";
+const NO_HASH: &str = "-";
+// The files the last round held for the user's answer, one a line.
+const HELD: &str = "held";
 // Set while the server went back and what that takes from this copy isn't settled.
 const WENT_BACK: &str = "server_went_back";
 // Set until the app has dealt with the server's other vaults since.
@@ -33,11 +39,40 @@ pub(crate) struct PendingMove {
     pub to: String,
 }
 
-// Where the next manifest starts: `since`, with the epoch it belongs to.
+// Where the next manifest starts: `since`, with the epoch it belongs to and the log's row there,
+// where the manifest had it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Cursor {
     pub since: i64,
     pub epoch: Option<String>,
+    pub row: Option<CursorRow>,
+}
+
+// `hash`: None for a deletion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CursorRow {
+    pub path: String,
+    pub hash: Option<String>,
+}
+
+impl CursorRow {
+    // The newest row `manifest` reaches; None when that was pruned, or isn't shown to a guest.
+    pub fn newest(manifest: &Manifest) -> Option<Self> {
+        let newest = |entry: &&ManifestEntry| entry.seq == manifest.seq;
+        manifest.entries.iter().find(newest).map(|entry| Self {
+            path: entry.path.clone(),
+            hash: entry.hash.clone(),
+        })
+    }
+
+    fn parse(text: &str, since: i64) -> Option<Self> {
+        let mut parts = text.splitn(3, ' ');
+        let (seq, hash, path) = (parts.next()?, parts.next()?, parts.next()?);
+        (seq.parse() == Ok(since)).then(|| Self {
+            path: path.to_owned(),
+            hash: (hash != NO_HASH).then(|| hash.to_owned()),
+        })
+    }
 }
 
 // Whether the closed copy at `root` is `user`'s, going by `manifest`, the full one of their
@@ -77,16 +112,17 @@ pub fn is_copy_of(root: &Path, user: &str, manifest: &Manifest) -> Result<bool> 
 }
 
 // The files of the copy at `root`, open or closed, whose changes the server lacks: edited,
-// added, moved or deleted since they last synced. Read-only.
+// added, moved or deleted since they last synced, or `unconfirmed`. Read-only.
 pub fn unsent_files(root: &Path) -> Result<Vec<VaultPath>> {
     let conn = read_only(root)?;
     let mut synced = bases(&conn)?;
+    let unconfirmed = unconfirmed(&conn)?;
     let moves = pending_moves(&conn)?;
     let mut unsent: BTreeSet<String> = moves.into_iter().map(|moved| moved.to).collect();
     for path in vault_files(root)? {
         let hash = RevHash::of(&fs::read(root.join(path.as_str()))?);
         let base = synced.remove(path.as_str());
-        if base.is_none_or(|base| base.hash != hash) {
+        if unconfirmed.contains(path.as_str()) || base.is_none_or(|base| base.hash != hash) {
             unsent.insert(path.as_str().to_owned());
         }
     }
@@ -179,6 +215,13 @@ pub(crate) fn move_base(conn: &mut Connection, from: &str, to: &str) -> Result<(
     Ok(())
 }
 
+// The base at `path` came back from a refused move. Its `seq` may be another page's, where
+// several were refused in a row, so it no longer tells whether the server went back.
+pub(crate) fn forget_seq(conn: &Connection, path: &str) -> Result<()> {
+    conn.execute("UPDATE sync_bases SET seq = 0 WHERE path = ?1", [path])?;
+    Ok(())
+}
+
 // Moves the bases of page `from`'s views file and of all under it to `to`, its name in another
 // case. Views files and sub-pages deleted here have no move of their own.
 pub(crate) fn respell_bases(conn: &Connection, from: &str, to: &str) -> Result<()> {
@@ -240,11 +283,13 @@ pub(crate) fn drop_move(conn: &Connection, id: i64) -> Result<()> {
 }
 
 pub(crate) fn cursor(conn: &Connection) -> Result<Cursor> {
+    let since = meta(conn, CURSOR)?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
     Ok(Cursor {
-        since: meta(conn, CURSOR)?
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(0),
+        since,
         epoch: meta(conn, SERVER_EPOCH)?,
+        row: meta(conn, CURSOR_ROW)?.and_then(|row| CursorRow::parse(&row, since)),
     })
 }
 
@@ -256,14 +301,13 @@ pub(crate) fn set_cursor(conn: &mut Connection, cursor: &Cursor) -> Result<()> {
 }
 
 fn write_cursor(tx: &Transaction, cursor: &Cursor) -> Result<()> {
+    let row = cursor.row.as_ref().map(|row| {
+        let hash = row.hash.as_deref().unwrap_or(NO_HASH);
+        format!("{} {hash} {}", cursor.since, row.path)
+    });
     set_meta(tx, CURSOR, &cursor.since.to_string())?;
-    match &cursor.epoch {
-        Some(epoch) => set_meta(tx, SERVER_EPOCH, epoch)?,
-        None => {
-            tx.execute("DELETE FROM sync_meta WHERE key = ?1", [SERVER_EPOCH])?;
-        }
-    }
-    Ok(())
+    set_or_clear(tx, CURSOR_ROW, row.as_deref())?;
+    set_or_clear(tx, SERVER_EPOCH, cursor.epoch.as_deref())
 }
 
 // The server went back: nothing the copy read up to `before` is a place in its log any more, so
@@ -299,11 +343,45 @@ pub(crate) fn set_went_back_unhandled(conn: &Connection, on: bool) -> Result<()>
 }
 
 fn set_flag(conn: &Connection, key: &str, on: bool) -> Result<()> {
-    if on {
-        return set_meta(conn, key, "1");
+    set_or_clear(conn, key, on.then_some("1"))
+}
+
+fn set_or_clear(conn: &Connection, key: &str, value: Option<&str>) -> Result<()> {
+    match value {
+        Some(value) => set_meta(conn, key, value)?,
+        None => {
+            conn.execute("DELETE FROM sync_meta WHERE key = ?1", [key])?;
+        }
     }
-    conn.execute("DELETE FROM sync_meta WHERE key = ?1", [key])?;
     Ok(())
+}
+
+// Notes the files a round held, none once they are answered.
+pub(crate) fn set_held(conn: &Connection, paths: &[&str]) -> Result<()> {
+    let paths = paths.join("\n");
+    set_or_clear(conn, HELD, (!paths.is_empty()).then_some(&paths))
+}
+
+// The files that may be left on this device alone, though they are as last synced:
+// - Those the last round held.
+// - Once the server went back, those it hasn't been seen to have since.
+fn unconfirmed(conn: &Connection) -> Result<HashSet<String>> {
+    let held = meta(conn, HELD)?.unwrap_or_default();
+    let mut paths: HashSet<String> = held.lines().map(str::to_owned).collect();
+    if went_back(conn)? {
+        let bases = bases(conn)?.into_iter();
+        paths.extend(
+            bases
+                .filter(|(_, base)| base.seq == 0)
+                .map(|(path, _)| path),
+        );
+    }
+    Ok(paths)
+}
+
+// `unconfirmed`, of the copy at `root`, open or closed. Read-only.
+pub fn unconfirmed_files(root: &Path) -> Result<HashSet<String>> {
+    unconfirmed(&read_only(root)?)
 }
 
 // Gives each `(path, hash, base)` still based on `hash` the new base.
@@ -360,6 +438,7 @@ mod tests {
             let cursor = Cursor {
                 since: 1,
                 epoch: epoch.map(str::to_owned),
+                row: None,
             };
             set_cursor(state.conn_mut(), &cursor).unwrap();
             Self { root, state }

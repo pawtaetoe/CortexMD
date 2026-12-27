@@ -5,14 +5,14 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Remote, RemoteError, Round, ServerSides, SyncError, SyncTransport, SyncVault, commit, found,
+    Remote, RemoteError, Round, ServerSides, SyncError, SyncTransport, SyncVault, found,
+    remove_synced,
 };
 use crate::error::ErrorCode;
 use crate::notes::actor::Actor;
 use crate::notes::path::{VaultPath, fold};
 use crate::store::hash::RevHash;
-use crate::store::writer::Change;
-use crate::sync::client_state::{self, Cursor};
+use crate::sync::client_state::{self, Cursor, CursorRow};
 use crate::sync::effects::Base;
 use crate::sync::protocol::{Manifest, SYNC_VERSION, version_at_least};
 use crate::vault::Vault;
@@ -73,17 +73,12 @@ impl Vault {
             )?);
         }
         for held in held.iter().filter(|held| !held.is_older_there()) {
-            let Ok(path) = VaultPath::parse(&held.path) else {
-                continue;
-            };
-            let delete = Change::Delete {
-                path: path.clone(),
-                expected: held.hash.clone(),
-                op: None,
-            };
-            commit(self, vec![delete], vec![(path, None)], actor)?;
+            if let Ok(path) = VaultPath::parse(&held.path) {
+                remove_synced(self, path, held.hash.clone(), actor)?;
+            }
         }
         let conn = self.writer()?.state().conn();
+        client_state::set_held(conn, &[])?;
         Ok(client_state::set_went_back(conn, false)?)
     }
 
@@ -148,6 +143,7 @@ pub(super) fn latest(
     let cursor = Cursor {
         since: 0,
         epoch: Some(manifest.epoch.clone()),
+        row: None,
     };
     let (before, after) = (synced.cursor, cursor.clone());
     on_vault(vault, move |vault| {
@@ -182,26 +178,47 @@ impl Synced {
         })
     }
 
-    // Where the next manifest starts. A file here from the cursor's own row is asked for again,
-    // so a server that went back and has caught up since shows another in its place.
+    // Where the next manifest starts. The cursor's own row, where it is known, is asked for
+    // again, so a server that went back and has caught up since shows another in its place.
     fn asks_from(&self) -> i64 {
         let since = self.cursor.since;
         if self.cursor.epoch.is_none() {
             return 0;
         }
+        // A copy last synced by an app from before `row` may still know it by a file.
+        let known = self.cursor.row.is_some() || self.bases.values().any(|base| base.seq == since);
         // 0 would ask for everything.
-        match since > 1 && self.bases.values().any(|base| base.seq == since) {
+        match since > 1 && known {
             true => since - 1,
             false => since,
         }
     }
 
+    // Whether the server's log has another row at the cursor than `row`, which came from there,
+    // or none though nothing newer replaced it. Not told from a full manifest, which may leave
+    // the row out and shows a guest's pages as they are to them now.
+    fn lost_row(&self, row: &CursorRow, manifest: &Manifest, since: i64) -> bool {
+        let at = self.cursor.since;
+        if manifest.full || since >= at {
+            return false;
+        }
+        match manifest.entries.iter().find(|entry| entry.seq == at) {
+            Some(entry) => entry.path != row.path || entry.hash != row.hash,
+            None => manifest.entries.iter().all(|entry| entry.path != row.path),
+        }
+    }
+
     // Whether this copy synced something the server's log no longer has:
     // - Another epoch, or a cursor or file past its end.
+    // - The cursor's own row (`lost_row`).
     // - A file whose row the manifest should list, or a newer one of it, but doesn't.
     fn is_ahead_of(&self, manifest: &Manifest, since: i64) -> bool {
         let known = self.cursor.epoch.as_ref();
         if known.is_some_and(|epoch| *epoch != manifest.epoch) || self.cursor.since > manifest.seq {
+            return true;
+        }
+        let row = self.cursor.row.as_ref();
+        if row.is_some_and(|row| self.lost_row(row, manifest, since)) {
             return true;
         }
         let mut newest: HashMap<String, i64> = HashMap::new();

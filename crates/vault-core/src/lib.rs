@@ -66,7 +66,7 @@ pub use sync::client::{
     Held, HeldAnswer, MANY_PAGES, RemoteError, SyncDevice, SyncError, SyncReport, SyncStep,
     SyncTransport, SyncVault, server_went_back, sync_once,
 };
-pub use sync::client_state::{is_copy_of, unsent_files};
+pub use sync::client_state::{is_copy_of, unconfirmed_files, unsent_files};
 pub use sync::direct::DirectTransport;
 pub use sync::effects::Base;
 pub use sync::protocol::{

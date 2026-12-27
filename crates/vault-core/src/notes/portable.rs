@@ -98,6 +98,8 @@ pub(crate) struct SlugRename {
 // - `too_long`: pages left out as the folders above leave no room to rename them or the
 //   folder holding them.
 // - `kept`: the rest of the pages in `skipped`, not folders that couldn't be read.
+// - `respelled`: whether a folder took its page's capitals. Not in `renamed`, as no page's name
+//   changed and links ignore case.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
     pub renamed: Vec<Renamed>,
@@ -105,6 +107,7 @@ pub(crate) struct Pass {
     pub skipped: Vec<(String, VaultError)>,
     pub too_long: Vec<String>,
     pub kept: Vec<Kept>,
+    pub respelled: bool,
 }
 
 impl Pass {
@@ -129,7 +132,8 @@ struct Pair {
 pub(crate) type Rename<'a> = dyn FnMut(&[Move], Option<&SlugRename>) -> Result<()> + 'a;
 
 // Renames every page and folder under `root` whose name isn't portable, or that takes an
-// earlier one's name in another case, through `rename`. Folders go top-down, so a sub-page
+// earlier one's name in another case, through `rename`. A folder spelled otherwise than its
+// own page only takes the page's spelling. Folders go top-down, so a sub-page
 // folder moves with its page and what is inside it is checked under its new name.
 pub(crate) fn rename_non_portable(root: &Path, rename: &mut Rename) -> Pass {
     let mut pass = Pass::default();
@@ -171,9 +175,29 @@ fn rename_in(
         }
     }
 
+    let mut folders = Vec::new();
+    for (folder, page) in folders_apart(slug, &pairs) {
+        // A folder holding no page is left alone, as below.
+        if notes_below(&dir.join(&folder)).is_empty() {
+            continue;
+        }
+        let from = joined(slug, &folder);
+        pairs.remove(OsStr::new(&folder));
+        // Refused, both keep their names: `-2` would part the sub-pages from their page.
+        match rename(&[Move::new(&from, &joined(slug, &page))], None) {
+            Ok(()) => {
+                pass.respelled = true;
+                folders.push(page);
+            }
+            Err(error) => {
+                pass.skipped.push((from, error));
+                folders.push(folder);
+            }
+        }
+    }
+
     // Portable names stay, the first of any that differ only in case.
     let mut kept = HashSet::new();
-    let mut folders = Vec::new();
     let mut unfit = Vec::new();
     for (stem, pair) in pairs {
         if let Some(name) = stem.to_str()
@@ -281,6 +305,28 @@ fn rename_in(
         pass.slugs.push(link);
     }
     Ok(folders)
+}
+
+// Each folder without a page that differs only in case from the one page beside it, which has
+// no folder, with that page's name: they are one page, its sub-pages out of its reach.
+fn folders_apart(slug: &str, pairs: &BTreeMap<OsString, Pair>) -> Vec<(String, String)> {
+    let mut alike: BTreeMap<String, Vec<(&str, &Pair)>> = BTreeMap::new();
+    for (stem, pair) in pairs {
+        if let Some(name) = stem.to_str() {
+            alike.entry(fold(name)).or_default().push((name, pair));
+        }
+    }
+    alike
+        .into_values()
+        .filter_map(|mut alike| {
+            alike.sort_by_key(|(_, pair)| pair.note.is_some());
+            let [(folder, bare), (page, paged)] = alike[..] else {
+                return None;
+            };
+            let apart = bare.note.is_none() && paged.note.is_some() && paged.folder.is_none();
+            (apart && fits(slug, page, true)).then(|| (folder.to_owned(), page.to_owned()))
+        })
+        .collect()
 }
 
 // The page's and its folder's moves to `new`, at `slug`; a name that isn't UTF-8 goes in

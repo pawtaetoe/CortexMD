@@ -186,13 +186,21 @@ const saveRefusals = {
       'The server took too long to check this page. Shorten it, or undo your last change.',
 };
 
+// The end of the server's words for a name it has in another spelling, and what sync says
+// then. The web view has no such refusal.
+const nameTaken = 'already exists';
+const nameTakenWords =
+    'The server already has a page or folder with this name, written differently, for example '
+    'in other capital letters. Move this page into another page.';
+
 // Why the page `name` stays unsynced and what to do. The owner's version is on the page
 // itself when the user's went to a copy.
 String unsavedSummary(UnsavedPage page, String name) {
-  final reason = saveRefusals.entries
+  final refusal = saveRefusals.entries
       .where((each) => page.reason.endsWith(each.key))
       .map((each) => each.value)
       .firstOrNull;
+  final reason = refusal ?? (page.reason.endsWith(nameTaken) ? nameTakenWords : null);
   return [
     page.copy
         ? 'The page changed on the server too, so your version is kept in “$name”, which hasn’t synced.'

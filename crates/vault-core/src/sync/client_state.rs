@@ -225,13 +225,31 @@ pub(crate) fn forget_seq(conn: &Connection, path: &str) -> Result<()> {
 // Moves the bases of page `from`'s views file and of all under it to `to`, its name in another
 // case. Views files and sub-pages deleted here have no move of their own.
 pub(crate) fn respell_bases(conn: &Connection, from: &str, to: &str) -> Result<()> {
-    let slug = |page: &str| page.strip_suffix(".md").unwrap_or(page).to_owned();
+    respell_folder_bases(conn, slug(from), slug(to))?;
+    respell_views_base(conn, from, to)
+}
+
+// Moves the bases of all in the folder `from` to `to`, its name in another case.
+pub(crate) fn respell_folder_bases(conn: &Connection, from: &str, to: &str) -> Result<()> {
     conn.execute(
         "UPDATE OR IGNORE sync_bases SET path = ?2 || substr(path, length(?1) + 1)
-         WHERE substr(path, 1, length(?1) + 1) = ?1 || '/' OR path = ?1 || ?3",
-        [&slug(from), &slug(to), VIEWS_SUFFIX],
+         WHERE substr(path, 1, length(?1) + 1) = ?1 || '/'",
+        [from, to],
     )?;
     Ok(())
+}
+
+// Moves the base of page `from`'s views file to that of `to`, its name in another case.
+pub(crate) fn respell_views_base(conn: &Connection, from: &str, to: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE OR IGNORE sync_bases SET path = ?2 || ?3 WHERE path = ?1 || ?3",
+        [slug(from), slug(to), VIEWS_SUFFIX],
+    )?;
+    Ok(())
+}
+
+fn slug(page: &str) -> &str {
+    page.strip_suffix(".md").unwrap_or(page)
 }
 
 pub(crate) fn pending_moves(conn: &Connection) -> Result<Vec<PendingMove>> {

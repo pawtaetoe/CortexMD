@@ -731,3 +731,337 @@ fn a_case_only_move_on_the_server_logs_its_views_files() {
         ]
     );
 }
+
+// The server logs the deletion under the folder's old name, which the other device has left.
+#[test]
+fn a_sub_page_deleted_elsewhere_goes_from_a_device_that_renamed_its_page_in_case() {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    move_on(cluster.device(0), "plan/step.md", "plan/Step.md");
+    bin(cluster.device(0), "plan/Step.md");
+    move_on(cluster.device(1), "plan.md", "Plan.md");
+    cluster.settle();
+    assert_everywhere(&cluster, &[("Plan.md", "# Plan\n")]);
+}
+
+// The page here keeps the deleted one's name in other capitals, over a sub-page deleted with it.
+#[test]
+fn an_edit_reaches_the_server_when_its_page_was_deleted_and_made_again_in_another_case() {
+    let mut cluster = Cluster::new(3);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    move_on(cluster.device(1), "plan/step.md", "plan/STEP.md");
+    bin(cluster.device(1), "plan/STEP.md");
+    cluster.sync(1);
+    cluster.sync(0);
+    move_on(cluster.device(2), "plan.md", "Plan.md");
+    put(cluster.device(0), "plan/step.md", "# Step again\n");
+    put(cluster.device(2), "Plan/step.md", "# Step\nmine\n");
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    let texts = server
+        .values()
+        .map(|bytes| std::str::from_utf8(bytes).unwrap());
+    assert_eq!(texts.filter(|text| text.contains("mine\n")).count(), 1);
+    assert!(server.contains_key("Plan/step.md"), "{:?}", server.keys());
+}
+
+// `plan.md`, `plan/step.md` and `plan/step/deep.md` everywhere.
+fn step_everywhere(devices: usize) -> (Cluster, Option<tempfile::TempDir>) {
+    let (mut cluster, dir) = cluster_with_device_ignoring_case(devices);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    (cluster, dir)
+}
+
+// The rename comes last, as a new page beside the folder an edit kept on the server.
+#[test]
+fn a_folder_an_edit_kept_on_the_server_takes_the_name_of_its_page_made_again() {
+    let (mut cluster, _dir) = step_everywhere(3);
+    move_on(cluster.device(0), "plan/step.md", "plan/Step.md");
+    bin(cluster.device(1), "plan/step.md");
+    put(cluster.device(2), "plan/step/deep.md", "# Deep\nmine\n");
+    for device in [2, 1, 0] {
+        cluster.sync(device);
+    }
+    cluster.settle();
+    assert_everywhere(
+        &cluster,
+        &[
+            ("plan.md", "# Plan\n"),
+            ("plan/Step.md", "# Step\n"),
+            ("plan/Step/deep.md", "# Deep\nmine\n"),
+        ],
+    );
+}
+
+// The edited sub-page keeps the folder on the server while its page goes and comes back.
+#[test]
+fn an_edit_reaches_a_page_made_again_beside_its_old_folder() {
+    let (mut cluster, _dir) = step_everywhere(2);
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\nmine\n");
+    cluster.sync(0);
+    move_on(cluster.device(1), "plan/step.md", "plan/STEP.md");
+    bin(cluster.device(1), "plan/STEP.md");
+    put(cluster.device(1), "plan/step.md", "# Step again\n");
+    put(cluster.device(0), "plan/step.md", "# Step\nphone\n");
+    cluster.sync(1);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    let texts = server
+        .values()
+        .map(|bytes| std::str::from_utf8(bytes).unwrap());
+    assert_eq!(texts.filter(|text| text.contains("phone\n")).count(), 1);
+    let deep = server.get("plan/step/deep.md").map(Vec::as_slice);
+    assert_eq!(
+        deep,
+        Some("# Deep\nmine\n".as_bytes()),
+        "{:?}",
+        server.keys()
+    );
+    assert!(server.contains_key("plan/step.md"), "{:?}", server.keys());
+}
+
+// The server still has the folder's old name, so only the page is renamed here at first.
+#[test]
+fn an_edit_reaches_a_page_another_app_renamed_in_case_without_its_folder() {
+    let (mut cluster, _dir) = step_everywhere(2);
+    rename_outside_on_server(&cluster, &[("plan/step.md", "plan/Step.md")]);
+    put(cluster.device(0), "plan/step.md", "# Step\nmine\n");
+    cluster.settle();
+    assert_everywhere(
+        &cluster,
+        &[
+            ("plan.md", "# Plan\n"),
+            ("plan/Step.md", "# Step\nmine\n"),
+            ("plan/Step/deep.md", "# Deep\n"),
+        ],
+    );
+}
+
+// The page is renamed back on one device while deleted on another, its sub-page staying.
+#[test]
+fn a_page_renamed_back_after_it_was_deleted_elsewhere_ends_as_one_tree() {
+    let (mut cluster, _dir) = step_everywhere(3);
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\nmine\n");
+    move_on(cluster.device(0), "plan/step.md", "plan/STEP.md");
+    cluster.sync(0);
+    cluster.sync(2);
+    move_on(cluster.device(2), "plan/STEP.md", "plan/step.md");
+    bin(cluster.device(1), "plan/step.md");
+    cluster.settle();
+    assert_everywhere(
+        &cluster,
+        &[
+            ("plan.md", "# Plan\n"),
+            ("plan/step.md", "# Step\n"),
+            ("plan/step/deep.md", "# Deep\nmine\n"),
+        ],
+    );
+}
+
+// Opens the vault again and runs the renames of a start, as the app and the server do.
+fn restart(vault: &mut Vault, serves: bool) {
+    let root = vault.root().to_path_buf();
+    let elsewhere = tempfile::tempdir().unwrap();
+    *vault = open(elsewhere.path());
+    let mut again = open(&root);
+    if serves {
+        again.serve_sync().unwrap();
+    }
+    assert!(again.rename_non_portable(&human()).unwrap().is_empty());
+    *vault = again;
+}
+
+fn restart_server(cluster: &Cluster) {
+    restart(&mut cluster.server.lock().unwrap(), true);
+}
+
+// More than a device removes without asking.
+const SUB_PAGES: usize = 12;
+
+// Everywhere `plan/Step.md` beside its folder `plan/step/`, as another app left the server.
+fn step_apart_everywhere(devices: usize) -> (Cluster, Option<tempfile::TempDir>) {
+    let (mut cluster, dir) = step_everywhere(devices);
+    for n in 0..SUB_PAGES {
+        put(cluster.device(0), &format!("plan/step/p{n}.md"), "# P\n");
+    }
+    cluster.settle();
+    rename_outside_on_server(&cluster, &[("plan/step.md", "plan/Step.md")]);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert!(server.contains_key("plan/Step.md") && server.contains_key("plan/step/deep.md"));
+    (cluster, dir)
+}
+
+#[test]
+fn a_restart_brings_sub_pages_back_to_their_page_spelled_in_other_capitals() {
+    for restarted in [&[][..], &[0], &[1], &[0, 1, 2]] {
+        let (mut cluster, _dir) = step_apart_everywhere(3);
+        put(cluster.device(1), "plan/step/deep.md", "# Deep\nmine\n");
+        // Another device's own rename of it would bring it back.
+        let binned = restarted.len() < 2;
+        if binned {
+            bin(cluster.device(1), "plan/step/p1.md");
+        }
+        match restarted {
+            [] => restart_server(&cluster),
+            devices => devices
+                .iter()
+                .for_each(|&n| restart(cluster.device(n), false)),
+        }
+        for n in [0, 1, 2, 0, 1, 2] {
+            let report = cluster.sync(n);
+            let copies = &report.conflict_copies;
+            assert!(report.held.is_empty(), "{restarted:?}, {n}: {report:?}");
+            assert!(copies.is_empty(), "{restarted:?}, {n}: {report:?}");
+            assert!(report.removed.len() < 2, "{restarted:?}, {n}: {report:?}");
+        }
+        cluster.settle();
+        let mut expected = BTreeMap::from([
+            ("plan.md".to_owned(), "# Plan\n"),
+            ("plan/Step.md".to_owned(), "# Step\n"),
+            ("plan/Step/deep.md".to_owned(), "# Deep\nmine\n"),
+        ]);
+        let others = (0..SUB_PAGES).filter(|&n| !(binned && n == 1));
+        expected.extend(others.map(|n| (format!("plan/Step/p{n}.md"), "# P\n")));
+        let expected: Vec<_> = expected.iter().map(|(at, body)| (&**at, *body)).collect();
+        assert_everywhere(&cluster, &expected);
+    }
+}
+
+// The bases still have the folder's old name, as after a crash right after its rename.
+#[test]
+fn a_restart_after_a_folder_was_renamed_without_its_bases_leaves_no_second_copy() {
+    let (mut cluster, _dir) = step_everywhere(2);
+    move_on(cluster.device(0), "plan/step.md", "plan/Step.md");
+    cluster.settle();
+    rename_outside_on_server(&cluster, &[("plan/Step", "plan/step")]);
+    let root = cluster.device(0).root().to_path_buf();
+    fs::rename(root.join("plan/Step"), root.join("plan/step")).unwrap();
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\nmine\n");
+    restart(cluster.device(0), false);
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    assert_eq!(server.len(), 3, "{:?}", server.keys());
+    assert!(server.values().any(|text| text == b"# Deep\nmine\n"));
+}
+
+// Apps up to 0.5.1 stop syncing at a move that differs only in a folder's case.
+#[test]
+fn a_folder_taking_its_pages_name_is_told_by_its_files_and_not_as_moves() {
+    let (cluster, _dir) = step_apart_everywhere(1);
+    let since = |cluster: &Cluster, since| {
+        let server = cluster.server.lock().unwrap();
+        server.sync_manifest(since, None).unwrap()
+    };
+    let before = since(&cluster, 0).seq;
+    restart_server(&cluster);
+    let manifest = since(&cluster, before);
+    assert_eq!(manifest.moves, []);
+    let hash_of = |at: &str| {
+        let mut entries = manifest.entries.iter();
+        entries.find(|entry| entry.path == at).unwrap().hash.clone()
+    };
+    assert!(hash_of("plan/Step/deep.md").is_some());
+    assert!(hash_of("plan/step/deep.md").is_none());
+}
+
+// Only on a disk that tells capitals apart, as two folders of one name are in the way.
+#[test]
+fn a_page_is_stored_though_its_folder_cant_take_its_name() {
+    let mut cluster = Cluster::new(1);
+    let root = cluster.server.lock().unwrap().root().to_path_buf();
+    fs::create_dir_all(root.join("step")).unwrap();
+    if fs::create_dir(root.join("STEP")).is_err() {
+        return;
+    }
+    put(cluster.device(0), "Step.md", "# Step\n");
+    let report = cluster.sync(0);
+    assert_eq!(report.pushed, ["Step.md"]);
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(root.join("step").is_dir() && root.join("STEP").is_dir());
+}
+
+// Without the fix, refused only on a disk that ignores case, which finds the folder by the
+// page's name.
+#[test]
+fn a_page_beside_a_folder_spelled_otherwise_can_be_renamed_in_case() {
+    for name in ["Plan.md", "PLAN.md"] {
+        let (mut cluster, _dir) = cluster_with_device_ignoring_case(1);
+        let device = cluster.device(0);
+        let root = device.root().to_path_buf();
+        fs::write(root.join("plan.md"), "# Plan\n").unwrap();
+        fs::create_dir(root.join("Plan")).unwrap();
+        fs::write(root.join("Plan/step.md"), "# Step\n").unwrap();
+        device.rescan().unwrap();
+        move_on(device, "plan.md", name);
+        let held: Vec<String> = files(device).into_keys().collect();
+        assert_eq!(held, [name, "Plan/step.md"]);
+    }
+}
+
+// Only on a disk that tells capitals apart. Neither folder is merged into the other.
+#[test]
+fn a_page_in_a_second_folder_named_alike_but_for_case_stays_here_and_is_reported() {
+    let mut cluster = Cluster::new(1);
+    put(cluster.device(0), "plan.md", "# Plan\n");
+    put(cluster.device(0), "plan/step.md", "# Step\n");
+    put(cluster.device(0), "plan/step/deep.md", "# Deep\n");
+    cluster.settle();
+    let root = cluster.device(0).root().to_path_buf();
+    if fs::create_dir(root.join("plan/Step")).is_err() {
+        return;
+    }
+    fs::write(root.join("plan/Step/other.md"), "# Other\n").unwrap();
+    for _ in 0..2 {
+        let report = cluster.sync(0);
+        let unsaved: Vec<&str> = report.unsaved.iter().map(|(at, _)| at.as_str()).collect();
+        assert_eq!(unsaved, ["plan/Step/other.md"]);
+        assert!(report.removed.is_empty() && report.moved_here.is_empty());
+    }
+    let here = files(cluster.device(0));
+    assert_eq!(here["plan/step/deep.md"], b"# Deep\n");
+    assert_eq!(here["plan/Step/other.md"], b"# Other\n");
+    let server: Vec<String> = cluster.server_files().into_keys().collect();
+    assert_eq!(server, ["plan.md", "plan/step.md", "plan/step/deep.md"]);
+    // What the app's notice advises.
+    move_on(cluster.device(0), "plan/Step/other.md", "plan/other.md");
+    assert_eq!(cluster.sync(0).unsaved, []);
+    cluster.settle();
+    assert_eq!(cluster.server_files()["plan/other.md"], b"# Other\n");
+    cluster.assert_converged();
+}
+
+// The page's own old name holds the new one on the server until its delete, sent the same round.
+#[test]
+fn a_case_only_move_a_server_refuses_is_never_reported_as_unsynced() {
+    for (from, to) in RENAMES {
+        let mut cluster = Cluster::new(1);
+        put(cluster.device(0), from, "# Plan\n");
+        put(
+            cluster.device(0),
+            &from.replace(".md", "/step.md"),
+            "# Step\n",
+        );
+        cluster.settle();
+        move_on(cluster.device(0), from, to);
+        for _ in 0..3 {
+            let report = sync_with(&mut cluster, 0, App::WithoutCaseMoves);
+            assert_eq!(report.unsaved, [], "{from} to {to}");
+        }
+        let step = to.replace(".md", "/step.md");
+        assert_everywhere(&cluster, &[(to, "# Plan\n"), (&step, "# Step\n")]);
+    }
+}

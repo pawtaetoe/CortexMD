@@ -218,6 +218,16 @@ void main() {
     expect(find.text('Open the page'), findsNothing);
   });
 
+  test('a page whose name the server has in other capitals says so, not to undo', () {
+    const page = UnsavedPage('plan/Step/other.md', 'plan/Step/other.md already exists');
+    expect(
+      unsavedSummary(page, 'other'),
+      'Your changes to “other” haven’t synced. They are kept on this device. '
+      'The server already has a page or folder with this name, written differently, for example '
+      'in other capital letters. Move this page into another page.',
+    );
+  });
+
   test('a refusal is said as in the web view', () {
     final web = File('../src/webview/problems.js').readAsStringSync();
     for (final MapEntry(key: reason, value: words) in saveRefusals.entries) {

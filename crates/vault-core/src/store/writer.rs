@@ -657,8 +657,11 @@ impl Store {
         let olds: Vec<VaultPath> = moved.iter().filter_map(|(_, old, _)| old.clone()).collect();
         self.adopt_first(&olds, actor)?;
         let mut staged = Staged::default();
+        let folder_case = renames
+            .iter()
+            .all(|rename| !rename.to.ends_with(".md") && fold(&rename.from) == fold(&rename.to));
         let staging = self
-            .stage_moves(&moved, &mut staged)
+            .stage_moves(&moved, folder_case, &mut staged)
             .and_then(|()| self.log_moved_views(renames, &mut staged));
         staged.steps.extend(renames.iter().flat_map(rename_steps));
         staged.link = link.cloned();
@@ -677,9 +680,12 @@ impl Store {
     // History rows and heads of notes moving from one path to another, as a delete at the
     // old path and a create at the new; a path `VaultPath` rejects has neither. Each move is
     // the note's file, its old path and its new.
+    // `folder_case`: only a folder's case changes, which clients aren't told as moves. Apps up
+    // to 0.5.1 stop syncing at such a move, and newer ones follow the names of its files.
     fn stage_moves(
         &self,
         moved: &[(PathBuf, Option<VaultPath>, String)],
+        folder_case: bool,
         staged: &mut Staged,
     ) -> Result<()> {
         for (file, old, new) in moved {
@@ -692,7 +698,7 @@ impl Store {
                 staged.log.push(Logged {
                     path: new.as_str().to_owned(),
                     hash: Some(hash.clone()),
-                    renamed_from: Some(old.as_str().to_owned()),
+                    renamed_from: (!folder_case).then(|| old.as_str().to_owned()),
                 });
                 staged.log.push(tombstone(old));
             }

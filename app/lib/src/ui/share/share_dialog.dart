@@ -16,10 +16,10 @@ import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/menu_button.dart';
 import '../kit/popup.dart';
-import '../kit/pressable.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
+import 'invite_field.dart';
 import 'link_rows.dart';
 
 Future<void> showShareDialog(BuildContext context, Workspace workspace, String path) =>
@@ -264,246 +264,35 @@ class _Invite extends StatefulWidget {
 }
 
 class _InviteState extends State<_Invite> {
-  final _who = TextEditingController();
   late var _level = widget.level;
-  // The person picked and the words the field shows for them; null once it shows others.
-  ({PickPerson person, String shown})? _picked;
-  // The suggestion the arrow keys are on: the matches in order, then the guest; -1 for none.
-  var _active = -1;
-  // An invite is on its way; the dialog's `busy` also ends with other changes.
-  var _sending = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _who.addListener(_onTyped);
-    // Arriving late, they'd put someone else where the arrows are.
-    widget.share.people.addListener(_clearActive);
-  }
-
-  @override
-  void dispose() {
-    widget.share.people.removeListener(_clearActive);
-    _who.dispose();
-    super.dispose();
-  }
-
-  void _clearActive() => setState(() => _active = -1);
-
-  void _onTyped() {
-    if (_picked?.shown != _who.text.trim()) _picked = null;
-    _clearActive();
-  }
-
-  List<PickPerson> _matches(List<PickPerson> people) {
-    final typed = _who.text.trim().toLowerCase();
-    if (typed.isEmpty || _picked != null) return const [];
-    return [
-      for (final person in people)
-        if (person.name.toLowerCase().contains(typed) || person.email.toLowerCase().contains(typed))
-          person,
-    ].take(5).toList();
-  }
-
-  // The name, or the email when the name is missing, another's too, or itself an address.
-  String _shownFor(PickPerson person) {
-    final name = person.name.trim();
-    final shared = widget.share.people.value.any(
-      (other) => other != person && other.name.trim().toLowerCase() == name.toLowerCase(),
-    );
-    return name.isEmpty || shared || isEmail(name) ? person.email.trim() : name;
-  }
-
-  void _pick(PickPerson person) {
-    final shown = _shownFor(person);
-    setState(() => _picked = (person: person, shown: shown));
-    _who.text = shown;
-  }
-
-  void _step(int by, int count) {
-    if (count == 0) return;
-    setState(() => _active = _active < 0 ? (by > 0 ? 0 : count - 1) : (_active + by) % count);
-  }
-
-  // Enter takes the person the arrows are on; otherwise it invites what is typed.
-  void _submit(List<PickPerson> matches) {
-    if (_active >= 0 && _active < matches.length) {
-      _pick(matches[_active]);
-    } else {
-      _invite();
-    }
-  }
-
-  Future<void> _invite() async {
-    final typed = _who.text.trim();
-    if (_sending || typed.isEmpty) return;
-    final person = _picked?.person;
+  Future<bool> _invite(PickPerson? person, String typed) async {
     if (person == null && !isEmail(typed)) {
-      widget.share.failure.value = 'Pick someone from the list, or type their email address.';
-      return;
+      widget.share.failure.value = pickSomeone;
+      return false;
     }
-    setState(() => _sending = true);
-    final done = await widget.share.share(
-      person: person,
-      email: person == null ? typed : null,
-      level: _level,
-    );
-    if (!mounted) return;
-    setState(() => _sending = false);
-    // Whoever was typed meanwhile stays.
-    if (done && _who.text.trim() == typed) _who.clear();
+    return widget.share.share(person: person, email: person == null ? typed : null, level: _level);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final typed = _who.text.trim();
-    return ValueListenableBuilder<List<PickPerson>>(
-      valueListenable: widget.share.people,
-      builder: (context, people, _) {
-        final matches = _matches(people);
-        final guest =
-            _picked == null &&
-            isEmail(typed) &&
-            !people.any((person) => person.email.toLowerCase() == typed.toLowerCase());
-        final count = matches.length + (guest ? 1 : 0);
-        final field = CallbackShortcuts(
-          bindings: {
-            if (count > 0) ...{
-              const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
-              const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
-            },
-          },
-          child: SettingsField(
-            controller: _who,
-            label: 'Name or email',
-            hint: 'grace@example.com',
-            onSubmitted: (_) => _submit(matches),
-          ),
-        );
-        final level = MenuButton(
-          levelName(inviteLevels, _level),
-          entries: [
-            for (final (level, name) in inviteLevels)
-              MenuEntry(name, () => setState(() => _level = level), checked: level == _level),
-          ],
-        );
-        final invite = ValueListenableBuilder<bool>(
-          valueListenable: widget.share.busy,
-          builder: (context, busy, _) => LabelButton(
-            'Invite',
-            tone: ButtonTone.primary,
-            busy: busy || _sending,
-            onPressed: typed.isEmpty ? null : _invite,
-          ),
-        );
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // A phone has no width for all three side by side.
-            if (isPhone(context)) ...[
-              field,
-              const SizedBox(height: Space.sm),
-              Row(children: [level, const Spacer(), invite]),
-            ] else
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(child: field),
-                  const SizedBox(width: Space.sm),
-                  level,
-                  const SizedBox(width: Space.sm),
-                  invite,
-                ],
-              ),
-            if (count > 0)
-              Semantics(
-                container: true,
-                explicitChildNodes: true,
-                label: 'Suggestions',
-                child: Container(
-                  margin: const EdgeInsets.only(top: Space.xs),
-                  padding: const EdgeInsets.all(Space.xs),
-                  decoration: BoxDecoration(
-                    color: palette.raised,
-                    borderRadius: BorderRadius.circular(Space.radiusSm),
-                    border: Border.all(color: palette.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (at, person) in matches.indexed)
-                        Pressable(
-                          selected: at == _active,
-                          onPressed: () => _pick(person),
-                          child: _PersonLine(
-                            name: person.name,
-                            detail: person.peer
-                                ? '${person.email}, already shared with'
-                                : person.email,
-                          ),
-                        ),
-                      if (guest)
-                        Pressable(
-                          selected: matches.length == _active,
-                          onPressed: _invite,
-                          child: _PersonLine(
-                            name: 'Invite $typed',
-                            detail: 'They get a guest account that sees only what you share.',
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _PersonLine extends StatelessWidget {
-  const _PersonLine({required this.name, required this.detail, this.badge});
-
-  final String name;
-  final String detail;
-  final String? badge;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Flexible(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-              ),
-            ),
-            if (badge != null) ...[
-              const SizedBox(width: Space.tight),
-              Text(
-                badge!,
-                style: TextStyle(fontSize: Font.small, color: palette.faint),
-              ),
-            ],
-          ],
-        ),
-        Text(
-          detail,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: Font.small, color: palette.muted),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: widget.share.busy,
+    builder: (context, busy, _) => InviteField(
+      people: widget.share.people,
+      action: 'Invite',
+      busy: busy,
+      guestDetail: 'They get a guest account that sees only what you share.',
+      peerNote: 'already shared with',
+      onInvite: _invite,
+      level: MenuButton(
+        levelName(inviteLevels, _level),
+        entries: [
+          for (final (level, name) in inviteLevels)
+            MenuEntry(name, () => setState(() => _level = level), checked: level == _level),
+        ],
+      ),
+    ),
+  );
 }
 
 // A person's name, or their email while they have none.
@@ -556,7 +345,7 @@ class _People extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: _PersonLine(
+                    child: PersonLine(
                       name: _nameOf(person),
                       detail: person.email,
                       badge: person.guest ? 'Guest' : null,
@@ -581,7 +370,7 @@ class _People extends StatelessWidget {
           for (final person in access.inherited)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
-              child: _PersonLine(
+              child: PersonLine(
                 name: person.name,
                 detail: '${levelName(inviteLevels, person.level)} through “${person.viaTitle}”',
               ),

@@ -105,9 +105,12 @@ class SlashMenuCard extends StatelessWidget {
           entries: entries,
           index: menu.index,
           heading: heading,
-          empty: slash
-              ? 'No blocks match'
-              : (menu.query.trim().isEmpty ? 'Type to find a page' : 'No pages match'),
+          empty: switch (menu.search) {
+            _ when slash => 'No blocks match',
+            MenuSearch.failed => 'Couldn’t search your pages',
+            _ when menu.query.trim().isEmpty => 'Type to find a page',
+            _ => 'No pages match',
+          },
           onHighlight: editor.highlightMenu,
           onPick: editor.runMenu,
         ),

@@ -9,6 +9,10 @@ import 'model/line.dart';
 
 enum MenuKind { slash, link }
 
+// Where a page-link menu's search for its query stands. Until it answers, the pages listed are
+// the last query's; `queued` once Enter was pressed meanwhile.
+enum MenuSearch { answered, waiting, queued, failed }
+
 const embedTrigger = '![[';
 
 // A menu typed at the caret: `trigger` (`/`, `[[`, `![[` or `@`) stands at `start` in line
@@ -24,6 +28,7 @@ class InlineMenu {
     this.index = 0,
     this.hits = const [],
     this.creates = false,
+    this.search = MenuSearch.answered,
     this.left = const {},
   });
 
@@ -32,12 +37,13 @@ class InlineMenu {
   final int start;
   final String trigger;
   final String query;
-  // The highlighted entry.
+  // The highlighted entry; -1 once the one chosen has left the list.
   final int index;
   // Pages found for a page-link menu's query.
   final List<SearchHit> hits;
   // Whether a page-link menu offers Create for a title no page has, after its hits.
   final bool creates;
+  final MenuSearch search;
   // Slash items not offered here (Due date off a to-do, Page and File where none can be made).
   final Set<SlashAction> left;
 
@@ -55,18 +61,39 @@ class InlineMenu {
 
   int get count => kind == MenuKind.slash ? items.length : hits.length + (creates ? 1 : 0);
 
-  InlineMenu copyWith({String? query, int? index, List<SearchHit>? hits, bool? creates}) =>
-      InlineMenu(
-        kind: kind,
-        lineId: lineId,
-        start: start,
-        trigger: trigger,
-        query: query ?? this.query,
-        index: index ?? this.index,
-        hits: hits ?? this.hits,
-        creates: creates ?? this.creates,
-        left: left,
-      );
+  bool get searching => search == MenuSearch.waiting || search == MenuSearch.queued;
+
+  // This menu with the answer to its search. The entry highlighted stays the same page, or
+  // Create, wherever it now is; the first one, as nobody chose it, stays the first.
+  InlineMenu answeredWith(List<SearchHit> found, {required bool creates}) => copyWith(
+    hits: found,
+    creates: creates,
+    search: MenuSearch.answered,
+    index: index <= 0
+        ? index
+        : index < hits.length
+        ? found.indexWhere((hit) => hit.path == hits[index].path)
+        : (creates ? found.length : -1),
+  );
+
+  InlineMenu copyWith({
+    String? query,
+    int? index,
+    List<SearchHit>? hits,
+    bool? creates,
+    MenuSearch? search,
+  }) => InlineMenu(
+    kind: kind,
+    lineId: lineId,
+    start: start,
+    trigger: trigger,
+    query: query ?? this.query,
+    index: index ?? this.index,
+    hits: hits ?? this.hits,
+    creates: creates ?? this.creates,
+    search: search ?? this.search,
+    left: left,
+  );
 }
 
 enum SlashAction {

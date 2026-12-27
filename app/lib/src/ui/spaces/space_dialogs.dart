@@ -94,7 +94,7 @@ class _NameSpaceState extends State<_NameSpace> {
       _invalid = null;
     });
     final done = await widget.onName(name);
-    if (!mounted) return;
+    if (!mounted || !panelOpen(context)) return;
     if (done) {
       Navigator.of(context).pop();
     } else {

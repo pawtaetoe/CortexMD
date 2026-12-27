@@ -629,6 +629,8 @@ class FakeBackend implements Backend {
 
   // Text shared in from other apps, as (page, text).
   final sharedIn = <(String, String)>[];
+  // Set to hold shareInto, createCalendar, createSpace and transferSpace back until it completes.
+  Completer<void>? changeGate;
 
   @override
   Future<SharedPage> shareInto({
@@ -638,6 +640,7 @@ class FakeBackend implements Backend {
     required String text,
     String? subject,
   }) async {
+    await changeGate?.future;
     var path = page;
     if (path == null) {
       created++;
@@ -1167,6 +1170,7 @@ class FakeBackend implements Backend {
     required String side,
     String? parent,
   }) async {
+    await changeGate?.future;
     if (title.trim().isEmpty) {
       throw const BridgeError(code: 'PATH_INVALID', message: 'Name the calendar.');
     }
@@ -1748,6 +1752,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<SpaceInfo> createSpace(String name) async {
+    await changeGate?.future;
     final space = _space(name);
     spaceList.add(space);
     return space;
@@ -1883,8 +1888,10 @@ class FakeBackend implements Backend {
       _spaceEdit('agents', slug, agents, (space) => _spaceWith(space, agents: agents));
 
   @override
-  Future<void> transferSpace(String slug, String user) async =>
-      _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+  Future<void> transferSpace(String slug, String user) async {
+    await changeGate?.future;
+    _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+  }
 
   @override
   Future<void> deleteSpace(String slug) async {

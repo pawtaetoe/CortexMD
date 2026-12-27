@@ -94,6 +94,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<List<String>> linkRepos(String section, List<String> repos) async {
+    await changeGate?.future;
     final failure = linkFailure;
     if (failure != null) {
       linkFailure = null;
@@ -579,6 +580,8 @@ class FakeGitHub implements GitHubCalls {
   BridgeError? liveRefusal;
   // Set to hold createIssue, createPull and createBranch back until it completes.
   Completer<void>? createGate;
+  // Set to hold editPull, reviewPull and linkRepos back until it completes.
+  Completer<void>? changeGate;
 
   void _write(String name) {
     _live();
@@ -637,6 +640,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<PullDetail> editPull(String pull, PullEdit edit) async {
+    await changeGate?.future;
     _write('editPull');
     pullEdits.add((pull, edit));
     final was = pullList.firstWhere((each) => each.pull == pull);
@@ -912,6 +916,7 @@ class FakeGitHub implements GitHubCalls {
     String body,
     List<NewLineComment> comments,
   ) async {
+    await changeGate?.future;
     _write('reviewPull');
     reviews.add((pull, event, body, comments));
     lineCommentList = [...lineCommentList, for (final comment in comments) _made(comment)];

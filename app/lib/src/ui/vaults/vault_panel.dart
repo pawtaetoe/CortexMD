@@ -319,15 +319,16 @@ class _VaultList extends StatelessWidget {
             color: unavailable == null ? palette.text : palette.muted,
           ),
         ),
+        // Whole: folders of one name differ only here.
         Text(
-          unavailable ?? vault.root,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: Font.small,
-            color: unavailable == null ? palette.muted : palette.error,
-          ),
+          vault.root,
+          style: TextStyle(fontSize: Font.small, color: palette.muted),
         ),
+        if (unavailable != null)
+          Text(
+            unavailable,
+            style: TextStyle(fontSize: Font.small, color: palette.error),
+          ),
       ],
     );
     final Widget row;

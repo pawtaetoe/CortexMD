@@ -53,13 +53,15 @@ class UpdateRestarting extends UpdateState {
 
 // Out, for this copy to download by hand from `page`.
 class UpdateOut extends UpdateState {
-  const UpdateOut(this.version, this.page);
+  const UpdateOut(this.version, this.page, {this.failure});
 
   final String version;
   final String page;
+  // Why the download the user asked for failed.
+  final String? failure;
 }
 
-// An asked-for check, download or install failed, in words for the user.
+// An asked-for check or an install failed, in words for the user.
 class UpdateFailed extends UpdateState {
   const UpdateFailed(this.words);
 
@@ -125,7 +127,8 @@ class UpdateController {
     try {
       offer = await _backend.updates.check();
     } on Object catch (error) {
-      _failed(error, asked: asked, otherwise: before);
+      final words = _failed(error, asked: asked);
+      state.value = words == null ? before : UpdateFailed(words);
       return;
     }
     _backend.device.write(_checkedKey, DateTime.now().millisecondsSinceEpoch);
@@ -142,21 +145,23 @@ class UpdateController {
     try {
       await _backend.updates.download();
     } on Object catch (error) {
-      _failed(error, asked: asked, otherwise: UpdateOut(offer.version, offer.releasePage));
+      state.value = UpdateOut(
+        offer.version,
+        offer.releasePage,
+        failure: _failed(error, asked: asked),
+      );
       return;
     }
     state.value = UpdateReady(offer.version);
     _tell();
   }
 
-  void _failed(Object error, {required bool asked, required UpdateState otherwise}) {
+  // What went wrong, for the user who asked; a quiet check only logs it.
+  String? _failed(Object error, {required bool asked}) {
     final words = failureWords(error);
-    if (asked) {
-      state.value = UpdateFailed(words);
-    } else {
-      debugPrint('Couldn’t update: $words');
-      state.value = otherwise;
-    }
+    if (asked) return words;
+    debugPrint('Couldn’t update: $words');
+    return null;
   }
 
   // Saves what was typed and what the window keeps, then installs and restarts.

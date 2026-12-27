@@ -132,7 +132,7 @@ class _NewCalendarState extends State<_NewCalendar> {
         color: _colour,
         side: _side,
       );
-      if (mounted) Navigator.of(context).pop(path);
+      if (mounted && panelOpen(context)) Navigator.of(context).pop(path);
     } on Object catch (error) {
       if (mounted) {
         setState(() {

@@ -10,6 +10,7 @@ import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../kit/copy_button.dart';
 import '../confirm.dart';
 import '../join_sheet.dart';
 import '../kit/motion.dart';

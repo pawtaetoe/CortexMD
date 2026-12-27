@@ -13,6 +13,7 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'version_row.dart';
@@ -219,19 +220,28 @@ class _HistorySheetState extends State<HistorySheet> {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-                    child: Text(
-                      'Earlier versions of $title. Restoring one keeps today’s text here too.',
-                      style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
-                    ),
-                  ),
-                  const SizedBox(height: Space.sm),
-                  Divider(height: 1, thickness: 1, color: palette.border),
+                  // Only the note scrolls away in a low window: Close stays.
                   Expanded(
-                    child: FutureBuilder<List<PageVersion>>(
-                      future: _versions,
-                      builder: (context, snapshot) => _list(context, palette, snapshot),
+                    child: ScrollAwayHeader(
+                      header: Padding(
+                        padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
+                        child: Text(
+                          'Earlier versions of $title. Restoring one keeps today’s text here too.',
+                          style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+                        ),
+                      ),
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Divider(height: 1, thickness: 1, color: palette.border),
+                          Expanded(
+                            child: FutureBuilder<List<PageVersion>>(
+                              future: _versions,
+                              builder: (context, snapshot) => _list(context, palette, snapshot),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -252,7 +262,7 @@ class _HistorySheetState extends State<HistorySheet> {
       );
     }
     if (snapshot.hasError) {
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -269,7 +279,7 @@ class _HistorySheetState extends State<HistorySheet> {
     }
     final versions = snapshot.data!;
     if (versions.isEmpty) {
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(Space.lg),
         child: Text('No earlier versions yet. They appear as you change the page.', style: words),
       );

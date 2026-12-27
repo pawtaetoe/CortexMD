@@ -60,7 +60,7 @@ class _EditPanelState extends State<_EditPanel> {
     });
     try {
       final saved = await widget.workspace.backend.github.editPull(was.summary.pull, edit);
-      if (mounted) Navigator.of(context).pop(saved);
+      if (mounted && panelOpen(context)) Navigator.of(context).pop(saved);
     } on Object catch (error) {
       if (mounted) {
         setState(() => _failure = failureWords(error));

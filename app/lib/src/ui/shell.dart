@@ -46,7 +46,6 @@ import 'palette/palette_dialogs.dart';
 import 'phone/phone_shell.dart';
 import 'presence_marks.dart';
 import 'settings/settings_view.dart';
-import 'share/share_dialog.dart';
 import 'share_sheet.dart';
 import 'spaces/changes_view.dart';
 import 'sidebar/sidebar.dart';
@@ -120,7 +119,7 @@ class Shell extends StatelessWidget {
         showTemplateDialog(context, workspace, template, title);
     workspace.addTask = () => addTask(context, workspace);
     workspace.addEvent = () => addEventToday(context, workspace);
-    workspace.shareWith = (path) => showShareDialog(context, workspace, path);
+    workspace.shareWith = (path) => sharePage(context, workspace, path);
     workspace.chooseVaultFolder = onComputer(context)
         ? () => showVaultPanel(context, workspace, picking: true)
         : null;

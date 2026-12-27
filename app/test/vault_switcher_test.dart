@@ -7,6 +7,7 @@ import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -134,5 +135,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Old'), findsNothing);
     expect(backend.vaults.single.name, 'vault');
+  });
+
+  testWidgets('two missing folders of one name are told apart by their paths', (tester) async {
+    const gone = 'The folder isn’t there anymore.';
+    const paths = [
+      '/media/usb/Notes',
+      '/media/backup/Archive of everything from the old computer/Documents/2025/December/Notes',
+    ];
+    final backend = FakeBackend()
+      ..vaults = [
+        const KnownVault(root: '/vault', name: 'vault', open: true),
+        for (final path in paths)
+          KnownVault(root: path, name: 'Notes', open: false, unavailable: gone),
+      ];
+    await pumpShell(tester, backend: backend);
+    await _openPanel(tester);
+    for (final (at, path) in paths.indexed) {
+      expect(
+        tester.getTopLeft(find.text(gone).at(at)).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text(path)).dy),
+      );
+      expect(tester.renderObject<RenderParagraph>(find.text(path)).didExceedMaxLines, isFalse);
+    }
+    await tester.tap(find.text('Remove').last);
+    await tester.pumpAndSettle();
+    expect(find.text(paths.first), findsOneWidget);
+    expect(find.text(paths.last), findsNothing);
   });
 }

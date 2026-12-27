@@ -6,9 +6,9 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../kit/buttons.dart';
+import '../kit/copy_button.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
-import 'account_sections.dart';
 import 'settings_parts.dart';
 
 class AddDeviceSheet extends StatefulWidget {
@@ -70,11 +70,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceShe
               const SizedBox(height: Space.sm),
               Align(
                 alignment: Alignment.centerLeft,
-                child: LabelButton(
-                  'Copy link',
-                  tone: ButtonTone.primary,
-                  onPressed: () => copyAndSay(context, made.link, 'Link copied'),
-                ),
+                child: CopyButton('Copy link', text: made.link, announced: 'Link copied'),
               ),
               const SizedBox(height: Space.xl),
               Text('Or type the code there', style: step),

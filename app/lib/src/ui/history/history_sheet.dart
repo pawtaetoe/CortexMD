@@ -1,6 +1,7 @@
 // A page's history (docs/03 §4): a side sheet over the right of the main area listing past
-// versions, newest first, each restorable. Restoring writes that text as a new version, so
-// it can itself be undone from here. The sheet slides 12 px and fades in over `Motion.view`
+// versions, newest first; each opens into its changes and can be restored. Restoring writes that
+// text as a new version, so it can itself be undone from here.
+// The sheet slides 12 px and fades in over `Motion.view`
 // (at once under reduced motion); Esc or × closes it. It takes the focus as it opens and gives
 // it back as it closes.
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
+import 'version_row.dart';
 
 const _sheetWidth = 360.0;
 
@@ -151,14 +153,15 @@ class _HistorySheetState extends State<HistorySheet> {
     return '${words.formatMediumDate(at)}, ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
   }
 
-  Future<void> _restore(PageVersion version, String when) async {
+  Future<bool> _restore(PageVersion version, String when) async {
     setState(() => _restoring = version.hash);
     final done = await widget.workspace.restoreVersion(widget.path, version, when);
-    if (!mounted) return;
+    if (!mounted) return done;
     setState(() {
       _restoring = null;
       if (done) _versions = _read();
     });
+    return done;
   }
 
   @override
@@ -277,36 +280,25 @@ class _HistorySheetState extends State<HistorySheet> {
       itemBuilder: (context, index) {
         final version = versions[index];
         final when = _when(context, version);
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      when,
-                      style: TextStyle(fontSize: Font.ui, color: palette.text),
-                    ),
-                    Text(
-                      'Replaced by ${version.actor}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: Font.small, color: palette.muted),
-                    ),
-                  ],
-                ),
-              ),
-              LabelButton(
-                'Restore',
-                busy: _restoring == version.hash,
-                onPressed: _restoring == null ? () => _restore(version, when) : null,
-              ),
-            ],
-          ),
+        return VersionRow(
+          key: _keyOf(version),
+          workspace: widget.workspace,
+          path: widget.path,
+          version: version,
+          when: when,
+          restoring: _restoring == version.hash,
+          onRestore: _restoring == null ? () => _restore(version, when) : null,
         );
+      },
+      // An open version stays open as a newer one takes its place in the list.
+      findChildIndexCallback: (key) {
+        final index = versions.indexWhere((version) => _keyOf(version) == key);
+        return index < 0 ? null : index;
       },
     );
   }
+
+  // The same text can be replaced more than once.
+  static ValueKey<(String, int)> _keyOf(PageVersion version) =>
+      ValueKey((version.hash, version.replacedAt));
 }

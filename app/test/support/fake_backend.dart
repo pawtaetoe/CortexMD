@@ -858,6 +858,21 @@ class FakeBackend implements Backend {
     return [...?versions[path]];
   }
 
+  // What a version and its page differ in, by the version's hash; `compared` otherwise.
+  final versionLines = <String, List<List<DiffLine>>>{};
+  final comparedVersions = <(String, String)>[];
+  // Holds a compare until completed, and fails the next ones.
+  Completer<void>? versionGate;
+  final versionFailures = <BridgeError>[];
+
+  @override
+  Future<List<List<DiffLine>>> compareVersion(String path, String hash) async {
+    comparedVersions.add((path, hash));
+    await versionGate?.future;
+    if (versionFailures.isNotEmpty) throw versionFailures.removeAt(0);
+    return versionLines[hash] ?? compared;
+  }
+
   @override
   Future<void> restoreVersion(String path, String hash) async => restoredVersions.add((path, hash));
 

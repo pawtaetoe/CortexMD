@@ -84,6 +84,10 @@ abstract interface class PagesBackend {
 
   Future<List<PageVersion>> history(String path);
 
+  // A past version against the page as saved now: `removed` lines are only on the page, `added`
+  // only in the version; empty when they match. Writes nothing.
+  Future<List<List<DiffLine>>> compareVersion(String path, String hash);
+
   Future<void> restoreVersion(String path, String hash);
 
   // A conflict copy against the note it was kept from (docs/03 §2, Overlap): `removed`
@@ -237,6 +241,10 @@ mixin _RustPages implements Backend {
 
   @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);
+
+  @override
+  Future<List<List<DiffLine>>> compareVersion(String path, String hash) =>
+      _app.compareVersion(path: path, hash: hash);
 
   @override
   Future<void> restoreVersion(String path, String hash) =>

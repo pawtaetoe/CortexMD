@@ -8,8 +8,8 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/spaces.dart';
+import '../compared_lines.dart';
 import '../kit/buttons.dart';
-import '../diff_hunk.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/scroll_away_header.dart';
@@ -19,9 +19,6 @@ import '../kit/tokens.dart';
 enum KeptSide { mine, theirs }
 
 const _sheetWidth = 720.0;
-
-// Read out before each line, so a side doesn't hang on its colour.
-const _spoken = {'removed': 'On the page now:', 'added': 'Your copy:'};
 
 const _stale =
     'The page or your copy changed while this was open, so nothing was changed. Here they are '
@@ -221,24 +218,13 @@ class _ConflictCompareState extends State<ConflictCompare> {
   );
 
   Widget _changes(Palette palette, AsyncSnapshot<List<List<DiffLine>>> snapshot) {
-    final words = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted);
     const padding = EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg);
     if (snapshot.hasError) {
       return Padding(
         padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                'Couldn’t compare the page with your copy. ${failureWords(snapshot.error!)}',
-                style: words.copyWith(color: palette.error),
-              ),
-            ),
-            const SizedBox(height: Space.sm),
-            LabelButton('Try again', onPressed: () => setState(() => _hunks = widget.compare())),
-          ],
+        child: CompareFailed(
+          'Couldn’t compare the page with your copy. ${failureWords(snapshot.error!)}',
+          onRetry: () => setState(() => _hunks = widget.compare()),
         ),
       );
     }
@@ -254,21 +240,11 @@ class _ConflictCompareState extends State<ConflictCompare> {
         padding: padding,
         child: Text(
           'Your copy matches the page as it is now. Keep the page to clear the copy away.',
-          style: words,
+          style: comparedWords(palette),
         ),
       );
     }
-    return ListView(
-      padding: padding,
-      children: [
-        Text(
-          'Lines marked − (red) are on the page now. Lines marked + (green) are in your copy.',
-          style: words,
-        ),
-        const SizedBox(height: Space.sm),
-        for (final hunk in hunks) DiffHunk(lines: hunk, spoken: _spoken),
-      ],
-    );
+    return ListView(padding: padding, children: comparedLines(palette, hunks, OtherText.copy));
   }
 
   Widget _footer(Palette palette) => FutureBuilder<List<List<DiffLine>>>(

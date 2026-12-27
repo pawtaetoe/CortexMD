@@ -356,9 +356,15 @@ void main() {
       expect(_focusedButton(), 'Close history');
       for (var at = 0; at < 3; at++) {
         await _tab(tester, back: true);
-        expect(_focusedButton(), 'Restore');
+        expect(_focusedButton(), endsWith('replaced by you'));
         expect(_inSight(tester), isTrue);
       }
+      // An open version's Restore comes after it.
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await _tab(tester);
+      expect(_focusedButton(), 'Restore');
+      expect(_inSight(tester), isTrue);
       await press(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(HistorySheet), findsNothing);

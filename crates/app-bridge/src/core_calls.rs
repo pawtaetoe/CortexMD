@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use crate::api::app::BridgeError;
 use crate::api::page::NoteBase;
 use crate::api::settings::LeftEdits;
+use crate::api::spaces::DiffLine;
 use crate::runtime::runtime;
 
 #[derive(Deserialize)]
@@ -351,6 +352,17 @@ pub(crate) struct ListedDiff {
     pub before: Option<String>,
     pub after: Option<String>,
     pub hunks: Vec<Vec<ListedDiffLine>>,
+}
+
+pub(crate) fn diff_lines(hunks: Vec<Vec<ListedDiffLine>>) -> Vec<Vec<DiffLine>> {
+    let shown = |line: ListedDiffLine| DiffLine {
+        kind: line.kind,
+        text: line.text,
+    };
+    hunks
+        .into_iter()
+        .map(|hunk| hunk.into_iter().map(shown).collect())
+        .collect()
 }
 
 // An input refused before reaching app-core, in words for the user.

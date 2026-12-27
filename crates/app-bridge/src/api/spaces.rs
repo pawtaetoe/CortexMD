@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use crate::api::app::{BridgeError, CortexApp};
 use crate::api::sharing::SentInvite;
-use crate::core_calls::{ListedChange, ListedDiff, ListedInvite, ListedMember, on_runtime, typed};
+use crate::core_calls::{
+    ListedChange, ListedDiff, ListedInvite, ListedMember, diff_lines, on_runtime, typed,
+};
 
 // A space as listed: `role` owner, editor or viewer; `agents` read_write, read_only or none;
 // `repos` its linked GitHub repositories, `owner/name`, in link order.
@@ -259,18 +261,7 @@ impl CortexApp {
             Ok(ChangeDiff {
                 made: diff.before.is_none(),
                 deleted: diff.after.is_none(),
-                hunks: diff
-                    .hunks
-                    .into_iter()
-                    .map(|hunk| {
-                        hunk.into_iter()
-                            .map(|line| DiffLine {
-                                kind: line.kind,
-                                text: line.text,
-                            })
-                            .collect()
-                    })
-                    .collect(),
+                hunks: diff_lines(diff.hunks),
             })
         })
         .await

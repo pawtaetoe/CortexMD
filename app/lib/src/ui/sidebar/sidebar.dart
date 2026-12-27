@@ -278,7 +278,6 @@ class _SearchField extends StatelessWidget {
     );
     // The hint is no name for a screen reader once words are typed, so the box has its own.
     return Semantics(
-      textField: true,
       label: 'Search pages',
       child: TextField(
         onChanged: onChanged,

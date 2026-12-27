@@ -122,6 +122,7 @@ class _TitleFieldState extends State<_TitleField> {
       padding: const EdgeInsets.only(bottom: Space.md),
       child: Semantics(
         header: true,
+        label: 'Page title',
         child: MorphTarget(
           path: widget.path,
           text: _text.text.isEmpty ? 'Untitled' : _text.text,

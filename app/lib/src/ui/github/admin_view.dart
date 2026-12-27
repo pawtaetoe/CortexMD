@@ -131,7 +131,7 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
             ? const SizedBox.shrink()
             : admin.token == 'none'
             ? _Gate(
-                words: 'Add an admin key in Settings → Advanced to manage repositories.',
+                words: 'Add an admin token in Settings → Advanced to manage repositories.',
                 action: 'Open Settings',
                 onAction: widget.workspace.openSettings,
               )
@@ -366,38 +366,6 @@ class AreaColumn extends StatelessWidget {
       ),
     );
   }
-}
-
-// Fields side by side with their button at the end, for adding a row; on a phone and in a
-// narrow area, one under the other, each across the width.
-class AddRow extends StatelessWidget {
-  const AddRow({super.key, required this.children});
-
-  // The fields may be wrapped in Expanded to share a row's width; a column drops that.
-  final List<Widget> children;
-
-  // The narrowest row, in ems of its text, that keeps the fields side by side.
-  static const _sideBySideEms = 28.0;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: Space.lg),
-    child: LayoutBuilder(
-      builder: (context, box) {
-        final stacked = isPhone(context) || box.maxWidth < ems(context, _sideBySideEms);
-        return Flex(
-          direction: stacked ? Axis.vertical : Axis.horizontal,
-          crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
-          children: [
-            for (final (at, child) in children.indexed) ...[
-              if (at > 0) SizedBox(width: stacked ? 0 : Space.sm, height: stacked ? Space.sm : 0),
-              stacked && child is Expanded ? child.child : child,
-            ],
-          ],
-        );
-      },
-    ),
-  );
 }
 
 // An area's empty list, in words.

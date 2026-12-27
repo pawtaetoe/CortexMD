@@ -1,11 +1,13 @@
 // The pieces the editor's floating menus share: a raised card placed by a point on the page
 // (below it, or above when there is no room), popping open on `Motion.popSpring` from the
 // edge nearest that point, and a list of entries driven by the keyboard or the pointer.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/layout.dart';
+import '../../ui/kit/chosen_row.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
@@ -277,8 +279,20 @@ int nextPickable(List<MenuEntry> entries, int from, int step) {
   return from;
 }
 
-// Entries with one highlighted; the pointer highlights and picks too.
-class MenuList extends StatelessWidget {
+// Says entry `index` and its place among those that can be picked.
+void _sayEntry(BuildContext context, List<MenuEntry> entries, int index) {
+  if (index < 0 || index >= entries.length || !entries[index].pickable) return;
+  final before = entries.take(index).where((entry) => entry.pickable).length;
+  final count = entries.where((entry) => entry.pickable).length;
+  sayChosen(context, entries[index].label, before, count);
+}
+
+bool _sameEntries(List<MenuEntry> one, List<MenuEntry> other) =>
+    listEquals([for (final entry in one) entry.label], [for (final entry in other) entry.label]);
+
+// Entries with one highlighted; the pointer highlights and picks too. The one the arrow keys
+// move to is scrolled into view and read out.
+class MenuList extends StatefulWidget {
   const MenuList({
     super.key,
     required this.entries,
@@ -297,7 +311,50 @@ class MenuList extends StatelessWidget {
   final String empty;
 
   @override
+  State<MenuList> createState() => _MenuListState();
+}
+
+class _MenuListState extends State<MenuList> {
+  // Finds the row to scroll to.
+  final _rows = <int, GlobalKey>{};
+  // The pointer took the highlight, so the list stays where it is and says nothing.
+  var _byPointer = false;
+
+  @override
+  void didUpdateWidget(MenuList old) {
+    super.didUpdateWidget(old);
+    final byPointer = _byPointer;
+    _byPointer = false;
+    if (byPointer || widget.index == old.index) return;
+    // After the frame, so new entries are laid out first.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    // Typing changes the entries, and is heard as it is typed.
+    if (_sameEntries(widget.entries, old.entries)) {
+      _sayEntry(context, widget.entries, widget.index);
+    }
+  }
+
+  // Scrolls just far enough to show the highlighted row whole.
+  void _reveal() {
+    final row = _rows[widget.index]?.currentContext;
+    if (row == null) return;
+    for (final edge in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      Scrollable.ensureVisible(row, alignmentPolicy: edge);
+    }
+  }
+
+  void _hover(int at) {
+    if (at == widget.index) return;
+    _byPointer = true;
+    widget.onHighlight(at);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final MenuList(:entries, :heading) = widget;
     final palette = Palette.of(context);
     final small = TextStyle(fontSize: Font.small, color: palette.faint);
     return Column(
@@ -307,23 +364,28 @@ class MenuList extends StatelessWidget {
         if (heading != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.sm, Space.xs),
-            child: Text(heading!, style: small),
+            child: Text(heading, style: small),
           ),
         if (entries.isEmpty)
           Padding(
             padding: const EdgeInsets.all(Space.sm),
-            child: Text(empty, style: small),
+            child: Text(widget.empty, style: small),
           ),
+        // Every row is built, as the arrows go round from the last to the first.
         Flexible(
-          child: ListView.builder(
-            shrinkWrap: true,
-            padding: EdgeInsets.zero,
-            itemCount: entries.length,
-            itemBuilder: (context, at) => _EntryRow(
-              entry: entries[at],
-              highlighted: at == index,
-              onHover: () => onHighlight(at),
-              onTap: () => onPick(at),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (at, entry) in entries.indexed)
+                  _EntryRow(
+                    key: _rows.putIfAbsent(at, GlobalKey.new),
+                    entry: entry,
+                    highlighted: at == widget.index,
+                    onHover: () => _hover(at),
+                    onTap: () => widget.onPick(at),
+                  ),
+              ],
             ),
           ),
         ),
@@ -334,6 +396,7 @@ class MenuList extends StatelessWidget {
 
 class _EntryRow extends StatelessWidget {
   const _EntryRow({
+    super.key,
     required this.entry,
     required this.highlighted,
     required this.onHover,
@@ -404,42 +467,46 @@ class _EntryRow extends StatelessWidget {
         selected: highlighted,
         checked: entry.checked ? true : null,
         child: MouseRegion(
-          onEnter: (_) => onHover(),
+          // Not `onEnter`, which a row scrolled under a resting mouse sets off too.
+          onHover: (_) => onHover(),
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: minHeight),
-            child: Pressable(
-              onPressed: onTap,
-              label: entry.label,
-              fill: fill,
-              hoverFill: fill,
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
-              growHit: false,
-              child: ExcludeSemantics(
-                child: Row(
-                  children: [
-                    if (entry.icon != null) ...[
-                      Icon(
-                        entry.icon,
-                        size: 16,
-                        color: entry.danger ? palette.error : palette.muted,
+            child: ChosenBar(
+              chosen: highlighted,
+              child: Pressable(
+                onPressed: onTap,
+                label: entry.label,
+                fill: fill,
+                hoverFill: fill,
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
+                growHit: false,
+                child: ExcludeSemantics(
+                  child: Row(
+                    children: [
+                      if (entry.icon != null) ...[
+                        Icon(
+                          entry.icon,
+                          size: 16,
+                          color: entry.danger ? palette.error : palette.muted,
+                        ),
+                        const SizedBox(width: Space.sm),
+                      ],
+                      Expanded(
+                        child: Text(
+                          entry.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Font.ui, color: color),
+                        ),
                       ),
-                      const SizedBox(width: Space.sm),
+                      if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
+                      if (entry.hint != null)
+                        Text(
+                          entry.hint!,
+                          style: TextStyle(fontSize: Font.small, color: palette.faint),
+                        ),
                     ],
-                    Expanded(
-                      child: Text(
-                        entry.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.ui, color: color),
-                      ),
-                    ),
-                    if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
-                    if (entry.hint != null)
-                      Text(
-                        entry.hint!,
-                        style: TextStyle(fontSize: Font.small, color: palette.faint),
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -470,10 +537,39 @@ class KeyboardMenu extends StatefulWidget {
 }
 
 class _KeyboardMenuState extends State<KeyboardMenu> {
+  final _focus = FocusNode(debugLabel: 'menu');
+
   // Headings and entries that can't apply are passed over.
   late var _index = widget.entries.isEmpty || widget.entries.first.pickable
       ? 0
       : nextPickable(widget.entries, 0, 1);
+
+  // Takes the focus from the line it was opened on, which `autofocus` doesn't. Not from a tap,
+  // which would put the on-screen keyboard away.
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || FocusManager.instance.highlightMode == FocusHighlightMode.touch) return;
+      _focus.requestFocus();
+      _sayEntry(context, widget.entries, _index);
+    });
+  }
+
+  // Entries that arrive late, as spelling suggestions, put another under the highlight.
+  @override
+  void didUpdateWidget(KeyboardMenu old) {
+    super.didUpdateWidget(old);
+    if (_focus.hasFocus && !_sameEntries(widget.entries, old.entries)) {
+      _sayEntry(context, widget.entries, _index);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   void _pick(int at) {
     final entry = widget.entries[at];
@@ -502,19 +598,25 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
-    autofocus: true,
-    onKeyEvent: _key,
-    child: MenuCard(
-      width: widget.width,
-      child: MenuList(
-        entries: widget.entries,
-        index: _index,
-        heading: widget.heading,
-        onHighlight: (at) {
-          if (widget.entries[at].pickable) setState(() => _index = at);
-        },
-        onPick: _pick,
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    explicitChildNodes: true,
+    label: 'Menu',
+    child: Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _key,
+      child: MenuCard(
+        width: widget.width,
+        child: MenuList(
+          entries: widget.entries,
+          index: _index,
+          heading: widget.heading,
+          onHighlight: (at) {
+            if (widget.entries[at].pickable) setState(() => _index = at);
+          },
+          onPick: _pick,
+        ),
       ),
     ),
   );

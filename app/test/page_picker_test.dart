@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/ui/kit/chosen_row.dart';
 import 'package:cortexmd/src/ui/page/move_picker.dart';
 import 'package:cortexmd/src/ui/page/page_picker.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -75,6 +76,58 @@ Finder get _search =>
 Finder _row(String title) => find.bySemanticsLabel('Move inside $title');
 
 void main() {
+  group('the arrows', () {
+    // Thirty pages, more than the list shows at once.
+    Future<Rect> openMany(WidgetTester tester) async {
+      final backend = FakeBackend();
+      backend.pages['local'] = {for (var at = 1; at <= 30; at++) 'Page $at.md': 'Page $at'};
+      await pumpShell(tester, backend: backend);
+      unawaited(
+        showPagePicker(
+          tester.element(find.byType(Shell)),
+          shellWorkspace(tester),
+          heading: 'Move to',
+          action: 'Move inside',
+          allowed: (path) => path.startsWith('Page '),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester.getRect(
+        find.descendant(of: find.byType(PagePicker), matching: find.byType(ListView)),
+      );
+    }
+
+    void expectShown(WidgetTester tester, Rect list) {
+      final chosen = tester.getRect(
+        find.byWidgetPredicate((widget) => widget is ChosenBar && widget.chosen),
+      );
+      expect(chosen.top, greaterThanOrEqualTo(list.top));
+      expect(chosen.bottom, lessThanOrEqualTo(list.bottom));
+    }
+
+    testWidgets('keep the row they move to in sight, round both ends', (tester) async {
+      final list = await openMany(tester);
+      for (var at = 0; at < 12; at++) {
+        await _press(tester, LogicalKeyboardKey.arrowDown);
+        expectShown(tester, list);
+      }
+      for (var at = 0; at < 13; at++) {
+        await _press(tester, LogicalKeyboardKey.arrowUp);
+        expectShown(tester, list);
+      }
+    });
+
+    testWidgets('say the row they move to and its place', (tester) async {
+      await openMany(tester);
+      tester.takeAnnouncements();
+      await _press(tester, LogicalKeyboardKey.arrowUp);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      final said = [for (final each in tester.takeAnnouncements()) each.message];
+      expect(said, [endsWith(', 30 of 30'), endsWith(', 1 of 30')]);
+      expect(said.first, startsWith('Page '));
+    });
+  });
+
   group('Enter while a search is out', () {
     testWidgets('picks nothing until the answer comes, then its first page', (tester) async {
       final (backend, closed) = await _openSlow(tester);
@@ -184,6 +237,18 @@ void main() {
       expect(line.top, greaterThanOrEqualTo(row.top));
       expect(line.bottom, lessThanOrEqualTo(row.bottom));
     }
+  });
+
+  testWidgets('Tab from Close goes straight to the search field', (tester) async {
+    await _openPicker(tester);
+    final close = find.descendant(of: find.byType(PagePicker), matching: find.byIcon(Icons.close));
+    Focus.of(tester.element(close)).requestFocus();
+    await tester.pump();
+    await _press(tester, LogicalKeyboardKey.tab);
+    final state = tester.state<EditableTextState>(
+      find.descendant(of: _search, matching: find.byType(EditableText)),
+    );
+    expect(state.widget.focusNode.hasPrimaryFocus, isTrue);
   });
 
   testWidgets('Tab from the search field reaches a row and Enter picks it', (tester) async {

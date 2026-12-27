@@ -1,6 +1,6 @@
 // The pieces Settings' sections share: a section with its heading and note, a labelled row,
-// a text field and a password field, a line saying what failed, and a mixin reading what a
-// section shows.
+// a text field and a password field, a row of fields that adds something, a line saying what
+// failed, and a mixin reading what a section shows.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -197,7 +197,6 @@ class SettingsField extends StatelessWidget {
       label,
       child: Semantics(
         label: label,
-        textField: true,
         child: TextField(
           controller: controller,
           focusNode: focusNode,
@@ -235,6 +234,38 @@ class SettingsField extends StatelessWidget {
       ),
     );
   }
+}
+
+// Fields side by side with their button at the end, for adding a row; on a phone and in a
+// narrow area, one under the other, each across the width.
+class AddRow extends StatelessWidget {
+  const AddRow({super.key, required this.children});
+
+  // The fields may be wrapped in Expanded to share a row's width; a column drops that.
+  final List<Widget> children;
+
+  // The narrowest row, in ems of its text, that keeps the fields side by side.
+  static const _sideBySideEms = 28.0;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: Space.lg),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final stacked = isPhone(context) || box.maxWidth < ems(context, _sideBySideEms);
+        return Flex(
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
+          children: [
+            for (final (at, child) in children.indexed) ...[
+              if (at > 0) SizedBox(width: stacked ? 0 : Space.sm, height: stacked ? Space.sm : 0),
+              stacked && child is Expanded ? child.child : child,
+            ],
+          ],
+        );
+      },
+    ),
+  );
 }
 
 // Shown under a new password; the server's own rule says when one is refused.

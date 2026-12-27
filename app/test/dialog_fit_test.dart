@@ -2,7 +2,6 @@
 // last button of each scrolls into reach and works; what is typed stays when a window crosses
 // between the phone's card and the wide one; and a long list of repositories can be chosen from.
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cortexmd/src/core/incoming_shares.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
@@ -14,7 +13,6 @@ import 'package:cortexmd/src/state/folder_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
-import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_dialogs.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
 import 'package:cortexmd/src/ui/confirm.dart';
@@ -24,9 +22,7 @@ import 'package:cortexmd/src/ui/github/new_issue_dialog.dart';
 import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
-import 'package:cortexmd/src/ui/kit/app_scroll.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
-import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/layout.dart';
 import 'package:cortexmd/src/ui/page/move_picker.dart';
 import 'package:cortexmd/src/ui/page/template_dialog.dart';
@@ -38,9 +34,9 @@ import 'package:cortexmd/src/ui/tasks/new_task_dialog.dart';
 import 'package:cortexmd/src/ui/vaults/vault_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/bare_host.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 import 'support/sweep.dart';
@@ -204,15 +200,6 @@ final _dialogs = [
   ),
 ];
 
-// The app's own letters: the test font's are far wider than any real one's.
-Future<void> _loadInter() async {
-  final inter = FontLoader(Font.family);
-  for (final face in const ['Regular', 'Medium', 'SemiBold']) {
-    inter.addFont(File('fonts/Inter-$face.ttf').readAsBytes().then(ByteData.sublistView));
-  }
-  await inter.load();
-}
-
 // Opens `open` in the app's look over an empty page, so only the dialog is laid out, in a
 // window of `size` with the keyboard up on a touch screen.
 Future<void> _pump(
@@ -229,33 +216,8 @@ Future<void> _pump(
   final workspace = Workspace(backend ?? _backend());
   await workspace.start();
   await workspace.issuesOf(localSection).open();
-  await tester.pumpWidget(_Host(key: UniqueKey(), workspace: workspace));
+  await tester.pumpWidget(BareHost(key: UniqueKey(), workspace: workspace));
   await _openOver(tester, find.byType(Placeholder), open, workspace);
-}
-
-// The app's look over an empty page; takes its workspace down as it goes.
-class _Host extends StatefulWidget {
-  const _Host({super.key, required this.workspace});
-
-  final Workspace workspace;
-
-  @override
-  State<_Host> createState() => _HostState();
-}
-
-class _HostState extends State<_Host> {
-  @override
-  void dispose() {
-    widget.workspace.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    scrollBehavior: const AppScrollBehavior(),
-    builder: (context, child) => Themed(theme: widget.workspace.appearance.theme, child: child!),
-    home: const Material(child: Placeholder()),
-  );
 }
 
 Future<void> _openOver(WidgetTester tester, Finder page, _Open open, Workspace workspace) async {
@@ -316,7 +278,7 @@ Future<void> _expectKept(WidgetTester tester, Finder field, List<String> typed) 
 }
 
 void main() {
-  setUpAll(_loadInter);
+  setUpAll(loadInter);
 
   for (final dialog in _dialogs) {
     testWidgets('${dialog.name}: the last button is in reach at every size', (tester) async {
@@ -473,6 +435,30 @@ void main() {
         expect(tester.getSize(find.widgetWithText(TextField, 'plan')).width, greaterThan(8 * 14));
       });
     }
+
+    testWidgets('on a 320 px phone, of two filters alike the one removed goes', (tester) async {
+      late final FolderState folder;
+      await _pump(tester, (context, workspace) {
+        folder = _folder(workspace)
+          ..change(
+            const SavedFolderView(
+              name: 'All',
+              layout: 'table',
+              filters: [
+                FolderViewFilter(property: 'title', condition: 'contains', value: 'Ada'),
+                FolderViewFilter(property: 'title', condition: 'contains', value: 'Grace'),
+              ],
+              sorts: [],
+            ),
+          );
+        return showFilterEditor(context, folder);
+      }, size: const Size(320, 640));
+      await tester.tap(find.bySemanticsLabel('Remove the filter on Name').first.hitTestable());
+      await tester.pumpAndSettle();
+      expect(folder.view.value.filters.single.value, 'Grace');
+      expect(find.widgetWithText(TextField, 'Grace'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Ada'), findsNothing);
+    });
 
     testDesktop('stays on one line on a computer', (tester) async {
       await _pump(

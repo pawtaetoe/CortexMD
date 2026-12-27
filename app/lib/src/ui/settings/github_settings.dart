@@ -1,7 +1,7 @@
 // Settings → GitHub (docs/04 §2, §5): the work token; the repositories it mirrors, each with
 // where it is linked, whether it is always editable and whether agents may write to it; a
 // way to link another; and the admin token for the repository admin screens. Tokens
-// go in masked fields, are cleared once sent, and are never shown, logged or copied.
+// go in masked fields, are cleared once saved, and are never shown, logged or copied.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -23,12 +23,15 @@ String _tokenWords(String token) => switch (token) {
   _ => 'None yet',
 };
 
-// GitHub's new fine-grained token page, named and with the access the everyday key needs
+// GitHub's new fine-grained token page, named and with the access the token needs
 // filled in. The person still picks the repositories and presses Generate.
 const newTokenUrl =
     'https://github.com/settings/personal-access-tokens/new?name=CortexMD'
     '&description=Issues%2C%20pull%20requests%20and%20branches%20from%20CortexMD'
     '&issues=write&pull_requests=write&contents=write&actions=write';
+
+// The parts of the section that say on their own why they couldn't change.
+enum _Part { token, repos, admin }
 
 class GitHubSettingsSection extends StatefulWidget {
   const GitHubSettingsSection({super.key, required this.workspace});
@@ -43,7 +46,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     with Loads<GitHubSettingsSection, (GitHubSettings, AdminSettings)> {
   final _token = TextEditingController();
   final _adminToken = TextEditingController();
-  String? _problem;
+  final _problems = <_Part, String>{};
   var _busy = false;
 
   Backend get _backend => widget.workspace.backend;
@@ -61,31 +64,46 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     super.dispose();
   }
 
-  // Runs a settings change; the token fields are cleared whatever happens.
-  Future<void> _run(Future<void> Function() change, String done) async {
-    setState(() {
-      _busy = true;
-      _problem = null;
-    });
+  // Says why `part` couldn't change, or nothing for null.
+  void _tell(_Part part, String? problem) {
+    if (!mounted || _problems[part] == problem) return;
+    setState(() => problem == null ? _problems.remove(part) : _problems[part] = problem);
+  }
+
+  // Runs a change of `part` and says what it answers was done.
+  Future<void> _run(_Part part, Future<String> Function() change) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    _tell(part, null);
     try {
-      await change();
-      widget.workspace.notices.say(done);
+      widget.workspace.notices.say(await change());
       await reload();
       await widget.workspace.githubSettingsChanged();
     } on Object catch (error) {
-      if (mounted) setState(() => _problem = failureWords(error));
+      _tell(part, failureWords(error));
     } finally {
-      _token.clear();
-      _adminToken.clear();
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  void _saveToken() {
-    if (_token.text.trim().isEmpty) return;
-    final token = _token.text.trim();
-    _run(() => _backend.github.setToken(token), 'GitHub token saved. Bringing in issues.');
+  // Saves the token pasted in `field`, which empties once it is kept, unless another was
+  // pasted meanwhile.
+  void _save(_Part part, TextEditingController field, Future<String> Function(String) save) {
+    final token = field.text.trim();
+    if (token.isEmpty) return _tell(part, 'Paste a token first.');
+    _run(part, () async {
+      final done = await save(token);
+      if (mounted && field.text.trim() == token) field.clear();
+      return done;
+    });
   }
+
+  void _saveToken() => _save(_Part.token, _token, (token) async {
+    final settings = await _backend.github.setToken(token);
+    return settings.repos.isEmpty
+        ? 'GitHub token saved. Link a repository next.'
+        : 'GitHub token saved. Bringing in issues.';
+  });
 
   Future<void> _removeToken() async {
     final sure = await confirm(
@@ -96,27 +114,36 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
           'already brought in stay.',
       action: 'Remove token',
     );
-    if (sure) await _run(_backend.github.removeToken, 'GitHub token removed.');
+    if (!sure || !mounted) return;
+    await _run(_Part.token, () async {
+      await _backend.github.removeToken();
+      return 'GitHub token removed.';
+    });
   }
 
-  void _saveAdminToken() {
-    if (_adminToken.text.trim().isEmpty) return;
-    final token = _adminToken.text.trim();
-    _run(() => _backend.repoAdmin.setToken(token), 'Admin key saved.');
-  }
+  void _saveAdminToken() => _save(_Part.admin, _adminToken, (token) async {
+    await _backend.repoAdmin.setToken(token);
+    return 'Admin token saved.';
+  });
 
   Future<void> _removeAdminToken() async {
     final sure = await confirm(
       context,
-      title: 'Remove the admin key?',
-      body: 'The repository admin screens close until an admin key is added again.',
+      title: 'Remove the admin token?',
+      body: 'The repository admin screens close until an admin token is added again.',
       action: 'Remove token',
     );
-    if (sure) await _run(_backend.repoAdmin.removeToken, 'Admin key removed.');
+    if (!sure || !mounted) return;
+    await _run(_Part.admin, () async {
+      await _backend.repoAdmin.removeToken();
+      return 'Admin token removed.';
+    });
   }
 
-  void _setAgentRepos(List<String> repos) =>
-      _run(() => _backend.github.setAgentRepos(repos), 'Repositories saved.');
+  void _setAgentRepos(List<String> repos) => _run(_Part.repos, () async {
+    await _backend.github.setAgentRepos(repos);
+    return 'Repositories saved.';
+  });
 
   // The sections `repo` is linked in, as the sidebar names them: this device first, then spaces.
   String _linkedIn(GitHubSettings settings, String repo) {
@@ -185,32 +212,26 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               onPressed: () => widget.workspace.openOnGitHub(newTokenUrl),
             ),
           ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: SettingsField(
-                  controller: _token,
-                  label: loaded.$1.token == 'none' ? 'Everyday key' : 'Replace the everyday key',
-                  hint: 'github_pat_…',
-                  obscure: true,
-                  onSubmitted: (_) => _saveToken(),
-                ),
-              ),
-              const SizedBox(width: Space.sm),
-              LabelButton(
-                'Save token',
-                tone: ButtonTone.primary,
-                busy: _busy,
-                onPressed: _saveToken,
-              ),
-            ],
+          _TokenRow(
+            controller: _token,
+            label: loaded.$1.token == 'none' ? 'Token' : 'Replace the token',
+            action: 'Save token',
+            tone: ButtonTone.primary,
+            busy: _busy,
+            problem: _problems[_Part.token],
+            onTyped: () => _tell(_Part.token, null),
+            onSave: _saveToken,
           ),
           const SizedBox(height: Space.xl),
-          Row(
-            children: [
-              Expanded(
-                child: Semantics(
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                Semantics(
                   header: true,
                   child: Text(
                     'Repositories',
@@ -221,12 +242,12 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                     ),
                   ),
                 ),
-              ),
-              Builder(
-                builder: (button) =>
-                    LabelButton('Link a repository…', onPressed: () => _linkRepository(button)),
-              ),
-            ],
+                Builder(
+                  builder: (button) =>
+                      LabelButton('Link a repository…', onPressed: () => _linkRepository(button)),
+                ),
+              ],
+            ),
           ),
           Padding(
             padding: const EdgeInsets.only(top: Space.xs, bottom: Space.sm),
@@ -255,14 +276,15 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                           if (each != repo) each,
                       ],
               ),
-              onProblem: (problem) => setState(() => _problem = problem),
+              onProblem: (problem) => _tell(_Part.repos, problem),
             ),
+          if (_problems[_Part.repos] case final problem?) FailureLine(problem),
           const SizedBox(height: Space.lg),
           SettingsRow(
-            label: 'Admin key',
+            label: 'Admin token',
             detail: loaded.$2.token == 'none'
                 ? 'For managing repositories: secrets, collaborators, rulesets and settings. '
-                      'Keep it separate from the everyday key.'
+                      'Keep it separate from the GitHub token.'
                 : '${_tokenWords(loaded.$2.token)}${loaded.$2.login == null ? '' : ', as ${loaded.$2.login}'}',
             child: loaded.$2.token == 'none'
                 ? const SizedBox.shrink()
@@ -273,27 +295,65 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                     onPressed: _removeAdminToken,
                   ),
           ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: SettingsField(
-                  controller: _adminToken,
-                  label: loaded.$2.token == 'none' ? 'Admin key' : 'Replace the admin key',
-                  hint: 'github_pat_…',
-                  obscure: true,
-                  onSubmitted: (_) => _saveAdminToken(),
-                ),
-              ),
-              const SizedBox(width: Space.sm),
-              LabelButton('Save admin key', busy: _busy, onPressed: _saveAdminToken),
-            ],
+          _TokenRow(
+            controller: _adminToken,
+            label: loaded.$2.token == 'none' ? 'Admin token' : 'Replace the admin token',
+            action: 'Save admin token',
+            busy: _busy,
+            problem: _problems[_Part.admin],
+            onTyped: () => _tell(_Part.admin, null),
+            onSave: _saveAdminToken,
           ),
         ],
-        if (_problem != null) FailureLine(_problem!),
       ],
     );
   }
+}
+
+// A masked field for a token with its Save, and under it why it wasn't saved.
+class _TokenRow extends StatelessWidget {
+  const _TokenRow({
+    required this.controller,
+    required this.label,
+    required this.action,
+    required this.busy,
+    required this.problem,
+    required this.onTyped,
+    required this.onSave,
+    this.tone = ButtonTone.quiet,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String action;
+  final ButtonTone tone;
+  final bool busy;
+  final String? problem;
+  final VoidCallback onTyped;
+  final VoidCallback onSave;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      AddRow(
+        children: [
+          Expanded(
+            child: SettingsField(
+              controller: controller,
+              label: label,
+              hint: 'github_pat_…',
+              obscure: true,
+              onChanged: (_) => onTyped(),
+              onSubmitted: (_) => onSave(),
+            ),
+          ),
+          LabelButton(action, tone: tone, busy: busy, onPressed: onSave),
+        ],
+      ),
+      if (problem case final problem?) FailureLine(problem),
+    ],
+  );
 }
 
 // One linked repository: its name, where it is linked, and two labelled switches. "Always

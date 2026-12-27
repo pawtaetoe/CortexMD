@@ -47,8 +47,8 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   Future<void> _add() async {
     final name = _name.text.trim();
     final email = _email.text.trim();
-    if (name.isEmpty || !email.contains('@')) {
-      setState(() => _problem = 'Give their name and email address.');
+    if (_personProblem(name, email) case final problem?) {
+      setState(() => _problem = problem);
       return;
     }
     setState(() {
@@ -74,25 +74,15 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     }
   }
 
-  Future<void> _edit(Peer peer) async {
-    final edited = await showPanel<(String, String, String)>(
-      context,
-      (context) => _EditPeerPanel(peer: peer, githubOn: _githubOn),
-    );
-    if (edited == null) return;
-    try {
-      await widget.workspace.backend.people.editPeer(
-        peer.id,
-        name: edited.$1,
-        email: edited.$2,
-        githubLogin: edited.$3,
-      );
-      widget.workspace.notices.say('Saved ${edited.$1}.');
-      await reload();
-    } on Object catch (error) {
-      widget.workspace.notices.error('Couldn’t save ${peer.name}. ${failureWords(error)}');
-    }
-  }
+  Future<void> _edit(Peer peer) => showPanel<void>(
+    context,
+    (context) => _EditPeerPanel(
+      workspace: widget.workspace,
+      peer: peer,
+      githubOn: _githubOn,
+      onSaved: reload,
+    ),
+  );
 
   // Removes at once; Undo adds them back, as nobody's access hangs on this list.
   Future<void> _remove(Peer peer) async {
@@ -158,11 +148,11 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                 peer.email,
                 if (_githubOn && peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
               ].join(', '),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LabelButton('Edit…', onPressed: () => _edit(peer)),
-                  const SizedBox(width: Space.sm),
                   LabelButton(
                     'Remove person',
                     tone: ButtonTone.destructive,
@@ -172,14 +162,11 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
               ),
             ),
         ],
-        const SizedBox(height: Space.md),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        AddRow(
           children: [
             Expanded(
               child: SettingsField(controller: _name, label: 'Name'),
             ),
-            const SizedBox(width: Space.sm),
             Expanded(
               child: SettingsField(
                 controller: _email,
@@ -189,13 +176,10 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                 autofillHints: const [AutofillHints.email],
               ),
             ),
-            if (_githubOn) ...[
-              const SizedBox(width: Space.sm),
+            if (_githubOn)
               Expanded(
                 child: SettingsField(controller: _login, label: 'GitHub username (optional)'),
               ),
-            ],
-            const SizedBox(width: Space.sm),
             LabelButton('Add a person', tone: ButtonTone.primary, busy: _busy, onPressed: _add),
           ],
         ),
@@ -205,19 +189,31 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
   }
 }
 
-// A peer's name, email and GitHub username; pops with them, an empty username clearing it.
-// The username field shows only while a GitHub token is set; otherwise it keeps the saved one.
-class _EditPeerPanel extends StatefulWidget {
-  const _EditPeerPanel({required this.peer, required this.githubOn});
+// Why a person can't be kept with this name and address, or null when they can.
+String? _personProblem(String name, String email) =>
+    name.isEmpty || !email.contains('@') ? 'Give their name and email address.' : null;
 
+// A peer's name, email and GitHub username, an empty username clearing it. It saves them and
+// closes, or stays and says why not. The username field shows only while a GitHub token is
+// set; otherwise it keeps the saved one.
+class _EditPeerPanel extends StatefulWidget {
+  const _EditPeerPanel({
+    required this.workspace,
+    required this.peer,
+    required this.githubOn,
+    required this.onSaved,
+  });
+
+  final Workspace workspace;
   final Peer peer;
   final bool githubOn;
+  final VoidCallback onSaved;
 
   @override
   State<_EditPeerPanel> createState() => _EditPeerPanelState();
 }
 
-class _EditPeerPanelState extends State<_EditPeerPanel> {
+class _EditPeerPanelState extends State<_EditPeerPanel> with RunsBusy<_EditPeerPanel> {
   late final _name = TextEditingController(text: widget.peer.name);
   late final _email = TextEditingController(text: widget.peer.email);
   late final _login = TextEditingController(text: widget.peer.githubLogin ?? '');
@@ -230,8 +226,34 @@ class _EditPeerPanelState extends State<_EditPeerPanel> {
     super.dispose();
   }
 
-  void _save() =>
-      Navigator.of(context).pop((_name.text.trim(), _email.text.trim(), _login.text.trim()));
+  Future<void> _save() async {
+    if (busy) return;
+    final name = _name.text.trim();
+    final email = _email.text.trim();
+    if (_personProblem(name, email) case final problem?) {
+      setState(() => failure = problem);
+      return;
+    }
+    final doing = 'save ${widget.peer.name}';
+    final notices = widget.workspace.notices;
+    await runBusy(() async {
+      try {
+        await widget.workspace.backend.people.editPeer(
+          widget.peer.id,
+          name: name,
+          email: email,
+          githubLogin: _login.text.trim(),
+        );
+      } on Object catch (error) {
+        if (mounted && panelOpen(context)) rethrow;
+        // Closed meanwhile, so there is no form left to say it.
+        return notices.error('Couldn’t $doing. ${failureWords(error)}');
+      }
+      notices.say('Saved $name.');
+      widget.onSaved();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
+    }, doing: doing);
+  }
 
   @override
   Widget build(BuildContext context) => PanelCard(
@@ -260,10 +282,11 @@ class _EditPeerPanelState extends State<_EditPeerPanel> {
               onSubmitted: (_) => _save(),
             ),
           ],
+          if (failure case final failure?) FailureLine(failure),
           const SizedBox(height: Space.xl),
           Align(
             alignment: Alignment.centerRight,
-            child: LabelButton('Save', tone: ButtonTone.primary, onPressed: _save),
+            child: LabelButton('Save', tone: ButtonTone.primary, busy: busy, onPressed: _save),
           ),
         ],
       ),

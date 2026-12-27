@@ -165,6 +165,10 @@ Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
   ),
 );
 
+// Whether the panel at `context` is still open once its work is done. One the user closed is
+// mounted until it has faded, and a second pop would take the page under it.
+bool panelOpen(BuildContext context) => ModalRoute.of(context)?.isActive ?? false;
+
 Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
   final faded = FadeTransition(opacity: animation, child: child);
   if (Motion.reduced(context)) return faded;

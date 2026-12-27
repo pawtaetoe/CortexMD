@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
+import '../kit/chosen_row.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -86,6 +87,7 @@ class _PagePickerState extends State<PagePicker> {
   final _query = TextEditingController();
   // The highlighted row; -1 once the one the arrows chose has left the list.
   final _selected = ValueNotifier<int>(0);
+  final _scroll = ScrollController();
   List<PickedPage> _pages = const [];
   String? _failure;
   var _asked = 0;
@@ -106,6 +108,7 @@ class _PagePickerState extends State<PagePicker> {
   void dispose() {
     _query.dispose();
     _selected.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -156,6 +159,10 @@ class _PagePickerState extends State<PagePicker> {
       _pending = false;
     });
     if (at > 0) _selected.value = pages.indexWhere((page) => page.path == chosen);
+    // After the frame, so the new rows are laid out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reveal();
+    });
     if (!_queued) return;
     _queued = false;
     // Closed meanwhile, the picker still shows as it fades.
@@ -174,14 +181,32 @@ class _PagePickerState extends State<PagePicker> {
     }
   }
 
+  void _moveTo(int index) {
+    _selected.value = index;
+    _reveal();
+    sayChosen(context, _pages[index].title, index, _pages.length);
+  }
+
+  // Scrolls just far enough to show the highlighted row whole.
+  void _reveal() {
+    final at = _selected.value;
+    if (at < 0 || !_scroll.hasClients) return;
+    final extent = _rowExtent(context);
+    final position = _scroll.position;
+    final top = at * extent;
+    final bottom = top + extent;
+    final target = math.min(top, math.max(position.pixels, bottom - position.viewportDimension));
+    if (target != position.pixels) _scroll.jumpTo(target);
+  }
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final count = _pages.length;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown when count > 0:
-        _selected.value = (_selected.value + 1) % count;
+        _moveTo((_selected.value + 1) % count);
       case LogicalKeyboardKey.arrowUp when count > 0:
-        _selected.value = _selected.value < 0 ? count - 1 : (_selected.value - 1) % count;
+        _moveTo(_selected.value < 0 ? count - 1 : (_selected.value - 1) % count);
       case LogicalKeyboardKey.enter when count > 0 || _pending:
         _choose();
       case LogicalKeyboardKey.escape:
@@ -219,17 +244,21 @@ class _PagePickerState extends State<PagePicker> {
                       maxHeight: isPhone(context) ? double.infinity : rowExtent * _shownRows,
                     ),
                     child: ListView.builder(
+                      controller: _scroll,
                       shrinkWrap: true,
                       itemExtent: rowExtent,
                       itemCount: _pages.length,
                       itemBuilder: (context, index) => ValueSelector<int, bool>(
                         listenable: _selected,
                         select: (selected) => selected == index,
-                        builder: (context, selected, _) => _PageRow(
-                          page: _pages[index],
-                          action: widget.action,
-                          selected: selected,
-                          onTap: () => _pick(_pages[index]),
+                        builder: (context, selected, _) => ChosenBar(
+                          chosen: selected,
+                          child: _PageRow(
+                            page: _pages[index],
+                            action: widget.action,
+                            selected: selected,
+                            onTap: () => _pick(_pages[index]),
+                          ),
                         ),
                       ),
                     ),
@@ -264,6 +293,7 @@ class _PagePickerState extends State<PagePicker> {
         const SizedBox(height: Space.sm),
         Focus(
           onKeyEvent: _key,
+          skipTraversal: true,
           child: TextField(
             controller: _query,
             autofocus: true,

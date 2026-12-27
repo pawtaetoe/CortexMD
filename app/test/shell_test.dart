@@ -398,6 +398,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.pages['local'], contains('Journal.md'));
     expect(find.text('Restored Journal.'), findsOneWidget);
+    expect(find.textContaining('then are deleted forever.'), findsOneWidget);
 
     await tester.tap(find.text('Delete forever…'));
     await tester.pumpAndSettle();
@@ -411,6 +412,7 @@ void main() {
     await tester.tap(find.text('Delete forever'));
     await tester.pumpAndSettle();
     expect(backend.binned['local'], isEmpty);
+    expect(find.text('Deleted Reading list forever.'), findsOneWidget);
     expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
   });
 

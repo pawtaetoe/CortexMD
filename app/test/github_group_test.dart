@@ -40,6 +40,9 @@ FakeBackend _withTeam({String role = 'owner', List<String> repos = const []}) {
   return fake;
 }
 
+// The group's last row, named as the button in Issues and the view's title are.
+const _manage = 'Manage repository';
+
 // The group under one section: Local's, or a space's by slug.
 // Zero-height slivers count as offstage, so an empty group is looked for there too.
 Finder _group(String section) => find.byKey(ValueKey('github:$section'), skipOffstage: false);
@@ -87,7 +90,7 @@ void main() {
       expect(_inGroup('local', 'octo/notes'), findsOneWidget);
       expect(_inGroup('space:team', 'GitHub'), findsOneWidget);
       expect(_inGroup('space:team', 'octo/team'), findsOneWidget);
-      for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', 'Manage']) {
+      for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', _manage]) {
         expect(_inGroup('space:team', row), findsOneWidget, reason: row);
       }
       // Branches moved into Code's strip.
@@ -97,7 +100,7 @@ void main() {
     testWidgets('keeps its rows in order, with Manage last', (tester) async {
       await pumpShell(tester);
       final tops = [
-        for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', 'Manage'])
+        for (final row in ['Issues', 'Board', 'Pull requests', 'Code', 'CI runs', _manage])
           tester.getTopLeft(_inGroup('local', row)).dy,
       ];
       expect(tops, [...tops]..sort());
@@ -205,7 +208,7 @@ void main() {
 
     testWidgets('Manage opens the admin view for the repository', (tester) async {
       await pumpShell(tester);
-      await _tapRow(tester, _inGroup('local', 'Manage'));
+      await _tapRow(tester, _inGroup('local', _manage));
       await _settle(tester);
       expect(shellWorkspace(tester).tabs.current.value, const AdminTarget('octo/notes'));
     });
@@ -213,14 +216,14 @@ void main() {
     testWidgets('Manage is hidden without an admin key', (tester) async {
       final fake = FakeBackend()..repoAdmin.token = 'none';
       await pumpShell(tester, backend: fake);
-      expect(_inGroup('local', 'Manage'), findsNothing);
+      expect(_inGroup('local', _manage), findsNothing);
       expect(_inGroup('local', 'Issues'), findsOneWidget);
     });
 
     testWidgets('Manage asks which repository when there are several', (tester) async {
       final fake = FakeBackend()..github.repos = ['octo/notes', 'octo/api'];
       await pumpShell(tester, backend: fake);
-      await _tapRow(tester, _inGroup('local', 'Manage'));
+      await _tapRow(tester, _inGroup('local', _manage));
       await _settle(tester);
       expect(find.text('octo/api'), findsOneWidget);
       await tester.tap(find.text('octo/api'));
@@ -270,7 +273,7 @@ void main() {
         expect(_inGroup(section, tokenlessLine), findsOneWidget, reason: section);
         expect(_inGroup(section, 'Issues'), findsNothing);
         expect(_inGroup(section, 'Board'), findsNothing);
-        expect(_inGroup(section, 'Manage'), findsNothing);
+        expect(_inGroup(section, _manage), findsNothing);
       }
     });
 

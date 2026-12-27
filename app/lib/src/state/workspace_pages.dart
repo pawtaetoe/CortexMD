@@ -320,7 +320,7 @@ mixin _WorkspacePages on _WorkspaceCore {
   Future<bool> deleteForever(String side, BinEntry item) async {
     try {
       await backend.forgetBinned(side, item.id);
-      notices.say('Deleted ${item.title} for good.');
+      notices.say('Deleted ${item.title} forever.');
       return true;
     } on Object catch (error) {
       notices.error('Couldn’t delete ${item.title}. ${failureWords(error)}');

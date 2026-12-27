@@ -231,8 +231,8 @@ abstract class _WorkspaceCore {
       throw const BridgeError(
         code: 'NOT_SAVED',
         message:
-            'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
-            'there.',
+            'Couldn’t save what you typed, so this notes folder stayed open. Your edits '
+            'are still there.',
       );
     }
     await open();
@@ -594,7 +594,7 @@ class Workspace extends _WorkspaceCore
 
 // Why a vault made by a newer CortexMD takes no changes (React's READ_ONLY_HINT).
 const readOnlyVaultHint =
-    'This vault was made by a newer version of CortexMD, so it’s open read-only. '
+    'These notes were made by a newer version of CortexMD, so they’re open read-only. '
     'Update CortexMD to make changes.';
 
 // Import from Notion is desktop only (docs/03 §6).

@@ -110,7 +110,7 @@ pub fn unusable(root: &Path) -> Option<&'static str> {
             Ok(meta) if meta.is_dir() => None,
             Err(error) if denied(&error) => Some(DENIED),
             _ => Some(
-                "It no longer has CortexMD's data folder, .cortex. If the vault moved, choose it in its new place.",
+                "It no longer has CortexMD's data folder, .cortex. If the folder moved, choose it in its new place.",
             ),
         },
     }

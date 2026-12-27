@@ -59,7 +59,7 @@ Future<FakeBackend> _openRun(WidgetTester tester, FakeBackend fake) async {
 
 Future<FakeBackend> _openAdmin(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await _openIssues(tester, backend: backend);
-  await tester.tap(find.text('Manage repository'));
+  await tester.tap(find.widgetWithText(LabelButton, 'Manage repository'));
   await tester.pumpAndSettle();
   return fake;
 }

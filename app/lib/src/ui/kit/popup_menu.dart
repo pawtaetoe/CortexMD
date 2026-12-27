@@ -120,10 +120,16 @@ class MenuNoteRows extends StatelessWidget {
   }
 }
 
-// A menu under (or over, near the bottom) the widget at `context`, or from the window point
-// `at` (a right-click's); its entry's action runs after it closes. A null entry draws a
-// divider. A menu taller than the room it has scrolls. On a phone it rises as a sheet.
-Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset? at}) async {
+// A menu under (or over, near the bottom) the widget at `context`, at its right edge or, with
+// `fromStart`, its left; or from the window point `at` (a right-click's). Its entry's action
+// runs after it closes. A null entry draws a divider. A menu taller than the room it has
+// scrolls. On a phone it rises as a sheet.
+Future<void> showMenuFrom(
+  BuildContext context,
+  List<MenuItem?> entries, {
+  Offset? at,
+  bool fromStart = false,
+}) async {
   final MenuEntry? chosen;
   if (isPhone(context)) {
     chosen = await showSheet<MenuEntry>(context, (_) => _MenuSheet(entries: entries));
@@ -136,7 +142,7 @@ Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset
       backdrop: Palette.clear,
       // The menu pops itself, as only it knows which way it opens.
       transition: (_, _, _, child) => child,
-      builder: (_) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
+      builder: (_) => _Menu(anchor: anchor, fromStart: fromStart || at != null, entries: entries),
     );
   }
   chosen?.action();
@@ -192,11 +198,11 @@ const _menuMinWidth = 220.0;
 const _menuIcon = 15.0;
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.anchor, required this.fromPoint, required this.entries});
+  const _Menu({required this.anchor, required this.fromStart, required this.entries});
 
   final Rect anchor;
-  // Opened at a point, so it hangs right of it rather than under a button's right edge.
-  final bool fromPoint;
+  // Hangs right of a point or a name's start, rather than under a button's right edge.
+  final bool fromStart;
   final List<MenuItem?> entries;
 
   @override
@@ -207,12 +213,12 @@ class _Menu extends StatelessWidget {
       context,
       anchor: anchor,
       width: width,
-      left: fromPoint ? anchor.left : anchor.right - width,
+      left: fromStart ? anchor.left : anchor.right - width,
     );
     return place.place(
       context,
-      // From the corner at the button's edge or the clicked point.
-      originX: fromPoint ? -1 : 1,
+      // From the corner at the button's edge, the name's start or the clicked point.
+      originX: fromStart ? -1 : 1,
       child: FocusScope(
         autofocus: true,
         child: Semantics(

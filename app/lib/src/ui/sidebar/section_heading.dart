@@ -136,7 +136,7 @@ class SectionHeading extends StatelessWidget {
                         section.sharer!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: palette.faint),
+                        style: TextStyle(fontSize: Font.small, color: palette.muted),
                       ),
                     ),
                   ],
@@ -225,7 +225,7 @@ class PagesHeading extends StatelessWidget {
                   style: TextStyle(
                     fontSize: Font.small,
                     fontWeight: FontWeight.w600,
-                    color: palette.faint,
+                    color: palette.muted,
                   ),
                 ),
               ),

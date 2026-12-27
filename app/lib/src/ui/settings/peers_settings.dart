@@ -118,7 +118,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     final palette = Palette.of(context);
     final list = loaded;
     return SettingsSection(
-      title: 'People',
+      title: 'Share with',
       note:
           'People you work with, offered first when you share a page'
           '${_githubOn ? ' or assign an issue' : ''}. '
@@ -153,11 +153,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
                 runSpacing: Space.sm,
                 children: [
                   LabelButton('Edit…', onPressed: () => _edit(peer)),
-                  LabelButton(
-                    'Remove person',
-                    tone: ButtonTone.destructive,
-                    onPressed: () => _remove(peer),
-                  ),
+                  LabelButton('Remove person', onPressed: () => _remove(peer)),
                 ],
               ),
             ),

@@ -1,9 +1,9 @@
 // A section's GitHub group (docs/04; space-repos plan): under Local or a space that links
-// repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage for
-// those repositories, over the section's notes, with a lock beside its heading for the
-// read-only ones. Sections that link none show nothing. The rows aren't folders and never
-// join the note tree. Only the group rebuilds when links, the token or the admin key change,
-// and a space's list firing again with the same links changes nothing.
+// repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage
+// repository for those repositories, over the section's notes, with a lock beside its heading
+// for the read-only ones. Sections that link none show nothing. The rows aren't folders and
+// never join the note tree. Only the group rebuilds when links, the token or the admin token
+// change, and a space's list firing again with the same links changes nothing.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -195,7 +195,7 @@ class _Group extends StatelessWidget {
                         select: (target) => target is AdminTarget && repos.contains(target.repo),
                         builder: (context, open, _) => FootRow(
                           icon: Icons.admin_panel_settings_outlined,
-                          label: 'Manage',
+                          label: 'Manage repository',
                           open: open,
                           onPressed: () => manageRepo(button, workspace, repos),
                         ),
@@ -268,7 +268,7 @@ class _Group extends StatelessWidget {
                 repos.join(', '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.faint),
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
               ),
             ),
           ],

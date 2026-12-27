@@ -39,7 +39,7 @@ Finder _inIssues(String text) =>
 
 Future<FakeBackend> _openAdmin(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await _openIssues(tester, backend: backend);
-  await tester.tap(find.text('Manage repository'));
+  await tester.tap(_inIssues('Manage repository'));
   await tester.pumpAndSettle();
   return fake;
 }
@@ -436,7 +436,7 @@ void main() {
       await _openIssues(tester);
 
       final counts = BuildCounts()..start();
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       counts.stop();
 
@@ -733,7 +733,7 @@ void main() {
       fake.repoAdmin.locked = true;
       await _openIssues(tester, backend: fake);
       shellWorkspace(tester).confirmPresence = () async => true;
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       expect(
         find.text('Unlock to manage repositories. It stays unlocked for 5 minutes.'),
@@ -761,7 +761,7 @@ void main() {
       await _openIssues(tester, backend: fake);
       shellWorkspace(tester).confirmPresence = () async =>
           throw const PresenceUnavailable('Set a screen lock on this phone first.');
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Unlock'));
       await tester.pumpAndSettle();

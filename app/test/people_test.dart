@@ -10,6 +10,7 @@ import 'package:cortexmd/src/ui/kit/notice_layer.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -260,6 +261,16 @@ void main() {
   });
 
   group('Share with', () {
+    testWidgets('is named so, and its Remove, which Undo takes back, isn’t red', (tester) async {
+      await pumpShell(tester);
+      await _openSettings(tester);
+      final remove = find.widgetWithText(LabelButton, 'Remove person');
+      await _scrollTo(tester, remove);
+      final section = find.ancestor(of: remove, matching: find.byType(SettingsSection));
+      expect(tester.widget<SettingsSection>(section).title, 'Share with');
+      expect(tester.widget<LabelButton>(remove).tone, ButtonTone.quiet);
+    });
+
     testWidgets('adds, edits and removes a peer', (tester) async {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);

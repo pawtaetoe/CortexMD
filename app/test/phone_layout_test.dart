@@ -142,18 +142,22 @@ void main() {
         expect(_current(tester), place);
       });
 
-      testWidgets('Issues, off the bottom bar, opens under Pages titled Tasks', (tester) async {
+      testWidgets('Issues, off the bottom bar, opens under Pages titled as it is', (tester) async {
         await pumpShell(tester, size: size);
-        shellWorkspace(tester).openIssues();
-        await tester.pumpAndSettle();
-        expect(find.byType(IssuesView), findsOneWidget);
-        expect(_current(tester), Destination.pages);
-        // The top bar's title, besides the bar's own Tasks place.
-        expect(find.text('Tasks'), findsAtLeastNWidgets(2));
+        for (final board in [false, true]) {
+          shellWorkspace(tester).openIssues('local', board);
+          await tester.pumpAndSettle();
+          expect(find.byType(IssuesView), findsOneWidget);
+          expect(_current(tester), Destination.pages);
+          // The top bar's title and the view's own.
+          expect(find.text('Issues'), findsNWidgets(2));
+          // The bottom bar's place alone.
+          expect(find.text('Tasks'), findsOneWidget);
+        }
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('the top bar names an admin page Settings', (tester) async {
+      testWidgets('the top bar names an admin page Manage repository', (tester) async {
         await pumpShell(tester, size: size);
         // The admin view's own layout on a phone is another matter; only the title is looked at.
         final onError = FlutterError.onError;
@@ -161,8 +165,7 @@ void main() {
         addTearDown(() => FlutterError.onError = onError);
         shellWorkspace(tester).openAdmin('octo/cat');
         await tester.pumpAndSettle();
-        // The top bar's title, besides the bar's own Settings place.
-        expect(find.text('Settings'), findsAtLeastNWidgets(2));
+        expect(find.text('Manage repository'), findsOneWidget);
       });
 
       testWidgets('Search fills the screen and opens what it finds under Pages', (tester) async {

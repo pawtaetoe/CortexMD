@@ -236,7 +236,7 @@ class _Face extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final colour = current ? palette.accent : palette.muted;
+    final colour = current ? palette.accentText : palette.muted;
     final scaler = MediaQuery.textScalerOf(context);
     final pillHeight = scaler.scale(_pillHeight);
     return Column(

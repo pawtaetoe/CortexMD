@@ -187,6 +187,16 @@ void main() {
       expect(backend.propertyDefs['Projects.md']!.length, 1);
     });
 
+    testDesktop('the name’s menu opens under the name', (tester) async {
+      await pumpShell(tester, backend: _projects());
+      await _openNativeApp(tester);
+      final name = find.bySemanticsLabel('Property stage');
+      await _tap(tester, name);
+      final menu = tester.getRect(find.bySemanticsLabel('Menu'));
+      expect(menu.left, moreOrLessEquals(tester.getRect(name).left, epsilon: 1));
+      expect(menu.top - tester.getRect(name).bottom, inInclusiveRange(0, 8));
+    });
+
     testWidgets('renaming from the name’s menu renames it on the pages', (tester) async {
       final backend = await pumpShell(tester, backend: _projects());
       await _openNativeApp(tester);
@@ -370,11 +380,13 @@ void main() {
       final backend = await pumpShell(tester, backend: _projects());
       await _showAs(tester, 'table');
       await _tap(tester, find.bySemanticsLabel('More for the property Stage'));
+      // It says how far it reaches before it is pressed.
+      expect(find.text('From every sub-page of Projects'), findsOneWidget);
       await _tap(tester, find.text('Delete property'));
       await tester.pumpAndSettle();
       expect(backend.propertyDefs['Projects.md'], isEmpty);
       expect(backend.properties['Projects/Native app.md']!.containsKey('stage'), isFalse);
-      expect(find.text('Deleted stage from the pages inside Projects.'), findsOneWidget);
+      expect(find.text('Deleted stage from every sub-page of Projects.'), findsOneWidget);
 
       await _tap(tester, find.text('Undo'));
       expect(backend.propertyDefs['Projects.md']!.single.name, 'stage');

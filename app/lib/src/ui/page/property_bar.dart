@@ -349,16 +349,16 @@ class _PropertyBarState extends State<PropertyBar> {
   }
 
   // The menu of the parent's own property, from its name.
-  void _menu(PropertyDefinition defined) {
-    final row = _rows[defined.name]?.currentContext;
+  void _menu(BuildContext name, PropertyDefinition defined) {
     final schema = widget.schema;
-    if (row == null || schema == null) return;
+    if (schema == null) return;
     showPropertyMenu(
-      row,
+      name,
       owner: schema,
       property: defined,
       folder: widget.folder,
       notices: widget.notices,
+      fromStart: true,
     );
   }
 
@@ -405,7 +405,7 @@ class _PropertyBarState extends State<PropertyBar> {
                   icon: _iconOf(key, defined),
                   problem: _problems[key],
                   onLabel: widget.editable && _definitionOf(key) != null
-                      ? () => _menu(_definitionOf(key)!)
+                      ? (name) => _menu(name, _definitionOf(key)!)
                       : null,
                   onRemove: widget.editable ? () => _remove(key, properties) : null,
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
@@ -529,7 +529,8 @@ class _PropertyRow extends StatelessWidget {
   final String? problem;
   // None where the page can't change.
   final VoidCallback? onRemove;
-  final VoidCallback? onLabel;
+  // Given the name's own context, for a menu to open from.
+  final ValueChanged<BuildContext>? onLabel;
   final Widget child;
 
   static const _labelWidth = 136.0;
@@ -568,21 +569,24 @@ class _PropertyRow extends StatelessWidget {
                   constraints: BoxConstraints(
                     minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
                   ),
-                  child: onLabel == null
-                      ? name
-                      : Pressable(
-                          onPressed: onLabel,
-                          label: 'Property $label',
-                          padding: const EdgeInsets.only(right: Space.xs),
-                          child: ExcludeSemantics(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
-                              ),
-                              child: name,
+                  child: switch (onLabel) {
+                    null => name,
+                    final onLabel => Builder(
+                      builder: (button) => Pressable(
+                        onPressed: () => onLabel(button),
+                        label: 'Property $label',
+                        padding: const EdgeInsets.only(right: Space.xs),
+                        child: ExcludeSemantics(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
                             ),
+                            child: name,
                           ),
                         ),
+                      ),
+                    ),
+                  },
                 ),
               ),
               Expanded(child: child),

@@ -48,6 +48,7 @@ Future<void> editProperty(
 
 // A property's menu, after `before`: Edit property… changes its name, type or choices on
 // every page inside `folder`; Delete property takes it from them all, said with Undo.
+// `fromStart` hangs it from the anchor's left edge.
 Future<void> showPropertyMenu(
   BuildContext anchor, {
   required PropertyChanges owner,
@@ -55,23 +56,30 @@ Future<void> showPropertyMenu(
   required String folder,
   Notices? notices,
   List<MenuItem?> before = const [],
-}) => showMenuFrom(anchor, [
+  bool fromStart = false,
+}) => showMenuFrom(anchor, fromStart: fromStart, [
   ...before,
   if (before.isNotEmpty) null,
   MenuEntry('Edit property…', icon: Icons.edit_outlined, () {
     if (anchor.mounted) editProperty(anchor, owner: owner, property: property, folder: folder);
   }),
-  MenuEntry('Delete property', icon: Icons.delete_outline, destructive: true, () async {
-    final deleted = await owner.deleteProperty(property.name);
-    if (deleted == null) return;
-    notices?.say(
-      'Deleted ${property.name} from the pages inside $folder.',
-      actionLabel: 'Undo',
-      action: () async {
-        await owner.restoreProperty(deleted);
-      },
-    );
-  }),
+  MenuEntry(
+    'Delete property',
+    icon: Icons.delete_outline,
+    destructive: true,
+    hint: 'From every sub-page of $folder',
+    () async {
+      final deleted = await owner.deleteProperty(property.name);
+      if (deleted == null) return;
+      notices?.say(
+        'Deleted ${property.name} from every sub-page of $folder.',
+        actionLabel: 'Undo',
+        action: () async {
+          await owner.restoreProperty(deleted);
+        },
+      );
+    },
+  ),
 ]);
 
 // Writes the property itself and closes once it is kept, so a refusal loses nothing typed.

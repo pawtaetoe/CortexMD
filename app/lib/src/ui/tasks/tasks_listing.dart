@@ -125,7 +125,7 @@ class _MoreLine extends StatelessWidget {
 
 Color _groupColour(Palette palette, TaskGroup group) => switch (group) {
   TaskGroup.overdue => palette.error,
-  TaskGroup.today => palette.accent,
+  TaskGroup.today => palette.accentText,
   _ => palette.muted,
 };
 
@@ -160,7 +160,7 @@ class _GroupHeading extends StatelessWidget {
               const SizedBox(width: Space.sm),
               Text(
                 '$count',
-                style: TextStyle(fontSize: Font.small, color: palette.faint),
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
               ),
             ],
           ),

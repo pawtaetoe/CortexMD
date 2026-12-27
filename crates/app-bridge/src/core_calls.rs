@@ -404,17 +404,17 @@ impl From<CommandError> for BridgeError {
 // Words for the codes app-core sends without a message of its own.
 pub(crate) fn coded_words(code: &str) -> &'static str {
     match code {
-        "NO_VAULT" => "No vault is open.",
+        "NO_VAULT" => "No notes folder is open.",
         "NOT_FOUND" => "That page isn’t there any more.",
-        "READ_ONLY" => "This vault is read-only, so nothing was changed.",
+        "READ_ONLY" => "These notes are read-only, so nothing was changed.",
         "PATH_INVALID" => "That name can’t be used for a page.",
         "IN_APP_FOLDER" => {
-            "That’s CortexMD’s own data folder. Choose the vault folder that holds it."
+            "That’s CortexMD’s own data folder. Choose the notes folder that holds it."
         }
         "TOO_BROAD" => {
             "Choose a folder inside your home folder, not the whole drive or home folder."
         }
-        "BUSY" => "A vault is already opening. Wait for it, then try again.",
+        "BUSY" => "A notes folder is already opening. Wait for it, then try again.",
         _ => "Something went wrong. Try again.",
     }
 }
@@ -473,4 +473,19 @@ pub(crate) fn stores(data_dir: &Path, isolated: bool) -> (Platform, Stores) {
 #[cfg(target_os = "android")]
 pub(crate) fn stores(data_dir: &Path, _isolated: bool) -> (Platform, Stores) {
     (Platform::Mobile, Stores::in_files(data_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The app calls a vault a notes folder.
+    #[test]
+    fn words_for_codes_never_say_vault() {
+        for code in ["NO_VAULT", "READ_ONLY", "IN_APP_FOLDER", "BUSY"] {
+            let words = coded_words(code);
+            assert_ne!(words, coded_words("INTERNAL"), "{code}");
+            assert!(!words.to_lowercase().contains("vault"), "{words}");
+        }
+    }
 }

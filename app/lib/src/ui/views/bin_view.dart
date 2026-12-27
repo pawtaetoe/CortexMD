@@ -170,7 +170,7 @@ class _BinViewState extends State<BinView> {
     }
     return [
       Text(
-        'Pages stay here for 30 days, then are deleted for good. Restore puts a page back where it was.',
+        'Pages stay here for 30 days, then are deleted forever. Restore puts a page back where it was.',
         style: TextStyle(fontSize: Font.ui, color: palette.muted),
       ),
       const SizedBox(height: Space.md),

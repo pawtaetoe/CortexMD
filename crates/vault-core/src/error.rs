@@ -57,18 +57,18 @@ pub enum VaultError {
     FrontmatterInvalid,
     #[error("This page wasn’t saved because its details {problem}. Fix them and try again.")]
     FrontmatterRejected { path: String, problem: String },
-    #[error("That's CortexMD's own data folder. Choose the vault folder that holds it.")]
+    #[error("That's CortexMD's own data folder. Choose the notes folder that holds it.")]
     InAppFolder,
-    #[error("That folder is inside the vault “{0}”. Choose “{0}” to open it.")]
+    #[error("That folder is inside the notes folder “{0}”. Choose “{0}” to open it.")]
     InsideVault(String),
-    #[error("That folder holds the vault “{0}”. Choose that folder, or one beside it.")]
+    #[error("That folder holds the notes folder “{0}”. Choose that folder, or one beside it.")]
     HoldsVault(String),
     #[error(
-        "This vault was made by a newer version of CortexMD, so it's open read-only. Update CortexMD to make changes."
+        "These notes were made by a newer version of CortexMD, so they're open read-only. Update CortexMD to make changes."
     )]
     ReadOnly,
     #[error(
-        "CortexMD can't read this vault's format file, .cortex/vault.json. Restore it from a backup or sync copy, then try again."
+        "CortexMD can't read the format file of these notes, .cortex/vault.json. Restore it from a backup or sync copy, then try again."
     )]
     FormatUnreadable,
     // Retryable: another app (Word, a sync client) held the file through the retries.
@@ -286,6 +286,21 @@ mod tests {
         );
         let denied = VaultError::from(io::Error::from(io::ErrorKind::PermissionDenied));
         assert!(matches!(denied, VaultError::Io(_)));
+    }
+
+    // The app shows these as they are, and calls a vault a notes folder.
+    #[test]
+    fn folder_refusals_never_say_vault() {
+        for error in [
+            VaultError::InAppFolder,
+            VaultError::InsideVault("Work".to_owned()),
+            VaultError::HoldsVault("Work".to_owned()),
+            VaultError::ReadOnly,
+            VaultError::FormatUnreadable,
+        ] {
+            let words = error.to_string().replace(".cortex/vault.json", "");
+            assert!(!words.to_lowercase().contains("vault"), "{words}");
+        }
     }
 
     #[test]

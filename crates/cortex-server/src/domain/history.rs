@@ -74,7 +74,7 @@ pub fn page_since_missing(
 }
 
 fn since_missing(git: &Git, repo: &Path, path: &VaultPath) -> GitResult<Vec<LogEntry>> {
-    let mut logs = git.log_since_missing(repo, &[path.as_str().to_owned()])?;
+    let mut logs = git.log_since_missing(repo, &[path.as_str().to_owned()], None)?;
     Ok(logs.remove(path.as_str()).unwrap_or_default())
 }
 
@@ -230,14 +230,16 @@ pub fn changes_since_missing(
     Ok(Vec::new())
 }
 
-// Those of `changes` made since the file at their path was last missing.
+// Those of `changes`, newest first, made since the file at their path was last missing. Only a
+// deletion after the oldest of them can hide one, so no commit before that is read.
 fn keep_since_missing(
     git: &Git,
     repo: &Path,
     changes: Vec<VaultChange>,
 ) -> GitResult<Vec<VaultChange>> {
     let paths: BTreeSet<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let logs = git.log_since_missing(repo, &Vec::from_iter(paths))?;
+    let oldest = changes.last().map(|change| &*change.commit);
+    let logs = git.log_since_missing(repo, &Vec::from_iter(paths), oldest)?;
     let kept: HashSet<(&str, &str)> = logs
         .iter()
         .flat_map(|(path, log)| {

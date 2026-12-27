@@ -199,20 +199,26 @@ impl Git {
     }
 
     // Each of `paths`' commits since it was last missing, newest first; none for a path the
-    // newest commit lacks. A merge counts as one commit, by what it changed on `main`.
+    // newest commit lacks. A merge counts as one commit, by what it changed on `main`. With
+    // `oldest`, only commits from that one on are read.
     pub fn log_since_missing(
         &self,
         repo: &Path,
         paths: &[String],
+        oldest: Option<&str>,
     ) -> GitResult<HashMap<String, Vec<LogEntry>>> {
         if paths.is_empty() || !self.has_commits(repo)? {
             return Ok(HashMap::new());
         }
+        // Its parents, if any, are left out with all before them.
+        let before = oldest.map(|oldest| format!("^{oldest}^@"));
         let output = run(
             self.command(repo)
                 .args(["log", "-z", "--first-parent", "-m"])
                 .args(["--name-status", "--no-renames"])
-                .args(["--format=%x1e%H%x1f%at%x1f%an", "HEAD", "--"])
+                .args(["--format=%x1e%H%x1f%at%x1f%an", "HEAD"])
+                .args(before)
+                .arg("--")
                 .args(paths),
             "log",
         )?;
@@ -534,21 +540,53 @@ mod tests {
         assert!(parse_batch(b"abc blob 10\nshort\n", 1).is_err());
     }
 
+    // Commits `a b.md` as `text`, or without it.
+    fn commit_page(git: &Git, repo: &Path, text: Option<&str>) {
+        let page = repo.join("a b.md");
+        match text {
+            Some(text) => std::fs::write(page, text).unwrap(),
+            None => std::fs::remove_file(page).unwrap(),
+        }
+        git.add(repo, &["a b.md".to_owned()]).unwrap();
+        assert!(git.commit(repo, "alice <a@example.com>", "Save").unwrap());
+    }
+
+    #[test]
+    fn a_walk_from_the_oldest_change_reads_none_before_it_but_every_deletion_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = Git::new(None, Path::new("/unused"));
+        git.init(repo).unwrap();
+        let since_missing = |oldest: Option<&str>| -> Vec<String> {
+            let paths = ["a b.md".to_owned()];
+            let mut logs = git.log_since_missing(repo, &paths, oldest).unwrap();
+            let log = logs.remove("a b.md").unwrap_or_default();
+            log.into_iter().map(|entry| entry.commit).collect()
+        };
+        for text in ["one", "two", "three"] {
+            commit_page(&git, repo, Some(text));
+        }
+        let all = since_missing(None);
+        assert_eq!(all.len(), 3);
+        assert_eq!(since_missing(Some(&all[1])), all[..2]);
+        // The first commit has none before it.
+        assert_eq!(since_missing(Some(&all[2])), all);
+
+        commit_page(&git, repo, None);
+        assert!(since_missing(Some(&all[1])).is_empty());
+        commit_page(&git, repo, Some("four"));
+        let back = since_missing(Some(&all[1]));
+        assert_eq!(back.len(), 1);
+        assert!(!all.contains(&back[0]));
+    }
+
     #[test]
     fn a_page_missing_on_main_starts_over_whatever_a_merge_brings_in() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let git = Git::new(None, Path::new("/unused"));
         git.init(repo).unwrap();
-        let commit = |text: Option<&str>| {
-            let page = repo.join("a b.md");
-            match text {
-                Some(text) => std::fs::write(page, text).unwrap(),
-                None => std::fs::remove_file(page).unwrap(),
-            }
-            git.add(repo, &["a b.md".to_owned()]).unwrap();
-            assert!(git.commit(repo, "alice <a@example.com>", "Save").unwrap());
-        };
+        let commit = |text: Option<&str>| commit_page(&git, repo, text);
         let run_git = |args: &[&str]| {
             let mut command = git.command(repo);
             command.args(["-c", "user.name=a", "-c", "user.email=a@example.com"]);
@@ -556,7 +594,7 @@ mod tests {
         };
         let since_missing = || {
             let paths = ["a b.md".to_owned()];
-            let mut logs = git.log_since_missing(repo, &paths).unwrap();
+            let mut logs = git.log_since_missing(repo, &paths, None).unwrap();
             logs.remove("a b.md").unwrap_or_default().len()
         };
         assert_eq!(since_missing(), 0);

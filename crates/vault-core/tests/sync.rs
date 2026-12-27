@@ -7,7 +7,7 @@ use std::fs;
 
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
 use vault_core::{
-    Actor, ActorKind, DirectTransport, ErrorCode, HeldAnswer, Manifest, Pushed, RemoteError,
+    Actor, ActorKind, Base, DirectTransport, ErrorCode, HeldAnswer, Manifest, Pushed, RemoteError,
     RemoteFile, RevHash, SyncDevice, SyncError, SyncReport, SyncStep, SyncTransport, SyncVault,
     Vault, VaultPath, sync_once,
 };
@@ -555,8 +555,13 @@ struct TypingDuringPull<'a> {
 }
 
 impl SyncTransport for TypingDuringPull<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
-        self.inner.manifest(since, epoch)
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        self.inner.manifest(since, epoch, newest)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
@@ -689,9 +694,14 @@ impl Watching<'_> {
 }
 
 impl SyncTransport for Watching<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
         self.asked();
-        self.inner.manifest(since, epoch)
+        self.inner.manifest(since, epoch, newest)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
@@ -800,8 +810,13 @@ fn a_save_and_a_move_between_steps_sync_on_the_next_round() {
 struct NewerServer<'a>(DirectTransport<'a>);
 
 impl SyncTransport for NewerServer<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
-        let mut manifest = self.0.manifest(since, epoch)?;
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        let mut manifest = self.0.manifest(since, epoch, newest)?;
         manifest.min_client_version = "999.0.0".to_owned();
         Ok(manifest)
     }
@@ -892,8 +907,13 @@ fn pushes_on_a_stale_base_merge_or_conflict_on_the_server() {
 struct DamagedMerge<'a>(DirectTransport<'a>);
 
 impl SyncTransport for DamagedMerge<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
-        self.0.manifest(since, epoch)
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        self.0.manifest(since, epoch, newest)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
@@ -965,7 +985,7 @@ fn a_device_never_synced_to_has_nothing_to_send_for_a_move() {
 fn a_device_that_is_offline_refuses_nothing_locally() {
     struct Offline;
     impl SyncTransport for Offline {
-        fn manifest(&self, _: i64, _: Option<&str>) -> Result<Manifest, RemoteError> {
+        fn manifest(&self, _: i64, _: Option<&str>, _: &[Base]) -> Result<Manifest, RemoteError> {
             Err(RemoteError::Unreachable("offline".to_owned()))
         }
         fn get_file(&self, _: &VaultPath) -> Result<RemoteFile, RemoteError> {

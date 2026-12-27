@@ -20,6 +20,9 @@ use crate::vault::Vault;
 // This many pages gone at once wait for an answer, whatever took them. After the server went
 // back, one file does, as no one deleted it.
 pub const MANY_PAGES: usize = 10;
+// The versions a manifest asks after. The newest alone could be alike in a restored log, where
+// two devices wrote the same text, as a daily page's; the request stays short.
+const NEWEST_ASKED: usize = 16;
 
 // A file left as it is here until the user answers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,11 +121,12 @@ pub(super) fn latest(
 ) -> Result<Latest, SyncError> {
     let synced = on_vault(vault, Synced::read)?;
     let since = synced.asks_from();
-    let mut manifest = match transport.manifest(since, synced.cursor.epoch.as_deref()) {
+    let newest = synced.newest_bases();
+    let mut manifest = match transport.manifest(since, synced.cursor.epoch.as_deref(), &newest) {
         Err(RemoteError::Refused {
             code: ErrorCode::ResyncRequired,
             ..
-        }) => transport.manifest(0, None)?,
+        }) => transport.manifest(0, None, &newest)?,
         result => result?,
     };
     if !version_at_least(SYNC_VERSION, &manifest.min_client_version) {
@@ -138,7 +142,7 @@ pub(super) fn latest(
         });
     }
     if !manifest.full {
-        manifest = transport.manifest(0, None)?;
+        manifest = transport.manifest(0, None, &[])?;
     }
     let cursor = Cursor {
         since: 0,
@@ -194,6 +198,18 @@ impl Synced {
         }
     }
 
+    // The bases from the newest rows of the server's log known here:
+    // - A log that never went back has them all, whatever changed on the same pages since.
+    // - One that did lacks the newest first. A loss before them stays hidden only if the restored
+    //   log got all of these again, each at its old place or as that row's next version.
+    fn newest_bases(&self) -> Vec<Base> {
+        // 0: not from the server's log.
+        let logged = self.bases.values().filter(|base| base.seq > 0);
+        let mut newest: Vec<&Base> = logged.collect();
+        newest.sort_unstable_by_key(|base| std::cmp::Reverse(base.seq));
+        newest.into_iter().take(NEWEST_ASKED).cloned().collect()
+    }
+
     // Whether the server's log has another row at the cursor than `row`, which came from there,
     // or none though nothing newer replaced it. Not told from a full manifest, which may leave
     // the row out and shows a guest's pages as they are to them now.
@@ -227,10 +243,15 @@ impl Synced {
     }
 
     // Whether this copy synced something the server's log no longer has:
+    // - The server says so of its `newest_bases`. The rest is for servers up to 0.5.1, which
+    //   don't, and shared pages.
     // - Another epoch, or a cursor or file past its end.
     // - The cursor's own row (`lost_row`), or a file's (`lost_base`).
     // - A file whose row the manifest should list, or a newer one of it, but doesn't.
     fn is_ahead_of(&self, manifest: &Manifest, since: i64) -> bool {
+        if manifest.base_lost {
+            return true;
+        }
         let known = self.cursor.epoch.as_ref();
         if known.is_some_and(|epoch| *epoch != manifest.epoch) || self.cursor.since > manifest.seq {
             return true;

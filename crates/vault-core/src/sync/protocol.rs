@@ -31,6 +31,10 @@ pub struct Manifest {
     pub entries: Vec<ManifestEntry>,
     // Moves after `since`, oldest first; none in a full manifest.
     pub moves: Vec<ManifestMove>,
+    // The log no longer has a version the client asked about: an older copy was restored. Left
+    // out when it has them all, and for a client that didn't ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub base_lost: bool,
 }
 
 impl Manifest {
@@ -131,6 +135,19 @@ pub fn version_at_least(version: &str, min: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // As a server up to 0.5.1 answers, and as an app up to 0.5.1 must go on being answered.
+    #[test]
+    fn a_manifest_without_a_loss_reads_and_writes_as_before() {
+        let before = concat!(
+            r#"{"server_version":"0.5.1","min_client_version":"0.1.0","epoch":"e","seq":1,"#,
+            r#""full":true,"entries":[{"path":"a.md","hash":null,"deleted":true,"seq":1}],"#,
+            r#""moves":[]}"#,
+        );
+        let manifest: Manifest = serde_json::from_str(before).unwrap();
+        assert!(!manifest.base_lost);
+        assert_eq!(serde_json::to_string(&manifest).unwrap(), before);
+    }
 
     #[test]
     fn versions_compare_part_by_part() {

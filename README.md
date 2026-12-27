@@ -95,7 +95,7 @@ If you restore the server from a backup or set it up again, each device asks bef
 
 Prefer restoring the server's whole `/data` folder. A server set up again or rebuilt from the Git backup has no `.cortex` folder, so it can't tell which devices are only behind. Each of those keeps its old text of every page changed meanwhile as a conflict copy, which syncs to all devices. A full `/data` restore doesn't do this.
 
-In one rare case a restore can still lose an edit: other devices change the same pages again before the device that made the edit syncs. That device may then replace or remove its page without asking. The old text stays in its page history for 30 days.
+In two rare cases a restore can still lose an edit: on a page someone else shared with you, and on a device that hasn't synced for over 90 days. If other devices change the same page again before that device syncs, or the page was shared with you after the backup was made, it may replace or remove its page without asking. The old text stays in its page history for 30 days.
 
 When you update, update the server first, then the apps in any order.
 

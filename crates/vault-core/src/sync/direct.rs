@@ -7,6 +7,7 @@ use crate::notes::actor::{Actor, ActorKind};
 use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::sync::client::{RemoteError, SyncTransport};
+use crate::sync::effects::Base;
 use crate::sync::protocol::{Manifest, Pushed, RemoteFile};
 use crate::vault::Vault;
 
@@ -30,8 +31,13 @@ impl<'a> DirectTransport<'a> {
 }
 
 impl SyncTransport for DirectTransport<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
-        Ok(self.server().sync_manifest(since, epoch)?)
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        Ok(self.server().sync_manifest_after(since, epoch, newest)?)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {

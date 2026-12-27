@@ -13,7 +13,7 @@ use crate::notes::merge::{Merge, merge, merge_unshared};
 use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
-use crate::sync::effects::SyncEffects;
+use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log;
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
 use crate::vault::{Vault, conflict_copy_bytes, slug_of};
@@ -66,7 +66,24 @@ impl Vault {
             } else {
                 log::moves_since(conn, since)?
             },
+            base_lost: false,
         })
+    }
+
+    // `sync_manifest`, also telling whether the log lost one of `newest`, the newest versions the
+    // client synced. Whether, and no more: the rows in their place may be ones it can't see.
+    pub fn sync_manifest_after(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest> {
+        let mut manifest = self.sync_manifest(since, epoch)?;
+        let conn = self.serving()?.state().conn();
+        for base in newest {
+            manifest.base_lost |= log::lost(conn, base)?;
+        }
+        Ok(manifest)
     }
 
     // A file with the `changes` row it came from (0 if not logged yet).

@@ -594,7 +594,7 @@ impl ServerLink {
         let (url, paired) = (url.to_owned(), paired.clone());
         tokio::task::spawn_blocking(move || {
             let manifest = HttpTransport::new(&url, &vault_id, &paired.token)
-                .and_then(|server| server.manifest(0, None))
+                .and_then(|server| server.manifest(0, None, &[]))
                 .map_err(|error| match error {
                     RemoteError::Unreachable(_) => SignInError::Unreachable,
                     error => SignInError::Unexpected(error.to_string()),

@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::error::Result;
 use crate::store::hash::RevHash;
-use crate::sync::effects::Logged;
+use crate::sync::effects::{Base, Logged};
 use crate::sync::protocol::{ManifestEntry, ManifestMove};
 
 // `sync_meta` keys: the server's epoch, the newest `seq` pruned away, and the newest whose
@@ -72,6 +72,40 @@ pub(crate) fn latest(conn: &Connection, path: &str) -> Result<Option<(Option<Rev
         )
         .optional()?;
     Ok(row.map(|(hash, seq)| (hash.map(RevHash::from_stored), seq)))
+}
+
+// Whether the log lost the row `base` came from. The path is left out, as a base follows its
+// page's moves:
+// - Another row is in its place, and `base` isn't the version after it (`follows`).
+// - None is, though it isn't past retention.
+pub(crate) fn lost(conn: &Connection, base: &Base) -> Result<bool> {
+    let hash: Option<Option<String>> = conn
+        .query_row(
+            "SELECT hash FROM changes WHERE seq = ?1",
+            [base.seq],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match hash {
+        Some(hash) => hash.as_deref() != Some(base.hash.as_str()) && !follows(conn, base)?,
+        None => base.seq > pruned_through(conn)?,
+    })
+}
+
+// Whether the page of the row at `base.seq` has `base` as its very next version. Servers up to
+// 0.5.1 gave a file another app changed that older row until they logged it. After a restore
+// it hides no lost text: the server got that same text again since.
+fn follows(conn: &Connection, base: &Base) -> Result<bool> {
+    let next: Option<Option<String>> = conn
+        .query_row(
+            "SELECT hash FROM changes
+             WHERE path = (SELECT path FROM changes WHERE seq = ?1) AND seq > ?1
+             ORDER BY seq LIMIT 1",
+            [base.seq],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(next.flatten().as_deref() == Some(base.hash.as_str()))
 }
 
 // Each path whose newest row is after `since`, at that row, oldest first.
@@ -256,6 +290,53 @@ mod tests {
         assert_eq!(seqs(db.conn()), [2, 4, 5, 6, 7, 9]);
         // Clients behind the newest dropped row must resync.
         assert_eq!(pruned_through(db.conn()).unwrap(), 8);
+    }
+
+    #[test]
+    fn a_version_is_lost_unless_its_row_has_it_or_is_past_retention() {
+        let (_dir, mut db) = logged(&[
+            ("a.md", Some("one"), 10),
+            ("a.md", Some("two"), 10),
+            ("a.md", Some("three"), 100),
+            ("b.md", None, 100),
+        ]);
+        prune(db.conn_mut(), 100).unwrap();
+        assert_eq!(seqs(db.conn()), [2, 3, 4]);
+
+        let lost = |seq, text: &str| {
+            let hash = RevHash::of(text.as_bytes());
+            lost(db.conn(), &Base { hash, seq }).unwrap()
+        };
+        assert!(!lost(1, "one"), "pruned, so nothing tells");
+        assert!(!lost(2, "two"), "replaced since");
+        assert!(!lost(3, "three"));
+        assert!(lost(3, "another"));
+        assert!(lost(4, "three"), "a deletion is there");
+        assert!(lost(5, "three"), "past the end");
+    }
+
+    // As servers up to 0.5.1 gave out a file another app changed, before they logged it.
+    #[test]
+    fn a_version_isnt_lost_if_its_page_got_it_right_after_the_row_named() {
+        let (_dir, db) = logged(&[
+            ("a.md", Some("one"), 10),
+            ("b.md", Some("other page"), 10),
+            ("a.md", Some("two"), 10),
+            ("a.md", Some("three"), 10),
+            ("b.md", None, 10),
+            ("b.md", Some("made again"), 10),
+        ]);
+        let lost = |seq, text: &str| {
+            let hash = RevHash::of(text.as_bytes());
+            lost(db.conn(), &Base { hash, seq }).unwrap()
+        };
+        assert!(!lost(1, "two"));
+        assert!(!lost(5, "made again"), "over a deletion");
+        assert!(lost(1, "three"), "not the very next");
+        assert!(lost(3, "one"), "before it");
+        assert!(lost(1, "other page"), "another page's");
+        assert!(lost(2, "made again"), "a deletion is next");
+        assert!(lost(4, "four"), "nothing is next");
     }
 
     #[test]

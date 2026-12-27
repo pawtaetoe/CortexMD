@@ -3,13 +3,14 @@
 
 mod sync_common;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use sync_common::{Cluster, USER, files, human, open, path, put, rev, sync_over, text};
 use vault_core::{
-    Actor, ActorKind, DirectTransport, ErrorCode, HeldAnswer, MANY_PAGES, Manifest, Pushed,
+    Actor, ActorKind, Base, DirectTransport, ErrorCode, HeldAnswer, MANY_PAGES, Manifest, Pushed,
     RemoteError, RemoteFile, RevHash, SyncReport, SyncTransport, Vault, VaultPath,
     server_went_back, unsent_files,
 };
@@ -326,6 +327,220 @@ fn an_edit_lost_in_a_restore_goes_to_a_copy_once_its_page_changed_there() {
     }
 }
 
+// The phone changes the page `more` times again, so none of the server's newest rows is at a
+// place in the log that the laptop knows.
+fn changed_again_since(cluster: &mut Cluster, more: usize) {
+    for n in 1..=more {
+        put(cluster.device(0), "plan.md", &format!("change {n}\n"));
+        cluster.sync(0);
+    }
+    put(cluster.device(0), "plan.md", PHONE);
+    cluster.sync(0);
+}
+
+#[test]
+fn an_edit_lost_in_a_restore_goes_to_a_copy_however_often_its_page_changed_since() {
+    for (rounds, more) in [(0, 1), (0, 8), (1, 1), (1, 8)] {
+        let mut cluster = replaced_since_the_restore(rounds);
+        changed_again_since(&mut cluster, more);
+        let report = cluster.sync(1);
+        assert!(report.went_back, "{rounds} {more}");
+        assert_eq!(report.conflict_copies, [COPY], "{rounds} {more}");
+        assert_both_kept(&mut cluster);
+    }
+}
+
+// Both write the same daily page as their newest change, so that row is the same in both logs.
+#[test]
+fn an_edit_lost_in_a_restore_is_noticed_though_the_newest_row_is_alike() {
+    let backup = tempfile::tempdir().unwrap().keep().join("vault");
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "plan.md", V1);
+    cluster.settle();
+    back_up(&mut cluster, &backup);
+    put(cluster.device(1), "plan.md", LAPTOP);
+    cluster.sync(1);
+    put(cluster.device(1), "today.md", "# Today\n");
+    cluster.sync(1);
+    cluster.sync(1);
+    swap_server(&mut cluster, || open(&backup));
+    put(cluster.device(0), "plan.md", PHONE);
+    cluster.sync(0);
+    put(cluster.device(0), "today.md", "# Today\n");
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert!(report.went_back);
+    assert_eq!(report.conflict_copies, [COPY]);
+}
+
+// However many versions a device has, its request stays short, and a loss among them is noticed.
+#[test]
+fn a_device_asks_after_its_sixteen_newest_versions_at_most() {
+    for (pages, expected) in [(15, 15), (16, 16), (17, 16)] {
+        let cluster = &mut synced(2, pages);
+        let transport = Altered::of(&cluster.server);
+        assert!(!sync_over(&mut cluster.devices[1], &transport).went_back);
+        assert_eq!(transport.asked.get(), expected);
+    }
+    let backup = tempfile::tempdir().unwrap().keep().join("vault");
+    let mut cluster = synced(2, 1);
+    back_up(&mut cluster, &backup);
+    for n in 0..40 {
+        put(cluster.device(1), &page(n), "from the laptop\n");
+    }
+    cluster.sync(1);
+    cluster.sync(1);
+    swap_server(&mut cluster, || open(&backup));
+    // The log grows past the forty lost rows.
+    for n in 0..50 {
+        put(cluster.device(0), &page(0), &format!("change {n}\n"));
+        cluster.sync(0);
+    }
+    let report = cluster.sync(1);
+    assert!(report.went_back);
+    assert_eq!((report.held.len(), report.conflict_copies.len()), (39, 1));
+}
+
+// The lost version is the newest of more than a request names.
+#[test]
+fn a_device_with_many_pages_asks_after_its_newest_versions() {
+    let backup = tempfile::tempdir().unwrap().keep().join("vault");
+    let mut cluster = synced(2, 20);
+    back_up(&mut cluster, &backup);
+    put(cluster.device(1), &page(0), LAPTOP);
+    cluster.sync(1);
+    cluster.sync(1);
+    swap_server(&mut cluster, || open(&backup));
+    for text in ["from the phone\n", PHONE] {
+        put(cluster.device(0), &page(0), text);
+        cluster.sync(0);
+    }
+    let report = cluster.sync(1);
+    assert!(report.went_back);
+    assert_eq!(report.conflict_copies, ["page-0.conflict-alice-d1.md"]);
+}
+
+// Another app changes the page in the server's folder, and the laptop pulls it from a server up
+// to 0.5.1 before that is logged. The updated server logs it as it starts.
+#[test]
+fn a_change_pulled_before_an_old_server_logged_it_doesnt_look_like_a_restored_server() {
+    const OUTSIDE: &str = "changed in the server's folder\n";
+    let mut cluster = synced(2, 1);
+    put(cluster.device(0), &page(0), PHONE);
+    cluster.sync(0);
+    let root = cluster.server.lock().unwrap().root().to_path_buf();
+    fs::write(root.join(page(0)), OUTSIDE).unwrap();
+    let transport = Altered {
+        numbers_unlogged: true,
+        ..Altered::of(&cluster.server)
+    };
+    assert_eq!(
+        sync_over(&mut cluster.devices[1], &transport).pulled,
+        [page(0)]
+    );
+    swap_server(&mut cluster, || open(&root));
+
+    let report = cluster.sync(1);
+    assert!(!report.went_back && report.held.is_empty());
+    assert_eq!(text(cluster.device(1), &page(0)).unwrap(), OUTSIDE);
+    cluster.settle();
+    cluster.assert_converged();
+    assert!(!cluster.went_back);
+}
+
+// Fewer than are always asked about.
+#[test]
+fn an_edit_lost_in_a_restore_isnt_removed_unasked_once_its_page_was_deleted_there() {
+    for (answered, left) in [(HeldAnswer::Keep, 1), (HeldAnswer::Remove, 0)] {
+        let mut cluster = replaced_since_the_restore(1);
+        changed_again_since(&mut cluster, 1);
+        delete(cluster.device(0), "plan.md");
+        cluster.sync(0);
+        let report = cluster.sync(1);
+        assert_eq!(held(&report), ["plan.md"]);
+        assert_eq!(report.removed, Vec::<String>::new());
+        assert_eq!(text(cluster.device(1), "plan.md").unwrap(), LAPTOP);
+
+        answer(&mut cluster, 1, &report, answered);
+        cluster.settle();
+        cluster.assert_converged();
+        let server = cluster.server_files();
+        assert_eq!(server.len(), left);
+        assert!(server.values().all(|body| body == LAPTOP.as_bytes()));
+        assert!(!cluster.sync(1).went_back);
+    }
+}
+
+#[test]
+fn an_edit_lost_in_a_restore_is_noticed_by_a_device_told_to_resync() {
+    let mut cluster = replaced_since_the_restore(1);
+    changed_again_since(&mut cluster, 1);
+    let transport = Altered {
+        past_retention: true,
+        ..Altered::of(&cluster.server)
+    };
+    let report = sync_over(&mut cluster.devices[1], &transport);
+    assert!(report.full && report.went_back);
+    assert_eq!(report.conflict_copies, [COPY]);
+}
+
+// Servers up to 0.5.1 aren't told what the app holds, so it goes by the rows they list.
+#[test]
+fn a_restored_server_that_cant_tell_is_synced_with_as_before() {
+    let sync = |cluster: &mut Cluster| {
+        let transport = Altered {
+            tells: false,
+            ..Altered::of(&cluster.server)
+        };
+        sync_over(&mut cluster.devices[1], &transport)
+    };
+    let mut cluster = replaced_since_the_restore(1);
+    let report = sync(&mut cluster);
+    assert!(report.went_back);
+    assert_eq!(report.conflict_copies, [COPY]);
+    // Those rows no longer show it.
+    let mut cluster = replaced_since_the_restore(1);
+    changed_again_since(&mut cluster, 1);
+    let report = sync(&mut cluster);
+    assert!(!report.went_back);
+    assert_eq!(report.pulled, ["plan.md"]);
+}
+
+// The laptop's own version is in the log all along, under other names and later versions.
+#[test]
+fn a_page_changed_moved_and_deleted_since_doesnt_look_like_a_restored_server() {
+    let mut cluster = synced(2, 1);
+    let rename = |vault: &mut Vault, from: &str, to: &str| {
+        let current = rev(vault, from);
+        vault
+            .move_note(&path(from), &path(to), &current, &human())
+            .unwrap();
+    };
+    // Renamed here before its first version was read back.
+    put(cluster.device(1), "new.md", "new\n");
+    cluster.sync(1);
+    rename(cluster.device(1), "new.md", "renamed.md");
+    assert!(!cluster.sync(1).went_back);
+    for (from, to) in [("renamed.md", "again.md"), ("again.md", "renamed.md")] {
+        cluster.sync(0);
+        rename(cluster.device(0), from, to);
+        for n in 0..3 {
+            put(cluster.device(0), to, &format!("change {n} of {to}\n"));
+            cluster.sync(0);
+        }
+        assert!(!cluster.sync(1).went_back, "{to}");
+    }
+    delete(cluster.device(0), "renamed.md");
+    cluster.sync(0);
+    put(cluster.device(0), "renamed.md", "made again\n");
+    cluster.sync(0);
+    let report = cluster.sync(1);
+    assert!(!report.went_back && report.held.is_empty());
+    cluster.settle();
+    cluster.assert_converged();
+    assert!(!cluster.went_back);
+}
+
 // Device 1 has the version of `at` written after the backup, and never had the backup's.
 fn back_at_a_version_never_seen(at: &str) -> Cluster {
     let backup = tempfile::tempdir().unwrap().keep().join("vault");
@@ -389,19 +604,51 @@ fn a_page_the_restored_server_knows_takes_its_changes_without_a_copy() {
 }
 
 // The server, refusing every push with `refuses`, or showing each page as `shows` as a guest
-// sees it: always in a full manifest, whose hashes change without a new `seq`.
+// sees it: always in a full manifest, whose hashes change without a new `seq`. `tells`: whether
+// it says that it lost the app's newest versions, as no server up to 0.5.1 does; `asked`: how
+// many it was last asked about.
 struct Altered<'a> {
     server: DirectTransport<'a>,
     refuses: Option<ErrorCode>,
     shows: Option<&'a str>,
+    tells: bool,
+    asked: Cell<usize>,
+    // Has only a full manifest for a device this long away.
+    past_retention: bool,
+    // Gives a file it hasn't logged yet the row before, as servers up to 0.5.1 do.
+    numbers_unlogged: bool,
+}
+
+impl<'a> Altered<'a> {
+    fn of(server: &'a Mutex<Vault>) -> Self {
+        Self {
+            server: DirectTransport::new(server, USER),
+            refuses: None,
+            shows: None,
+            tells: true,
+            asked: Cell::new(0),
+            past_retention: false,
+            numbers_unlogged: false,
+        }
+    }
 }
 
 impl SyncTransport for Altered<'_> {
-    fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
+    fn manifest(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+    ) -> Result<Manifest, RemoteError> {
+        self.asked.set(newest.len());
+        if self.past_retention && since > 0 {
+            return Err(refusal(ErrorCode::ResyncRequired));
+        }
         let Some(shown) = self.shows else {
-            return self.server.manifest(since, epoch);
+            let newest = if self.tells { newest } else { &[] };
+            return self.server.manifest(since, epoch, newest);
         };
-        let mut manifest = self.server.manifest(0, None)?;
+        let mut manifest = self.server.manifest(0, None, &[])?;
         for entry in &mut manifest.entries {
             entry.hash = Some(RevHash::of(shown.as_bytes()).as_str().to_owned());
         }
@@ -409,7 +656,12 @@ impl SyncTransport for Altered<'_> {
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
-        let file = self.server.get_file(path)?;
+        let mut file = self.server.get_file(path)?;
+        if self.numbers_unlogged && file.seq == 0 {
+            let entries = self.server.manifest(0, None, &[])?.entries;
+            let before = entries.iter().find(|entry| entry.path == path.as_str());
+            file.seq = before.map_or(0, |entry| entry.seq);
+        }
         Ok(match self.shows {
             Some(shown) => RemoteFile {
                 bytes: shown.as_bytes().to_vec(),
@@ -427,11 +679,7 @@ impl SyncTransport for Altered<'_> {
         base: Option<&RevHash>,
     ) -> Result<Pushed, RemoteError> {
         match self.refuses {
-            Some(code) => Err(RemoteError::Refused {
-                code,
-                message: "refused".to_owned(),
-                current: None,
-            }),
+            Some(code) => Err(refusal(code)),
             None => self.server.put_file(path, bytes, base),
         }
     }
@@ -445,15 +693,23 @@ impl SyncTransport for Altered<'_> {
     }
 }
 
+fn refusal(code: ErrorCode) -> RemoteError {
+    RemoteError::Refused {
+        code,
+        message: "refused".to_owned(),
+        current: None,
+    }
+}
+
 fn sync_altered(
     cluster: &mut Cluster,
     refuses: Option<ErrorCode>,
     shows: Option<&str>,
 ) -> SyncReport {
     let transport = Altered {
-        server: DirectTransport::new(&cluster.server, USER),
         refuses,
         shows,
+        ..Altered::of(&cluster.server)
     };
     sync_over(&mut cluster.devices[1], &transport)
 }
@@ -479,6 +735,23 @@ fn an_edit_a_restored_server_refused_for_now_is_sent_again() {
     assert_eq!(text(cluster.device(1), "plan.md").unwrap(), LAPTOP);
     assert_eq!(cluster.sync(1).conflict_copies, [COPY]);
     assert_both_kept(&mut cluster);
+}
+
+// Sent every round, it would keep the device asking before each removal for good.
+#[test]
+fn an_edit_a_restored_server_never_takes_goes_to_a_copy() {
+    for refused in [ErrorCode::FrontmatterInvalid, ErrorCode::NotFound] {
+        let mut cluster = replaced_since_the_restore(1);
+        let report = sync_altered(&mut cluster, Some(refused), None);
+        assert!(report.went_back);
+        assert_eq!(report.failed, [("plan.md".to_owned(), refused)]);
+        assert_eq!(report.conflict_copies, [COPY]);
+        let device = cluster.device(1);
+        assert_eq!(text(device, "plan.md").unwrap(), PHONE);
+        assert_eq!(text(device, COPY).unwrap(), LAPTOP);
+        assert!(!sync_altered(&mut cluster, Some(refused), None).went_back);
+        assert_both_kept(&mut cluster);
+    }
 }
 
 #[test]

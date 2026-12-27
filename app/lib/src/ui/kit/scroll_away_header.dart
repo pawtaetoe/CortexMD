@@ -27,9 +27,12 @@ class ScrollAwayHeader extends StatefulWidget {
   // Whether the header scrolls away even where both fit, as on a phone.
   final bool always;
 
-  // A controller for a list in a body that needs its own; its owner disposes it.
-  static ScrollController listController(BuildContext context) =>
-      _LinkedController(context.getInheritedWidgetOfExactType<_Around>()?.frame);
+  // A controller for a list in a body that needs its own, opened at `start`; its owner disposes it.
+  static ScrollController listController(BuildContext context, {double start = 0}) =>
+      _LinkedController(
+        context.getInheritedWidgetOfExactType<_Around>()?.frame,
+        initialScrollOffset: start,
+      );
 
   @override
   State<ScrollAwayHeader> createState() => _ScrollAwayHeaderState();
@@ -89,7 +92,7 @@ class _Around extends InheritedWidget {
 }
 
 class _LinkedController extends ScrollController {
-  _LinkedController(this.around);
+  _LinkedController(this.around, {super.initialScrollOffset});
 
   // The header around what this drives.
   _LinkedController? around;
@@ -106,6 +109,7 @@ class _LinkedController extends ScrollController {
     controller: this,
     physics: physics,
     context: context,
+    initialPixels: initialScrollOffset,
     oldPosition: oldPosition,
   );
 }
@@ -117,6 +121,7 @@ class _LinkedPosition extends ScrollPositionWithSingleContext {
     required this.controller,
     required super.physics,
     required super.context,
+    required super.initialPixels,
     super.oldPosition,
   });
 

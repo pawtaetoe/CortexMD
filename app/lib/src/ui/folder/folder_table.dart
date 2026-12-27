@@ -18,6 +18,7 @@ import '../../state/folder_state.dart';
 import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
 import '../kit/app_scroll.dart';
+import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
 import '../page/property_editor.dart';
 import '../page/property_fields.dart' show DateKind, dateWords, pickDateValue, showChoices;
@@ -29,7 +30,8 @@ import '../layout.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
-const _titleWidth = 260.0;
+// The Name column's least width at the normal text size; it takes what the others leave.
+const _leastTitle = 260.0;
 const _cellWidth = 160.0;
 const _addWidth = 40.0;
 const _rowHeight = 36.0;
@@ -105,49 +107,51 @@ class _FolderTableState extends State<FolderTable> {
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final adds = links.editable;
-        final width = _titleWidth + columns.length * _cellWidth + (adds ? _addWidthOf(context) : 0);
+        final least =
+            MediaQuery.textScalerOf(context).scale(_leastTitle) +
+            columns.length * _cellWidth +
+            (adds ? _addWidthOf(context) : 0);
+        final table = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Header(
+              columns: columns,
+              sort: view.sorts.firstOrNull,
+              folder: folder,
+              links: links,
+              onSort: (column) => folder.change(view.copyWith(sorts: [_pressed(view, column)])),
+            ),
+            Divider(height: 1, thickness: 1, color: palette.border),
+            Expanded(
+              child: rows.isEmpty
+                  ? const NoMatches()
+                  : ListView.builder(
+                      itemExtent: _extent,
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) => MotionItem(
+                        key: ValueKey(rows[index].path),
+                        motion: _motion,
+                        list: '',
+                        id: rows[index].path,
+                        child: _Row(
+                          row: rows[index],
+                          columns: columns,
+                          folder: folder,
+                          links: links,
+                          onLeft: _cellLeft,
+                        ),
+                      ),
+                    ),
+            ),
+          ],
+        );
         return AppScrollbar(
           controller: _columns,
-          child: SingleChildScrollView(
-            controller: _columns,
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: width,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Header(
-                    columns: columns,
-                    sort: view.sorts.firstOrNull,
-                    folder: folder,
-                    links: links,
-                    onSort: (column) =>
-                        folder.change(view.copyWith(sorts: [_pressed(view, column)])),
-                  ),
-                  Divider(height: 1, thickness: 1, color: palette.border),
-                  Expanded(
-                    child: rows.isEmpty
-                        ? const NoMatches()
-                        : ListView.builder(
-                            itemExtent: _extent,
-                            itemCount: rows.length,
-                            itemBuilder: (context, index) => MotionItem(
-                              key: ValueKey(rows[index].path),
-                              motion: _motion,
-                              list: '',
-                              id: rows[index].path,
-                              child: _Row(
-                                row: rows[index],
-                                columns: columns,
-                                folder: folder,
-                                links: links,
-                                onLeft: _cellLeft,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
+          child: LayoutBuilder(
+            builder: (context, room) => SingleChildScrollView(
+              controller: _columns,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(width: math.max(least, room.maxWidth), child: table),
             ),
           ),
         );
@@ -221,7 +225,7 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final writes = links.editable;
-    Widget heading(String key, String label, double width) {
+    Widget heading(String key, String label, [double? width]) {
       final sorted = sort?.property == key;
       final down = sort?.descending ?? false;
       final defined = key == 'title' ? null : folder.schema.of(key);
@@ -282,7 +286,7 @@ class _Header extends StatelessWidget {
 
     return Row(
       children: [
-        heading('title', 'Name', _titleWidth),
+        Expanded(child: heading('title', 'Name')),
         for (final key in columns) heading(key, columnLabel(key), _cellWidth),
         if (writes)
           SizedBox(
@@ -334,8 +338,7 @@ class _Row extends StatelessWidget {
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: _titleWidth,
+          Expanded(
             child: Pressable(
               onPressed: () => links.openRow(row),
               label: 'Open ${row.title}',
@@ -344,10 +347,8 @@ class _Row extends StatelessWidget {
                   Text(row.icon ?? '', style: const TextStyle(fontSize: Font.ui)),
                   if (row.icon != null) const SizedBox(width: Space.tight),
                   Expanded(
-                    child: Text(
+                    child: CutText(
                       row.title.isEmpty ? 'Untitled' : row.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: Font.ui,
                         fontWeight: FontWeight.w500,
@@ -370,6 +371,8 @@ class _Row extends StatelessWidget {
                 onLeft: onLeft,
               ),
             ),
+          // Under the header's "+", so the columns line up.
+          if (links.editable) SizedBox(width: _addWidthOf(context)),
         ],
       ),
     );

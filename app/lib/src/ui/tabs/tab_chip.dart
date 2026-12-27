@@ -262,10 +262,8 @@ class TabFace extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
+                      child: CutText(
                         title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: Font.small,
                           color: active ? palette.text : palette.muted,

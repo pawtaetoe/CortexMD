@@ -26,7 +26,8 @@ class CalendarToolbar extends StatelessWidget {
   // Opens the list of calendars as a sheet; null where the list shows beside the grid.
   final VoidCallback? onCalendars;
 
-  // The width the title, stepper, views and the new button fit side by side in.
+  // The width the title, stepper, views and the new button fit side by side in, at the normal
+  // text size.
   static const _inlineWidth = 780.0;
 
   String _title(BuildContext context) {
@@ -53,21 +54,20 @@ class CalendarToolbar extends StatelessWidget {
             CalendarMode.agenda => '30 days',
           };
           final phone = isPhone(context);
-          final stacked = phone || room.maxWidth < _inlineWidth;
-          final title = Expanded(
-            child: Semantics(
-              header: true,
-              liveRegion: true,
-              child: Text(
-                _title(context),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.pageTitle(context),
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.5,
-                  color: palette.text,
-                ),
+          final stacked =
+              phone ||
+              onCalendars != null ||
+              room.maxWidth < MediaQuery.textScalerOf(context).scale(_inlineWidth);
+          final title = Semantics(
+            header: true,
+            liveRegion: true,
+            child: Text(
+              _title(context),
+              style: TextStyle(
+                fontSize: Font.pageTitle(context),
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.5,
+                color: palette.text,
               ),
             ),
           );
@@ -102,13 +102,20 @@ class CalendarToolbar extends StatelessWidget {
           final newEvent = onNew == null
               ? null
               : LabelButton(newLabel, tone: ButtonTone.primary, onPressed: onNew);
-          // A phone, or a window the list of calendars narrows, stacks the title and the new
-          // button over the stepper and the views.
+          // A phone, or a window too narrow for one row or for the list of calendars, stacks the
+          // title and the new button over the stepper and the views.
           if (stacked) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(children: [title, ?newEvent]),
+                // Under the title where large text leaves no room beside it.
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: Space.md,
+                  runSpacing: Space.sm,
+                  children: [title, ?newEvent],
+                ),
                 const SizedBox(height: Space.sm),
                 // The views drop under the stepper where they don't fit beside it.
                 Wrap(
@@ -126,7 +133,7 @@ class CalendarToolbar extends StatelessWidget {
           }
           return Row(
             children: [
-              title,
+              Expanded(child: title),
               ...stepper,
               const SizedBox(width: Space.md),
               modes,

@@ -13,6 +13,7 @@ import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
+import '../kit/cut_text.dart';
 import '../kit/flip.dart';
 import '../kit/held_draggable.dart';
 import '../keys.dart';
@@ -209,10 +210,8 @@ class RowBody extends StatelessWidget {
     final palette = Palette.of(context);
     final row = shown.row;
     final folder = row.path == null;
-    final title = Text(
+    final title = CutText(
       row.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: Font.ui,
         color: folder ? palette.muted : palette.text,

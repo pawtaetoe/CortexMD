@@ -139,7 +139,7 @@ class _FolderViewState extends State<FolderView> {
                     listenable: _folder.view,
                     select: (view) => modeOf(view.layout) == PageMode.calendar,
                     builder: (context, calendar, child) {
-                      final least = calendar ? calendarLeastHeight : _minBody;
+                      final least = calendar ? calendarLeastHeight(context) : _minBody;
                       return SizedBox(height: room < least ? least : room, child: child);
                     },
                     child: ValueListenableBuilder<FolderStatus>(

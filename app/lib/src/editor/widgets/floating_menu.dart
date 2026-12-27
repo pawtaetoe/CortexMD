@@ -530,6 +530,7 @@ class KeyboardMenu extends StatefulWidget {
   final List<MenuEntry> entries;
   final VoidCallback onClose;
   final String? heading;
+  // At the normal text size; it grows with it.
   final double width;
 
   @override
@@ -607,7 +608,7 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
       autofocus: true,
       onKeyEvent: _key,
       child: MenuCard(
-        width: widget.width,
+        width: MediaQuery.textScalerOf(context).scale(widget.width),
         child: MenuList(
           entries: widget.entries,
           index: _index,

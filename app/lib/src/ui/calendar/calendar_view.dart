@@ -12,11 +12,13 @@ import '../../state/calendar_state.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
 import '../kit/buttons.dart';
+import '../kit/scroll_away_header.dart';
 import '../kit/tokens.dart';
 import 'calendar_body.dart';
 import 'calendar_list_panel.dart';
 import 'calendar_toolbar.dart';
 import 'event_popover.dart';
+import 'month_grid.dart';
 import 'new_event_dialog.dart';
 
 export 'event_chip.dart';
@@ -56,19 +58,50 @@ class _CalendarViewState extends State<CalendarView> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final phone = isPhone(context);
     final alone = widget.only != null;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Calendar',
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
+        child: LayoutBuilder(
+          builder: (context, room) {
+            // The list shows beside the days only while they can still be read next to it.
+            final left = room.maxWidth - CalendarListPanel.widthOf(context) - Space.xl;
+            final beside =
+                !alone && !isPhone(context) && left >= 7 * MonthGrid.readableDay(context);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (beside) ...[
+                  CalendarListPanel(workspace: widget.workspace),
+                  const SizedBox(width: Space.xl),
+                ],
+                // Keyed, so the days keep their place as the list comes and goes.
+                Expanded(
+                  key: const ValueKey('days'),
+                  child: _days(context, listBehindButton: !alone && !beside),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _days(BuildContext context, {required bool listBehindButton}) {
+    final palette = Palette.of(context);
     final list = _calendar.list;
-    final body = Column(
+    final header = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CalendarToolbar(
           calendar: _calendar,
           newLabel: 'New event',
           onNew: () => _newEvent(_calendar.cursor.value),
-          // A phone's list of calendars is a sheet; one calendar alone has no list.
-          onCalendars: phone && !alone ? () => showCalendarSheet(context, widget.workspace) : null,
+          onCalendars: listBehindButton ? () => showCalendarSheet(context, widget.workspace) : null,
         ),
         ValueListenableBuilder<String?>(
           valueListenable: _calendar.failure,
@@ -94,36 +127,19 @@ class _CalendarViewState extends State<CalendarView> {
                   ),
                 ),
         ),
-        Expanded(
-          child: CalendarBody(
-            calendar: _calendar,
-            events: () => list.shown(_calendar.data.value.events, only: widget.only),
-            changes: list.changes,
-            // A calendar shown or hidden crossfades, its events fading rather than jumping.
-            revision: () => list.shownRev,
-            onNewEvent: _newEvent,
-            onNewEventAt: (day, time) => _newEvent(day, time: time),
-            onOpen: _open,
-          ),
-        ),
       ],
     );
-    return Semantics(
-      container: true,
-      explicitChildNodes: true,
-      label: 'Calendar',
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
-        child: phone || alone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  CalendarListPanel(workspace: widget.workspace),
-                  const SizedBox(width: Space.xl),
-                  Expanded(child: body),
-                ],
-              ),
+    return ScrollAwayHeader(
+      header: header,
+      body: CalendarBody(
+        calendar: _calendar,
+        events: () => list.shown(_calendar.data.value.events, only: widget.only),
+        changes: list.changes,
+        // A calendar shown or hidden crossfades, its events fading rather than jumping.
+        revision: () => list.shownRev,
+        onNewEvent: _newEvent,
+        onNewEventAt: (day, time) => _newEvent(day, time: time),
+        onOpen: _open,
       ),
     );
   }

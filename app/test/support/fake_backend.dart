@@ -1324,6 +1324,7 @@ class FakeBackend implements Backend {
     String? parent,
     required String side,
   }) async {
+    await changeGate?.future;
     final path = _newPagePath(title, side, parent);
     properties[path] = {'date': date, 'time': ?time, 'end_time': ?endTime};
     return path;

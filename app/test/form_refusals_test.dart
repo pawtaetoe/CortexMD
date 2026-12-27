@@ -718,8 +718,14 @@ void main() {
       ),
       (
         'New branch',
-        (BuildContext context, Workspace workspace) =>
-            showNewBranch(context, workspace, repo: _repo, branches: const ['main'], start: 'main'),
+        (BuildContext context, Workspace workspace) => showNewBranch(
+          context,
+          workspace,
+          repo: _repo,
+          branches: const ['main'],
+          start: 'main',
+          onMade: () {},
+        ),
         'Name',
         'Create branch',
       ),

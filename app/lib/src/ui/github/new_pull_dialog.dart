@@ -18,8 +18,9 @@ import 'branch_actions.dart';
 import 'lock_parts.dart';
 import 'lock_scope.dart';
 
-// The pull request's name, or null when cancelled. `head` and `base` start the pickers.
-Future<String?> showNewPull(
+// `head` and `base` start the pickers. `onMade` hears of the pull request once it is made, even
+// when the dialog was closed meanwhile.
+Future<void> showNewPull(
   BuildContext context,
   Workspace workspace, {
   required String section,
@@ -27,7 +28,8 @@ Future<String?> showNewPull(
   required String repo,
   String? head,
   String? base,
-}) => showPanel<String>(
+  VoidCallback? onMade,
+}) => showPanel<void>(
   context,
   (context) => _NewPullPanel(
     workspace: workspace,
@@ -36,6 +38,7 @@ Future<String?> showNewPull(
     repo: repo,
     head: head,
     base: base,
+    onMade: onMade,
   ),
 );
 
@@ -49,7 +52,7 @@ String titleFromBranch(String branch) {
 String _noBranches(String repo) =>
     'GitHub doesn’t list any branches of $repo yet. Try again in a moment.';
 
-// Makes the pull request, then opens it beside `section`'s list; returns its name.
+// Makes the pull request and reads `section`'s list again; returns its name.
 Future<String> _makePull(
   Workspace workspace, {
   required String section,
@@ -69,13 +72,12 @@ Future<String> _makePull(
     draft: draft,
   );
   workspace.pullsOf(section).mirrorChanged();
-  workspace.openPull(section, pull);
   return pull;
 }
 
 // Makes the pull request for the pushed `branch` with the dialog's defaults: the repository's
-// default branch as base, a title from the branch's name, no description and not a draft.
-// Returns its name, or null with the reason in a notice.
+// default branch as base, a title from the branch's name, no description and not a draft. Opens
+// it beside `section`'s list and returns its name, or null with the reason in a notice.
 Future<String?> createPullQuickly(
   Workspace workspace, {
   required String section,
@@ -94,7 +96,7 @@ Future<String?> createPullQuickly(
       );
       return null;
     }
-    return await _makePull(
+    final pull = await _makePull(
       workspace,
       section: section,
       repo: branch.repo,
@@ -104,6 +106,8 @@ Future<String?> createPullQuickly(
       body: '',
       draft: false,
     );
+    workspace.openPull(section, pull);
+    return pull;
   } on Object catch (error) {
     workspace.notices.error(failureWords(error));
     return null;
@@ -118,6 +122,7 @@ class _NewPullPanel extends StatefulWidget {
     required this.repo,
     required this.head,
     required this.base,
+    required this.onMade,
   });
 
   final Workspace workspace;
@@ -126,12 +131,13 @@ class _NewPullPanel extends StatefulWidget {
   final String repo;
   final String? head;
   final String? base;
+  final VoidCallback? onMade;
 
   @override
   State<_NewPullPanel> createState() => _NewPullPanelState();
 }
 
-class _NewPullPanelState extends State<_NewPullPanel> {
+class _NewPullPanelState extends State<_NewPullPanel> with RunsBusy<_NewPullPanel> {
   final _title = TextEditingController();
   final _body = TextEditingController();
   late var _repo = widget.repo;
@@ -141,8 +147,6 @@ class _NewPullPanelState extends State<_NewPullPanel> {
   String? _head;
   var _draft = false;
   var _titled = false;
-  String? _failure;
-  var _busy = false;
   // Whether the branches couldn't be read, so there is nothing to pick from.
   var _unread = false;
 
@@ -164,7 +168,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
       _branches = null;
       _base = null;
       _head = null;
-      _failure = null;
+      failure = null;
       _unread = false;
     });
     try {
@@ -174,7 +178,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
         setState(() {
           _branches = branches;
           _unread = true;
-          _failure = _noBranches(_repo);
+          failure = _noBranches(_repo);
         });
         return;
       }
@@ -194,7 +198,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
       setState(() {
         _branches = const [];
         _unread = true;
-        _failure = failureWords(error);
+        failure = failureWords(error);
       });
     }
   }
@@ -212,30 +216,36 @@ class _NewPullPanelState extends State<_NewPullPanel> {
     final title = _title.text.trim();
     if (base == null || head == null || !widget.workspace.repoLocks.editable(_repo)) return;
     if (title.isEmpty) {
-      setState(() => _failure = 'Give the pull request a title.');
+      setState(() => failure = 'Give the pull request a title.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final pull = await _makePull(
-        widget.workspace,
-        section: widget.section,
-        repo: _repo,
-        base: base,
-        head: head,
-        title: title,
-        body: _body.text,
-        draft: _draft,
-      );
-      if (mounted && panelOpen(context)) Navigator.of(context).pop(pull);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    final (workspace, section) = (widget.workspace, widget.section);
+    await runInPanel(
+      workspace.notices,
+      () async {
+        final pull = await _makePull(
+          workspace,
+          section: section,
+          repo: _repo,
+          base: base,
+          head: head,
+          title: title,
+          body: _body.text,
+          draft: _draft,
+        );
+        widget.onMade?.call();
+        Future<void> open() async => workspace.openPull(section, pull);
+        if (mounted && panelOpen(context)) return open();
+        // Closed meanwhile, the user has moved on: it is only said.
+        workspace.notices.say(
+          'Created the pull request “$title”.',
+          actionLabel: 'Open',
+          action: open,
+        );
+      },
+      doing: 'create the pull request “$title”',
+      bare: true,
+    );
   }
 
   @override
@@ -319,7 +329,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
                 child: AppSwitch(value: _draft, onChanged: (on) => setState(() => _draft = on)),
               ),
             ],
-            if (_failure != null) FailureLine(_failure!),
+            if (failure != null) FailureLine(failure!),
             ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.lg),
             PanelFooter.custom(
@@ -328,7 +338,7 @@ class _NewPullPanelState extends State<_NewPullPanel> {
                 workspace: widget.workspace,
                 repo: _repo,
                 tone: ButtonTone.primary,
-                busy: _busy,
+                busy: busy,
                 onPressed: _head == null || _same ? null : _create,
               ),
             ),

@@ -4,13 +4,20 @@ import 'dart:async';
 
 import 'package:cortexmd/src/core/incoming_shares.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/notices.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_dialogs.dart';
+import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
+import 'package:cortexmd/src/ui/github/branch_actions.dart';
+import 'package:cortexmd/src/ui/github/branches_view.dart';
+import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/github/link_repos.dart';
+import 'package:cortexmd/src/ui/github/new_issue_dialog.dart';
+import 'package:cortexmd/src/ui/github/new_pull_dialog.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_edit_dialog.dart';
 import 'package:cortexmd/src/ui/github/review_bar.dart';
@@ -33,7 +40,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
-const _pull = 'octo/notes#21';
+const _repo = 'octo/notes';
+const _pull = '$_repo#21';
 
 const _phone = Size(390, 844);
 
@@ -76,6 +84,8 @@ typedef _Saves = ({
   String save,
   // Whether a refusal after closing is expected to be said.
   bool says,
+  // How that starts, where it names what was typed.
+  String failed,
   Size size,
 });
 
@@ -86,8 +96,24 @@ _Saves _dialog(
   List<String> words = const [],
   String? pick,
   bool says = true,
+  String failed = '',
   Size size = const Size(1440, 900),
-}) => (name: name, open: open, words: words, pick: pick, save: save, says: says, size: size);
+}) => (
+  name: name,
+  open: open,
+  words: words,
+  pick: pick,
+  save: save,
+  says: says,
+  failed: failed,
+  size: size,
+);
+
+Future<void> _newIssue(BuildContext context, Workspace workspace) async {
+  final issues = workspace.issuesOf(localSection);
+  await issues.open();
+  if (context.mounted) await showNewIssue(context, workspace, issues);
+}
 
 Future<void> _editPull(BuildContext context, Workspace workspace) async {
   final pull = await workspace.backend.github.pull(_pull);
@@ -160,6 +186,53 @@ final _dialogs = <_Saves>[
     save: 'Join',
   ),
   _dialog('New task', showNewTask, words: ['Call Mum'], save: 'Add task'),
+  _dialog(
+    'New event',
+    (context, workspace) => showNewEvent(
+      context,
+      day: '2026-12-08',
+      calendar: workspace.calendar,
+      workspace: workspace,
+    ),
+    words: ['Dentist'],
+    save: 'Make event',
+    failed: 'Couldn’t make the event Dentist. ',
+  ),
+  _dialog(
+    'New issue',
+    _newIssue,
+    words: ['Crash on start'],
+    save: 'Create issue',
+    failed: 'Couldn’t create the issue “Crash on start”. ',
+  ),
+  _dialog(
+    'New pull request',
+    (context, workspace) => showNewPull(
+      context,
+      workspace,
+      section: localSection,
+      repos: const [_repo],
+      repo: _repo,
+      head: 'feature/import',
+    ),
+    words: ['Import from a file'],
+    save: 'Create pull request',
+    failed: 'Couldn’t create the pull request “Import from a file”. ',
+  ),
+  _dialog(
+    'New branch',
+    (context, workspace) => showNewBranch(
+      context,
+      workspace,
+      repo: _repo,
+      branches: const ['main'],
+      start: 'main',
+      onMade: () {},
+    ),
+    words: ['feature/agenda'],
+    save: 'Create branch',
+    failed: 'Couldn’t create the branch feature/agenda. ',
+  ),
 ];
 
 // A backend whose saves all wait for `held`.
@@ -170,7 +243,9 @@ FakeBackend _held(Completer<void> held) {
     ..members['team'] = [_grace]
     ..changeGate = held
     ..captureGate = held;
-  fake.github.changeGate = held;
+  fake.github
+    ..changeGate = held
+    ..createGate = held;
   fake.people.joinGate = held;
   return fake;
 }
@@ -246,9 +321,129 @@ void main() {
       final (_, workspace) = await _closedMidSave(tester, dialog, held);
       held.completeError(_refusal);
       await tester.pumpAndSettle();
-      expect(_errors(workspace).where((words) => words.contains('It was refused.')), hasLength(1));
+      final said = _errors(workspace).where((words) => words.contains('It was refused.'));
+      expect(said, hasLength(1));
+      expect(said.single, startsWith(dialog.failed));
     });
   }
+
+  group('Made after the user closed it,', () {
+    // Presses `open`, types `words`, saves with `save` and closes; `held` then lets it through.
+    Future<void> makeLate(
+      WidgetTester tester,
+      FakeBackend fake, {
+      required Finder open,
+      required String words,
+      required String save,
+    }) async {
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final panel = find.byType(PanelCard);
+      await tester.enterText(
+        find.descendant(of: panel, matching: find.byType(TextField)).first,
+        words,
+      );
+      final held = fake.github.createGate = Completer<void>();
+      await tester.tap(
+        find.descendant(of: panel, matching: find.widgetWithText(LabelButton, save)),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      held.complete();
+      await tester.pumpAndSettle();
+    }
+
+    List<String> said(Workspace workspace) => [
+      for (final notice in workspace.notices.shown.value) notice.words,
+    ];
+
+    testWidgets('an issue is listed but doesn’t take over the page', (tester) async {
+      final fake = await pumpShell(tester);
+      final workspace = shellWorkspace(tester)..openIssues();
+      await tester.pumpAndSettle();
+      await makeLate(
+        tester,
+        fake,
+        open: find.descendant(of: find.byType(IssuesView), matching: find.text('New issue')),
+        words: 'Crash on start',
+        save: 'Create issue',
+      );
+      expect(find.text('Crash on start'), findsOneWidget);
+      expect(workspace.issuesOf(localSection).selected.value, isNull);
+      expect(said(workspace), [
+        'Queued “Crash on start”. It reaches GitHub the next time it syncs.',
+      ]);
+    });
+
+    testWidgets('a branch is listed', (tester) async {
+      final fake = await pumpShell(tester);
+      final workspace = shellWorkspace(tester)..openCode(localSection, CodeItem.branches);
+      await tester.pumpAndSettle();
+      await makeLate(
+        tester,
+        fake,
+        open: find.descendant(of: find.byType(BranchesView), matching: find.text('New branch')),
+        words: 'feature/agenda',
+        save: 'Create branch',
+      );
+      expect(
+        find.descendant(of: find.byType(BranchesView), matching: find.text('feature/agenda')),
+        findsOneWidget,
+      );
+      expect(said(workspace), ['Created feature/agenda from main.']);
+    });
+
+    testWidgets('a pull request leaves the page alone, and its notice opens it', (tester) async {
+      final fake = await pumpShell(tester);
+      final workspace = shellWorkspace(tester)..openCode(localSection, CodeItem.branches);
+      await tester.pumpAndSettle();
+      await makeLate(
+        tester,
+        fake,
+        open: find.text('New pull request').first,
+        words: 'Import from a file',
+        save: 'Create pull request',
+      );
+      expect(fake.github.createdPulls, hasLength(1));
+      expect(find.byType(BranchesView), findsOneWidget);
+      expect(find.byType(PullDetailPane), findsNothing);
+      expect(said(workspace), ['Created the pull request “Import from a file”.']);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PullDetailPane), findsOneWidget);
+    });
+
+    testWidgets('a pull request takes the banner of its branch away', (tester) async {
+      final fake = FakeBackend();
+      fake.github.branchList = [
+        ...fake.github.branchList,
+        BranchInfo(
+          repo: _repo,
+          name: 'fix/typo',
+          sha: 'ddddddd4444',
+          committedAt: DateTime.now().toUtc().toIso8601String(),
+          protected: false,
+          isDefault: false,
+        ),
+      ];
+      await pumpShell(tester, backend: fake);
+      shellWorkspace(tester).openPulls(localSection);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('fix/typo had'), findsOneWidget);
+      await makeLate(
+        tester,
+        fake,
+        open: find.text('Edit first…'),
+        words: 'Mend a typo',
+        save: 'Create pull request',
+      );
+      expect(find.textContaining('fix/typo had'), findsNothing);
+      expect(find.byType(PullDetailPane), findsNothing);
+      expect(find.text('Mend a typo'), findsOneWidget);
+    });
+  });
 
   for (final refused in [false, true]) {
     testWidgets(

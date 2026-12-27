@@ -127,14 +127,14 @@ class _PullsViewState extends State<PullsView> {
     final repos = _pulls.scope.repos.value;
     final repo = branch?.repo ?? startRepo(widget.workspace, repos, _pulls.scope.repo.value);
     if (repo == null) return;
-    final made = await showNewPull(
+    await showNewPull(
       context,
       widget.workspace,
       section: widget.section,
       repos: repos,
       repo: repo,
       head: branch?.name,
+      onMade: branch == null ? null : () => _pulls.dismissPushed(branch),
     );
-    if (made != null && branch != null) _pulls.dismissPushed(branch);
   }
 }

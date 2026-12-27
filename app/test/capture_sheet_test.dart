@@ -4,6 +4,8 @@
 // read-only vault; and typing rebuilding only Save.
 import 'dart:async';
 
+import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
@@ -89,6 +91,48 @@ void main() {
     workspace.history.value = null;
     await tester.pumpAndSettle();
     expect(_captureItem, findsOneWidget);
+  });
+
+  for (final place in [Destination.calendar, Destination.tasks]) {
+    testWidgets('Capture shows on ${place.label} after leaving Pages with History open', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: _phone);
+      final workspace = shellWorkspace(tester)..openPage('Journal.md', 'Journal');
+      await tester.pumpAndSettle();
+      workspace.openHistory();
+      await tester.pumpAndSettle();
+      expect(_captureItem, findsNothing);
+      await tester.tap(find.widgetWithText(NavItem, place.label));
+      await tester.pumpAndSettle();
+      expect(workspace.phoneNav.current.value, place);
+      expect(find.byType(HistorySheet), findsNothing);
+      expect(_captureItem, findsOneWidget);
+    });
+  }
+
+  testWidgets('the last comment scrolls clear of Capture', (tester) async {
+    final backend = FakeBackend()
+      ..reviews['Journal.md'] = 'review'
+      ..threads['review'] = [
+        for (var at = 1; at <= 12; at++)
+          ReviewThread(
+            id: 'c$at',
+            title: '“Line $at.”',
+            comments: [ThreadComment(id: 'm$at', writer: 'Agent', text: 'Shorter?')],
+            onPage: true,
+          ),
+      ];
+    await pumpShell(tester, backend: backend, size: _phone);
+    shellWorkspace(tester).openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 comments'));
+    await tester.pumpAndSettle();
+    final list = find.descendant(of: find.byType(ThreadsPanel), matching: find.byType(ListView));
+    await tester.fling(list, const Offset(0, -6000), 4000);
+    await tester.pumpAndSettle();
+    final last = find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == 'c12');
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
   });
 
   testWidgets('Capture steps aside while the keyboard is up', (tester) async {

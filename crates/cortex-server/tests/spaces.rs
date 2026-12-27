@@ -1120,9 +1120,9 @@ async fn members_read_nothing_of_a_page_another_app_removed_from_the_server() {
     );
 }
 
-// A page is deleted and made again by the editor; with `commit_deletion`, its deletion is
-// committed before it is back.
-async fn remake(commit_deletion: bool) {
+// The file at `path` is deleted and made again by the editor; with `commit_deletion`, its
+// deletion is committed before it is back.
+async fn remake(path: &str, commit_deletion: bool) {
     let team = team().await;
     team.committed(PLAN, SECRET_NOTE).await;
     let old = [(team.newest(PLAN).await, SECRET_NOTE)];
@@ -1130,24 +1130,29 @@ async fn remake(commit_deletion: bool) {
     if commit_deletion {
         team.commit().await;
     }
-    team.push_as_editor(PLAN, "# Mine\n").await;
-    team.assert_members_read(PLAN, &[], &old).await;
+    team.push_as_editor(path, "# Mine\n").await;
+    team.assert_members_read(path, &[], &old).await;
 
     team.commit().await;
-    team.assert_members_read(PLAN, &["# Mine\n"], &old).await;
-    team.committed(PLAN, "# Mine\n\nMore.\n").await;
-    team.assert_members_read(PLAN, &["# Mine\n\nMore.\n", "# Mine\n"], &old)
+    team.assert_members_read(path, &["# Mine\n"], &old).await;
+    team.committed(path, "# Mine\n\nMore.\n").await;
+    team.assert_members_read(path, &["# Mine\n\nMore.\n", "# Mine\n"], &old)
         .await;
 }
 
 #[tokio::test]
 async fn a_member_never_reads_a_page_whose_deletion_was_committed_by_making_it_again() {
-    remake(true).await;
+    remake(PLAN, true).await;
 }
 
 #[tokio::test]
 async fn a_member_never_reads_a_page_deleted_and_made_again_between_commits() {
-    remake(false).await;
+    remake(PLAN, false).await;
+}
+
+#[tokio::test]
+async fn a_member_never_reads_a_deleted_attachment_through_one_of_the_same_name() {
+    remake(".attachments/plan.png", false).await;
 }
 
 #[tokio::test]
@@ -1224,9 +1229,9 @@ async fn members_read_every_version_of_a_page_that_was_never_missing() {
 #[tokio::test]
 async fn a_deleted_pages_history_follows_the_spaces_ownership() {
     let mut team = team().await;
-    team.committed(PLAN, SECRET_NOTE).await;
-    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
-    team.delete(PLAN).await;
+    team.committed(path, SECRET_NOTE).await;
+    let old = [(team.newest(path).await, SECRET_NOTE)];
+    team.delete(path).await;
     team.commit().await;
     team.assert_members_read(PLAN, &[], &old).await;
 

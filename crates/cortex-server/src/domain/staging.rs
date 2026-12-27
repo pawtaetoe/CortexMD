@@ -123,8 +123,8 @@ fn message(paths: &[String], author: &Author) -> String {
 
 // Commits the vault at `repo` as it is now, one commit per author; run under the vault's
 // write lock. `email_of` gives a user's address. Returns how many commits were made.
-// A note among `deleted` that is back is first committed as gone, by `fallback`, so its
-// history shows where the earlier page ended.
+// A file among `deleted` that is back is first committed as gone, by `fallback`, so its
+// history shows where the earlier one ended.
 pub fn stage_and_commit(
     git: &Git,
     repo: &Path,
@@ -136,7 +136,7 @@ pub fn stage_and_commit(
     git.init(repo)?;
     let mut remade: Vec<String> = deleted
         .iter()
-        .filter(|path| path.ends_with(".md") && repo.join(path).is_file())
+        .filter(|path| should_stage(path, None) && repo.join(path).is_file())
         .cloned()
         .collect();
     let mut commits = 0;

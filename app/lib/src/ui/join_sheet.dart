@@ -5,11 +5,10 @@
 // server's address and the code that device shows instead of a link. It says when joining
 // stops syncing with another server. Signing in happens before the settings switch, so a used
 // or expired code, or a password the server refuses, changes nothing.
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import '../core/backend.dart';
+import '../core/host_name.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
 import '../state/workspace.dart';
@@ -74,22 +73,12 @@ class JoinSheet extends StatefulWidget {
   State<JoinSheet> createState() => _JoinSheetState();
 }
 
-class _JoinSheetState extends State<JoinSheet> {
+class _JoinSheetState extends State<JoinSheet> with RunsBusy<JoinSheet> {
   final _password = TextEditingController();
-  final _deviceName = TextEditingController(text: _hostName());
+  final _deviceName = TextEditingController(text: hostName());
   late final _server = TextEditingController(text: widget.server);
   final _code = TextEditingController();
   ServerState? _current;
-  String? _failure;
-  var _busy = false;
-
-  static String _hostName() {
-    try {
-      return Platform.localHostname;
-    } on Object {
-      return 'This computer';
-    }
-  }
 
   @override
   void initState() {
@@ -170,61 +159,49 @@ class _JoinSheetState extends State<JoinSheet> {
   JoinLink? _typedLink() {
     final missing = _missing;
     if (missing != null) {
-      setState(() => _failure = missing);
+      setState(() => failure = missing);
       return null;
     }
     try {
       final link = widget.workspace.backend.people.readJoinLink(_typedText());
       if (link.device) return link;
       setState(
-        () => _failure =
+        () => failure =
             'That link isn’t from Add a device. Paste it as the server address in Settings → '
             'Server instead.',
       );
     } on Object catch (error) {
-      setState(() => _failure = failureWords(error));
+      setState(() => failure = failureWords(error));
     }
     return null;
   }
 
   Future<void> _join() async {
-    if (_busy) return;
+    if (busy) return;
     final link = widget.link ?? _typedLink();
     if (link == null) return;
     final name = _deviceName.text.trim();
     final needsPassword = !link.device;
     if (needsPassword && _password.text.isEmpty) {
-      setState(() => _failure = 'Choose a password first.');
+      setState(() => failure = 'Choose a password first.');
       return;
     }
     if (name.isEmpty) {
-      setState(
-        () => _failure = 'Name this device, so you can tell it apart in Settings → Devices.',
-      );
+      setState(() => failure = 'Name this device, so you can tell it apart in Settings → Devices.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final workspace = widget.workspace;
-      await workspace.join(
+    final workspace = widget.workspace;
+    await runInPanel(
+      workspace.notices,
+      () => workspace.join(
         link,
         needsPassword ? _password.text : '',
         name,
         ask: (joining) => askAboutLeftEdits(context, workspace.backend, joining),
-      );
-      if (mounted && panelOpen(context)) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted && panelOpen(context)) {
-        setState(() => _failure = failureWords(error));
-      } else {
-        widget.workspace.notices.error('Couldn’t sign in. ${failureWords(error)}');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+      ),
+      doing: 'sign in',
+      bare: true,
+    );
   }
 
   @override
@@ -364,9 +341,9 @@ class _JoinSheetState extends State<JoinSheet> {
               label: 'This device’s name',
               onSubmitted: (_) => _join(),
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: action, onAction: _join, busy: _busy),
+            PanelFooter(action: action, onAction: _join, busy: busy),
           ],
         ),
       ),

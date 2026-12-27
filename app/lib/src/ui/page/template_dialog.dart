@@ -2,7 +2,6 @@
 // a sheet from the bottom on a phone. The page lands at the top level of its template's side.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
@@ -40,11 +39,8 @@ class TemplateDialog extends StatefulWidget {
   State<TemplateDialog> createState() => _TemplateDialogState();
 }
 
-class _TemplateDialogState extends State<TemplateDialog> {
+class _TemplateDialogState extends State<TemplateDialog> with RunsBusy<TemplateDialog> {
   final _name = TextEditingController();
-  var _busy = false;
-  // Why the last try failed; the title typed stays.
-  var _failure = '';
 
   @override
   void dispose() {
@@ -53,24 +49,13 @@ class _TemplateDialogState extends State<TemplateDialog> {
   }
 
   Future<void> _create() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _failure = '';
-    });
-    try {
-      await widget.workspace.newFromTemplate(widget.template, _name.text.trim());
-      if (mounted && panelOpen(context)) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted && panelOpen(context)) {
-        setState(() {
-          _busy = false;
-          _failure = failureWords(error);
-        });
-      } else {
-        widget.workspace.notices.error('Couldn’t make the page. ${failureWords(error)}');
-      }
-    }
+    if (busy) return;
+    await runInPanel(
+      widget.workspace.notices,
+      () => widget.workspace.newFromTemplate(widget.template, _name.text.trim()),
+      doing: 'make the page',
+      bare: true,
+    );
   }
 
   @override
@@ -107,7 +92,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
               child: Padding(
                 padding: const EdgeInsets.only(top: Space.sm),
                 child: Text(
-                  _failure,
+                  failure ?? '',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: Font.small, color: palette.error),
@@ -116,7 +101,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
             ),
           ),
           const SizedBox(height: Space.sm),
-          PanelFooter(action: _busy ? 'Creating…' : 'Create page', onAction: _create, busy: _busy),
+          PanelFooter(action: busy ? 'Creating…' : 'Create page', onAction: _create, busy: busy),
         ],
       ),
     );

@@ -64,7 +64,10 @@ void main() {
     await _pageMenu(tester);
     expect(find.text('Move to Bin'), findsNothing);
     expect(find.text('Rename'), findsNothing);
-    expect(_note('These notes were made by a newer version of CortexMD, so they’re open'), findsOneWidget);
+    expect(
+      _note('These notes were made by a newer version of CortexMD, so they’re open'),
+      findsOneWidget,
+    );
 
     await tester.tapAt(const Offset(800, 880));
     await tester.pumpAndSettle();

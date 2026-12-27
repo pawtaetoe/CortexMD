@@ -11,6 +11,7 @@ import '../core/backend.dart';
 import '../core/device_store.dart';
 import '../rust/api/views.dart';
 import 'calendar_list.dart';
+import 'turns.dart';
 
 // What the calendar shows for the days in view: the index's events and tasks, with moves
 // and ticks made here laid over them until the next read.
@@ -81,8 +82,7 @@ class CalendarState {
   (String, String)? _have;
   // The read failure last shown, so a good read clears it but not a move's or a tick's.
   String? _readFailure;
-  // Changes run one after another.
-  Future<void> _queue = Future.value();
+  final _changes = Turns();
   var _reading = 0;
   var _shown = false;
   // The locale's first day of the week, 0 for Sunday; the view sets it.
@@ -188,12 +188,6 @@ class CalendarState {
     return have.$1.compareTo(days.first) <= 0 && have.$2.compareTo(days.last) >= 0;
   }
 
-  Future<T> _inTurn<T>(Future<T> Function() change) {
-    final done = _queue.then((_) => change());
-    _queue = done.then((_) {}, onError: (_) {});
-    return done;
-  }
-
   // Moves `event` to start on `date`, keeping its length: it shows there at once and goes
   // back, saying why, if the write fails. A one-day event loses any `end` key.
   Future<void> moveEvent(CalendarEvent event, String date) {
@@ -202,7 +196,7 @@ class CalendarState {
     final moved = _movedEvent(event, date);
     _replaceEvent(event, moved);
     failure.value = null;
-    return _inTurn(() async {
+    return _changes.run(() async {
       try {
         await _backend.editProperties(event.path, [
           PropertyEdit(key: 'date', valueJson: jsonEncode(date)),
@@ -238,7 +232,7 @@ class CalendarState {
     String? endTime,
     String? parent,
     required String side,
-  }) => _inTurn(() async {
+  }) => _changes.run(() async {
     final path = await _backend.createEvent(
       title: title,
       date: date,
@@ -255,7 +249,7 @@ class CalendarState {
   Future<void> tick(CalendarTask task, bool done) {
     failure.value = null;
     _replaceTask(task, _ticked(task, done, task.rev));
-    return _inTurn(() async {
+    return _changes.run(() async {
       try {
         final rev = await _backend.setTaskDone(task.path, task.rev, task.line, done);
         _replaceTask(task, _ticked(task, done, rev));

@@ -1,7 +1,5 @@
 // Shared primitives: a disabled or busy button says so to screen readers, a touch platform
 // takes a finger's hit area at any width, and the tag tones read at 4.5:1 or more.
-import 'dart:math' as math;
-
 import 'package:cortexmd/src/ui/kit/app_progress.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart';
@@ -13,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/contrast.dart';
+
 Future<void> _pump(WidgetTester tester, Widget child, {Size size = const Size(1280, 800)}) =>
     tester.pumpWidget(
       MaterialApp(
@@ -22,12 +22,6 @@ Future<void> _pump(WidgetTester tester, Widget child, {Size size = const Size(12
         ),
       ),
     );
-
-// WCAG's contrast ratio of two opaque colours.
-double _contrast(Color a, Color b) {
-  final (x, y) = (a.computeLuminance(), b.computeLuminance());
-  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
-}
 
 void main() {
   group('Pressable', () {
@@ -245,7 +239,7 @@ void main() {
         expect(tones.all, hasLength(5));
         for (final tone in tones.all) {
           expect(
-            _contrast(tone.ink, tone.fill),
+            contrast(tone.ink, tone.fill),
             greaterThanOrEqualTo(4.5),
             reason: '${tone.ink} on ${tone.fill}',
           );

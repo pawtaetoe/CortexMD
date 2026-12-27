@@ -2,7 +2,6 @@
 // to today's inbox page, which then opens. A failure shows in a fixed slot, the text kept.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
@@ -22,11 +21,8 @@ class CaptureSheet extends StatefulWidget {
   State<CaptureSheet> createState() => _CaptureSheetState();
 }
 
-class _CaptureSheetState extends State<CaptureSheet> {
+class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet> {
   final _text = TextEditingController();
-  var _saving = false;
-  // Why the last try failed; the text typed stays.
-  var _failure = '';
 
   @override
   void dispose() {
@@ -35,24 +31,13 @@ class _CaptureSheetState extends State<CaptureSheet> {
   }
 
   Future<void> _save() async {
-    if (_saving || _text.text.trim().isEmpty) return;
-    setState(() {
-      _saving = true;
-      _failure = '';
-    });
-    try {
-      await widget.workspace.capture(_text.text);
-      if (mounted && panelOpen(context)) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted && panelOpen(context)) {
-        setState(() {
-          _saving = false;
-          _failure = failureWords(error);
-        });
-      } else {
-        widget.workspace.notices.error('Couldn’t save your capture. ${failureWords(error)}');
-      }
-    }
+    if (busy || _text.text.trim().isEmpty) return;
+    await runInPanel(
+      widget.workspace.notices,
+      () => widget.workspace.capture(_text.text),
+      doing: 'save your capture',
+      bare: true,
+    );
   }
 
   @override
@@ -94,7 +79,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                     child: Padding(
                       padding: const EdgeInsets.only(top: Space.sm),
                       child: Text(
-                        _failure,
+                        failure ?? '',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: Font.small, color: palette.error),
@@ -108,7 +93,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                   primary: ValueListenableBuilder<TextEditingValue>(
                     valueListenable: _text,
                     builder: (context, value, _) => SaveCaptureButton(
-                      saving: _saving,
+                      saving: busy,
                       onPressed: value.text.trim().isEmpty ? null : _save,
                     ),
                   ),

@@ -441,18 +441,38 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
     }
   }
 
-  // `runBusy` in a panel, which closes once `work` is done or stays and says why not. Closed
-  // by the user meanwhile, it has no form left to say a failure, so `notices` does.
-  Future<void> runInPanel(Notices notices, Future<void> Function() work, {required String doing}) =>
-      runBusy(() async {
-        try {
-          await work();
-        } on Object catch (error) {
-          if (mounted && panelOpen(context)) rethrow;
-          return notices.error('Couldn’t $doing. ${failureWords(error)}');
-        }
-        if (mounted && panelOpen(context)) Navigator.of(context).pop();
-      }, doing: doing);
+  // Runs `work` in a panel:
+  // - Done, the panel closes with its result, still busy as it fades.
+  // - Failed, it stays and says why, led by "Couldn’t `doing`." unless `bare`.
+  // - Closed by the user meanwhile, `notices` says a failure and `onLate` gets a result.
+  Future<void> runInPanel<T>(
+    Notices notices,
+    Future<T> Function() work, {
+    required String doing,
+    bool bare = false,
+    ValueChanged<T>? onLate,
+  }) async {
+    setState(() {
+      busy = true;
+      failure = null;
+    });
+    try {
+      final result = await work();
+      if (mounted && panelOpen(context)) {
+        Navigator.of(context).pop(result);
+      } else {
+        onLate?.call(result);
+      }
+    } on Object catch (error) {
+      final why = failureWords(error);
+      final full = 'Couldn’t $doing. $why';
+      if (!mounted || !panelOpen(context)) return notices.error(full);
+      setState(() {
+        busy = false;
+        failure = bare ? why : full;
+      });
+    }
+  }
 }
 
 // What went wrong, with Try again under it.

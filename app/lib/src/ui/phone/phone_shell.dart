@@ -160,6 +160,7 @@ class _PhoneShellState extends State<PhoneShell> {
         floatingActionButton: _AboveKeyboard(
           child: CaptureButton(
             nav: _nav,
+            history: workspace.history,
             onCapture: () => showCaptureSheet(context, workspace),
             onReadOnly: () => workspace.notices.say(readOnlyVaultHint),
             readOnly: workspace.vaultReadOnly,

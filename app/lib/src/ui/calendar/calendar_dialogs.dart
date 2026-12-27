@@ -2,7 +2,6 @@
 // a colour and the side it lives on) and a calendar's Colour.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../rust/api/views.dart';
 import '../../state/workspace.dart';
 import '../kit/menu_button.dart';
@@ -97,12 +96,10 @@ class _NewCalendar extends StatefulWidget {
   State<_NewCalendar> createState() => _NewCalendarState();
 }
 
-class _NewCalendarState extends State<_NewCalendar> {
+class _NewCalendarState extends State<_NewCalendar> with RunsBusy<_NewCalendar> {
   final _name = TextEditingController();
   late String _colour = _unusedColour();
   late String _side = widget.workspace.defaultSide;
-  var _busy = false;
-  String? _failure;
 
   // The first swatch no calendar has, so a new one stands out; blue when all are taken.
   String _unusedColour() {
@@ -119,31 +116,15 @@ class _NewCalendarState extends State<_NewCalendar> {
   Future<void> _create() async {
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _failure = 'Give the calendar a name.');
+      setState(() => failure = 'Give the calendar a name.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final path = await widget.workspace.calendar.list.create(
-        title: name,
-        color: _colour,
-        side: _side,
-      );
-      if (mounted && panelOpen(context)) Navigator.of(context).pop(path);
-    } on Object catch (error) {
-      final words = 'Couldn’t make the calendar. ${failureWords(error)}';
-      if (mounted && panelOpen(context)) {
-        setState(() {
-          _busy = false;
-          _failure = words;
-        });
-      } else {
-        widget.workspace.notices.error(words);
-      }
-    }
+    final list = widget.workspace.calendar.list;
+    await runInPanel(
+      widget.workspace.notices,
+      () => list.create(title: name, color: _colour, side: _side),
+      doing: 'make the calendar',
+    );
   }
 
   @override
@@ -169,7 +150,7 @@ class _NewCalendarState extends State<_NewCalendar> {
               autofocus: true,
               onSubmitted: (_) => _create(),
               onChanged: (_) {
-                if (_failure != null) setState(() => _failure = null);
+                if (failure != null) setState(() => failure = null);
               },
             ),
             const SizedBox(height: Space.md),
@@ -198,9 +179,9 @@ class _NewCalendarState extends State<_NewCalendar> {
                 ),
               ),
             ],
-            if (_failure != null) FailureLine(_failure!),
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: 'Make calendar', onAction: _create, busy: _busy),
+            PanelFooter(action: 'Make calendar', onAction: _create, busy: busy),
           ],
         ),
       ),

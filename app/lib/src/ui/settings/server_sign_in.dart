@@ -1,11 +1,9 @@
 // Settings → Server's second step (docs/03 §4, docs/06 §3): once the address answers, sign in
 // with email and password, with Forgot password; or, while the server has no users yet,
 // create its admin account. Passwords go to the server only, and are never logged or kept.
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
+import '../../core/host_name.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
@@ -41,24 +39,14 @@ class ServerSignIn extends StatefulWidget {
   State<ServerSignIn> createState() => _ServerSignInState();
 }
 
-class _ServerSignInState extends State<ServerSignIn> {
+class _ServerSignInState extends State<ServerSignIn> with RunsBusy<ServerSignIn> {
   final _name = TextEditingController();
   late final _email = TextEditingController(text: widget.email);
   final _password = TextEditingController();
   final _emailFocus = FocusNode(debugLabel: 'email');
   final _passwordFocus = FocusNode(debugLabel: 'password');
-  final _deviceName = TextEditingController(text: _hostName());
-  String? _failure;
-  var _busy = false;
+  final _deviceName = TextEditingController(text: hostName());
   var _forgot = false;
-
-  static String _hostName() {
-    try {
-      return Platform.localHostname;
-    } on Object {
-      return 'This computer';
-    }
-  }
 
   String get _host => Uri.tryParse(widget.url)?.host ?? widget.url;
 
@@ -94,18 +82,14 @@ class _ServerSignInState extends State<ServerSignIn> {
   }
 
   Future<void> _submit() async {
-    if (_busy) return;
+    if (busy) return;
     final missing = _missing();
     if (missing != null) {
-      setState(() => _failure = missing);
+      setState(() => failure = missing);
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
     final backend = widget.workspace.backend;
-    try {
+    await runBusy(() async {
       final signedIn = widget.needsAdmin
           ? backend.createServerAdmin(
               url: widget.url,
@@ -124,11 +108,7 @@ class _ServerSignInState extends State<ServerSignIn> {
       if (state == null) return;
       _password.clear();
       widget.onSignedIn(state);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   @override
@@ -203,21 +183,21 @@ class _ServerSignInState extends State<ServerSignIn> {
             label: 'This device’s name',
             onSubmitted: (_) => _submit(),
           ),
-          if (_failure != null) FailureLine(_failure!),
+          if (failure case final failure?) FailureLine(failure),
           gap,
           Row(
             children: [
               LabelButton(
                 admin ? 'Create account' : 'Sign in',
                 tone: ButtonTone.primary,
-                busy: _busy,
+                busy: busy,
                 onPressed: _submit,
               ),
               if (!admin) ...[
                 const SizedBox(width: Space.sm),
                 LabelButton(
                   'Forgot password?',
-                  onPressed: _busy ? null : () => setState(() => _forgot = !_forgot),
+                  onPressed: busy ? null : () => setState(() => _forgot = !_forgot),
                 ),
               ],
             ],

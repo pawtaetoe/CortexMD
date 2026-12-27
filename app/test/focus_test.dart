@@ -32,6 +32,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'shell_test.dart' show openPalette, sidebarRow;
+import 'support/contrast.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
@@ -54,12 +55,6 @@ const _link = JoinLink(
 );
 
 const _native = 'Projects/Native app.md';
-
-// WCAG's contrast ratio of two opaque colours.
-double _contrast(Color a, Color b) {
-  final (x, y) = (a.computeLuminance(), b.computeLuminance());
-  return x > y ? (x + 0.05) / (y + 0.05) : (y + 0.05) / (x + 0.05);
-}
 
 // The colours painted at `points` of the window.
 Future<List<Color>> _painted(WidgetTester tester, List<Offset> points) async {
@@ -151,7 +146,7 @@ void main() {
           await tester.pump();
           expect(await _painted(tester, sides(1)), everyElement(palette.focus));
           expect(await _painted(tester, sides(2.5)), everyElement(palette.raised));
-          expect(_contrast(palette.focus, palette.raised), greaterThanOrEqualTo(3));
+          expect(contrast(palette.focus, palette.raised), greaterThanOrEqualTo(3));
         });
       }
     }
@@ -361,7 +356,7 @@ void main() {
           chosen.centerLeft + const Offset(1, 0),
           chosen.centerLeft - const Offset(3, 0),
         ]);
-        expect(_contrast(bar, panel), greaterThanOrEqualTo(3));
+        expect(contrast(bar, panel), greaterThanOrEqualTo(3));
       });
     }
 

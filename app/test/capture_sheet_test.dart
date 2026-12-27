@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
+import 'package:cortexmd/src/ui/history/history_sheet.dart';
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
@@ -73,6 +74,21 @@ void main() {
       Destination.tasks: true,
       Destination.settings: false,
     });
+  });
+
+  testWidgets('Capture steps aside while History is open over the page', (tester) async {
+    await pumpShell(tester, size: _phone);
+    final workspace = shellWorkspace(tester);
+    workspace.openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    expect(_captureItem, findsOneWidget);
+    workspace.openHistory();
+    await tester.pumpAndSettle();
+    expect(find.byType(HistorySheet), findsOneWidget);
+    expect(_captureItem, findsNothing);
+    workspace.history.value = null;
+    await tester.pumpAndSettle();
+    expect(_captureItem, findsOneWidget);
   });
 
   testWidgets('Capture steps aside while the keyboard is up', (tester) async {

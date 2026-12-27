@@ -148,19 +148,23 @@ class NavItem extends StatelessWidget {
 }
 
 // Capture: an action, not a place, so it floats above the bar rather than sitting among the
-// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go.
+// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go,
+// but not over an open History, whose rows it would cover.
 const _capturePlaces = {Destination.pages, Destination.calendar, Destination.tasks};
 
 class CaptureButton extends StatelessWidget {
   const CaptureButton({
     super.key,
     required this.nav,
+    required this.history,
     required this.onCapture,
     required this.onReadOnly,
     required this.readOnly,
   });
 
   final PhoneNav nav;
+  // The page whose History is open, or null.
+  final ValueListenable<String?> history;
   // Opens the quick capture sheet.
   final VoidCallback onCapture;
   // Says why Capture is off, when pressed in a read-only vault.
@@ -168,21 +172,25 @@ class CaptureButton extends StatelessWidget {
   final ValueListenable<bool> readOnly;
 
   @override
-  Widget build(BuildContext context) => ValueSelector<Destination, bool>(
-    listenable: nav.current,
-    select: _capturePlaces.contains,
-    builder: (context, shown, _) => AnimatedSwitcher(
-      duration: Motion.switchFor(context),
-      switchInCurve: Motion.curve,
-      switchOutCurve: Motion.curve,
-      child: shown
-          ? ValueListenableBuilder<bool>(
-              key: const ValueKey('capture'),
-              valueListenable: readOnly,
-              builder: (context, readOnly, _) =>
-                  _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
-            )
-          : const SizedBox.shrink(),
+  Widget build(BuildContext context) => ValueSelector<String?, bool>(
+    listenable: history,
+    select: (page) => page != null,
+    builder: (context, covered, _) => ValueSelector<Destination, bool>(
+      listenable: nav.current,
+      select: _capturePlaces.contains,
+      builder: (context, offered, _) => AnimatedSwitcher(
+        duration: Motion.switchFor(context),
+        switchInCurve: Motion.curve,
+        switchOutCurve: Motion.curve,
+        child: offered && !covered
+            ? ValueListenableBuilder<bool>(
+                key: const ValueKey('capture'),
+                valueListenable: readOnly,
+                builder: (context, readOnly, _) =>
+                    _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
+              )
+            : const SizedBox.shrink(),
+      ),
     ),
   );
 }

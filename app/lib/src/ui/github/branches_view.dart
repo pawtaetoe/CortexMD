@@ -228,7 +228,10 @@ class BranchRow extends StatelessWidget {
                                   child: ExcludeSemantics(
                                     child: Text(
                                       'Pull request ${issueNumber(open.pull)}',
-                                      style: TextStyle(fontSize: Font.ui, color: palette.accent),
+                                      style: TextStyle(
+                                        fontSize: Font.ui,
+                                        color: palette.accentText,
+                                      ),
                                     ),
                                   ),
                                 ),

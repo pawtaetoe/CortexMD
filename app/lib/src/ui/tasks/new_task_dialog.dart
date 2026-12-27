@@ -3,7 +3,6 @@
 // if it fails.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
@@ -36,14 +35,12 @@ class _NewTask extends StatefulWidget {
   State<_NewTask> createState() => _NewTaskState();
 }
 
-class _NewTaskState extends State<_NewTask> {
+class _NewTaskState extends State<_NewTask> with RunsBusy<_NewTask> {
   final _text = TextEditingController();
   // The page the task goes to; null for today's note.
   late String? _page = widget.workspace.tasks.filter.value.page;
   // Picked, so always a real `YYYY-MM-DD`, or '' for no due date.
   var _due = '';
-  var _busy = false;
-  String? _failure;
 
   @override
   void dispose() {
@@ -68,36 +65,19 @@ class _NewTaskState extends State<_NewTask> {
   Future<void> _add() async {
     final text = _text.text.trim();
     if (text.isEmpty) {
-      setState(() => _failure = 'Type the task first.');
+      setState(() => failure = 'Type the task first.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
+    final workspace = widget.workspace;
     final where = _where;
-    try {
-      final path = await widget.workspace.tasks.addTask(
+    await runInPanel(workspace.notices, () async {
+      final path = await workspace.tasks.addTask(
         text,
         due: _due.isEmpty ? null : _due,
         page: _page,
       );
-      if (!mounted || !panelOpen(context)) return;
-      final title = _page == null
-          ? widget.workspace.sidebar.titleOf(path) ?? 'today’s note'
-          : where;
-      Navigator.of(context).pop((path, title));
-    } on Object catch (error) {
-      final words = 'Couldn’t add the task. ${failureWords(error)}';
-      if (mounted && panelOpen(context)) {
-        setState(() {
-          _busy = false;
-          _failure = words;
-        });
-      } else {
-        widget.workspace.notices.error(words);
-      }
-    }
+      return (path, _page == null ? workspace.sidebar.titleOf(path) ?? 'today’s note' : where);
+    }, doing: 'add the task');
   }
 
   @override
@@ -177,9 +157,9 @@ class _NewTaskState extends State<_NewTask> {
                 ),
               ],
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: 'Add task', onAction: _add, busy: _busy),
+            PanelFooter(action: 'Add task', onAction: _add, busy: busy),
           ],
         ),
       ),

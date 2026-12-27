@@ -28,11 +28,9 @@ class ForgotPassword extends StatefulWidget {
   State<ForgotPassword> createState() => _ForgotPasswordState();
 }
 
-class _ForgotPasswordState extends State<ForgotPassword> {
+class _ForgotPasswordState extends State<ForgotPassword> with RunsBusy<ForgotPassword> {
   late final _email = TextEditingController(text: widget.email);
   String? _said;
-  String? _failure;
-  var _busy = false;
 
   @override
   void dispose() {
@@ -43,15 +41,11 @@ class _ForgotPasswordState extends State<ForgotPassword> {
   Future<void> _send() async {
     final email = _email.text.trim();
     if (!email.contains('@')) {
-      setState(() => _failure = 'Type the email address your account uses.');
+      setState(() => failure = 'Type the email address your account uses.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-      _said = null;
-    });
-    try {
+    _said = null;
+    await runBusy(() async {
       await widget.workspace.backend.people.signInByEmail(widget.server, email);
       final host = Uri.tryParse(widget.server)?.host ?? widget.server;
       if (mounted) {
@@ -61,11 +55,7 @@ class _ForgotPasswordState extends State<ForgotPassword> {
               'Open it on this device.',
         );
       }
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    });
   }
 
   @override
@@ -95,7 +85,7 @@ class _ForgotPasswordState extends State<ForgotPassword> {
               ),
             ),
             const SizedBox(width: Space.sm),
-            LabelButton('Email me a link', tone: ButtonTone.primary, busy: _busy, onPressed: _send),
+            LabelButton('Email me a link', tone: ButtonTone.primary, busy: busy, onPressed: _send),
           ],
         ),
         if (_said != null)
@@ -109,7 +99,7 @@ class _ForgotPasswordState extends State<ForgotPassword> {
               ),
             ),
           ),
-        if (_failure != null) FailureLine(_failure!),
+        if (failure case final failure?) FailureLine(failure),
       ],
     );
   }

@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/repo_admin_calls.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/notices.dart';
 import '../../state/workspace.dart';
@@ -16,6 +17,15 @@ import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
 import 'admin_view.dart';
 import 'lock_parts.dart';
+
+// Without environments, only the repository's own secrets and variables are offered.
+Future<List<String>> _environmentsOf(RepoAdminCalls admin, String repo) async {
+  try {
+    return await admin.environments(repo);
+  } on Object {
+    return const [];
+  }
+}
 
 // The repository's own, or one of its Actions environments'.
 class _EnvironmentButton extends StatelessWidget {
@@ -65,13 +75,7 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
   @override
   Future<List<SecretName>> load() async {
     final admin = widget.workspace.backend.repoAdmin;
-    if (_environments.isEmpty) {
-      try {
-        _environments = await admin.environments(widget.repo);
-      } on Object {
-        // Without environments, only the repository's own secrets are offered.
-      }
-    }
+    if (_environments.isEmpty) _environments = await _environmentsOf(admin, widget.repo);
     return admin.secrets(widget.repo, _place);
   }
 
@@ -347,13 +351,7 @@ class _VariablesAreaState extends State<VariablesArea>
   @override
   Future<List<ActionsVariable>> load() async {
     final admin = widget.workspace.backend.repoAdmin;
-    if (_environments.isEmpty) {
-      try {
-        _environments = await admin.environments(widget.repo);
-      } on Object {
-        // Without environments, only the repository's own variables are offered.
-      }
-    }
+    if (_environments.isEmpty) _environments = await _environmentsOf(admin, widget.repo);
     return admin.variables(widget.repo, _environment);
   }
 

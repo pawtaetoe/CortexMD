@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Extension, State};
-use serde::Serialize;
+use axum::extract::{Extension, Query, State};
+use serde::{Deserialize, Serialize};
 use vault_core::{Vault, VaultError};
 
 use crate::domain::directory::{AgentAccess, DeviceSession, Role, VaultAccess, VaultKind};
@@ -15,9 +15,19 @@ use crate::http::{ApiError, AppState, blocking};
 // The kind `/vaults` gives a page shared with the caller.
 const SHARED_KIND: &str = "shared";
 
+// `marker`: the one that came with the caller's last list.
+#[derive(Deserialize)]
+pub struct ListQuery {
+    marker: Option<String>,
+}
+
+// `marker` is sent back with the next request. `marker_known` false says this server may have
+// lost what the caller's last list had and this one lacks.
 #[derive(Serialize)]
 pub struct VaultsResponse {
     vaults: Vec<VaultEntry>,
+    marker: Option<String>,
+    marker_known: bool,
 }
 
 // Snake_case like the rest of `/vaults` and sync.
@@ -42,6 +52,7 @@ struct VaultEntry {
 pub async fn list(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
+    Query(query): Query<ListQuery>,
 ) -> Result<Json<VaultsResponse>, ApiError> {
     let directory = Arc::clone(&state.directory);
     let user = session.user.clone();
@@ -82,7 +93,15 @@ pub async fn list(
         sharer: Some(root.grant.owner.display_name),
         repos: None,
     }));
-    Ok(Json(VaultsResponse { vaults }))
+    // Read last, so it is never older than a vault in the list.
+    let directory = Arc::clone(&state.directory);
+    let (marker, marker_known) =
+        blocking(move || Ok(directory.list_marker(query.marker.as_deref())?)).await?;
+    Ok(Json(VaultsResponse {
+        vaults,
+        marker,
+        marker_known,
+    }))
 }
 
 // Every vault the session's user can open.

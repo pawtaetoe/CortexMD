@@ -15,7 +15,7 @@ use vault_core::VaultError;
 use crate::db::login_codes::LoginKind;
 use crate::db::spaces::{self, SpaceRow};
 use crate::db::users::{self, NewUser, PersonRow, UserRow};
-use crate::db::{ServerDb, agent_tokens, devices, links, login_codes, now, shares};
+use crate::db::{ServerDb, agent_tokens, devices, links, list_markers, login_codes, now, shares};
 use crate::domain::devices::issue_device;
 use crate::domain::names::{is_valid_user_name, user_name_candidate};
 use crate::domain::secrets::{
@@ -548,6 +548,18 @@ impl Directory {
             .into_iter()
             .map(|(space, role)| space_access(space, &role));
         personal.into_iter().map(Ok).chain(spaces).collect()
+    }
+
+    // The marker of the vault lists read before this, and whether this server knows `earlier`,
+    // the one a device got with an earlier list. If not, it was restored to a time before that
+    // list, or set up again, so what the list lacks now may be lost.
+    pub fn list_marker(&self, earlier: Option<&str>) -> DirectoryResult<(Option<String>, bool)> {
+        let db = self.db();
+        let known = match earlier {
+            Some(earlier) => list_markers::is_known(db.conn(), earlier)?,
+            None => false,
+        };
+        Ok((list_markers::newest(db.conn())?, known))
     }
 
     // `user`'s access to `vault_id`, if any.

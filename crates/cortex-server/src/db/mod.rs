@@ -7,6 +7,7 @@ pub mod backup_remotes;
 pub mod comment_ops;
 pub mod devices;
 pub mod links;
+pub mod list_markers;
 pub mod login_codes;
 mod migrations;
 pub mod peers;

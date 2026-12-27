@@ -259,6 +259,32 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE login_codes;
     ALTER TABLE login_codes_v2 RENAME TO login_codes;
     CREATE INDEX login_codes_by_user ON login_codes (user_id, kind);",
+    // Markers of the vault lists (docs/02 §4, Asking Before Removing), each random and never
+    // removed. A new one is made whenever a space or shared page may join someone's list, so a
+    // restored server doesn't know the marker a device got with a root the backup lacks.
+    "CREATE TABLE list_markers (
+        id INTEGER PRIMARY KEY,
+        marker TEXT NOT NULL UNIQUE
+    );
+    INSERT INTO list_markers (marker) VALUES (lower(hex(randomblob(16))));
+    CREATE TRIGGER marker_of_member AFTER INSERT ON members
+    BEGIN
+        INSERT INTO list_markers (marker) VALUES (lower(hex(randomblob(16))));
+    END;
+    CREATE TRIGGER marker_of_restored_space AFTER UPDATE OF deleted_at ON spaces
+    WHEN NEW.deleted_at IS NULL AND OLD.deleted_at IS NOT NULL
+    BEGIN
+        INSERT INTO list_markers (marker) VALUES (lower(hex(randomblob(16))));
+    END;
+    CREATE TRIGGER marker_of_share AFTER INSERT ON shares
+    BEGIN
+        INSERT INTO list_markers (marker) VALUES (lower(hex(randomblob(16))));
+    END;
+    CREATE TRIGGER marker_of_resumed_share AFTER UPDATE OF state ON shares
+    WHEN NEW.state = 'active' AND OLD.state <> 'active'
+    BEGIN
+        INSERT INTO list_markers (marker) VALUES (lower(hex(randomblob(16))));
+    END;",
 ];
 
 // Foreign keys are off while migrating, as rebuilding a table would otherwise cascade its
@@ -429,7 +455,8 @@ mod tests {
     #[test]
     fn a_database_from_before_device_codes_keeps_its_open_codes_and_takes_device_ones() {
         let mut conn = Connection::open_in_memory().unwrap();
-        let before = MIGRATIONS.len() - 1;
+        // Up to linked repositories, the version before device codes.
+        let before = 8;
         let tx = conn.transaction().unwrap();
         for sql in &MIGRATIONS[..before] {
             tx.execute_batch(sql).unwrap();

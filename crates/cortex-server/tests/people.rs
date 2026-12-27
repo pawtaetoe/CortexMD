@@ -418,8 +418,8 @@ async fn a_guest_has_no_vaults_until_made_a_full_user() {
     let me = json(server.get("/api/v1/me", Some(&gina)).await).await;
     assert_eq!(me["guest"], true);
     assert_eq!(
-        json(server.get("/api/v1/vaults", Some(&gina)).await).await,
-        json!({ "vaults": [] }),
+        json(server.get("/api/v1/vaults", Some(&gina)).await).await["vaults"],
+        json!([]),
     );
     let agent = server
         .directory

@@ -9,8 +9,8 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, McpClient, RecordingMailer, TestServer, bytes, idle_worker, json};
 use cortex_server::db::ServerDb;
-use cortex_server::db::spaces;
 use cortex_server::db::users::{self, NewUser};
+use cortex_server::db::{shares, spaces};
 use cortex_server::domain::events::{PresenceUser, ServerEvent};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -100,6 +100,57 @@ async fn push(
         .body(Body::from(text.to_owned()))
         .unwrap();
     server.send(request).await.status()
+}
+
+// The marker of `token`'s list, and whether the server knows `earlier`.
+async fn marker(server: &TestServer, token: &str, earlier: &str) -> (String, bool) {
+    let uri = format!("{VAULTS}?marker={earlier}");
+    let list = json(server.get(&uri, Some(token)).await).await;
+    let marker = list["marker"].as_str().unwrap().to_owned();
+    (marker, list["marker_known"].as_bool().unwrap())
+}
+
+// A device asks before removing what the list lacks unless its marker is known, so whatever
+// brings a space or shared page into a list needs a marker no older backup has.
+#[tokio::test]
+async fn whatever_may_join_a_list_makes_a_new_marker_and_the_earlier_ones_stay_known() {
+    let server = TestServer::start(&["bob"], idle_worker()).await;
+    let alice = server.paired_token(ADMIN, "Laptop").await;
+    let bob = server.directory.user("bob").unwrap().id;
+    let first = json(server.get(VAULTS, Some(&alice)).await).await;
+    assert_eq!(first["marker_known"], false);
+    let mut seen = vec![first["marker"].as_str().unwrap().to_owned()];
+    assert_eq!(
+        marker(&server, &alice, "feed").await,
+        (seen[0].clone(), false)
+    );
+
+    let db = ServerDb::open(&server.data.server_db()).unwrap();
+    let vault_id = create_space(&server, &alice, "Team").await;
+    let mut joined = async |what: &str, joins: bool| {
+        let last = seen.last().unwrap().clone();
+        let (now, known) = marker(&server, &alice, &last).await;
+        assert!(known, "{what}");
+        assert_eq!(!seen.contains(&now), joins, "{what}");
+        if joins {
+            seen.push(now);
+        }
+    };
+    joined("a new space", true).await;
+    spaces::add_member(db.conn(), &vault_id, bob, "editor").unwrap();
+    joined("a new member", true).await;
+    spaces::remove_member(db.conn(), &vault_id, bob).unwrap();
+    joined("a member removed", false).await;
+    spaces::set_deleted(db.conn(), &vault_id, Some(1)).unwrap();
+    joined("a space deleted", false).await;
+    server.directory.restore_space("team").unwrap();
+    joined("a space restored", true).await;
+    shares::upsert(db.conn(), "0123456789ab", "v", bob, "view").unwrap();
+    joined("a page shared", true).await;
+    shares::set_active(db.conn(), "v", "0123456789ab", false).unwrap();
+    joined("a share suspended", false).await;
+    shares::set_active(db.conn(), "v", "0123456789ab", true).unwrap();
+    joined("a share resumed", true).await;
 }
 
 #[tokio::test]
@@ -1124,9 +1175,9 @@ async fn members_read_nothing_of_a_page_another_app_removed_from_the_server() {
 // deletion is committed before it is back.
 async fn remake(path: &str, commit_deletion: bool) {
     let team = team().await;
-    team.committed(PLAN, SECRET_NOTE).await;
-    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
-    team.delete(PLAN).await;
+    team.committed(path, SECRET_NOTE).await;
+    let old = [(team.newest(path).await, SECRET_NOTE)];
+    team.delete(path).await;
     if commit_deletion {
         team.commit().await;
     }
@@ -1229,9 +1280,9 @@ async fn members_read_every_version_of_a_page_that_was_never_missing() {
 #[tokio::test]
 async fn a_deleted_pages_history_follows_the_spaces_ownership() {
     let mut team = team().await;
-    team.committed(path, SECRET_NOTE).await;
-    let old = [(team.newest(path).await, SECRET_NOTE)];
-    team.delete(path).await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.delete(PLAN).await;
     team.commit().await;
     team.assert_members_read(PLAN, &[], &old).await;
 

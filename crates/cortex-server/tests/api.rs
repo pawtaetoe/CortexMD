@@ -63,15 +63,15 @@ async fn device_tokens_open_api_routes_and_nothing_else_does() {
     assert_eq!(response.status(), StatusCode::OK);
     let listed = json(response).await;
     assert_eq!(
-        listed,
-        serde_json::json!({ "vaults": [{
+        listed["vaults"],
+        serde_json::json!([{
             "vault_id": server.admin.vault_id,
             "kind": "personal",
             "name": server.admin.display_name,
             "role": "owner",
             "agent_access": "read_write",
             "archived": false,
-        }] }),
+        }]),
     );
 
     // A different last character, whatever the real one is.

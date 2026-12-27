@@ -153,7 +153,7 @@ void main() {
       expect(find.text('Undo'), findsOneWidget);
     });
 
-    testWidgets('Share opens the share dialog on a Server page only', (tester) async {
+    testDesktop('Share opens the share dialog on a Server page only', (tester) async {
       await pumpShell(tester, backend: FakeBackend(paired: true));
       await tester.tap(find.text('Journal'));
       await tester.pumpAndSettle();

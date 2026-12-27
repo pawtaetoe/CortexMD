@@ -239,35 +239,30 @@ void main() {
       });
     });
 
-    testWidgets(
-      'on touch it shows, takes a drag that starts on it, and leaves the rest to scroll',
-      (tester) async {
-        final (editor, _) = await openPage(tester, lines);
-        expect(
-          tester
-              .widget<AnimatedOpacity>(
-                find.descendant(
-                  of: find.byType(BlockHandle).first,
-                  matching: find.byType(AnimatedOpacity),
-                ),
-              )
-              .opacity,
-          1,
-        );
+    testWidgets('on touch it shows, and a swipe that starts on it scrolls the page', (
+      tester,
+    ) async {
+      final (editor, _) = await openPage(tester, lines);
+      expect(
+        tester
+            .widget<AnimatedOpacity>(
+              find.descendant(
+                of: find.byType(BlockHandle).first,
+                matching: find.byType(AnimatedOpacity),
+              ),
+            )
+            .opacity,
+        1,
+      );
 
-        await tester.dragFrom(
-          tester.getCenter(find.byType(BlockHandle).at(3)),
-          const Offset(0, -200),
-        );
-        await tester.pumpAndSettle();
-        expect(_scrolled(tester), 0, reason: 'the handle took the drag');
-        expect(editor.lineCount, 80);
-
-        await tester.dragFrom(tester.getCenter(find.text('line 5')), const Offset(0, -200));
-        await tester.pumpAndSettle();
-        expect(_scrolled(tester), greaterThan(0));
-      },
-    );
+      await tester.dragFrom(
+        tester.getCenter(find.byType(BlockHandle).at(3)),
+        const Offset(0, -200),
+      );
+      await tester.pumpAndSettle();
+      expect(_scrolled(tester), greaterThan(0));
+      expect(editor.lineCount, 80);
+    });
   });
 
   group('keys', () {

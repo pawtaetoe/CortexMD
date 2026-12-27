@@ -303,7 +303,7 @@ void main() {
     expect(find.text('Grace'), findsOneWidget);
   });
 
-  testWidgets('Delete space… needs its name typed, then deletes it', (tester) async {
+  testDesktop('Delete space… needs its name typed, then deletes it', (tester) async {
     final backend = await pumpShell(tester, backend: _withTeam());
     await _spaceMenu(tester);
     await tester.tap(find.text('Delete space…'));

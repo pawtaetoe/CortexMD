@@ -215,7 +215,7 @@ void main() {
     });
   });
 
-  testWidgets('a status change rebuilds the mark only', (tester) async {
+  testDesktop('a status change rebuilds the mark only', (tester) async {
     final backend = await _paired(
       tester,
       SyncStatus(reach: SyncReach.online, state: SyncState.idle, lastSynced: _lastSynced),

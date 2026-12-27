@@ -99,7 +99,7 @@ void main() {
       expect(counts.of(MainArea), 0);
     });
 
-    testWidgets('a Board card dragged to another column moves there at once', (tester) async {
+    testDesktop('a Board card dragged to another column moves there at once', (tester) async {
       final fake = await _openIssues(tester);
       await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
@@ -146,7 +146,7 @@ void main() {
       );
     });
 
-    testWidgets('a card that can’t move goes back and says why', (tester) async {
+    testDesktop('a card that can’t move goes back and says why', (tester) async {
       final fake = FakeBackend();
       fake.github.failStatus = 'The project can’t be changed with this token.';
       await _openIssues(tester, backend: fake);

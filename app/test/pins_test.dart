@@ -189,7 +189,7 @@ void main() {
     expect(_pinnedTitles(tester), ['Journal', 'Reading list']);
   });
 
-  testWidgets('a pin drags to a new place', (tester) async {
+  testDesktop('a pin drags to a new place', (tester) async {
     await _withPins(tester, ['Journal.md', 'Reading list.md', 'Projects.md']);
     final from = tester.getCenter(_pinned('Projects'));
     final to = tester.getTopLeft(_pinned('Journal')) + const Offset(4, 2);

@@ -1,8 +1,9 @@
-// The handle in a row's left gutter: shown while the pointer is over the row, dragged to
-// move the block, clicked for the block menu. Rows are drop targets with a line where the
+// The handle in a row's left gutter: shown while the pointer is over the row (always on
+// touch), dragged to move the block, clicked for the block menu. Rows are drop targets with a line where the
 // block would land. Hover and drop marks rebuild only the two rows they move between.
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/held_draggable.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/selector.dart';
@@ -47,9 +48,9 @@ class BlockHandle extends StatelessWidget {
           ),
         );
       },
-      child: Draggable<int>(
+      child: HeldDraggable<int>(
         data: lineId,
-        // Vertical drags only, so a click still opens the menu.
+        // A mouse drags it vertically only, so a click still opens the menu.
         affinity: Axis.vertical,
         onDragUpdate: (details) => editor.edgeScroll?.call(details.globalPosition),
         onDragEnd: (_) {
@@ -71,6 +72,8 @@ class BlockHandle extends StatelessWidget {
         child: Builder(
           builder: (context) => Tooltip(
             message: 'Drag to move, click for the block menu',
+            // On touch a long press lifts the block.
+            triggerMode: isTouch(context) ? TooltipTriggerMode.manual : null,
             // Its own node, so on touch, where it always shows, it doesn't fold into its line's.
             child: Semantics(
               container: true,

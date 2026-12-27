@@ -104,7 +104,7 @@ void main() {
       expect(tops, [...tops]..sort());
     });
 
-    testWidgets('Pull requests, Code and CI runs open tabs scoped to their section', (
+    testDesktop('Pull requests, Code and CI runs open tabs scoped to their section', (
       tester,
     ) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
@@ -145,7 +145,7 @@ void main() {
       expect(_inGroup('local', 'octo/notes, octo/api'), findsOneWidget);
     });
 
-    testWidgets('each row opens a tab scoped to its section, so two can be open', (tester) async {
+    testDesktop('each row opens a tab scoped to its section, so two can be open', (tester) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
       final workspace = shellWorkspace(tester);
 

@@ -201,7 +201,7 @@ class _QuietState extends State<_Quiet> {
         valueListenable: widget.hovered,
         child: widget.child,
         builder: (context, hovered, child) => AnimatedOpacity(
-          opacity: hovered || _focused || widget.busy || isPhone(context) ? 1 : 0,
+          opacity: hovered || _focused || widget.busy || isTouch(context) ? 1 : 0,
           duration: Motion.colour,
           curve: Motion.curve,
           child: child,

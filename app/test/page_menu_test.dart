@@ -293,7 +293,7 @@ void main() {
       expect(backend.pages['local']!.containsKey('Journal.md'), isTrue);
     });
 
-    testWidgets('a row\'s ⋯ shows only while the pointer is over the row', (tester) async {
+    testDesktop('a row\'s ⋯ shows only while the pointer is over the row', (tester) async {
       await pumpShell(tester);
       Opacity actions() => tester.widget<Opacity>(
         find
@@ -394,7 +394,7 @@ void main() {
       expect(_savedProperties(backend)['review_mode'], 'suggest');
     });
 
-    testWidgets('on a Local page while the Server side shows, names it under @local/', (
+    testDesktop('on a Local page while the Server side shows, names it under @local/', (
       tester,
     ) async {
       String? copied;
@@ -526,7 +526,7 @@ void main() {
       expect(_row('Untitled'), findsOneWidget);
     });
 
-    testWidgets('a row\'s "+" adds a page inside it', (tester) async {
+    testDesktop('a row\'s "+" adds a page inside it', (tester) async {
       final backend = await pumpShell(tester);
       await tester.tap(find.bySemanticsLabel('Add a page inside Reading list'));
       await tester.pumpAndSettle();

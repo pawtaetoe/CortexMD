@@ -17,6 +17,7 @@ import '../../state/workspace.dart';
 import '../calendar/calendar_body.dart';
 import '../calendar/calendar_titles.dart';
 import '../calendar/calendar_toolbar.dart';
+import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -223,17 +224,9 @@ class _TrayChip extends StatelessWidget {
             const SingleActivator(LogicalKeyboardKey.contextMenu): menu,
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
           },
-          // On touch a swipe scrolls the tray, so a chip lifts on a long press.
           child: !moves
               ? button
-              : isTouch(context)
-              ? LongPressDraggable<CalendarEvent>(
-                  data: calendar.undated(row),
-                  feedback: feedback,
-                  childWhenDragging: dragged,
-                  child: button,
-                )
-              : Draggable<CalendarEvent>(
+              : HeldDraggable<CalendarEvent>(
                   data: calendar.undated(row),
                   feedback: feedback,
                   childWhenDragging: dragged,

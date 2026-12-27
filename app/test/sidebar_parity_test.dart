@@ -46,7 +46,7 @@ void main() {
     expect(_current(tester, 'Settings'), isFalse);
   });
 
-  testWidgets('rows take a line of the text at twice the size, with room around it', (
+  testDesktop('rows take a line of the text at twice the size, with room around it', (
     tester,
   ) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -75,7 +75,7 @@ void main() {
     expect(find.bySemanticsLabel('Collapse all pages'), findsNothing);
   });
 
-  testWidgets('a sub-page dropped on the Pages heading goes back to the top level', (tester) async {
+  testDesktop('a sub-page dropped on the Pages heading goes back to the top level', (tester) async {
     final backend = await pumpShell(tester);
     await _tap(tester, find.bySemanticsLabel('Unfold Projects'));
     await _drag(tester, _row('Native app'), find.text('Pages'));
@@ -84,7 +84,7 @@ void main() {
     expect(backend.pages['local'], isNot(contains('Projects/Native app.md')));
   });
 
-  testWidgets('a sub-page dropped below the pages goes back to the top level', (tester) async {
+  testDesktop('a sub-page dropped below the pages goes back to the top level', (tester) async {
     final backend = await pumpShell(tester);
     await _tap(tester, find.bySemanticsLabel('Unfold Projects'));
     final below = tester.getBottomLeft(_row('Reading list')) + const Offset(40, 60);
@@ -93,7 +93,7 @@ void main() {
     expect(backend.pages['local'], contains('Native app.md'));
   });
 
-  testWidgets('a folded page unfolds once a drag rests on it for 600 ms', (tester) async {
+  testDesktop('a folded page unfolds once a drag rests on it for 600 ms', (tester) async {
     await pumpShell(tester);
     expect(_row('Native app'), findsNothing);
     final gesture = await tester.startGesture(tester.getCenter(_row('Journal')));

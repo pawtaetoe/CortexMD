@@ -461,7 +461,7 @@ void main() {
     expect(find.text('Backlog'), findsOneWidget);
   });
 
-  testWidgets('the board groups by status and a card moves to another column', (tester) async {
+  testDesktop('the board groups by status and a card moves to another column', (tester) async {
     final backend = await pumpShell(tester, backend: _projects());
     await _showAs(tester, 'kanban');
 

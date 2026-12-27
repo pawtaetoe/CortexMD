@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../kit/flip.dart';
+import '../kit/held_draggable.dart';
 import '../keys.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';

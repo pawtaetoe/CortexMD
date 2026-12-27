@@ -55,7 +55,7 @@ class _ThreadsState extends State<_Threads> {
           );
         }
         return ListView(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
+          padding: _scrollRoom(context),
           children: [
             for (final thread in threads)
               Padding(

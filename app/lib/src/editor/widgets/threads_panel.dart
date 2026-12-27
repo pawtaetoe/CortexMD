@@ -22,6 +22,10 @@ const threadsWidth = 340.0;
 const _phoneTop = 44.0;
 const _top = Space.sm;
 
+// The room around what scrolls in the sheet; on a phone its end clears the Capture button.
+EdgeInsets _scrollRoom(BuildContext context) =>
+    EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, isPhone(context) ? viewBottomRoom : Space.xl);
+
 class ThreadsLayer extends StatefulWidget {
   const ThreadsLayer({super.key, required this.review});
 
@@ -328,7 +332,7 @@ class _DraftState extends State<_Draft> {
       borderSide: BorderSide(color: palette.fieldLine),
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
+      padding: _scrollRoom(context),
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),

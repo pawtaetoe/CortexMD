@@ -54,14 +54,14 @@ class _BranchesViewState extends State<BranchesView> {
     final listed = _listed;
     if (repo == null || listed.isEmpty) return;
     final start = listed.firstWhere((each) => each.isDefault, orElse: () => listed.first);
-    final made = await showNewBranch(
+    await showNewBranch(
       context,
       widget.workspace,
       repo: repo,
       branches: [for (final each in listed) each.name],
       start: start.name,
+      onMade: _branches.reload,
     );
-    if (made != null) _branches.reload();
   }
 
   void _newPull(BranchInfo branch) {

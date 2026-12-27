@@ -3,9 +3,9 @@
 import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
-import '../../core/backend.dart';
 import '../../state/calendar_list.dart';
 import '../../state/calendar_state.dart';
+import '../../state/notices.dart';
 import '../../state/workspace.dart';
 import '../kit/menu_button.dart';
 import '../page/property_fields.dart';
@@ -25,8 +25,14 @@ Future<(String, String)?> showNewEvent(
   String? time,
 }) => showPanel<(String, String)>(
   context,
-  (context) =>
-      _NewEvent(day: day, calendar: calendar, side: workspace.defaultSide, into: into, time: time),
+  (context) => _NewEvent(
+    day: day,
+    calendar: calendar,
+    notices: workspace.notices,
+    side: workspace.defaultSide,
+    into: into,
+    time: time,
+  ),
 );
 
 // New event, then says it was made, with a way to open it.
@@ -58,6 +64,7 @@ class _NewEvent extends StatefulWidget {
   const _NewEvent({
     required this.day,
     required this.calendar,
+    required this.notices,
     required this.side,
     this.into,
     this.time,
@@ -65,6 +72,7 @@ class _NewEvent extends StatefulWidget {
 
   final String day;
   final CalendarState calendar;
+  final Notices notices;
   final String side;
   final String? into;
   final String? time;
@@ -73,14 +81,12 @@ class _NewEvent extends StatefulWidget {
   State<_NewEvent> createState() => _NewEventState();
 }
 
-class _NewEventState extends State<_NewEvent> {
+class _NewEventState extends State<_NewEvent> with RunsBusy<_NewEvent> {
   final _title = TextEditingController();
   // Picked, so always a real `YYYY-MM-DD`; the times `HH:MM`, or '' for none.
   late var _date = widget.day;
   late var _time = widget.time ?? '';
   var _endTime = '';
-  var _busy = false;
-  String? _failure;
   var _typed = '';
   // The calendar the event goes in: a calendar's path, or My events'.
   late var _into = _start();
@@ -109,13 +115,13 @@ class _NewEventState extends State<_NewEvent> {
   void _titleChanged() {
     if (_title.text == _typed) return;
     _typed = _title.text;
-    if (_failure != null) setState(() => _failure = null);
+    if (failure != null) setState(() => failure = null);
   }
 
   // As does any other field's new value.
   void _change(VoidCallback set) => setState(() {
     set();
-    _failure = null;
+    failure = null;
   });
 
   // Why the fields can't make an event, or null when they can.
@@ -132,17 +138,13 @@ class _NewEventState extends State<_NewEvent> {
   Future<void> _create() async {
     final invalid = _invalid();
     if (invalid != null) {
-      setState(() => _failure = invalid);
+      setState(() => failure = invalid);
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
     final title = _title.text.trim();
     final list = widget.calendar.list;
     final target = list.infoOf(_into);
-    try {
+    await runInPanel(widget.notices, () async {
       final path = await widget.calendar.createEvent(
         title: title,
         date: _date,
@@ -154,15 +156,8 @@ class _NewEventState extends State<_NewEvent> {
       list.used(_into);
       // An event in a hidden calendar would vanish as it is made.
       if (!list.isShown(_into)) list.toggle(_into);
-      if (mounted && panelOpen(context)) Navigator.of(context).pop((path, title));
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _failure = 'Couldn’t make the event. ${failureWords(error)}';
-        });
-      }
-    }
+      return (path, title);
+    }, doing: 'make the event $title');
   }
 
   // The calendars an event can go in: My events and those the user may add to; a view-only
@@ -264,9 +259,9 @@ class _NewEventState extends State<_NewEvent> {
                 ),
               ],
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure != null) FailureLine(failure!),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: 'Make event', onAction: _create, busy: _busy),
+            PanelFooter(action: 'Make event', onAction: _create, busy: busy),
           ],
         ),
       ),

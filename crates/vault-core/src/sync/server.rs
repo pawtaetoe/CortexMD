@@ -71,9 +71,9 @@ impl Vault {
 
     // A file with the `changes` row it came from (0 if not logged yet).
     pub fn sync_file(&self, path: &VaultPath) -> Result<RemoteFile> {
-        let conn = self.serving()?.state().conn();
+        self.serving()?;
         let (bytes, hash) = self.read(path)?;
-        let seq = log::latest(conn, path.as_str())?.map_or(0, |(_, seq)| seq);
+        let seq = self.logged_seq(path, Some(&hash))?;
         Ok(RemoteFile { bytes, hash, seq })
     }
 
@@ -181,7 +181,8 @@ impl Vault {
             Ok(merged)
         })?;
         self.refresh_index(vec![path.clone()])?;
-        let (hash, seq) = (RevHash::of(&stored), self.logged_seq(path)?);
+        let hash = RevHash::of(&stored);
+        let seq = self.logged_seq(path, Some(&hash))?;
         self.folder_follows(path, actor);
         Ok(match stored == bytes {
             true => Pushed::Accepted {
@@ -226,7 +227,7 @@ impl Vault {
         self.refresh_index(vec![path.clone()])?;
         Ok(Pushed::Accepted {
             hash: None,
-            seq: self.logged_seq(path)?,
+            seq: self.logged_seq(path, None)?,
         })
     }
 
@@ -296,7 +297,7 @@ impl Vault {
             Ok(hash)
         })?;
         self.refresh_index(refreshed)?;
-        let seq = self.logged_seq(to)?;
+        let seq = self.logged_seq(to, Some(&hash))?;
         self.folder_follows(to, actor);
         Ok(Pushed::Accepted {
             hash: Some(hash),
@@ -326,7 +327,7 @@ impl Vault {
             (Some(_), Some(_)) => return Err(VaultError::AlreadyExists(to.as_str().to_owned())),
             (None, None) => return Err(VaultError::NotFound(from.as_str().to_owned())),
         };
-        let seq = self.logged_seq(&to)?;
+        let seq = self.logged_seq(&to, Some(&hash))?;
         self.folder_follows(&to, actor);
         Ok(Pushed::Accepted {
             hash: Some(hash),
@@ -377,9 +378,14 @@ impl Vault {
         }
     }
 
-    fn logged_seq(&self, path: &VaultPath) -> Result<i64> {
+    // The newest row of `path`, if it has `hash` (`None`: deleted); else 0, as another app's
+    // change isn't logged yet, and a device takes another hash at that row for a restored log.
+    fn logged_seq(&self, path: &VaultPath, hash: Option<&RevHash>) -> Result<i64> {
         let conn = self.serving()?.state().conn();
-        Ok(log::latest(conn, path.as_str())?.map_or(0, |(_, seq)| seq))
+        let newest = log::latest(conn, path.as_str())?;
+        Ok(newest
+            .filter(|(logged, _)| logged.as_ref() == hash)
+            .map_or(0, |(_, seq)| seq))
     }
 }
 

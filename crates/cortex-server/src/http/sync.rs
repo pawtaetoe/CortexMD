@@ -31,6 +31,9 @@ pub const UPLOAD_LIMIT: usize = 110 * 1024 * 1024;
 pub struct ManifestQuery {
     since: i64,
     epoch: Option<String>,
+    // `1` from an app that follows renames only in case as moves.
+    #[serde(default)]
+    case_moves: u8,
 }
 
 #[derive(Deserialize)]
@@ -62,10 +65,13 @@ pub async fn manifest(
         ));
     }
     let (vault, _) = accessible(&state, &session, &vault_id).await?;
-    let manifest = on_vault(&vault.service, move |vault| {
+    let mut manifest = on_vault(&vault.service, move |vault| {
         vault.sync_manifest(query.since, query.epoch.as_deref())
     })
     .await?;
+    if query.case_moves != 1 {
+        manifest.drop_case_moves();
+    }
     Ok(Json(manifest))
 }
 

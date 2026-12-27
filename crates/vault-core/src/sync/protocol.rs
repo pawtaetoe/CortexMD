@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::notes::path::fold;
 use crate::store::hash::RevHash;
 
 // This build's version, sent as `server_version` and checked against `min_client_version`.
@@ -30,6 +31,15 @@ pub struct Manifest {
     pub entries: Vec<ManifestEntry>,
     // Moves after `since`, oldest first; none in a full manifest.
     pub moves: Vec<ManifestMove>,
+}
+
+impl Manifest {
+    // Leaves only the deletes and creates of renames in case, for an app that didn't ask for
+    // their moves: apps up to 0.5.1 stop syncing at one.
+    pub fn drop_case_moves(&mut self) {
+        self.moves
+            .retain(|moved| fold(&moved.from) != fold(&moved.to));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

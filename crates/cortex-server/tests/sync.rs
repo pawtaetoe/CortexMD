@@ -9,7 +9,8 @@ use axum::http::{Request, StatusCode, header};
 use common::{ADMIN, TestServer, idle_worker, json};
 use cortex_sync_client::HttpTransport;
 use vault_core::{
-    ActorKind, RevHash, SyncDevice, SyncReport, TextExtractor, Vault, VaultPath, sync_once,
+    ActorKind, Manifest, ManifestEntry, RevHash, SyncDevice, SyncReport, SyncTransport,
+    TextExtractor, Vault, VaultPath, sync_once,
 };
 
 struct Device {
@@ -161,6 +162,59 @@ fn two_devices_sync_edits_merges_conflicts_and_moves_through_the_routes() {
     ] {
         assert_eq!(a.text(path), b.text(path), "{path}");
     }
+}
+
+// Apps up to 0.5.1 don't ask, and stop syncing at such a move.
+#[test]
+fn a_rename_in_case_is_told_as_a_move_only_to_an_app_that_asks() {
+    let running = Running::start();
+    let (one, two) = (running.transport("one"), running.transport("two"));
+    let (mut a, mut b) = (Device::new("one"), Device::new("two"));
+    a.put("plan.md", "# Plan\n");
+    a.put("old.md", "# Old\n");
+    a.sync(&one);
+    b.sync(&two);
+    let since = one.manifest(0, None).unwrap().seq;
+    let actor = vault_core::Actor::new(ADMIN, ActorKind::Human);
+    let renames = [("plan.md", "Plan.md"), ("old.md", "new.md")];
+    for (from, to) in renames.map(|(from, to)| {
+        let parse = |at| VaultPath::parse(at).unwrap();
+        (parse(from), parse(to))
+    }) {
+        let (_, rev) = a.vault.read(&from).unwrap();
+        a.vault.move_note(&from, &to, &rev, &actor).unwrap();
+    }
+    a.sync(&one);
+
+    let runtime = &running.runtime;
+    let server = &running.server;
+    let token = runtime.block_on(server.paired_token(ADMIN, "phone"));
+    let vault_id = &server.admin.vault_id;
+    let told = |asks: &str| {
+        let request = Request::get(format!(
+            "/api/v1/vaults/{vault_id}/sync/manifest?since={since}{asks}"
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+        let response = runtime.block_on(server.send(request));
+        assert_eq!(response.status(), StatusCode::OK);
+        let manifest: Manifest = serde_json::from_value(runtime.block_on(json(response))).unwrap();
+        // The rename in case is in the entries either way, as a delete and a create.
+        for (at, deleted) in [("plan.md", true), ("Plan.md", false)] {
+            let named = |entry: &&ManifestEntry| entry.path == at;
+            let entry = manifest.entries.iter().find(named).unwrap();
+            assert_eq!(entry.deleted, deleted, "{at}");
+        }
+        let moves = manifest.moves.into_iter();
+        moves.map(|moved| moved.to).collect::<Vec<_>>()
+    };
+    assert_eq!(told(""), ["new.md"]);
+    assert_eq!(told("&case_moves=0"), ["new.md"]);
+    assert_eq!(told("&case_moves=1"), ["Plan.md", "new.md"]);
+
+    let moved = renames.map(|(from, to)| (from.to_owned(), to.to_owned()));
+    assert_eq!(b.sync(&two).moved_here, moved);
 }
 
 #[test]

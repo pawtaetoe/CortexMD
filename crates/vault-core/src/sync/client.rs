@@ -186,6 +186,7 @@ pub fn sync_once(
         recheck: BTreeSet::new(),
         to_rebase: Vec::new(),
         held: BTreeSet::new(),
+        unsettled: false,
     };
     round.send_moves()?;
     let Latest {
@@ -216,12 +217,13 @@ pub fn sync_once(
         epoch: Some(manifest.epoch),
         row,
     };
+    let settled = went_back && held.is_empty() && !round.unsettled;
     round.on_vault(move |vault| {
         let conn = vault.writer_mut()?.state_mut().conn_mut();
         client_state::set_cursor(conn, &next)?;
         let paths: Vec<&str> = held.iter().map(|held| &*held.path).collect();
         client_state::set_held(conn, &paths)?;
-        if went_back && held.is_empty() {
+        if settled {
             client_state::set_went_back(conn, false)?;
         }
         Ok(())
@@ -316,6 +318,8 @@ enum Action {
     Pull(Option<RevHash>),
     // The server went back to `server`, a version replaced here by the one compared.
     GoBack { local: RevHash, server: Base },
+    // The server went back and may never have had this base, which the file here still is.
+    SendAgain(Base),
     Remove(RevHash),
 }
 
@@ -332,6 +336,8 @@ struct Round<'a> {
     to_rebase: Vec<PendingMove>,
     // Paths whose rebase was skipped: left alone this round, their moves still queued.
     held: BTreeSet<String>,
+    // A `SendAgain` that failed: the next round must still know that the server went back.
+    unsettled: bool,
 }
 
 impl Round<'_> {
@@ -600,6 +606,7 @@ impl Round<'_> {
                 self.report.held.push(Held::new(&path, local, Some(server)));
                 Ok(())
             }
+            Action::SendAgain(base) => self.send_again(&path, base),
             Action::Remove(local) if ask => {
                 self.report.held.push(Held::new(&path, local, None));
                 Ok(())
@@ -679,6 +686,25 @@ impl Round<'_> {
             }) if path.is_note() => self.unsaved(path, ErrorCode::AlreadyExists, message),
             Err(error) => self.refused(path, error)?,
         }
+        Ok(())
+    }
+
+    // Sends the last synced version as an edit on itself:
+    // - A server that had it answers with its own version, as a pull would bring.
+    // - One that never did answers CONFLICT, so the text here goes to a conflict copy.
+    // - One where this user can't write is pulled from.
+    fn send_again(&mut self, path: &VaultPath, base: Base) -> Result<(), SyncError> {
+        self.push(path, Some(&base), true)?;
+        let denied = (path.as_str().to_owned(), ErrorCode::PolicyDenied);
+        let failed = &mut self.report.failed;
+        if failed.pop_if(|refusal| *refusal == denied).is_some() {
+            // An edit made meanwhile isn't `base`, so stays.
+            self.pull(path, Some(base.hash))?;
+        }
+        let at = path.as_str();
+        let report = &self.report;
+        self.unsettled |= report.failed.last().is_some_and(|(path, _)| path == at)
+            || report.skipped.last().is_some_and(|path| path == at);
         Ok(())
     }
 
@@ -928,6 +954,9 @@ fn decide(
         });
     }
     if local.as_ref() == base_hash {
+        // Neither matched with the server since it went back (`note_went_back`), nor an
+        // attachment or views file, which never merge.
+        let unmatched = base.filter(|base| went_back && base.seq == 0 && path.is_note());
         return Ok(match (remote, local) {
             (Some(hash), Some(local))
                 if went_back && client_state::replaced_here(conn, path.as_str(), &hash)? =>
@@ -937,7 +966,10 @@ fn decide(
                     server: Base { hash, seq },
                 }
             }
-            (Some(_), local) => Action::Pull(local),
+            (Some(_), local) => match unmatched {
+                Some(base) => Action::SendAgain(base),
+                None => Action::Pull(local),
+            },
             (None, Some(local)) => Action::Remove(local),
             (None, None) => Action::Settled,
         });

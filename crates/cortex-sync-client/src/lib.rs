@@ -121,7 +121,9 @@ impl SyncTransport for HttpTransport {
     fn manifest(&self, since: i64, epoch: Option<&str>) -> Result<Manifest, RemoteError> {
         let mut url = self.url("manifest")?;
         url.query_pairs_mut()
-            .append_pair("since", &since.to_string());
+            .append_pair("since", &since.to_string())
+            // Asks for renames only in case as moves; older servers ignore it.
+            .append_pair("case_moves", "1");
         if let Some(epoch) = epoch {
             url.query_pairs_mut().append_pair("epoch", epoch);
         }

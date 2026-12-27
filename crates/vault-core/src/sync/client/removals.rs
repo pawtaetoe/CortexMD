@@ -14,7 +14,7 @@ use crate::notes::path::{VaultPath, fold};
 use crate::store::hash::RevHash;
 use crate::sync::client_state::{self, Cursor, CursorRow};
 use crate::sync::effects::Base;
-use crate::sync::protocol::{Manifest, SYNC_VERSION, version_at_least};
+use crate::sync::protocol::{Manifest, ManifestEntry, SYNC_VERSION, version_at_least};
 use crate::vault::Vault;
 
 // This many pages gone at once wait for an answer, whatever took them. After the server went
@@ -208,9 +208,27 @@ impl Synced {
         }
     }
 
+    // Whether the server's log has another row where one of `bases` came from. Not told from a
+    // full manifest, as a guest's hashes change with what they may see.
+    fn lost_base<'a>(
+        mut bases: impl Iterator<Item = (&'a String, &'a Base)>,
+        manifest: &Manifest,
+    ) -> bool {
+        if manifest.full {
+            return false;
+        }
+        let entries = manifest.entries.iter();
+        let rows: HashMap<i64, &ManifestEntry> = entries.map(|entry| (entry.seq, entry)).collect();
+        bases.any(|(path, base)| {
+            rows.get(&base.seq).is_some_and(|row| {
+                fold(&row.path) != fold(path) || row.hash.as_deref() != Some(base.hash.as_str())
+            })
+        })
+    }
+
     // Whether this copy synced something the server's log no longer has:
     // - Another epoch, or a cursor or file past its end.
-    // - The cursor's own row (`lost_row`).
+    // - The cursor's own row (`lost_row`), or a file's (`lost_base`).
     // - A file whose row the manifest should list, or a newer one of it, but doesn't.
     fn is_ahead_of(&self, manifest: &Manifest, since: i64) -> bool {
         let known = self.cursor.epoch.as_ref();
@@ -228,6 +246,9 @@ impl Synced {
         }
         // 0: not from the server's log.
         let logged = |(path, base): &(&String, &Base)| base.seq > 0 && !self.moving.contains(*path);
+        if Self::lost_base(self.bases.iter().filter(logged), manifest) {
+            return true;
+        }
         self.bases
             .iter()
             .filter(logged)

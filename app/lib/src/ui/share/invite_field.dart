@@ -237,6 +237,29 @@ class _InviteFieldState extends State<InviteField> {
   }
 }
 
+// A person beside their level, or above it where the words would leave a name no room.
+class PersonRow extends StatelessWidget {
+  const PersonRow({super.key, required this.person, required this.level});
+
+  final Widget person;
+  final Widget level;
+
+  // At the reader's text size: a level's words and a short name.
+  static const _beside = 240.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) => room.maxWidth < MediaQuery.textScalerOf(context).scale(_beside)
+        ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [person, level])
+        : Row(
+            children: [
+              Expanded(child: person),
+              level,
+            ],
+          ),
+  );
+}
+
 class PersonLine extends StatelessWidget {
   const PersonLine({super.key, required this.name, required this.detail, this.badge});
 

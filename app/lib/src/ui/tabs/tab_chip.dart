@@ -127,7 +127,7 @@ class _TabChipState extends State<TabChip> {
         },
         builder: (context, candidates, _) => Stack(
           children: [
-            Draggable<TabEntry>(
+            HeldDraggable<TabEntry>(
               data: _tab,
               axis: Axis.horizontal,
               feedback: _TabGhost(tab: _tab, width: _ghostWidth),

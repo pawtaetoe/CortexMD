@@ -130,13 +130,15 @@ class _NewTaskState extends State<_NewTask> {
               ),
             ),
             const SizedBox(height: Space.md),
-            Row(
+            // The page goes below the words where both don't fit on a line.
+            Wrap(
+              spacing: Space.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   'Add to',
                   style: TextStyle(fontSize: Font.ui, color: palette.muted),
                 ),
-                const SizedBox(width: Space.sm),
                 Builder(
                   builder: (context) => Pressable(
                     label: 'Add to: $_where',
@@ -157,8 +159,7 @@ class _NewTaskState extends State<_NewTask> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 220),
+                        Flexible(
                           child: Text(
                             _where,
                             maxLines: 1,

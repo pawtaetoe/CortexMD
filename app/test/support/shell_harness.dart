@@ -26,6 +26,10 @@ Future<FakeBackend> pumpShell(
   return fake;
 }
 
+// A test of a mouse's behaviour: tests run as Android, which is touch at any width.
+void testDesktop(String name, WidgetTesterCallback body) =>
+    testWidgets(name, body, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
 // The workspace the pumped shell shows.
 Workspace shellWorkspace(WidgetTester tester) => tester.widget<Shell>(find.byType(Shell)).workspace;
 

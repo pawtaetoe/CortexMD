@@ -11,6 +11,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
 import '../page/page_menu.dart';
+import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -80,7 +81,7 @@ class PinnedSection extends StatelessWidget {
                       onOpen: onOpen,
                       touch: touch,
                     ),
-                  if (!touch) _EndDrop(workspace: workspace),
+                  _EndDrop(workspace: workspace),
                 ],
               ),
             ),
@@ -158,10 +159,10 @@ class PinnedRow extends StatelessWidget {
       onMenu: (anchor, path, {at}) =>
           showMenuFrom(anchor, pageMenu(anchor, workspace, path), at: at),
       onAddInside: (_) {},
-      builder: (withActions, _) => Padding(
+      builder: (withActions, menu) => Padding(
         padding: const EdgeInsets.only(left: Space.xs),
         child: withActions(
-          touch ? body : _Reordering(workspace: workspace, path: path, title: title, child: body),
+          _Reordering(workspace: workspace, path: path, title: title, onHeld: menu, child: body),
         ),
       ),
     );
@@ -243,12 +244,14 @@ class _Reordering extends StatelessWidget {
     required this.workspace,
     required this.path,
     required this.title,
+    required this.onHeld,
     required this.child,
   });
 
   final Workspace workspace;
   final String path;
   final String title;
+  final void Function(BuildContext anchor) onHeld;
   final Widget child;
 
   @override
@@ -265,11 +268,14 @@ class _Reordering extends StatelessWidget {
         pins.move(details.data.path, from < at ? at - 1 : at);
       },
       builder: (context, candidates, _) => Stack(
+        // A touch row's body fills its height, and so takes a tap anywhere in it.
+        fit: StackFit.passthrough,
         children: [
-          Draggable<_DraggedPin>(
+          HeldDraggable<_DraggedPin>(
             data: _DraggedPin(path),
             axis: Axis.vertical,
             dragAnchorStrategy: pointerDragAnchorStrategy,
+            onHeld: onHeld,
             feedback: DragFeedback(title: title),
             childWhenDragging: Opacity(opacity: 0.4, child: child),
             child: child,

@@ -103,7 +103,7 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
     return PanelCard(
       label: 'Members of ${space.name}',
       width: 520,
-      child: SingleChildScrollView(
+      child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -163,6 +163,7 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
                 final members = snapshot.data;
                 if (members == null) return const SizedBox(height: 48);
                 return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [for (final member in members) _member(context, palette, member)],
                 );
               },
@@ -179,57 +180,55 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
     final name = member.name.isEmpty ? member.email : member.name;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: Space.xs),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  member.guest ? '$name (guest)' : name,
-                  style: TextStyle(fontSize: Font.ui, color: palette.text),
-                ),
-                Text(
-                  member.email,
-                  style: TextStyle(fontSize: Font.small, color: palette.muted),
-                ),
-              ],
-            ),
-          ),
-          if (!_owner || member.role == 'owner')
+      child: PersonRow(
+        person: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              roleName(member.role),
-              style: TextStyle(fontSize: Font.ui, color: palette.muted),
-            )
-          else
-            MenuButton(
-              roleName(member.role),
-              name: '$name’s role',
-              entries: [
-                for (final (role, label) in _roles)
-                  MenuEntry(
-                    label,
-                    () => _run(
-                      'change $name’s role',
-                      () => backend.setSpaceRole(slug, member.user, role),
-                    ),
-                    checked: role == member.role,
-                  ),
-                null,
-                MenuEntry('Remove', () async {
-                  final sure = await confirm(
-                    context,
-                    title: 'Remove $name from ${widget.space.name}?',
-                    body: 'They lose access, and the space leaves their devices.',
-                    action: 'Remove',
-                  );
-                  if (sure) {
-                    await _run('remove $name', () => backend.removeSpaceMember(slug, member.user));
-                  }
-                }, destructive: true),
-              ],
+              member.guest ? '$name (guest)' : name,
+              style: TextStyle(fontSize: Font.ui, color: palette.text),
             ),
-        ],
+            Text(
+              member.email,
+              style: TextStyle(fontSize: Font.small, color: palette.muted),
+            ),
+          ],
+        ),
+        level: !_owner || member.role == 'owner'
+            ? Text(
+                roleName(member.role),
+                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+              )
+            : MenuButton(
+                roleName(member.role),
+                name: '$name’s role',
+                entries: [
+                  for (final (role, label) in _roles)
+                    MenuEntry(
+                      label,
+                      () => _run(
+                        'change $name’s role',
+                        () => backend.setSpaceRole(slug, member.user, role),
+                      ),
+                      checked: role == member.role,
+                    ),
+                  null,
+                  MenuEntry('Remove', () async {
+                    final sure = await confirm(
+                      context,
+                      title: 'Remove $name from ${widget.space.name}?',
+                      body: 'They lose access, and the space leaves their devices.',
+                      action: 'Remove',
+                    );
+                    if (sure) {
+                      await _run(
+                        'remove $name',
+                        () => backend.removeSpaceMember(slug, member.user),
+                      );
+                    }
+                  }, destructive: true),
+                ],
+              ),
       ),
     );
   }

@@ -615,6 +615,8 @@ class PickerField extends StatelessWidget {
       children: [
         Expanded(
           child: DecoratedBox(
+            // Over the fill, which would hide it.
+            position: DecorationPosition.foreground,
             decoration: BoxDecoration(
               border: Border.all(color: palette.border),
               borderRadius: BorderRadius.circular(Space.radiusSm),

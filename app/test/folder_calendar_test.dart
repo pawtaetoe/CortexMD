@@ -5,12 +5,14 @@ import 'package:cortexmd/src/folder/folder_rows.dart';
 import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
+import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/folder_calendar.dart';
 import 'package:cortexmd/src/state/folder_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/ui/calendar/day_cell.dart';
 import 'package:cortexmd/src/ui/calendar/event_chip.dart';
 import 'package:cortexmd/src/ui/folder/folder_calendar.dart';
+import 'package:cortexmd/src/ui/kit/held_draggable.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
@@ -409,7 +411,7 @@ void main() {
       await _openCalendar(tester);
 
       expect(_chips(_day(10)), findsOneWidget);
-      expect(find.byType(Draggable<Object>), findsNothing);
+      expect(find.byType(HeldDraggable<CalendarEvent>), findsNothing);
       expect(_inCalendar(find.text('New page')), findsNothing);
       await tester.tapAt(tester.getCenter(_cell(_day(20))));
       await tester.pumpAndSettle();

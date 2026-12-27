@@ -4,9 +4,11 @@ import 'package:flutter/services.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
+import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'calendar_titles.dart';
 
 // Shows an event's popover beside `anchor`, the chip pressed.
@@ -149,7 +151,13 @@ class EventChip extends StatelessWidget {
             growHit: false,
             // A block's title may be cut; hovering shows it whole.
             child: fills
-                ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+                ? Tooltip(
+                    message: words,
+                    excludeFromSemantics: true,
+                    // On touch a long press lifts the chip.
+                    triggerMode: isTouch(context) ? TooltipTriggerMode.manual : null,
+                    child: chip(),
+                  )
                 : chip(),
           ),
         );
@@ -165,7 +173,7 @@ class EventChip extends StatelessWidget {
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
           },
           child: moves
-              ? Draggable<CalendarEvent>(
+              ? HeldDraggable<CalendarEvent>(
                   data: event,
                   feedback: Material(
                     type: MaterialType.transparency,

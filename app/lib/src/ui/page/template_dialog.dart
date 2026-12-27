@@ -15,10 +15,11 @@ Future<void> showTemplateDialog(
   String template,
   String title,
 ) {
+  // It stays the kind it opened as, whatever the window's width becomes.
+  final sheet = isPhone(context);
   Widget dialog(BuildContext context) =>
-      TemplateDialog(workspace: workspace, template: template, title: title);
-  if (!isPhone(context)) return showPanel<void>(context, dialog);
-  return showSheet<void>(context, dialog);
+      TemplateDialog(workspace: workspace, template: template, title: title, sheet: sheet);
+  return sheet ? showSheet<void>(context, dialog) : showPanel<void>(context, dialog);
 }
 
 class TemplateDialog extends StatefulWidget {
@@ -27,11 +28,13 @@ class TemplateDialog extends StatefulWidget {
     required this.workspace,
     required this.template,
     required this.title,
+    required this.sheet,
   });
 
   final Workspace workspace;
   final String template;
   final String title;
+  final bool sheet;
 
   @override
   State<TemplateDialog> createState() => _TemplateDialogState();
@@ -115,8 +118,8 @@ class _TemplateDialogState extends State<TemplateDialog> {
         ],
       ),
     );
-    if (!isPhone(context)) return PanelCard(label: heading, child: form);
-    // On a phone, a sheet over the keyboard.
+    if (!widget.sheet) return PanelCard(label: heading, child: form);
+    // Over the keyboard.
     return Semantics(
       scopesRoute: true,
       namesRoute: true,
@@ -125,7 +128,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
       child: SafeArea(
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: form,
+          child: SingleChildScrollView(child: form),
         ),
       ),
     );

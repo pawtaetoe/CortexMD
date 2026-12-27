@@ -8,14 +8,13 @@ class DraggedPage {
   final String path;
 }
 
-// Drags the row's page, and takes another page dropped on it inside. On a phone the drag
+// Drags the row's page, and takes another page dropped on it inside. On touch the drag
 // starts with a long press; let go without moving, the press opens the page menu instead.
 class _Dragging extends StatefulWidget {
   const _Dragging({
     required this.path,
     required this.title,
     required this.onDrop,
-    required this.touch,
     required this.onHeld,
     required this.onRest,
     required this.child,
@@ -24,7 +23,6 @@ class _Dragging extends StatefulWidget {
   final String path;
   final String title;
   final void Function(String page, String parent) onDrop;
-  final bool touch;
   final void Function(BuildContext anchor) onHeld;
   // Unfolds the page after a drag it takes rests on it; null when it isn't folded.
   final VoidCallback? onRest;
@@ -35,18 +33,12 @@ class _Dragging extends StatefulWidget {
 }
 
 class _DraggingState extends State<_Dragging> {
-  // How far a long press's drag has gone.
-  var _travel = 0.0;
   Timer? _resting;
 
   @override
   void dispose() {
     _resting?.cancel();
     super.dispose();
-  }
-
-  void _ended(DraggableDetails details) {
-    if (!details.wasAccepted && _travel < kTouchSlop && mounted) widget.onHeld(context);
   }
 
   bool _entered(String page) {
@@ -85,24 +77,14 @@ class _DraggingState extends State<_Dragging> {
             width: 2,
           ),
         ),
-        child: widget.touch
-            ? LongPressDraggable<DraggedPage>(
-                data: DraggedPage(path),
-                dragAnchorStrategy: pointerDragAnchorStrategy,
-                onDragStarted: () => _travel = 0,
-                onDragUpdate: (details) => _travel += details.delta.distance,
-                onDragEnd: _ended,
-                feedback: DragFeedback(title: title),
-                childWhenDragging: Opacity(opacity: 0.4, child: child),
-                child: child,
-              )
-            : Draggable<DraggedPage>(
-                data: DraggedPage(path),
-                dragAnchorStrategy: pointerDragAnchorStrategy,
-                feedback: DragFeedback(title: title),
-                childWhenDragging: Opacity(opacity: 0.4, child: child),
-                child: child,
-              ),
+        child: HeldDraggable<DraggedPage>(
+          data: DraggedPage(path),
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          onHeld: widget.onHeld,
+          feedback: DragFeedback(title: title),
+          childWhenDragging: Opacity(opacity: 0.4, child: child),
+          child: child,
+        ),
       ),
     );
   }

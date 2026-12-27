@@ -200,7 +200,7 @@ void main() {
     expect(tabs.currentPath.value, 'Projects.md');
   });
 
-  testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
+  testDesktop('a page dragged onto another moves inside it, and Undo moves it back', (
     tester,
   ) async {
     final backend = await pumpShell(tester);
@@ -215,7 +215,7 @@ void main() {
     expect(find.text('Moved Journal back.'), findsOneWidget);
   });
 
-  testWidgets('with a server, sections fold and a page drags across to Server', (tester) async {
+  testDesktop('with a server, sections fold and a page drags across to Server', (tester) async {
     final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
     expect(find.text('Synced'), findsOneWidget);
     expect(find.text('This device'), findsOneWidget);
@@ -237,7 +237,7 @@ void main() {
     expect(backend.pages['server'], isNot(contains('server:Journal.md')));
   });
 
-  testWidgets('a tab dragged onto another takes its place', (tester) async {
+  testDesktop('a tab dragged onto another takes its place', (tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();

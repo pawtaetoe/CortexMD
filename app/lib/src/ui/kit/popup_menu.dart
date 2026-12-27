@@ -410,10 +410,9 @@ class _MenuRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Whole, as names can differ only at their ends.
                     Text(
                       entry.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: Font.uiFor(context), color: colour),
                     ),
                     if (entry.hint case final hint?)

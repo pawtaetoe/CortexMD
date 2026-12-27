@@ -7,7 +7,6 @@ import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
-import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -104,7 +103,7 @@ void main() {
       expect(tops, [...tops]..sort());
     });
 
-    testWidgets('Pull requests, Code and CI runs open tabs scoped to their section', (
+    testDesktop('Pull requests, Code and CI runs open tabs scoped to their section', (
       tester,
     ) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
@@ -145,7 +144,7 @@ void main() {
       expect(_inGroup('local', 'octo/notes, octo/api'), findsOneWidget);
     });
 
-    testWidgets('each row opens a tab scoped to its section, so two can be open', (tester) async {
+    testDesktop('each row opens a tab scoped to its section, so two can be open', (tester) async {
       await pumpShell(tester, backend: _withTeam(repos: ['octo/team']));
       final workspace = shellWorkspace(tester);
 
@@ -669,13 +668,11 @@ void main() {
       await tester.tap(_inIssues('New issue'));
       await _settle(tester);
       final panel = find.byType(PanelCard);
-      expect(
-        find.descendant(of: panel, matching: find.byType(ChoiceStrip<String>)),
-        findsOneWidget,
-      );
-
-      await tester.tap(_inPanel('octo/api'));
-      await tester.pump();
+      await tester.tap(_inPanel('octo/notes'));
+      await _settle(tester);
+      await tester.tap(find.text('octo/api').last);
+      await _settle(tester);
+      expect(_inPanel('octo/api'), findsOneWidget);
       await tester.enterText(
         find.descendant(of: panel, matching: find.byType(TextField)).first,
         'Crash on start',

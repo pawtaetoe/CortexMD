@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/workspace.dart';
+import '../kit/app_select.dart';
 import '../kit/buttons.dart';
-import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
@@ -254,12 +254,13 @@ class _NewPullPanelState extends State<_NewPullPanel> {
             PanelHeading('New pull request', onClose: () => Navigator.of(context).pop()),
             const SizedBox(height: Space.md),
             if (widget.repos.length > 1) ...[
-              ChoiceStrip<String>(
+              AppSelect<String>(
                 label: 'Repository',
-                values: widget.repos,
-                nameOf: (repo) => repo,
-                chosen: _repo,
-                onChosen: (repo) {
+                value: _repo,
+                options: [for (final repo in widget.repos) AppSelectOption(repo, repo)],
+                onChanged: (repo) {
+                  // Reading again would drop the branches picked.
+                  if (repo == _repo) return;
                   _repo = repo;
                   _read();
                 },

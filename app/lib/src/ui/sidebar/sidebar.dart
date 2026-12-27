@@ -11,6 +11,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../layout.dart';
 import '../kit/motion.dart';
 import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
@@ -36,7 +37,7 @@ class Sidebar extends StatelessWidget {
   final Workspace workspace;
   // Opens a page, its title morphing from the row, or in a new tab as the click asked.
   final PageOpener onOpen;
-  // On a phone the bottom bar has the Calendar, Tasks and Settings, and rows are taller.
+  // On a phone the bottom bar has the Calendar, Tasks and Settings.
   final bool phone;
 
   @override
@@ -74,10 +75,10 @@ class Sidebar extends StatelessWidget {
                       ? SearchResultsList(
                           workspace: workspace,
                           onOpen: onOpen,
-                          touch: phone,
+                          touch: isTouch(context),
                           skeleton: const _TreeSkeleton(),
                         )
-                      : _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+                      : _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
                 ),
               ),
               Divider(height: Space.lg, thickness: 1, color: palette.border),

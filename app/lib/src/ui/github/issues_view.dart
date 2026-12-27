@@ -10,6 +10,7 @@ import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
+import '../kit/held_draggable.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
@@ -530,7 +531,7 @@ class _DraggableCard extends StatelessWidget {
       repo: issueRepo(issue.issue),
       builder: (context, editable) => !editable
           ? card
-          : Draggable<IssueSummary>(
+          : HeldDraggable<IssueSummary>(
               data: issue,
               feedback: Material(
                 type: MaterialType.transparency,

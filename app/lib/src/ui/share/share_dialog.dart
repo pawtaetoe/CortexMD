@@ -78,7 +78,7 @@ class _ShareDialogState extends State<ShareDialog> {
         width: 600,
         child: FocusScope(
           autofocus: true,
-          child: SingleChildScrollView(
+          child: Padding(
             padding: const EdgeInsets.all(Space.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -342,29 +342,25 @@ class _People extends StatelessWidget {
           for (final person in access.direct)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: PersonLine(
-                      name: _nameOf(person),
-                      detail: person.email,
-                      badge: person.guest ? 'Guest' : null,
-                    ),
-                  ),
-                  MenuButton(
-                    levelName(inviteLevels, person.level),
-                    entries: [
-                      for (final (level, name) in inviteLevels)
-                        MenuEntry(
-                          name,
-                          () => share.setLevel(person, level),
-                          checked: level == person.level,
-                        ),
-                      null,
-                      MenuEntry('Remove', () => _remove(person), destructive: true),
-                    ],
-                  ),
-                ],
+              child: PersonRow(
+                person: PersonLine(
+                  name: _nameOf(person),
+                  detail: person.email,
+                  badge: person.guest ? 'Guest' : null,
+                ),
+                level: MenuButton(
+                  levelName(inviteLevels, person.level),
+                  entries: [
+                    for (final (level, name) in inviteLevels)
+                      MenuEntry(
+                        name,
+                        () => share.setLevel(person, level),
+                        checked: level == person.level,
+                      ),
+                    null,
+                    MenuEntry('Remove', () => _remove(person), destructive: true),
+                  ],
+                ),
               ),
             ),
           for (final person in access.inherited)

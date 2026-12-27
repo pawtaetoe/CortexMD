@@ -9,6 +9,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../kit/app_scroll.dart';
+import '../kit/held_draggable.dart';
 import '../kit/list_motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -257,7 +258,7 @@ class _Card extends StatelessWidget {
     ]);
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
-      child: Draggable<FolderRow>(
+      child: HeldDraggable<FolderRow>(
         data: row,
         feedback: Material(type: MaterialType.transparency, child: card(lifted: true)),
         childWhenDragging: Opacity(opacity: 0.35, child: card()),

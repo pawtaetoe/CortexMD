@@ -14,6 +14,7 @@ import 'package:cortexmd/src/ui/github/lock_parts.dart';
 import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
 import 'package:cortexmd/src/ui/github/run_detail.dart';
+import 'package:cortexmd/src/ui/kit/held_draggable.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/material.dart';
@@ -170,7 +171,7 @@ void main() {
       await tester.tap(find.descendant(of: find.byType(IssuesView), matching: find.text('Board')));
       await tester.pumpAndSettle();
 
-      expect(find.byType(Draggable<IssueSummary>), findsNothing);
+      expect(find.byType(HeldDraggable<IssueSummary>), findsNothing);
       final card = find.text('Calendar week view drops all-day events');
       await tester.drag(
         card,
@@ -185,7 +186,7 @@ void main() {
       await _openIssues(tester);
       await tester.tap(find.descendant(of: find.byType(IssuesView), matching: find.text('Board')));
       await tester.pumpAndSettle();
-      expect(find.byType(Draggable<IssueSummary>), findsWidgets);
+      expect(find.byType(HeldDraggable<IssueSummary>), findsWidgets);
     });
 
     testWidgets('New issue can’t be made in a read-only repository of several', (tester) async {
@@ -198,9 +199,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(_isOn(tester, _button(PanelCard, 'Create issue')), isTrue);
 
-      await tester.tap(
-        find.descendant(of: find.byType(PanelCard), matching: find.text('octo/api')),
-      );
+      await tester.tap(find.descendant(of: find.byType(PanelCard), matching: find.text(_repo)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('octo/api').last);
       await tester.pumpAndSettle();
       expect(_isOn(tester, _button(PanelCard, 'Create issue')), isFalse);
       expect(find.text('octo/api is read only. Unlock it to make changes.'), findsOneWidget);

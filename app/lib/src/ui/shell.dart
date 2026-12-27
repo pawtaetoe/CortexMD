@@ -2,6 +2,7 @@
 // page, and the palette above all (the notices sit above the routes, in the app). Each part listens only to what it shows
 // (docs/05 §6, render scope).
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -58,12 +59,18 @@ import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
 
-// Under this window width the sidebar narrows, never below Space.sidebarMin.
+// Under this window width the sidebar narrows, never below what its content needs.
 const _wideWindow = 1280.0;
+// The ems of a section's name kept in sight beside its heading's buttons.
+const _headingNameEms = 8;
 
-double sidebarWidth(double window) => window >= _wideWindow
-    ? Space.sidebarMax
-    : (window * 0.27).clamp(Space.sidebarMin, Space.sidebarMax);
+double sidebarWidth(BuildContext context, double window) {
+  final name = MediaQuery.textScalerOf(context).scale(Font.small) * _headingNameEms;
+  // A heading's fold, collapse, + and ⋯ buttons, and its name.
+  final least = math.max(Space.sidebarMin, 4 * minHit(context) + name);
+  final wanted = window >= _wideWindow ? Space.sidebarMax : window * 0.27;
+  return wanted.clamp(least, math.max(least, Space.sidebarMax));
+}
 
 // Ctrl (⌘) +1 to 8 show that tab, +9 the last.
 const _digits = [
@@ -177,7 +184,7 @@ class Shell extends StatelessWidget {
           children: [
             SidebarPane(
               shown: workspace.sidebar.shown,
-              width: sidebarWidth(constraints.maxWidth),
+              width: sidebarWidth(context, constraints.maxWidth),
               child: Sidebar(workspace: workspace, onOpen: _open),
             ),
             Expanded(

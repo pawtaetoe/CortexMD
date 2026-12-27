@@ -105,7 +105,7 @@ void main() {
     );
   });
 
-  testWidgets('a Local page has no Share in its menu', (tester) async {
+  testDesktop('a Local page has no Share in its menu', (tester) async {
     await pumpShell(tester, backend: FakeBackend(paired: true));
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
@@ -115,7 +115,7 @@ void main() {
     expect(find.text('Layout'), findsOneWidget);
   });
 
-  testWidgets('a Server page has Share beside History, which opens the dialog', (tester) async {
+  testDesktop('a Server page has Share beside History, which opens the dialog', (tester) async {
     await pumpShell(tester, backend: FakeBackend(paired: true));
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();

@@ -1,15 +1,18 @@
 // A note's Git history, for versions older than a client's 30-day local history
 // (docs/02 §1, docs/03 §4). Blocking: async callers run it on a blocking thread.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use vault_core::{RevHash, VaultPath};
 
 use crate::domain::git::{Git, GitResult, HISTORY_PAGE, LogEntry};
+use crate::domain::shares::ShareView;
 
 // Entries a Recent Changes page holds (docs/06 §8).
 pub const RECENT_CHANGES: usize = 50;
+// Pages of hidden changes one read passes over before answering with none.
+const HIDDEN_PAGES_SKIPPED: usize = 10;
 // How an agent's commits name their author.
 const AGENT_SUFFIX: &str = "'s agent";
 
@@ -40,9 +43,18 @@ pub fn page(
     versions(git, repo, path, log, more, |bytes| bytes)
 }
 
-// `page` for a guest: only versions since the note was last missing, as an earlier note at
-// its path isn't theirs to read. Each hash is taken of the version as `seen` shows it.
-pub fn guest_page(
+// How anyone but the vault's owner sees a note's history: a guest, or a space's member.
+pub struct HistoryView {
+    // What a guest's versions are projected through; a member reads them as stored.
+    pub projected: Option<ShareView>,
+    // Git's whole history of the path is an earlier note's: the note is gone, or new there
+    // since the last commit.
+    pub earlier: bool,
+}
+
+// `page` for all but the owner: only versions since the note was last missing, as an earlier
+// note at its path isn't theirs to read. Each hash is taken of the version as `seen` shows it.
+pub fn page_since_missing(
     git: &Git,
     repo: &Path,
     path: &VaultPath,
@@ -172,8 +184,8 @@ pub fn version(
         .flatten())
 }
 
-// `version` for a guest: only at the commits `guest_page` lists.
-pub fn guest_version(
+// `version` for all but the owner: only at the commits `page_since_missing` lists.
+pub fn version_since_missing(
     git: &Git,
     repo: &Path,
     path: &VaultPath,
@@ -186,8 +198,40 @@ pub fn guest_version(
     }
 }
 
-// Those of `changes` a guest may see: made since the note at their path was last missing.
-pub fn guest_changes(
+// `recent_changes` for all but the owner: only of files in `present` (each path there now, with
+// the path to show it at), and only since each was last missing. `present` must be read before
+// this and leave out files new at their path since the last commit.
+pub fn changes_since_missing(
+    git: &Git,
+    repo: &Path,
+    mut before: Option<String>,
+    under: &[String],
+    present: &HashMap<String, String>,
+) -> GitResult<Vec<VaultChange>> {
+    // A page of only hidden changes is skipped, so the reader's cursor can move on.
+    for _ in 0..HIDDEN_PAGES_SKIPPED {
+        let mut page = recent_changes(git, repo, before.as_deref(), under)?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        before = Some(last.commit.clone());
+        page.retain(|change| present.contains_key(&change.path));
+        let visible: Vec<VaultChange> = keep_since_missing(git, repo, page)?
+            .into_iter()
+            .filter_map(|change| {
+                let path = present.get(&change.path)?.clone();
+                Some(VaultChange { path, ..change })
+            })
+            .collect();
+        if !visible.is_empty() {
+            return Ok(visible);
+        }
+    }
+    Ok(Vec::new())
+}
+
+// Those of `changes` made since the file at their path was last missing.
+fn keep_since_missing(
     git: &Git,
     repo: &Path,
     changes: Vec<VaultChange>,

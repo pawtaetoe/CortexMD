@@ -1,7 +1,8 @@
 // Shared spaces (docs/06 §2, §6, §8): `POST /api/v1/spaces`, and on `/vaults/{vault_id}`
 // the owner's rename, agent access, archive, delete, transfer and repository links, plus
-// presence and Recent Changes for any member. Recent Changes also serve the user's own vault
-// and, filtered to the caller's visible set, a share root. New routes speak camelCase.
+// presence and Recent Changes for any member, the owner's with deleted pages too. Recent
+// Changes also serve the user's own vault and, filtered to the caller's visible set, a share
+// root. New routes speak camelCase.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,13 +11,14 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use vault_core::{ErrorCode, VaultPath};
+use vault_core::{ErrorCode, VaultPath, VaultService};
 
-use crate::domain::directory::DeviceSession;
+use crate::domain::directory::{DeviceSession, Role};
 use crate::domain::git::is_commit_id;
 use crate::domain::history;
 use crate::domain::shares::is_share_root;
 use crate::http::share_root;
+use crate::http::sync::on_vault;
 use crate::http::vaults::accessible;
 use crate::http::{ApiError, AppState, blocking};
 
@@ -200,6 +202,22 @@ pub async fn presence(
     Ok(StatusCode::NO_CONTENT)
 }
 
+// The files whose changes a space's member sees, each shown at its own path: those there now
+// and not new at their path since the last Git commit.
+async fn present_files(service: &VaultService) -> Result<HashMap<String, String>, ApiError> {
+    on_vault(service, |vault| {
+        let remade = vault.uncommitted_deletions()?;
+        let files = vault.sync_manifest(0, None)?.entries;
+        Ok(files
+            .into_iter()
+            .filter(|file| !file.deleted && !remade.contains(&file.path))
+            .map(|file| (file.path.clone(), file.path))
+            .collect())
+    })
+    .await
+}
+
+// The vault's owner sees every change; anyone else none from before a file was last missing.
 pub async fn changes(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
@@ -221,17 +239,22 @@ pub async fn changes(
     let changes = match is_share_root(&vault_id) {
         true => share_root::changes(&state, &session.user, &vault_id, under, query.before).await?,
         false => {
-            let (vault, _) = accessible(&state, &session, &vault_id).await?;
+            let (vault, access) = accessible(&state, &session, &vault_id).await?;
+            let present = match access.role {
+                Role::Owner => None,
+                Role::Editor | Role::Viewer => Some(present_files(&vault.service).await?),
+            };
             let (git, root) = (Arc::clone(&state.git), vault.root.clone());
             blocking(move || {
                 let under = under.as_ref().map(history::page_and_below);
                 let under = under.unwrap_or_default();
-                Ok(history::recent_changes(
-                    &git,
-                    &root,
-                    query.before.as_deref(),
-                    &under,
-                )?)
+                let before = query.before;
+                Ok(match present {
+                    None => history::recent_changes(&git, &root, before.as_deref(), &under)?,
+                    Some(present) => {
+                        history::changes_since_missing(&git, &root, before, &under, &present)?
+                    }
+                })
             })
             .await?
         }

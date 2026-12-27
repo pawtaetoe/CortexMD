@@ -1,6 +1,7 @@
 // A server over a temp `/data`, driven in process. Each test file uses part of it.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +26,7 @@ use cortex_server::domain::links::{LinkKey, PublicLinks};
 use cortex_server::domain::mail::{Email, Mail, MailError, Mailer};
 use cortex_server::domain::passwords::{PasswordError, Passwords};
 use cortex_server::domain::presence::{Clock, Presence};
+use cortex_server::domain::staging::{Author, stage_and_commit};
 use cortex_server::domain::vault_host::{VaultHost, create_vault};
 use cortex_server::http::{AppState, public_router, router};
 use futures_util::future::BoxFuture;
@@ -409,6 +411,24 @@ impl TestServer {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    // Commits the vault `vault_id` as it is now, as the Git worker would.
+    pub async fn commit(&self, vault_id: &str) {
+        let git = Arc::clone(&self.git);
+        let vault = self.vaults.get_or_open(vault_id).await.unwrap();
+        vault
+            .service
+            .run(move |vault| {
+                vault.with_git_commit(|root, deleted| {
+                    let owner = Author::human(ADMIN);
+                    stage_and_commit(&git, root, deleted, &HashMap::new(), &owner, |_| None)
+                })
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 
     // An agent's new note at `slug`, as an MCP tool would make it.

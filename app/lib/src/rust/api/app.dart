@@ -501,6 +501,8 @@ abstract class CortexApp implements RustOpaqueInterface {
     required String copyRev,
   });
 
+  Future<ServerState> leaveEdits({required bool goOn});
+
   Future<List<LinkedChange>> linkAllMentions({required String target});
 
   Future<LinkedChange> linkMention({

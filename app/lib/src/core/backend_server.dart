@@ -6,6 +6,10 @@ abstract interface class ServerBackend {
 
   Future<ServerState> setServer({required bool enabled, String? url});
 
+  // The answer when a sign-in or new address came back with `leftEdits`: `goOn` makes the
+  // change, else it is dropped.
+  Future<ServerState> leaveEdits({required bool goOn});
+
   // Whether the server at `url` still needs its first admin, so Settings offers to create one.
   Future<bool> serverNeedsAdmin(String url);
 
@@ -74,6 +78,9 @@ mixin _RustServer implements Backend {
   @override
   Future<ServerState> setServer({required bool enabled, String? url}) =>
       _app.setServer(enabled: enabled, url: url);
+
+  @override
+  Future<ServerState> leaveEdits({required bool goOn}) => _app.leaveEdits(goOn: goOn);
 
   @override
   Future<bool> serverNeedsAdmin(String url) => _app.serverNeedsAdmin(server: url);

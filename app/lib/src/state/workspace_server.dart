@@ -7,13 +7,29 @@ mixin _WorkspaceServer on _WorkspaceCore {
 
   // Signs in at the link's server once the user confirmed: an invite or reset sets `password`,
   // a device link from another of the user's devices needs none. The sheet shows a failure.
-  Future<void> join(JoinLink link, String password, String deviceName) async {
-    if (link.device) {
-      await backend.people.joinServerWithCode(link.server, link.code, deviceName);
-    } else {
-      await backend.people.joinServer(link.server, link.code, password, deviceName);
-    }
+  // `ask` settles a sign-in that leaves unsynced edits behind, null when the user went back;
+  // the link is used up by then.
+  Future<void> join(
+    JoinLink link,
+    String password,
+    String deviceName, {
+    required Future<ServerState?> Function(Future<ServerState> joining) ask,
+  }) async {
+    final people = backend.people;
+    final joined = await ask(
+      link.device
+          ? people.joinServerWithCode(link.server, link.code, deviceName)
+          : people.joinServer(link.server, link.code, password, deviceName),
+    );
     joinLink.value = null;
+    if (joined == null) {
+      return notices.say(
+        link.device
+            ? 'Not signed in. That code is used up: choose Add a device again for a new one.'
+            : 'Not signed in. Your password for ${link.host} is saved, so sign in there with it '
+                  'when you’re ready.',
+      );
+    }
     await refreshTrees();
     notices.say(
       link.device

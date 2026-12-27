@@ -13,7 +13,10 @@ use crate::core_calls::{Device, MadeToken, Me, Server, Token, on_runtime, typed}
 // - `active`: the Server side is open.
 // - `signed_in`: this device has its token now; without it, Settings asks to sign in.
 // - `token_saved`: false without a credential store, so signing in lasts this session.
+// - `left_edits`: the sign-in or new address just asked for waits for `leave_edits`, as it
+//   leaves these unsynced edits behind.
 pub struct ServerState {
+    pub left_edits: Option<LeftEdits>,
     pub enabled: bool,
     pub url: Option<String>,
     pub user: Option<String>,
@@ -21,6 +24,22 @@ pub struct ServerState {
     pub active: bool,
     pub signed_in: bool,
     pub token_saved: bool,
+}
+
+// Unsynced edits to spaces and shared pages that stop showing once a change is made.
+// - `user`, `url`: whose they are, and the server they are for.
+// - `places`: the spaces and shared pages holding them, by name.
+// - `pages`: how many pages, 0 when that couldn't be read.
+// - `next_url`, `next_user`: what comes instead; no user when only the address changes.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftEdits {
+    pub user: String,
+    pub url: String,
+    pub places: Vec<String>,
+    pub pages: u32,
+    pub next_url: String,
+    pub next_user: Option<String>,
 }
 
 // `can_email`: the server can send email, so Forgot password is offered.
@@ -101,6 +120,7 @@ pub struct NewAgentToken {
 
 pub(crate) fn server_state(server: Server) -> ServerState {
     ServerState {
+        left_edits: server.left_edits,
         enabled: server.enabled,
         url: server.url,
         user: server.user,
@@ -144,6 +164,13 @@ impl CortexApp {
         let app = Arc::clone(&self.app);
         on_runtime(async move { Ok(server_state(typed(app.set_server(enabled, url).await?)?)) })
             .await
+    }
+
+    // The user's answer when a sign-in or new address came back with `left_edits`: `go_on`
+    // makes the change, else it is dropped.
+    pub async fn leave_edits(&self, go_on: bool) -> Result<ServerState, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(server_state(typed(app.leave_edits(go_on).await?)?)) }).await
     }
 
     // Whether the server at `server` still needs its first admin, so Settings offers to create

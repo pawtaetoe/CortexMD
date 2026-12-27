@@ -13,6 +13,7 @@ import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../join_sheet.dart';
 import '../kit/motion.dart';
+import '../left_edits.dart';
 import '../kit/app_switch.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
@@ -110,21 +111,23 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
     _openSignIn();
   }
 
-  // Runs a server command; the server side opening or closing redraws the sidebar.
+  // Runs a server command; the server side opening or closing redraws the sidebar. Null when
+  // it changed nothing, so the address goes back to the one set.
   Future<void> _run(Future<ServerState?> Function() command, {String? done}) async {
     await runBusy(() async {
       final state = await command();
-      if (state != null) _show(state);
+      if (state == null) return _read();
+      _show(state);
       await _workspace.refreshTrees();
       if (done != null) _workspace.notices.say(done);
     });
   }
 
+  Future<ServerState?> _set(bool enabled, String? url) =>
+      askAboutLeftEdits(context, _backend, _backend.setServer(enabled: enabled, url: url));
+
   void _turn(bool on) => _run(
-    () => _backend.setServer(
-      enabled: on,
-      url: _address.text.trim().isEmpty ? null : _address.text.trim(),
-    ),
+    () => _set(on, _address.text.trim().isEmpty ? null : _address.text.trim()),
     done: on ? 'Server turned on.' : 'Server turned off. Pages under This device stay here.',
   );
 
@@ -161,10 +164,8 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
     await _read();
   }
 
-  void _saveAddress() => _run(
-    () => _backend.setServer(enabled: true, url: _address.text.trim()),
-    done: 'Server address saved.',
-  );
+  void _saveAddress() =>
+      _run(() => _set(true, _address.text.trim()), done: 'Server address saved.');
 
   // Asks the server whether it has an admin yet, then shows how to sign in to it.
   Future<void> _continue() async {

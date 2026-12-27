@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `account`, `server_state`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`
 
 class Account {
   final String name;
@@ -103,6 +103,45 @@ class DeviceEntry {
           current == other.current;
 }
 
+class LeftEdits {
+  final String user;
+  final String url;
+  final List<String> places;
+  final int pages;
+  final String nextUrl;
+  final String? nextUser;
+
+  const LeftEdits({
+    required this.user,
+    required this.url,
+    required this.places,
+    required this.pages,
+    required this.nextUrl,
+    this.nextUser,
+  });
+
+  @override
+  int get hashCode =>
+      user.hashCode ^
+      url.hashCode ^
+      places.hashCode ^
+      pages.hashCode ^
+      nextUrl.hashCode ^
+      nextUser.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LeftEdits &&
+          runtimeType == other.runtimeType &&
+          user == other.user &&
+          url == other.url &&
+          places == other.places &&
+          pages == other.pages &&
+          nextUrl == other.nextUrl &&
+          nextUser == other.nextUser;
+}
+
 class NewAgentToken {
   final String id;
   final String name;
@@ -151,6 +190,7 @@ class NewDeviceCode {
 }
 
 class ServerState {
+  final LeftEdits? leftEdits;
   final bool enabled;
   final String? url;
   final String? user;
@@ -160,6 +200,7 @@ class ServerState {
   final bool tokenSaved;
 
   const ServerState({
+    this.leftEdits,
     required this.enabled,
     this.url,
     this.user,
@@ -171,6 +212,7 @@ class ServerState {
 
   @override
   int get hashCode =>
+      leftEdits.hashCode ^
       enabled.hashCode ^
       url.hashCode ^
       user.hashCode ^
@@ -184,6 +226,7 @@ class ServerState {
       identical(this, other) ||
       other is ServerState &&
           runtimeType == other.runtimeType &&
+          leftEdits == other.leftEdits &&
           enabled == other.enabled &&
           url == other.url &&
           user == other.user &&

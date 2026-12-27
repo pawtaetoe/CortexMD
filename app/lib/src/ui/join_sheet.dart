@@ -14,6 +14,7 @@ import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
 import '../state/workspace.dart';
 import 'kit/popup.dart';
+import 'left_edits.dart';
 import 'settings/settings_parts.dart';
 import 'kit/tokens.dart';
 
@@ -207,7 +208,13 @@ class _JoinSheetState extends State<JoinSheet> {
       _failure = null;
     });
     try {
-      await widget.workspace.join(link, needsPassword ? _password.text : '', name);
+      final workspace = widget.workspace;
+      await workspace.join(
+        link,
+        needsPassword ? _password.text : '',
+        name,
+        ask: (joining) => askAboutLeftEdits(context, workspace.backend, joining),
+      );
       if (mounted) Navigator.of(context).pop();
     } on Object catch (error) {
       if (mounted) setState(() => _failure = failureWords(error));

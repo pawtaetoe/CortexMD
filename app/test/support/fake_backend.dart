@@ -200,12 +200,11 @@ class FakeBackend implements Backend {
 
   @override
   late final FakePeople people = FakePeople(
-    onJoined: (server) {
+    onJoined: (server) => _changeOrAsk(() {
       serverUrl = server;
       paired = true;
       pages['server'] = {...serverPages};
-      return _server;
-    },
+    }),
   );
 
   @override
@@ -820,7 +819,33 @@ class FakeBackend implements Backend {
   // Who the fake server says this device is signed in as.
   var serverUser = 'ada';
 
-  ServerState get _server => ServerState(
+  // The unsynced edits the next sign-in or new address leaves behind, so it waits.
+  LeftEdits? leaving;
+  void Function()? _waiting;
+  // Each answer given to that question.
+  final answers = <bool>[];
+
+  ServerState _changeOrAsk(void Function() change) {
+    if (leaving != null) {
+      _waiting = change;
+      return _serverState(leaving);
+    }
+    change();
+    return _server;
+  }
+
+  @override
+  Future<ServerState> leaveEdits({required bool goOn}) async {
+    answers.add(goOn);
+    if (goOn) _waiting!();
+    _waiting = null;
+    return _server;
+  }
+
+  ServerState get _server => _serverState(null);
+
+  ServerState _serverState(LeftEdits? leftEdits) => ServerState(
+    leftEdits: leftEdits,
     enabled: paired || serverUrl.isNotEmpty,
     url: serverUrl,
     user: paired ? serverUser : null,
@@ -848,10 +873,8 @@ class FakeBackend implements Backend {
   Future<SyncStatus> syncStatus() async => sync;
 
   @override
-  Future<ServerState> setServer({required bool enabled, String? url}) async {
-    serverUrl = enabled ? url ?? serverUrl : '';
-    return _server;
-  }
+  Future<ServerState> setServer({required bool enabled, String? url}) async =>
+      _changeOrAsk(() => serverUrl = enabled ? url ?? serverUrl : '');
 
   // Whether the fake server still needs its first admin.
   var needsAdmin = false;
@@ -869,13 +892,12 @@ class FakeBackend implements Backend {
     return needsAdmin;
   }
 
-  ServerState _signedIn(String url, String email, String deviceName) {
+  ServerState _signedIn(String url, String email, String deviceName) => _changeOrAsk(() {
     signIns.add((url, email, deviceName));
     serverUrl = url;
     paired = true;
     pages['server'] = {...serverPages};
-    return _server;
-  }
+  });
 
   @override
   Future<ServerState> signInToServer({

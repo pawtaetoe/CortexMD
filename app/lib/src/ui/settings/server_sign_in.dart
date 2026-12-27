@@ -11,6 +11,7 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/tokens.dart';
+import '../left_edits.dart';
 import 'account_sections.dart';
 import 'settings_parts.dart';
 
@@ -105,20 +106,22 @@ class _ServerSignInState extends State<ServerSignIn> {
     });
     final backend = widget.workspace.backend;
     try {
-      final state = widget.needsAdmin
-          ? await backend.createServerAdmin(
+      final signedIn = widget.needsAdmin
+          ? backend.createServerAdmin(
               url: widget.url,
               name: _name.text.trim(),
               email: _email.text.trim(),
               password: _password.text,
               deviceName: _deviceName.text.trim(),
             )
-          : await backend.signInToServer(
+          : backend.signInToServer(
               url: widget.url,
               email: _email.text.trim(),
               password: _password.text,
               deviceName: _deviceName.text.trim(),
             );
+      final state = await askAboutLeftEdits(context, backend, signedIn);
+      if (state == null) return;
       _password.clear();
       widget.onSignedIn(state);
     } on Object catch (error) {

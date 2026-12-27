@@ -166,6 +166,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinLink dco_decode_box_autoadd_join_link(dynamic raw);
 
   @protected
+  LeftEdits dco_decode_box_autoadd_left_edits(dynamic raw);
+
+  @protected
   LinkChange dco_decode_box_autoadd_link_change(dynamic raw);
 
   @protected
@@ -380,6 +383,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KnownVault dco_decode_known_vault(dynamic raw);
+
+  @protected
+  LeftEdits dco_decode_left_edits(dynamic raw);
 
   @protected
   LineComment dco_decode_line_comment(dynamic raw);
@@ -749,6 +755,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink? dco_decode_opt_box_autoadd_join_link(dynamic raw);
+
+  @protected
+  LeftEdits? dco_decode_opt_box_autoadd_left_edits(dynamic raw);
 
   @protected
   NoteBase? dco_decode_opt_box_autoadd_note_base(dynamic raw);
@@ -1175,6 +1184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   JoinLink sse_decode_box_autoadd_join_link(SseDeserializer deserializer);
 
   @protected
+  LeftEdits sse_decode_box_autoadd_left_edits(SseDeserializer deserializer);
+
+  @protected
   LinkChange sse_decode_box_autoadd_link_change(SseDeserializer deserializer);
 
   @protected
@@ -1389,6 +1401,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KnownVault sse_decode_known_vault(SseDeserializer deserializer);
+
+  @protected
+  LeftEdits sse_decode_left_edits(SseDeserializer deserializer);
 
   @protected
   LineComment sse_decode_line_comment(SseDeserializer deserializer);
@@ -1758,6 +1773,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinLink? sse_decode_opt_box_autoadd_join_link(SseDeserializer deserializer);
+
+  @protected
+  LeftEdits? sse_decode_opt_box_autoadd_left_edits(SseDeserializer deserializer);
 
   @protected
   NoteBase? sse_decode_opt_box_autoadd_note_base(SseDeserializer deserializer);
@@ -2189,6 +2207,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_join_link(JoinLink self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_left_edits(LeftEdits self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_link_change(LinkChange self, SseSerializer serializer);
 
   @protected
@@ -2409,6 +2430,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_known_vault(KnownVault self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_left_edits(LeftEdits self, SseSerializer serializer);
 
   @protected
   void sse_encode_line_comment(LineComment self, SseSerializer serializer);
@@ -2778,6 +2802,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_join_link(JoinLink? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_left_edits(LeftEdits? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_note_base(NoteBase? self, SseSerializer serializer);

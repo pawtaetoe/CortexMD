@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 
 use crate::api::app::BridgeError;
 use crate::api::page::NoteBase;
+use crate::api::settings::LeftEdits;
 use crate::runtime::runtime;
 
 #[derive(Deserialize)]
@@ -134,6 +135,7 @@ pub(crate) struct PageInfo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Server {
+    pub left_edits: Option<LeftEdits>,
     pub enabled: bool,
     pub url: Option<String>,
     pub user: Option<String>,

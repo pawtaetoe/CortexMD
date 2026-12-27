@@ -20,6 +20,7 @@ import '../rust/api/app.dart';
 import '../rust/api/import.dart';
 import '../rust/api/people.dart';
 import '../rust/api/review.dart';
+import '../rust/api/settings.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';

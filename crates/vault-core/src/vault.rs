@@ -40,6 +40,7 @@ use crate::store::writer::{
     Change, CommitListener, Listings, Locked, VaultWriter, is_free, normalize_text, read_exact,
     read_file,
 };
+use crate::sync::client_state;
 use crate::sync::effects::SyncEffects;
 
 mod across;
@@ -245,7 +246,13 @@ impl Vault {
             let mut pass = Pass::default();
             if scan {
                 let rename = &mut |moves: &[Move], link: Option<&SlugRename>| {
-                    locked.rename(moves, link, actor)
+                    locked.rename(moves, link, actor)?;
+                    // A sub-page deleted here and not there yet has only its base to follow.
+                    if let ([folder], None) = (moves, link) {
+                        let conn = locked.state().conn();
+                        client_state::respell_folder_bases(conn, &folder.from, &folder.to)?;
+                    }
+                    Ok(())
                 };
                 pass = portable::rename_non_portable(root, rename);
             }
@@ -256,7 +263,8 @@ impl Vault {
             let first = renamed.len();
             renamed.extend(pass.renamed);
             let pending = locked.state().link_renames()?;
-            if pending.is_empty() && renamed.len() == first {
+            let changed = pass.respelled || renamed.len() > first;
+            if pending.is_empty() && !changed {
                 return Ok(pass.skipped);
             }
             let mut links = LinkPass {
@@ -269,7 +277,7 @@ impl Vault {
                 actor,
             };
             // Only this open's renames changed the tree since the opening scan.
-            if renamed.len() > first {
+            if changed {
                 links.index.rescan()?;
             }
             let held = links.point_links(&pending, &mut pass.skipped)?;
@@ -2982,15 +2990,42 @@ mod tests {
         assert_eq!(text(&vault, "Idea.md"), "Upper\n");
         assert_eq!(text(&vault, "idea-2.md"), "Lower\n");
         assert_eq!(text(&vault, "idea-2/child.md"), "Child\n");
-        assert_eq!(text(&vault, "notes-2/x.md"), "X\n");
-        // Only links spelled as the renamed page or folder follow it.
+        assert_eq!(text(&vault, "Notes/x.md"), "X\n");
+        // Only links spelled as the renamed page follow it.
         assert_eq!(
             text(&vault, "links.md"),
-            "[[Idea]], [[idea-2]], [[idea-2/child]], [[Notes]] and [[notes-2/x]]\n",
+            "[[Idea]], [[idea-2]], [[idea-2/child]], [[Notes]] and [[notes/x]]\n",
         );
         assert_eq!(
             vault.take_renamed().renamed,
-            vec![renamed("idea.md", "idea-2.md"), renamed("notes", "notes-2"),],
+            vec![renamed("idea.md", "idea-2.md")],
+        );
+    }
+
+    #[test]
+    fn a_folder_spelled_otherwise_than_its_page_takes_the_pages_name_on_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "Step.md", "# Step\n");
+        outside(root, "step/deep.md", "# Deep\n");
+        outside(root, "step/Deep/last.md", "# Last\n");
+        outside(root, "step/deep.views.yaml", "views:\n- name: A\n");
+        // Holding no page, it is no part of the vault.
+        outside(root, "Trip.md", "# Trip\n");
+        outside(root, "trip/photo.png", "Photo\n");
+        let mut vault = open(root);
+
+        assert!(vault.rename_non_portable(&human()).unwrap().is_empty());
+        assert_eq!(
+            files(root),
+            vec![
+                "Step.md",
+                "Step/deep.md",
+                "Step/deep.views.yaml",
+                "Step/deep/last.md",
+                "Trip.md",
+                "trip/photo.png",
+            ],
         );
     }
 
@@ -2998,6 +3033,43 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn startup_renames_are_recorded_as_the_humans_moves() {
+        assert_eq!(vault.take_renamed(), Renames::default());
+        let sub_pages = |vault: &Vault, page: &str| -> Vec<String> {
+            let listed = vault.sub_pages(&note(page)).unwrap();
+            listed.notes.into_iter().map(|note| note.path).collect()
+        };
+        assert_eq!(sub_pages(&vault, "Step.md"), ["Step/deep.md"]);
+        assert_eq!(sub_pages(&vault, "Step/deep.md"), ["Step/deep/last.md"]);
+        drop(vault);
+        assert!(!open(root).non_portable);
+    }
+
+    // Parted from their page by a `-2`, its sub-pages would be out of its reach for good.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cant_take_its_pages_name_keeps_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        outside(root, "plan/Step.md", "# Step\n");
+        outside(root, "plan/step/deep.md", "# Deep\n");
+        let mut vault = open(root);
+        let allow = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(root.join("plan"), mode).unwrap();
+        };
+        allow(0o555);
+        // Root ignores the mode bits, so there nothing is refused.
+        let writable = fs::write(root.join("plan/probe"), "").is_ok();
+        let skipped = (!writable).then(|| vault.rename_non_portable(&human()).unwrap());
+        allow(0o755);
+        let Some(skipped) = skipped else { return };
+
+        let skipped: Vec<String> = skipped.into_iter().map(|(path, _)| path).collect();
+        assert_eq!(skipped, ["plan/step"]);
+        assert_eq!(files(root), vec!["plan/Step.md", "plan/step/deep.md"]);
+        assert_eq!(vault.take_renamed(), Renames::default());
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // A case-insensitive filesystem can't hold both.

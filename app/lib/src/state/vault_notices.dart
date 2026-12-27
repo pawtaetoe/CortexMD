@@ -191,7 +191,7 @@ const saveRefusals = {
 const nameTaken = 'already exists';
 const nameTakenWords =
     'The server already has a page or folder with this name, written differently, for example '
-    'in other capital letters. Rename this page, or the page it is in.';
+    'in other capital letters. Move this page into another page.';
 
 // Why the page `name` stays unsynced and what to do. The owner's version is on the page
 // itself when the user's went to a copy.

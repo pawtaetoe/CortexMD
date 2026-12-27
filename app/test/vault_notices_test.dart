@@ -224,7 +224,7 @@ void main() {
       unsavedSummary(page, 'other'),
       'Your changes to “other” haven’t synced. They are kept on this device. '
       'The server already has a page or folder with this name, written differently, for example '
-      'in other capital letters. Rename this page, or the page it is in.',
+      'in other capital letters. Move this page into another page.',
     );
   });
 

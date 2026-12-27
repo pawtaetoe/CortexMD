@@ -192,7 +192,6 @@ class SettingsField extends StatelessWidget {
       label,
       child: Semantics(
         label: label,
-        textField: true,
         child: TextField(
           controller: controller,
           focusNode: focusNode,

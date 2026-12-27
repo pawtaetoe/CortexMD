@@ -9,6 +9,7 @@ import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/share_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/kit/chosen_row.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
@@ -292,6 +293,34 @@ void main() {
   });
 
   group('the people suggestions', () {
+    testWidgets('are said as the arrows move to them, a new guest too, and marked', (tester) async {
+      final backend = FakeBackend(paired: true)
+        ..pickable.add(
+          const PickPerson(name: 'Bo', email: 'bo@example.org.uk', user: 'bo', peer: false),
+        );
+      await pumpShell(tester, backend: backend);
+      await _openShare(tester);
+      await tester.enterText(_inDialog(find.byType(TextField)), 'bo@example.org');
+      await tester.pumpAndSettle();
+      tester.takeAnnouncements();
+      bool marked(String name) => tester
+          .widget<ChosenBar>(
+            find.ancestor(of: find.text(name), matching: find.byType(ChosenBar)).first,
+          )
+          .chosen;
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect([marked('Bo'), marked('Invite bo@example.org')], [true, false]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect([marked('Bo'), marked('Invite bo@example.org')], [false, true]);
+      expect(tester.takeAnnouncements().map((said) => said.message), [
+        'Bo, 1 of 2',
+        'Invite bo@example.org, 2 of 2',
+      ]);
+    });
+
     testWidgets('Down and Up move through them, and Enter takes the one chosen', (tester) async {
       final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
       await _openShare(tester);

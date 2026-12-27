@@ -474,6 +474,30 @@ void main() {
       });
     }
 
+    testWidgets('on a 320 px phone, of two filters alike the one removed goes', (tester) async {
+      late final FolderState folder;
+      await _pump(tester, (context, workspace) {
+        folder = _folder(workspace)
+          ..change(
+            const SavedFolderView(
+              name: 'All',
+              layout: 'table',
+              filters: [
+                FolderViewFilter(property: 'title', condition: 'contains', value: 'Ada'),
+                FolderViewFilter(property: 'title', condition: 'contains', value: 'Grace'),
+              ],
+              sorts: [],
+            ),
+          );
+        return showFilterEditor(context, folder);
+      }, size: const Size(320, 640));
+      await tester.tap(find.bySemanticsLabel('Remove the filter on Name').first.hitTestable());
+      await tester.pumpAndSettle();
+      expect(folder.view.value.filters.single.value, 'Grace');
+      expect(find.widgetWithText(TextField, 'Grace'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Ada'), findsNothing);
+    });
+
     testDesktop('stays on one line on a computer', (tester) async {
       await _pump(
         tester,

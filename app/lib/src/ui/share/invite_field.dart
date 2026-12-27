@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../rust/api/sharing.dart';
 import '../../state/share_state.dart';
 import '../kit/buttons.dart';
+import '../kit/chosen_row.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import '../layout.dart';
@@ -105,9 +106,13 @@ class _InviteFieldState extends State<InviteField> {
     _who.text = shown;
   }
 
-  void _step(int by, int count) {
-    if (count == 0) return;
+  // Moves through the suggestions, the guest last when there is one.
+  void _step(int by, List<PickPerson> matches, int count) {
     setState(() => _active = _active < 0 ? (by > 0 ? 0 : count - 1) : (_active + by) % count);
+    final name = _active < matches.length
+        ? _shownFor(matches[_active])
+        : '${widget.action} ${_who.text.trim()}';
+    sayChosen(context, name, _active, count);
   }
 
   // Enter takes the person the arrows are on; otherwise it invites what is typed.
@@ -148,8 +153,8 @@ class _InviteFieldState extends State<InviteField> {
         final field = CallbackShortcuts(
           bindings: {
             if (count > 0) ...{
-              const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, count),
-              const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, count),
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () => _step(1, matches, count),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () => _step(-1, matches, count),
             },
           },
           child: SettingsField(
@@ -207,23 +212,29 @@ class _InviteFieldState extends State<InviteField> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (at, person) in matches.indexed)
-                        Pressable(
-                          selected: at == _active,
-                          onPressed: () => _pick(person),
-                          child: PersonLine(
-                            name: person.name,
-                            detail: person.peer && widget.peerNote != null
-                                ? '${person.email}, ${widget.peerNote}'
-                                : person.email,
+                        ChosenBar(
+                          chosen: at == _active,
+                          child: Pressable(
+                            selected: at == _active,
+                            onPressed: () => _pick(person),
+                            child: PersonLine(
+                              name: person.name,
+                              detail: person.peer && widget.peerNote != null
+                                  ? '${person.email}, ${widget.peerNote}'
+                                  : person.email,
+                            ),
                           ),
                         ),
                       if (guest)
-                        Pressable(
-                          selected: matches.length == _active,
-                          onPressed: _invite,
-                          child: PersonLine(
-                            name: '${widget.action} $typed',
-                            detail: widget.guestDetail,
+                        ChosenBar(
+                          chosen: matches.length == _active,
+                          child: Pressable(
+                            selected: matches.length == _active,
+                            onPressed: _invite,
+                            child: PersonLine(
+                              name: '${widget.action} $typed',
+                              detail: widget.guestDetail,
+                            ),
                           ),
                         ),
                     ],

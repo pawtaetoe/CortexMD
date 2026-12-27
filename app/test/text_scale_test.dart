@@ -62,7 +62,13 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpShell(tester);
       final box = find.descendant(of: find.byType(Sidebar), matching: find.byType(TextField));
-      expect(tester.getSemantics(box), isSemantics(isTextField: true, label: 'Search pages'));
+      // Typed in, as an empty box says its hint after its name.
+      await tester.enterText(box, 'plan');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(box),
+        isSemantics(isTextField: true, label: 'Search pages', value: 'plan'),
+      );
       semantics.dispose();
     });
   });

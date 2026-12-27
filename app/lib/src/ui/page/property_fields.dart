@@ -242,25 +242,28 @@ class _TagsFieldState extends State<TagsField> {
           IntrinsicWidth(
             child: ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 80),
-              child: TextField(
-                controller: _text,
-                focusNode: _focus,
-                autofocus: widget.autofocus,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
-                cursorColor: palette.text,
-                onChanged: (text) {
-                  if (text.contains(',')) _add(all: false);
-                },
-                onSubmitted: (_) {
-                  _add();
-                  _focus.requestFocus();
-                },
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: widget.tags.isEmpty ? 'Empty' : 'Add tag',
-                  hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 3),
+              child: Semantics(
+                label: 'Tags',
+                child: TextField(
+                  controller: _text,
+                  focusNode: _focus,
+                  autofocus: widget.autofocus,
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                  cursorColor: palette.text,
+                  onChanged: (text) {
+                    if (text.contains(',')) _add(all: false);
+                  },
+                  onSubmitted: (_) {
+                    _add();
+                    _focus.requestFocus();
+                  },
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: widget.tags.isEmpty ? 'Empty' : 'Add tag',
+                    hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 3),
+                  ),
                 ),
               ),
             ),
@@ -479,7 +482,6 @@ class _TypedFieldState extends State<TypedField> {
     final type = widget.type;
     return Semantics(
       label: widget.label,
-      textField: true,
       child: TextField(
         controller: _text,
         focusNode: _focus,

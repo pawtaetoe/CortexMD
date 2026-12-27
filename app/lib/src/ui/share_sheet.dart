@@ -176,7 +176,6 @@ class _ShareSheetState extends State<ShareSheet> {
     return [
       Semantics(
         label: 'Find a page',
-        textField: true,
         child: TextField(
           controller: _find,
           autofocus: true,

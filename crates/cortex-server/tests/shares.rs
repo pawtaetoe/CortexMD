@@ -2,7 +2,6 @@
 // owner's routes, and what a guest reaches through a share root, at each level.
 mod common;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +9,6 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use common::{ADMIN, McpClient, TestServer, bytes, id_line, idle_worker, json, slow_frontmatter};
 use cortex_server::db::ServerDb;
-use cortex_server::domain::staging::{Author, stage_and_commit};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use vault_core::{Actor, ActorKind, RevHash, TOKEN_LEN, VaultPath};
@@ -1703,16 +1701,7 @@ const SECRET_NOTE: &str = "# Bonus\n\nSecret sums.\n";
 
 // Commits alice's vault as it is now, as the Git worker would.
 async fn commit(s: &Setup) {
-    let git = Arc::clone(&s.server.git);
-    on_alice(&s.server, move |vault| {
-        vault.with_git_commit(|root, deleted| {
-            let owner = Author::human(ADMIN);
-            stage_and_commit(&git, root, deleted, &HashMap::new(), &owner, |_| None)
-        })
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    s.server.commit(&s.vault).await;
 }
 
 async fn bin(s: &Setup, page: &'static str) {

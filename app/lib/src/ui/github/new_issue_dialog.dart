@@ -7,8 +7,8 @@ import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_select.dart';
 import '../kit/buttons.dart';
-import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -96,12 +96,11 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
             PanelHeading('New issue', onClose: () => Navigator.of(context).pop()),
             const SizedBox(height: Space.md),
             if (_repos.length > 1 && _repo != null) ...[
-              ChoiceStrip<String>(
+              AppSelect<String>(
                 label: 'Repository',
-                values: _repos,
-                nameOf: (repo) => repo,
-                chosen: _repo!,
-                onChosen: (repo) => setState(() => _repo = repo),
+                value: _repo,
+                options: [for (final repo in _repos) AppSelectOption(repo, repo)],
+                onChanged: (repo) => setState(() => _repo = repo),
               ),
               const SizedBox(height: Space.md),
             ],

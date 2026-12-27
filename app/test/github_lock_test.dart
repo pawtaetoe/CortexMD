@@ -199,9 +199,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(_isOn(tester, _button(PanelCard, 'Create issue')), isTrue);
 
-      await tester.tap(
-        find.descendant(of: find.byType(PanelCard), matching: find.text('octo/api')),
-      );
+      await tester.tap(find.descendant(of: find.byType(PanelCard), matching: find.text(_repo)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('octo/api').last);
       await tester.pumpAndSettle();
       expect(_isOn(tester, _button(PanelCard, 'Create issue')), isFalse);
       expect(find.text('octo/api is read only. Unlock it to make changes.'), findsOneWidget);

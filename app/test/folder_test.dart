@@ -1,6 +1,7 @@
 // A page's sub-pages as a Table and a Kanban board: the row maths, the page menu's view
 // switch, sorting, filtering, inline edits, grouping, moves and render scope.
 import 'package:cortexmd/src/folder/folder_rows.dart';
+import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/folder/saved_views.dart';
 import 'package:cortexmd/src/rust/api/saved_views.dart';
 import 'package:cortexmd/src/state/folder_state.dart';
@@ -55,6 +56,27 @@ void main() {
         _row('B', {'alpha': true, 'tags': <Object?>[]}),
       ];
       expect(tableColumns(rows), ['status', 'tags', 'date', 'alpha', 'zeta']);
+    });
+
+    test('a property is offered the conditions that suit its type, one of no known type all', () {
+      const compared = ['is', 'is not', 'is empty', 'is not empty'];
+      const typed = ['is', 'is not', 'contains', 'is empty', 'is not empty'];
+      const dated = [...compared, 'before', 'after'];
+      List<String> defined(PropertyType type) => conditionsFor('own', definition('own', type));
+
+      expect(defined(PropertyType.text), typed);
+      expect(defined(PropertyType.url), typed);
+      expect(defined(PropertyType.multiSelect), typed);
+      expect(defined(PropertyType.number), compared);
+      expect(defined(PropertyType.select), compared);
+      expect(defined(PropertyType.date), dated);
+      expect(defined(PropertyType.checkbox), ['checked', 'unchecked']);
+
+      expect(conditionsFor('title', null), typed);
+      expect(conditionsFor('tags', null), typed);
+      expect(conditionsFor('status', null), compared);
+      expect(conditionsFor('date', null), dated);
+      expect(conditionsFor('own', null), hasLength(9));
     });
 
     test('a filter being written keeps nothing out until it is whole', () {
@@ -647,18 +669,26 @@ void main() {
     await tester.tap(find.text('Add a filter'));
     await tester.pumpAndSettle();
 
-    // Contains a status is still typed.
+    // What a tag contains is typed.
+    await tester.tap(find.bySemanticsLabel('Property: Status. Change'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tags').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('Condition: is. Change'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('contains'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'Value'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Value'), 'flut');
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.bySemanticsLabel('Property: Status. Change'));
+    // A date has no "contains", so it takes its first condition, and no value.
+    await tester.tap(find.bySemanticsLabel('Property: Tags. Change'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Date').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Condition: contains. Change'));
+    expect(find.text('flut'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Condition: is. Change'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('is before'));
     await tester.pumpAndSettle();

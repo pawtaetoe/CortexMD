@@ -125,17 +125,12 @@ class _TypedPanelState extends State<_TypedPanel> {
               ),
             ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop(false)),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  widget.action,
-                  tone: ButtonTone.destructive,
-                  onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
-                ),
-              ],
+            PanelFooter.custom(
+              primary: LabelButton(
+                widget.action,
+                tone: ButtonTone.destructive,
+                onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
+              ),
             ),
           ],
         ),

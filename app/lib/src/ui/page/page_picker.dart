@@ -2,6 +2,8 @@
 // app-core's search, as the palette's, each with the pages holding it. Before anything is
 // typed it lists every page it may choose. ↑/↓ select, Enter chooses, Esc closes. Move to…
 // and a relation property's "Link a page" both choose here.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,8 +15,16 @@ import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
 
-const _rowExtent = 48.0;
+const _minRowExtent = 48.0;
 const _shownRows = 8;
+const _lineHeight = 1.43;
+
+// A row's height: its two lines at the reader's text size, never under a finger's.
+double _rowExtent(BuildContext context) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final lines = (scaler.scale(Font.ui) + scaler.scale(Font.small)) * _lineHeight;
+  return math.max(_minRowExtent, lines + Space.snug);
+}
 
 // A page to choose; `path` null for a choice that is no page (Move to…'s Top level).
 @immutable
@@ -74,10 +84,15 @@ class PagePicker extends StatefulWidget {
 
 class _PagePickerState extends State<PagePicker> {
   final _query = TextEditingController();
+  // The highlighted row; -1 once the one the arrows chose has left the list.
   final _selected = ValueNotifier<int>(0);
   List<PickedPage> _pages = const [];
   String? _failure;
   var _asked = 0;
+  // A search is out, so the pages listed are the last query's.
+  var _pending = false;
+  // Enter pressed meanwhile: chooses once the search answers.
+  var _queued = false;
 
   Workspace get _workspace => widget.workspace;
 
@@ -105,11 +120,15 @@ class _PagePickerState extends State<PagePicker> {
   // Only the newest search's answer shows; a pending one keeps the last results.
   Future<void> _search(String query) async {
     final asked = ++_asked;
+    // Typing again forgets an Enter waiting on the last query, and the row chosen in it.
+    _queued = false;
+    _selected.value = 0;
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _show(_everywhere(), null);
       return;
     }
+    _pending = true;
     final first = widget.first;
     final typed = first != null && first.title.toLowerCase().startsWith(trimmed.toLowerCase());
     try {
@@ -126,15 +145,34 @@ class _PagePickerState extends State<PagePicker> {
     }
   }
 
+  // The row the arrows chose stays the same page, wherever it now is; the first one, as nobody
+  // chose it, stays the first. Then an Enter that waited chooses it.
   void _show(List<PickedPage> pages, String? failure) {
+    final at = _selected.value;
+    final chosen = at > 0 ? _pages[at].path : null;
     setState(() {
       _pages = pages;
       _failure = failure;
+      _pending = false;
     });
-    _selected.value = 0;
+    if (at > 0) _selected.value = pages.indexWhere((page) => page.path == chosen);
+    if (!_queued) return;
+    _queued = false;
+    // Closed meanwhile, the picker still shows as it fades.
+    if (ModalRoute.of(context)?.isCurrent ?? false) _choose();
   }
 
   void _pick(PickedPage page) => Navigator.of(context).pop(page);
+
+  // Picks the highlighted page; while a search is out, once it answers.
+  void _choose() {
+    final at = _selected.value;
+    if (_pending) {
+      _queued = true;
+    } else if (at >= 0 && at < _pages.length) {
+      _pick(_pages[at]);
+    }
+  }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
@@ -143,9 +181,9 @@ class _PagePickerState extends State<PagePicker> {
       case LogicalKeyboardKey.arrowDown when count > 0:
         _selected.value = (_selected.value + 1) % count;
       case LogicalKeyboardKey.arrowUp when count > 0:
-        _selected.value = (_selected.value - 1) % count;
-      case LogicalKeyboardKey.enter when count > 0:
-        _pick(_pages[_selected.value.clamp(0, count - 1)]);
+        _selected.value = _selected.value < 0 ? count - 1 : (_selected.value - 1) % count;
+      case LogicalKeyboardKey.enter when count > 0 || _pending:
+        _choose();
       case LogicalKeyboardKey.escape:
         Navigator.of(context).pop();
       default:
@@ -156,6 +194,56 @@ class _PagePickerState extends State<PagePicker> {
 
   @override
   Widget build(BuildContext context) {
+    final rowExtent = _rowExtent(context);
+    return PanelCard(
+      label: widget.heading,
+      width: 480,
+      scrolls: false,
+      child: Padding(
+        padding: const EdgeInsets.all(Space.lg),
+        child: LayoutBuilder(
+          builder: (context, room) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Scrolls by itself where a keyboard leaves less room than it needs.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: room.maxHeight),
+                child: SingleChildScrollView(child: _head(context)),
+              ),
+              if (_pages.isNotEmpty)
+                // A phone's sheet gives the list the rest of the screen.
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: isPhone(context) ? double.infinity : rowExtent * _shownRows,
+                    ),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemExtent: rowExtent,
+                      itemCount: _pages.length,
+                      itemBuilder: (context, index) => ValueSelector<int, bool>(
+                        listenable: _selected,
+                        select: (selected) => selected == index,
+                        builder: (context, selected, _) => _PageRow(
+                          page: _pages[index],
+                          action: widget.action,
+                          selected: selected,
+                          onTap: () => _pick(_pages[index]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // The heading, the search box and what the search says.
+  Widget _head(BuildContext context) {
     final palette = Palette.of(context);
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
     final notice = switch ((_failure, _pages.isEmpty)) {
@@ -169,67 +257,34 @@ class _PagePickerState extends State<PagePicker> {
       ),
       _ => null,
     };
-    return PanelCard(
-      label: widget.heading,
-      width: 480,
-      scrolls: false,
-      child: Padding(
-        padding: const EdgeInsets.all(Space.lg),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PanelHeading(widget.heading, onClose: () => Navigator.of(context).pop()),
-            const SizedBox(height: Space.sm),
-            Focus(
-              onKeyEvent: _key,
-              child: TextField(
-                controller: _query,
-                autofocus: true,
-                onChanged: _search,
-                textInputAction: TextInputAction.search,
-                style: TextStyle(fontSize: Font.body, color: palette.text),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Find a page by name',
-                  hintStyle: TextStyle(color: palette.faint),
-                  prefixIcon: Icon(Icons.search, size: 18, color: palette.muted),
-                ),
-              ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PanelHeading(widget.heading, onClose: () => Navigator.of(context).pop()),
+        const SizedBox(height: Space.sm),
+        Focus(
+          onKeyEvent: _key,
+          child: TextField(
+            controller: _query,
+            autofocus: true,
+            onChanged: _search,
+            textInputAction: TextInputAction.search,
+            style: TextStyle(fontSize: Font.body, color: palette.text),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Find a page by name',
+              hintStyle: TextStyle(color: palette.faint),
+              prefixIcon: Icon(Icons.search, size: 18, color: palette.muted),
             ),
-            const SizedBox(height: Space.sm),
-            if (notice != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: Space.md),
-                child: Semantics(liveRegion: true, child: notice),
-              ),
-            if (_pages.isNotEmpty)
-              // A phone's sheet gives the list the rest of the screen.
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: isPhone(context) ? double.infinity : _rowExtent * _shownRows,
-                  ),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemExtent: _rowExtent,
-                    itemCount: _pages.length,
-                    itemBuilder: (context, index) => ValueSelector<int, bool>(
-                      listenable: _selected,
-                      select: (selected) => selected == index,
-                      builder: (context, selected, _) => _PageRow(
-                        page: _pages[index],
-                        action: widget.action,
-                        selected: selected,
-                        onTap: () => _pick(_pages[index]),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
-      ),
+        const SizedBox(height: Space.sm),
+        if (notice != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.md),
+            child: Semantics(liveRegion: true, child: notice),
+          ),
+      ],
     );
   }
 }
@@ -277,6 +332,7 @@ class _PageRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: Font.ui,
+                      height: _lineHeight,
                       fontWeight: FontWeight.w500,
                       color: palette.text,
                     ),
@@ -286,7 +342,11 @@ class _PageRow extends StatelessWidget {
                       page.hint,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: Font.small, color: palette.muted),
+                      style: TextStyle(
+                        fontSize: Font.small,
+                        height: _lineHeight,
+                        color: palette.muted,
+                      ),
                     ),
                 ],
               ),

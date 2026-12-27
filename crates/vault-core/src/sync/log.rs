@@ -1,6 +1,6 @@
 // A server's `changes` log and sync settings in `state.db` (docs/02 §2, §4).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -9,9 +9,11 @@ use crate::store::hash::RevHash;
 use crate::sync::effects::Logged;
 use crate::sync::protocol::{ManifestEntry, ManifestMove};
 
-// `sync_meta` keys: the server's epoch, and the newest `seq` pruned away.
+// `sync_meta` keys: the server's epoch, the newest `seq` pruned away, and the newest whose
+// deletions are in Git.
 const EPOCH: &str = "epoch";
 const PRUNED_THROUGH: &str = "pruned_through";
+const COMMITTED_THROUGH: &str = "committed_through";
 
 pub(crate) fn append(tx: &Transaction, rows: &[Logged], at: i64) -> Result<()> {
     for row in rows {
@@ -107,6 +109,21 @@ pub(crate) fn moves_since(conn: &Connection, since: i64) -> Result<Vec<ManifestM
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+// The paths deleted or moved away since the last Git commit, even if back by now.
+pub(crate) fn uncommitted_deletions(conn: &Connection) -> Result<HashSet<String>> {
+    let committed = meta(conn, COMMITTED_THROUGH)?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0_i64);
+    let mut statement =
+        conn.prepare("SELECT DISTINCT path FROM changes WHERE seq > ?1 AND deleted = 1")?;
+    let rows = statement.query_map([committed], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn set_committed_through(conn: &Connection, seq: i64) -> Result<()> {
+    set_meta(conn, COMMITTED_THROUGH, &seq.to_string())
 }
 
 // Every live path's newest hash.
@@ -297,6 +314,40 @@ mod tests {
 
         assert_eq!(seqs(db.conn()), [1, 2]);
         assert_eq!(pruned_through(db.conn()).unwrap(), 0);
+    }
+
+    #[test]
+    fn deletions_count_as_uncommitted_until_a_git_commit_succeeds() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, cache) = (home.path().join("vault"), home.path().join("cache"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        let actor = Actor::new("alice", ActorKind::Sync);
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        for name in ["kept.md", "deleted.md", "outside.md"] {
+            let page = VaultPath::parse(name).unwrap();
+            vault.sync_push(&page, b"old\n", None, &actor).unwrap();
+        }
+        let deleted = VaultPath::parse("deleted.md").unwrap();
+        let old = RevHash::of(b"old\n");
+        vault.sync_delete(&deleted, &old, &actor).unwrap();
+        // Another app's deletion, not logged before the page is back.
+        fs::remove_file(root.join("outside.md")).unwrap();
+        for name in ["deleted.md", "outside.md"] {
+            let page = VaultPath::parse(name).unwrap();
+            vault.sync_push(&page, b"new\n", None, &actor).unwrap();
+        }
+        let both = HashSet::from(["deleted.md".to_owned(), "outside.md".to_owned()]);
+        assert_eq!(vault.uncommitted_deletions().unwrap(), both);
+
+        let failed = vault.with_git_commit(|_, _| Err::<(), _>("no space"));
+        assert_eq!(failed.unwrap(), Err("no space"));
+        assert_eq!(vault.uncommitted_deletions().unwrap(), both);
+
+        let given = vault.with_git_commit(|_, deleted| Ok::<_, ()>(deleted.clone()));
+        assert_eq!(given.unwrap(), Ok(both));
+        assert_eq!(vault.uncommitted_deletions().unwrap(), HashSet::new());
     }
 
     // Reopens a served vault after `work`, with every change logged long ago.

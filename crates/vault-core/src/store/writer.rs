@@ -852,6 +852,13 @@ impl Store {
                 {
                     self.keep_sync_blob(bytes, &mut staged.created_blobs)?;
                 }
+                // Another app deleted the file and the log hasn't heard yet.
+                if change.replaced.is_none()
+                    && let Some((Some(_), _)) =
+                        log::latest(self.state.conn(), change.path.as_str())?
+                {
+                    staged.log.push(tombstone(&change.path));
+                }
                 staged.log.push(Logged {
                     path: change.path.as_str().to_owned(),
                     hash: change.new_rev.clone(),

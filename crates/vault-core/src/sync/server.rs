@@ -1,6 +1,7 @@
 // The server side of sync (docs/02 §4): the manifest from `changes`, file transfers, and
 // pushes, deletes and moves merged and committed under the vault's write lock.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -280,6 +281,26 @@ impl Vault {
     // A note version a client may have pushed on, while the blob store keeps it.
     pub fn sync_base(&self, hash: &RevHash) -> Result<Option<Vec<u8>>> {
         self.serving()?.sync_blob(hash)
+    }
+
+    // The paths deleted or moved away since the last Git commit, even if back by now.
+    pub fn uncommitted_deletions(&self) -> Result<HashSet<String>> {
+        log::uncommitted_deletions(self.serving()?.state().conn())
+    }
+
+    // Runs `commit` under the write lock with the vault's root and `uncommitted_deletions`,
+    // which count as committed once it succeeds.
+    pub fn with_git_commit<T, E>(
+        &mut self,
+        commit: impl FnOnce(&Path, &HashSet<String>) -> std::result::Result<T, E>,
+    ) -> Result<std::result::Result<T, E>> {
+        let deleted = self.uncommitted_deletions()?;
+        let seq = log::max_seq(self.serving()?.state().conn())?;
+        let committed = self.with_write_lock(|root| commit(root, &deleted))?;
+        if committed.is_ok() {
+            log::set_committed_through(self.serving()?.state().conn(), seq)?;
+        }
+        Ok(committed)
     }
 
     // Whether this vault serves sync; NOT_FOUND to a client otherwise.

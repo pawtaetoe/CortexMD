@@ -39,6 +39,9 @@ mod hex;
 mod invalid;
 mod invitee;
 pub mod join_link;
+pub mod left_edits;
+#[cfg(test)]
+mod left_edits_e2e_tests;
 pub mod link_commands;
 #[cfg(test)]
 mod links_e2e_tests;

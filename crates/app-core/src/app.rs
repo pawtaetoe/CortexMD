@@ -26,6 +26,7 @@ use crate::github::{GitHubEvent, GitHubWork};
 use crate::github_admin::GitHubAdmin;
 use crate::github_admin_gate::UnlockGate;
 use crate::join_link::PendingJoin;
+use crate::left_edits::Leaving;
 #[cfg(feature = "desktop")]
 use crate::lock;
 use crate::orphans::Orphans;
@@ -125,6 +126,8 @@ pub struct App {
     pub(crate) sides: Sides,
     // The server the Server side belongs to.
     pub(crate) server: Arc<ServerLink>,
+    // A sign-in or new address waiting for an answer, as it leaves unsynced edits behind.
+    pub(crate) leaving: Leaving,
     // Syncs the Server side with it.
     pub(crate) syncer: Arc<Syncer>,
     // The spaces this user is in, each a synced root of its own (docs/06 §1).
@@ -578,6 +581,7 @@ impl App {
         let app = Self {
             sides,
             server,
+            leaving: Leaving::default(),
             syncer,
             spaces,
             events,

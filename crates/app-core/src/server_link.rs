@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 use url::Url;
 use vault_core::{RemoteError, SyncTransport};
 
+use crate::account_commands::segment;
 use crate::secret_store::{self, SecretStore};
 use crate::server_api::ServerApi;
 use crate::server_copies::{copies_aside, take_back, user_folder};
@@ -498,18 +499,52 @@ impl ServerLink {
         self.client.needs_admin(url).await
     }
 
-    // Signs this device in at `url` (checked) with `credentials`; that server becomes the one
-    // set, on. The token is kept in the credential store, or for this session only when there
-    // is none or it refuses it; then the earlier kept token is forgotten too. A failed try
-    // leaves the settings and any earlier sign-in as they were.
+    // Signs in at `url` (checked) with `credentials`, changing nothing here until
+    // `keep_sign_in` or `drop_sign_in` takes the answer.
+    pub async fn pair(
+        &self,
+        url: &str,
+        credentials: &Credentials,
+        device_name: &str,
+    ) -> Result<Paired, SignInError> {
+        self.client.sign_in(url, credentials, device_name).await
+    }
+
+    // Signs a device just paired at `url` out there again, as the user went back; a failure
+    // is only logged, leaving it among that user's devices.
+    pub async fn drop_sign_in(&self, url: &str, paired: Paired) {
+        let path = format!("/api/v1/devices/{}", segment(&paired.device_id));
+        let session = Session {
+            url: url.to_owned(),
+            user: paired.user,
+            token: paired.token,
+        };
+        if let Err(error) = self.api.delete(&session, &path).await {
+            eprintln!("Couldn't sign the device out again: {error:?}");
+        }
+    }
+
+    #[cfg(test)]
     pub async fn connect(
         &self,
         url: &str,
         credentials: &Credentials,
         device_name: &str,
     ) -> Result<ServerSettings, SignInError> {
+        let paired = self.pair(url, credentials, device_name).await?;
+        self.keep_sign_in(url, paired).await
+    }
+
+    // Makes `paired` this device's sign-in; the server at `url` becomes the one set, on. The
+    // token is kept in the credential store, or for this session only when there is none or it
+    // refuses it; then the earlier kept token is forgotten too. A failed try leaves the
+    // settings and any earlier sign-in as they were.
+    pub async fn keep_sign_in(
+        &self,
+        url: &str,
+        paired: Paired,
+    ) -> Result<ServerSettings, SignInError> {
         let mut state = self.state.lock().await;
-        let paired = self.client.sign_in(url, credentials, device_name).await?;
         // Before the sign-in is kept: after it, a fresh copy would take that one's place.
         self.take_back_copy(url, &paired).await?;
         let store = Arc::clone(&self.store);

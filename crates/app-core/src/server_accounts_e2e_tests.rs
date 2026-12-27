@@ -26,7 +26,7 @@ use crate::sync_runner::tests::{put, text};
 use crate::{App, AppPaths, Platform, StartOptions, Stores};
 
 pub(crate) const ALICE: &str = "alice";
-const BOB: &str = "bob";
+pub(crate) const BOB: &str = "bob";
 const EDITED: &str = "first day\nedited offline\n";
 const NEW: &str = "never synced\n";
 
@@ -72,7 +72,7 @@ impl Shared {
         }
     }
 
-    fn data_dir(&self) -> PathBuf {
+    pub(crate) fn data_dir(&self) -> PathBuf {
         self.device.path().join("data")
     }
 
@@ -104,7 +104,7 @@ impl Shared {
         Launched { app, runtime }
     }
 
-    async fn try_sign_in(&self, app: &App, user: &str) -> CommandResult<ServerInfo> {
+    pub(crate) async fn try_sign_in(&self, app: &App, user: &str) -> CommandResult<ServerInfo> {
         let email = format!("{user}@example.com");
         let (url, password) = (self.server.url.clone(), PASSWORD.to_owned());
         app.sign_in_server(url, email, password, "Laptop".to_owned())

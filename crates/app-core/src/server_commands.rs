@@ -11,6 +11,7 @@ use vault_core::{ErrorCode, Vault, mark_server_vault};
 use crate::App;
 use crate::account_commands::{failed, invalid};
 use crate::commands::{CommandError, CommandResult};
+use crate::left_edits::{Change, LeftEdits};
 use crate::peers::checked_email;
 use crate::server_api::ApiError;
 use crate::server_copies::{move_old_copies, same_copy};
@@ -21,9 +22,12 @@ use crate::sync_runner::{RunOutcome, SyncStatus};
 // - `active`: the Server side is open, so the sidebar shows it.
 // - `signedIn`: this device has its token now, so the account can be reached.
 // - `tokenSaved`: false when there is no credential store, so signing in lasts this session.
+// - `leftEdits`: the change just asked for waits, as it leaves these unsynced edits behind;
+//   `leave_edits` takes the answer.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
+    pub(crate) left_edits: Option<LeftEdits>,
     enabled: bool,
     url: Option<String>,
     user: Option<String>,
@@ -42,6 +46,7 @@ pub(crate) async fn info(state: &App) -> ServerInfo {
         ..
     } = state.server.settings().await;
     ServerInfo {
+        left_edits: None,
         enabled,
         url,
         user,
@@ -55,7 +60,8 @@ pub(crate) async fn info(state: &App) -> ServerInfo {
 const NO_EMAIL: &str =
     "This server can’t send email. Ask its admin to reset your password or send a new invite.";
 
-const WRONG_PASSWORD: &str = "That email and password don’t match. Check them and try again.";
+pub(crate) const WRONG_PASSWORD: &str =
+    "That email and password don’t match. Check them and try again.";
 const USED_LINK: &str =
     "That link isn’t valid anymore: it was used or has expired. Ask for a new one.";
 const USED_DEVICE_CODE: &str = "That code isn’t valid anymore: it was used, has expired or was \
@@ -64,7 +70,7 @@ const COPY_IN_USE: &str = "CortexMD couldn’t get your server pages on this dev
      other apps that may be using them, then try again.";
 
 // Words for a failed sign-in; `refused` says what a refusal means for this kind of try.
-fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
+pub(crate) fn sign_in_failed(error: SignInError, refused: &str) -> CommandError {
     match error {
         SignInError::Unreachable => CommandError::new(
             ErrorCode::ServerOffline,
@@ -220,6 +226,7 @@ impl App {
 
     // Turns the server on or off at `url`; the Server side opens when it is on and signed in, and
     // closes when it is off. A non-HTTPS address is refused unless it is a private tunnel's.
+    // Another address waits for an answer when it leaves unsynced edits behind.
     pub async fn set_server(
         &self,
         enabled: bool,
@@ -233,9 +240,13 @@ impl App {
             let message = "Enter the server’s address first.";
             return Err(CommandError::new(ErrorCode::PathInvalid, message));
         }
+        let moves = self.server.settings().await.url != url;
         // Turning the server off opens no copy and forgets no user.
-        if enabled || self.server.settings().await.url != url {
+        if enabled || moves {
             finish_moving_copies(self).await?;
+        }
+        if moves && let Some(url) = url {
+            return self.change_or_ask(Change::Address { enabled, url }).await;
         }
         let settings = self
             .server
@@ -256,7 +267,8 @@ impl App {
     }
 
     // Signs this device in at `url` with an email and password, then opens the Server side.
-    // A failed try changes nothing.
+    // A failed try changes nothing. Like every way to sign in, as someone else it waits for an
+    // answer when it leaves unsynced edits behind.
     pub async fn sign_in_server(
         &self,
         url: String,
@@ -332,13 +344,13 @@ impl App {
         let url = server_url(url)?;
         let device_name = required(device_name, "Enter a name for this device.")?;
         finish_moving_copies(self).await?;
-        let settings = self
+        // Only the server's answer says whom a code or password signs in.
+        let paired = self
             .server
-            .connect(&url, &credentials, &device_name)
+            .pair(&url, &credentials, &device_name)
             .await
             .map_err(|error| sign_in_failed(error, refused))?;
-        open_server_side(self, &settings).await?;
-        Ok(info(self).await)
+        self.change_or_ask(Change::SignIn { url, paired }).await
     }
 
     // Asks the server at `url` to email a password-reset link to `email` (Forgot password).

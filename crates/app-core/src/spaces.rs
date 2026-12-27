@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 use vault_core::{VaultPath, VaultService};
 
 use crate::account_commands::segment;
+use crate::left_edits::LeftEdits;
 use crate::lock;
 use crate::orphans::Orphans;
 use crate::server_api::{ApiError, ApiResult};
@@ -245,6 +246,23 @@ impl SpaceManager {
     // The user's own shared pages, as last listed.
     pub fn shared_pages(&self) -> Vec<SharedPage> {
         lock(&self.record).pages.clone()
+    }
+
+    // The unsynced edits in the copies here that stop showing once `next_user`, or someone,
+    // signs in at `next_url`; None without any, or when the copies are theirs already.
+    pub async fn left_edits(&self, next_url: &str, next_user: Option<&str>) -> Option<LeftEdits> {
+        let record = lock(&self.record).clone();
+        if record.url == next_url && next_user.is_none_or(|user| record.user == user) {
+            return None;
+        }
+        let data_dir = self.data_dir.clone();
+        let (next_url, next_user) = (next_url.to_owned(), next_user.map(str::to_owned));
+        let find = move || LeftEdits::find(&record, &data_dir, &next_url, next_user.as_deref());
+        let found = tokio::task::spawn_blocking(find).await;
+        found.unwrap_or_else(|error| {
+            eprintln!("Couldn't check the spaces for unsynced edits: {error}");
+            None
+        })
     }
 
     // The server's vault id of the space or share root `side`.

@@ -1,14 +1,17 @@
 // A client's sync state in its `state.db` (docs/02 §4, Client State): bases per path,
 // queued moves, and how far it has read the server's log.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, Transaction, params};
 
 use crate::error::Result;
+use crate::index::indexer::vault_files;
 use crate::notes::actor::ActorKind;
 use crate::notes::folder::CORTEX_DIR;
+use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log::{meta, set_meta};
@@ -40,8 +43,7 @@ pub(crate) struct Cursor {
 // - Sync left no page in it that the vault never had.
 // Read-only, as the copy may be someone else's.
 pub fn is_copy_of(root: &Path, user: &str, manifest: &Manifest) -> Result<bool> {
-    let file = root.join(CORTEX_DIR).join("state.db");
-    let conn = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = read_only(root)?;
     if cursor(&conn)?.epoch.as_deref() != Some(manifest.epoch.as_str()) {
         return Ok(false);
     }
@@ -68,6 +70,34 @@ pub fn is_copy_of(root: &Path, user: &str, manifest: &Manifest) -> Result<bool> 
         }
     }
     Ok(true)
+}
+
+// The files of the copy at `root`, open or closed, whose changes the server lacks: edited,
+// added, moved or deleted since they last synced. Read-only.
+pub fn unsent_files(root: &Path) -> Result<Vec<VaultPath>> {
+    let conn = read_only(root)?;
+    let mut synced = bases(&conn)?;
+    let moves = pending_moves(&conn)?;
+    let mut unsent: BTreeSet<String> = moves.into_iter().map(|moved| moved.to).collect();
+    for path in vault_files(root)? {
+        let hash = RevHash::of(&fs::read(root.join(path.as_str()))?);
+        let base = synced.remove(path.as_str());
+        if base.is_none_or(|base| base.hash != hash) {
+            unsent.insert(path.as_str().to_owned());
+        }
+    }
+    // Those left synced once and are gone from the folder.
+    unsent.extend(synced.into_keys());
+    let paths = unsent.iter().filter_map(|path| VaultPath::parse(path).ok());
+    Ok(paths.collect())
+}
+
+fn read_only(root: &Path) -> Result<Connection> {
+    let file = root.join(CORTEX_DIR).join("state.db");
+    Ok(Connection::open_with_flags(
+        file,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
 }
 
 // A commit's client effects, in its transaction. A queued move takes its base along; a
@@ -201,8 +231,6 @@ pub(crate) fn set_cursor(conn: &mut Connection, cursor: &Cursor) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::store::state_db::StateDb;
     use crate::sync::protocol::{MIN_CLIENT_VERSION, ManifestEntry, SYNC_VERSION};
@@ -328,6 +356,43 @@ mod tests {
     fn a_copy_sync_removed_a_strange_page_from_isnt_theirs() {
         let copy = Copy::synced(Some(EPOCH), "a.md").replaced("bobs.md", ALICE, ActorKind::Sync);
         assert!(!copy.goes_to_alice());
+    }
+
+    // The unsent files of `copy`, whose `a.md` last synced as `text`, holding `files` now.
+    fn unsent(copy: &Copy, files: &[(&str, &str)]) -> Vec<String> {
+        for (path, text) in files {
+            fs::write(copy.root.path().join(path), text).unwrap();
+        }
+        let unsent = unsent_files(copy.root.path()).unwrap();
+        unsent
+            .into_iter()
+            .map(|path| path.as_str().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_page_as_last_synced_is_sent() {
+        let copy = Copy::synced(Some(EPOCH), "a.md");
+        assert!(unsent(&copy, &[("a.md", "text")]).is_empty());
+    }
+
+    #[test]
+    fn pages_edited_or_added_since_are_unsent() {
+        let copy = Copy::synced(Some(EPOCH), "a.md");
+        let files = [("a.md", "edited"), ("new.md", "text")];
+        assert_eq!(unsent(&copy, &files), ["a.md", "new.md"]);
+    }
+
+    #[test]
+    fn a_page_deleted_since_is_unsent() {
+        let copy = Copy::synced(Some(EPOCH), "a.md");
+        assert_eq!(unsent(&copy, &[]), ["a.md"]);
+    }
+
+    #[test]
+    fn a_page_moved_since_is_unsent_once() {
+        let copy = Copy::synced(Some(EPOCH), "new.md").moved("a.md", "new.md");
+        assert_eq!(unsent(&copy, &[("new.md", "text")]), ["new.md"]);
     }
 
     #[test]

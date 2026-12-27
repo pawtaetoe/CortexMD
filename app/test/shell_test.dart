@@ -425,7 +425,8 @@ void main() {
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Replaced by you on Laptop'), findsOneWidget);
+    await tester.tap(find.text('Replaced by you on Laptop'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     expect(backend.restoredVersions, [('Journal.md', 'abc')]);

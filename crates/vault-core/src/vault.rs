@@ -1040,7 +1040,13 @@ impl Vault {
                         reason: "path goes through a symlink",
                     });
                 }
-                Ok(meta) if meta.is_dir() => renames.push(Move::new(from_slug, to_slug)),
+                // A disk that ignores case also finds a folder spelled otherwise, which stays.
+                Ok(meta) if meta.is_dir() => {
+                    match self.folder_spelling(from_slug)?.as_deref() == Some(from_slug) {
+                        true => renames.push(Move::new(from_slug, to_slug)),
+                        false => moved.truncate(1),
+                    }
+                }
                 Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
@@ -3027,12 +3033,6 @@ mod tests {
                 "trip/photo.png",
             ],
         );
-    }
-
-    // Characters Windows forbids can't be written there, so this runs on Unix.
-    #[cfg(unix)]
-    #[test]
-    fn startup_renames_are_recorded_as_the_humans_moves() {
         assert_eq!(vault.take_renamed(), Renames::default());
         let sub_pages = |vault: &Vault, page: &str| -> Vec<String> {
             let listed = vault.sub_pages(&note(page)).unwrap();
@@ -3070,6 +3070,12 @@ mod tests {
         assert_eq!(skipped, ["plan/step"]);
         assert_eq!(files(root), vec!["plan/Step.md", "plan/step/deep.md"]);
         assert_eq!(vault.take_renamed(), Renames::default());
+    }
+
+    // Characters Windows forbids can't be written there, so this runs on Unix.
+    #[cfg(unix)]
+    #[test]
+    fn startup_renames_are_recorded_as_the_humans_moves() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // A case-insensitive filesystem can't hold both.

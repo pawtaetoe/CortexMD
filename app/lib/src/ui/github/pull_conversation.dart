@@ -33,7 +33,7 @@ class PullConversation extends StatefulWidget {
   final PullLive? live;
   final bool offline;
   final ValueChanged<PullDetail> onMerged;
-  final VoidCallback onRefresh;
+  final Future<void> Function() onRefresh;
 
   @override
   State<PullConversation> createState() => _PullConversationState();

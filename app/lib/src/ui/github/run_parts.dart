@@ -17,7 +17,7 @@ class StepIcon extends StatelessWidget {
     final palette = Palette.of(context);
     final (icon, colour) = switch ((status, conclusion)) {
       (_, 'success') => (Icons.check_circle_outline, palette.ok),
-      (_, 'failure') => (Icons.cancel_outlined, palette.error),
+      (_, 'failure' || 'timed_out') => (Icons.cancel_outlined, palette.error),
       (_, String _) => (Icons.block, palette.muted),
       ('in_progress', _) => (Icons.timelapse, palette.attention),
       _ => (Icons.hourglass_empty, palette.muted),
@@ -41,7 +41,11 @@ class RunStateChip extends StatelessWidget {
         text: words,
         tone: ChipTone.good,
       ),
-      (_, 'failure') => StatusChip(icon: Icons.cancel_outlined, text: words, tone: ChipTone.bad),
+      (_, 'failure' || 'timed_out') => StatusChip(
+        icon: Icons.cancel_outlined,
+        text: words,
+        tone: ChipTone.bad,
+      ),
       (_, String _) => StatusChip(icon: Icons.block, text: words),
       ('in_progress' || 'queued', _) => StatusChip(
         icon: Icons.hourglass_empty,

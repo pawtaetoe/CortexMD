@@ -41,8 +41,8 @@ class DiffView extends StatefulWidget {
 }
 
 class _DiffViewState extends State<DiffView> {
-  // The long files whose diff was asked for.
-  final _loaded = <String>{};
+  // The long files whose diff was asked for; a review keeps them with the words among them.
+  late final _loaded = widget.review?.loaded ?? <String>{};
   late List<DiffItem> _items;
   // The line rows built so far, so a comment coming or going rebuilds none of them: the same
   // widget in the same place is left alone.
@@ -58,6 +58,8 @@ class _DiffViewState extends State<DiffView> {
   void initState() {
     super.initState();
     widget.review?.notes.addListener(_notesChanged);
+    // A box that came back with its words doesn't slide in.
+    _composing = widget.review?.composer.value;
     _rebuild();
   }
 

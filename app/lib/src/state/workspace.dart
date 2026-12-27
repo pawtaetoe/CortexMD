@@ -51,6 +51,7 @@ import 'pins.dart';
 import 'presence_state.dart';
 import 'pulls_state.dart';
 import 'recents.dart';
+import 'review_state.dart';
 import 'runs_state.dart';
 import 'section_scope.dart';
 import 'settings_part.dart';
@@ -145,6 +146,8 @@ abstract class _WorkspaceCore {
   final _lists = <String, SectionList<Object?>>{};
   // Each section's Code tab, over its Branches.
   final _codes = <String, CodeState>{};
+  // The pull requests' Files changed that are open or hold words not sent, by pull request.
+  final _reviews = <String, ReviewState>{};
   final tabs = TabsState();
   final notices = Notices();
   late final vaultNotices = VaultNotices(backend.device);
@@ -275,6 +278,9 @@ abstract class _WorkspaceCore {
       ..dispose();
     links.changes.removeListener(_linksChanged);
     repoLocks.dispose();
+    for (final review in _reviews.values) {
+      review.dispose();
+    }
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);

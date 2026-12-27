@@ -47,7 +47,10 @@ void main() {
       expect(runStateWords('completed', 'success'), 'Succeeded');
       expect(runStateWords('completed', 'failure'), 'Failed');
       expect(runStateWords('completed', 'cancelled'), 'Cancelled');
-      expect(runStateWords('completed', 'timed_out'), 'timed out');
+      expect(runStateWords('completed', 'timed_out'), 'Timed out');
+      expect(runStateWords('completed', 'skipped'), 'Skipped');
+      expect(runStateWords('completed', 'action_required'), 'Action required');
+      expect(runStateWords('completed', 'neutral'), 'Neutral');
     });
 
     test('says where a run that hasn’t ended is', () {

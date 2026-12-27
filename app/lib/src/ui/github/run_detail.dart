@@ -155,7 +155,8 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
                         : null,
                   ),
               ],
-              if (offline) const NeedsConnectionNote(),
+              // With no jobs, the view below says why and has the Try again.
+              if (offline) NeedsConnectionNote(onRetry: has ? _state.read : null),
             ],
           ),
         );
@@ -273,14 +274,12 @@ class _RunChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([state.running, state.failed, state.order]),
+    listenable: Listenable.merge([state.running, state.conclusion, state.order]),
     builder: (context, _) {
       if (state.order.value.isEmpty) return const SizedBox.shrink();
-      return switch ((state.running.value, state.failed.value)) {
-        (true, _) => const RunStateChip(status: 'in_progress', conclusion: null),
-        (_, true) => const RunStateChip(status: 'completed', conclusion: 'failure'),
-        _ => const RunStateChip(status: 'completed', conclusion: 'success'),
-      };
+      return state.running.value
+          ? const RunStateChip(status: 'in_progress', conclusion: null)
+          : RunStateChip(status: 'completed', conclusion: state.conclusion.value);
     },
   );
 }

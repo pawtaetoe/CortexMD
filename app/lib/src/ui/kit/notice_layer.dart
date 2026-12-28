@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../../state/notices.dart';
 import '../layout.dart';
 import 'app_progress.dart';
+import 'key_areas.dart';
 import 'motion.dart';
 import 'notice_room.dart';
 import 'pressable.dart';
@@ -88,6 +89,10 @@ class NoticeLayer extends StatelessWidget {
   // Import from Notion's pages done and in all, shown above the notices while it runs.
   final ValueListenable<(int, int)?> importing;
 
+  // The one F6 goes to: the newest with an action, else the newest, to dismiss it.
+  static Notice _reached(List<Notice> shown) =>
+      shown.lastWhere((notice) => notice.actionLabel != null, orElse: () => shown.last);
+
   @override
   Widget build(BuildContext context) {
     final window = MediaQuery.of(context);
@@ -126,13 +131,24 @@ class NoticeLayer extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final notice in shown)
-                    _NoticeCard(
+                    KeyArea(
                       key: ValueKey(notice.id),
-                      notice: notice,
-                      onAct: () => notices.act(notice),
-                      onClose: () => notices.close(notice),
-                      onHold: () => notices.pause(notice.id),
-                      onRelease: () => notices.resume(notice.id),
+                      part: KeyPart.notice,
+                      active: notice == _reached(shown),
+                      child: _NoticeCard(
+                        notice: notice,
+                        reached: notice == _reached(shown),
+                        onAct: () {
+                          KeyAreas.maybeOf(context)?.leaveNotice();
+                          notices.act(notice);
+                        },
+                        onClose: () {
+                          KeyAreas.maybeOf(context)?.leaveNotice();
+                          notices.close(notice);
+                        },
+                        onHold: () => notices.pause(notice.id),
+                        onRelease: () => notices.resume(notice.id),
+                      ),
                     ),
                 ],
               ),
@@ -192,8 +208,8 @@ class ImportProgressCard extends StatelessWidget {
 
 class _NoticeCard extends StatefulWidget {
   const _NoticeCard({
-    super.key,
     required this.notice,
+    required this.reached,
     required this.onAct,
     required this.onClose,
     required this.onHold,
@@ -201,6 +217,8 @@ class _NoticeCard extends StatefulWidget {
   });
 
   final Notice notice;
+  // Whether F6 goes to this one.
+  final bool reached;
   final VoidCallback onAct;
   final VoidCallback onClose;
   // The pointer or focus came onto the card, and left it again.
@@ -266,6 +284,9 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
           child: Semantics(
             liveRegion: true,
             container: true,
+            hint: widget.reached && notice.actionLabel != null && onComputer(context)
+                ? 'Press F6 to go to its button.'
+                : null,
             child: Container(
               constraints: const BoxConstraints(maxWidth: 520, minWidth: 280),
               margin: const EdgeInsets.only(top: Space.sm),

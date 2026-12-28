@@ -203,6 +203,8 @@ abstract class _WorkspaceCore {
   Future<void> Function()? addTask;
   Future<void> Function()? addEvent;
   Future<void> Function(String path)? shareWith;
+  // F6 from the palette, as the shell sets it on a computer.
+  void Function()? nextArea;
   // Opens the vault switcher at the folder picker, as the shell shows it on a computer.
   Future<void> Function()? chooseVaultFolder;
   // Whether the user signed in on the server is a guest, who can't make spaces; read once

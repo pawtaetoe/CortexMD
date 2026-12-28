@@ -112,7 +112,33 @@ extension EditorBlocks on EditorController {
 
   // Blocks selected elsewhere than the page (a click in the sidebar) end.
   void _blocksFocusMoved() {
-    if (!blocksFocus.hasFocus) _dropBlocks();
+    if (blocksFocus.hasFocus) {
+      _blocksLeft = null;
+      return;
+    }
+    if (_blocks != null) _blocksLeft = _blocks;
+    _dropBlocks();
+  }
+
+  // F6 into the text: the blocks or text selected, or the caret, as they were left, else the
+  // start of the text; false on a page with no text.
+  bool resumeText() {
+    final left = _blocksLeft;
+    if (left != null && _doc.indexOf(left.$1) >= 0 && _doc.indexOf(left.$2) >= 0) {
+      _blocks = left;
+      _showBlocks();
+      blocksFocus.requestFocus();
+      reveal(left.$2);
+      return true;
+    }
+    if (_range() != null) {
+      _applySelection(focus: true);
+      return true;
+    }
+    final first = _doc.textLineFrom(0, 1);
+    if (first < 0) return false;
+    setSelection(DocSelection.collapsed(DocPosition(_doc[first].id, 0)));
+    return true;
   }
 
   void _dropBlocks() {

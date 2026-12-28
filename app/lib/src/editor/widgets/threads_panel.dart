@@ -10,6 +10,7 @@ import '../../rust/api/review.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
+import '../../ui/kit/key_areas.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/popup.dart';
 import '../../ui/kit/pressable.dart';
@@ -102,11 +103,14 @@ class _ThreadsLayerState extends State<ThreadsLayer> {
                 child: _Shown(
                   shown: open,
                   duration: duration,
-                  child: ThreadsPanel(
-                    review: _review,
-                    view: view,
-                    closeFocus: _closeButton,
-                    onClose: _close,
+                  child: KeyArea(
+                    part: KeyPart.side,
+                    child: ThreadsPanel(
+                      review: _review,
+                      view: view,
+                      closeFocus: _closeButton,
+                      onClose: _close,
+                    ),
                   ),
                 ),
               ),

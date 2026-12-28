@@ -15,6 +15,7 @@ import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
+import '../kit/key_areas.dart';
 import '../kit/tokens.dart';
 import 'version_row.dart';
 
@@ -110,13 +111,16 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
       },
       child: _path == null
           ? null
-          : HistorySheet(
-              key: ValueKey(_path),
-              workspace: widget.workspace,
-              path: _path!,
-              focus: _sheet,
-              closeFocus: _close,
-              onClose: () => _history.value = null,
+          : KeyArea(
+              part: KeyPart.side,
+              child: HistorySheet(
+                key: ValueKey(_path),
+                workspace: widget.workspace,
+                path: _path!,
+                focus: _sheet,
+                closeFocus: _close,
+                onClose: () => _history.value = null,
+              ),
             ),
     );
   }

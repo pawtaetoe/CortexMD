@@ -46,6 +46,14 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
         () async => openTasks(),
         keywords: const ['todo', 'to-do', 'checklist', 'due'],
       ),
+      if (nextArea case final next?)
+        PaletteCommand(
+          'next-area',
+          'Go to next area',
+          () async => next(),
+          keywords: const ['keyboard', 'focus', 'sidebar', 'tabs', 'text', 'notice'],
+          keys: 'F6',
+        ),
       PaletteCommand('settings', 'Open Settings', () async => openSettings()),
       // GitHub's views show for the sections that link a repository.
       for (final (section, _) in links.linked)

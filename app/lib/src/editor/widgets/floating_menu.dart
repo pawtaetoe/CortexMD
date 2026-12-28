@@ -592,6 +592,9 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
         _pick(_index);
       case LogicalKeyboardKey.escape:
         widget.onClose();
+      // Would leave the menu open behind the focus.
+      case LogicalKeyboardKey.f6:
+        break;
       default:
         return KeyEventResult.ignored;
     }

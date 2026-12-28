@@ -31,6 +31,7 @@ import 'join_sheet.dart';
 import 'keys.dart';
 import 'layout.dart';
 import 'kit/focus_area.dart';
+import 'kit/key_areas.dart';
 import 'kit/motion.dart';
 import 'page/breadcrumbs.dart';
 import 'page/look_names.dart';
@@ -122,6 +123,7 @@ class Shell extends StatelessWidget {
         showTemplateDialog(context, workspace, template, title);
     workspace.addTask = () => addTask(context, workspace);
     workspace.addEvent = () => addEventToday(context, workspace);
+    workspace.nextArea = onComputer(context) ? KeyAreas.maybeOf(context)?.next : null;
     workspace.shareWith = (path) => sharePage(context, workspace, path);
     workspace.chooseVaultFolder = onComputer(context)
         ? () => showVaultPanel(context, workspace, picking: true)
@@ -190,26 +192,37 @@ class Shell extends StatelessWidget {
             SidebarPane(
               shown: workspace.sidebar.shown,
               width: sidebarWidth(context, constraints.maxWidth),
-              child: FocusArea(
-                child: Sidebar(workspace: workspace, onOpen: _open),
+              child: KeyArea(
+                part: KeyPart.sidebar,
+                child: FocusArea(
+                  child: Sidebar(workspace: workspace, onOpen: _open),
+                ),
               ),
             ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  FocusArea(
-                    child: TabStrip(
-                      tabs: workspace.tabs,
-                      icons: workspace.sidebar,
-                      sidebar: workspace.sidebar,
+                  KeyArea(
+                    part: KeyPart.tabs,
+                    label: 'Tabs',
+                    child: FocusArea(
+                      child: TabStrip(
+                        tabs: workspace.tabs,
+                        icons: workspace.sidebar,
+                        sidebar: workspace.sidebar,
+                      ),
                     ),
                   ),
                   Expanded(
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: FocusArea(child: MainArea(workspace: workspace)),
+                          child: KeyArea(
+                            part: KeyPart.view,
+                            label: 'Main view',
+                            child: FocusArea(child: MainArea(workspace: workspace)),
+                          ),
                         ),
                         Positioned.fill(child: HistoryLayer(workspace: workspace)),
                       ],

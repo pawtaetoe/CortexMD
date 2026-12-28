@@ -164,9 +164,12 @@ class SettingsField extends StatefulWidget {
     this.minLines,
     this.maxLines = 1,
     this.onChanged,
+    this.saved,
   });
 
   final TextEditingController controller;
+  // What is stored now, for a field that stays open once saved; see TypedText.
+  final String? saved;
   // Heard on what the user types, not on text set from code.
   final ValueChanged<String>? onChanged;
   final FocusNode? focusNode;
@@ -226,38 +229,48 @@ class _SettingsFieldState extends State<SettingsField> {
       widget.label,
       child: Semantics(
         label: widget.label,
-        child: TextField(
+        child: TypedText(
           controller: widget.controller,
-          focusNode: _focus,
-          onSubmitted: widget.onSubmitted == null ? null : _submit,
-          onChanged: widget.onChanged,
-          autofocus: widget.autofocus,
-          obscureText: widget.obscure,
-          maxLength: widget.maxLength,
-          minLines: widget.minLines,
-          maxLines: widget.obscure ? 1 : widget.maxLines,
-          keyboardType: widget.maxLines == 1 ? widget.keyboardType : TextInputType.multiline,
-          autofillHints: widget.autofillHints,
-          buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
-          autocorrect: false,
-          enableSuggestions: false,
-          style: TextStyle(
-            fontSize: Font.ui,
-            color: palette.text,
-            fontFamily: widget.monospace ? Font.mono : null,
-            fontFamilyFallback: widget.monospace ? Font.monoFallback : null,
-          ),
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: widget.hint,
-            hintStyle: TextStyle(color: palette.faint),
-            filled: true,
-            fillColor: palette.raised,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
-            enabledBorder: border(palette.fieldLine),
-            focusedBorder: border(palette.focus),
-            suffixIcon: widget.suffix,
-            suffixIconConstraints: const BoxConstraints(),
+          saved: widget.saved,
+          builder: (onTyped) => TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            onSubmitted: widget.onSubmitted == null ? null : _submit,
+            onChanged: (text) {
+              onTyped();
+              widget.onChanged?.call(text);
+            },
+            autofocus: widget.autofocus,
+            obscureText: widget.obscure,
+            maxLength: widget.maxLength,
+            minLines: widget.minLines,
+            maxLines: widget.obscure ? 1 : widget.maxLines,
+            keyboardType: widget.maxLines == 1 ? widget.keyboardType : TextInputType.multiline,
+            autofillHints: widget.autofillHints,
+            buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+            autocorrect: false,
+            enableSuggestions: false,
+            style: TextStyle(
+              fontSize: Font.ui,
+              color: palette.text,
+              fontFamily: widget.monospace ? Font.mono : null,
+              fontFamilyFallback: widget.monospace ? Font.monoFallback : null,
+            ),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: widget.hint,
+              hintStyle: TextStyle(color: palette.faint),
+              filled: true,
+              fillColor: palette.raised,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: Space.md,
+                vertical: Space.snug,
+              ),
+              enabledBorder: border(palette.fieldLine),
+              focusedBorder: border(palette.focus),
+              suffixIcon: widget.suffix,
+              suffixIconConstraints: const BoxConstraints(),
+            ),
           ),
         ),
       ),
@@ -505,7 +518,6 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
     ValueChanged<T>? onLate,
   }) async {
     if (busy) return;
-    final panel = ModalRoute.of(context);
     setState(() {
       busy = true;
       failure = null;
@@ -513,10 +525,7 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
     try {
       final result = await work();
       if (mounted && panelOpen(context)) {
-        // A menu or picker opened meanwhile lies over the panel, and would take the pop.
-        Navigator.of(context)
-          ..popUntil((route) => route == panel)
-          ..pop(result);
+        closePanel(context, result);
       } else {
         onLate?.call(result);
       }

@@ -81,7 +81,6 @@ class _LinkReposState extends State<_LinkRepos> with RunsBusy<_LinkRepos> {
                   ? 'Their issues come in on this device.'
                   : 'Everyone in $name sees these repositories. Each member adds their own '
                         'GitHub token to bring in the issues.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             FutureBuilder<RepoChoices>(

@@ -21,7 +21,8 @@ import '../kit/app_scroll.dart';
 import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
 import '../page/property_editor.dart';
-import '../page/property_fields.dart' show DateKind, dateWords, pickDateValue, showChoices;
+import '../page/property_fields.dart'
+    show DateKind, StatusChip, dateWords, pickDateValue, showChoices;
 import '../kit/popup.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/pressable.dart';
@@ -653,7 +654,9 @@ class _FolderCellState extends State<FolderCell> {
                       for (final chip in chips)
                         Padding(
                           padding: const EdgeInsets.only(right: Space.xs),
-                          child: StatusChip(chip),
+                          child: kind == CellKind.status
+                              ? StatusChip(status: cellText(_value), label: chip)
+                              : ValueChip(chip),
                         ),
                     ],
                   ),
@@ -677,9 +680,9 @@ class _FolderCellState extends State<FolderCell> {
   }
 }
 
-// A status or tag as a soft chip; `spoken` leads what screen readers say for it.
-class StatusChip extends StatelessWidget {
-  const StatusChip(this.label, {super.key, this.spoken = ''});
+// A choice or tag as a soft chip; `spoken` leads what screen readers say for it.
+class ValueChip extends StatelessWidget {
+  const ValueChip(this.label, {super.key, this.spoken = ''});
 
   final String label;
   final String spoken;

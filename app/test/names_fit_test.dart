@@ -11,7 +11,7 @@ import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/layout.dart';
-import 'package:cortexmd/src/ui/page/property_fields.dart' show TagsField;
+import 'package:cortexmd/src/ui/page/property_fields.dart' show StatusChip, TagsField;
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';

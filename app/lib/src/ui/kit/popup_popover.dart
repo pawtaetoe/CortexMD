@@ -40,7 +40,7 @@ Future<T?> showPopoverFrom<T>(
   );
 }
 
-// Esc closes the route `child` is in.
+// Esc asks to close the route `child` is in.
 class _Dismissable extends StatelessWidget {
   const _Dismissable({required this.child});
 
@@ -48,7 +48,7 @@ class _Dismissable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop()},
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => askToClose(context)},
     child: FocusScope(autofocus: true, child: child),
   );
 }

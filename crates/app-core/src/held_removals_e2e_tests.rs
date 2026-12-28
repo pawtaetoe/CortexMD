@@ -117,9 +117,13 @@ fn an_emptied_server_asks_in_each_side_and_an_unanswered_question_outlives_a_res
             rebuild(&shared, "s-team").await;
             app.sync_now().await.unwrap();
             sync_team(app).await;
-            for side in [Side::Server, team()] {
+            for (side, path) in [
+                (Side::Server, "server:diary.md"),
+                (team(), "space:team:plan.md"),
+            ] {
                 let asked = json!({
                     "side": side, "name": null, "pages": 1, "files": 0, "older": 0, "gone": false,
+                    "list": [{ "path": path, "older": false }],
                 });
                 assert_eq!(window.held(&side), Some(asked));
             }
@@ -162,6 +166,7 @@ fn a_lost_space_waits(keep: bool) {
             app.spaces.refresh().await.unwrap();
             let asked = json!({
                 "side": team(), "name": "Team", "pages": 1, "files": 0, "older": 0, "gone": true,
+                "list": [{ "path": "space:team:plan.md", "older": false }],
             });
             assert_eq!(window.held(&team()), Some(asked));
             // Settling the user's own pages doesn't settle the space.

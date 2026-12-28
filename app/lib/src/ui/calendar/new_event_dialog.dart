@@ -184,7 +184,6 @@ class _NewEventState extends State<_NewEvent> with RunsBusy<_NewEvent> {
               'New event',
               words:
                   'A page dated ${MaterialLocalizations.of(context).formatFullDate(dayToUtc(_date))}.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             SettingsField(

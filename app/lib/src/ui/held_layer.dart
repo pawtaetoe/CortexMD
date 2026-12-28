@@ -6,6 +6,7 @@ import '../core/backend.dart';
 import '../state/held_removals.dart';
 import '../state/workspace.dart';
 import 'confirm.dart';
+import 'held_list.dart';
 import 'kit/buttons.dart';
 import 'page/conflict_notices.dart';
 
@@ -42,7 +43,7 @@ class _HeldLayerState extends State<HeldLayer> {
 
   bool _isNew(HeldRemovals held) => switch (_asked[held.side]) {
     null => !_asked.containsKey(held.side),
-    final asked => asked != held,
+    final asked => !asked.asksAs(held),
   };
 
   Future<void> _ask() async {
@@ -70,10 +71,14 @@ Future<bool> askAboutHeld(BuildContext context, Workspace workspace, HeldRemoval
     context,
     title: held.title(place),
     body: held.body(place, guest: workspace.guest),
+    details: HeldList(workspace: workspace, held: held),
     keep: 'Keep my pages',
     action: held.remove,
   );
   if (remove == null) return false;
+  // Others wait by now, which the answer isn't about.
+  final waiting = workspace.vaultNotices.held.value.where((each) => each.side == held.side);
+  if (waiting.any((now) => !now.asksAs(held))) return true;
   try {
     await workspace.backend.answerRemovals(side: held.side, count: held.count, keep: !remove);
   } on Object catch (error) {

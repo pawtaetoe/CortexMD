@@ -16,7 +16,7 @@ use vault_core::ErrorCode;
 
 use crate::App;
 use crate::commands::{CommandError, CommandResult};
-use crate::github::{ApiFactory, now};
+use crate::github::{ApiFactory, NoAccess, now};
 use crate::github_commands::parse_repo;
 use crate::lock;
 
@@ -25,6 +25,7 @@ const COMPARE_CAP: usize = 20;
 // Comparisons and run lists in flight at once.
 const WORKERS: usize = 4;
 const NO_TOKEN: &str = "Add a GitHub token in Settings → Advanced to bring in issues.";
+const OTHER_TOKEN: &str = "Nothing was sent, as the GitHub token was just changed. Check the account, then send it again.";
 
 // What a live write does and the fine-grained permission it needs, named when GitHub
 // refuses the token (403).
@@ -282,19 +283,25 @@ fn bounded<T: Sync, R: Send>(items: &[T], workers: usize, work: impl Fn(&T) -> R
 }
 
 impl App {
-    // The token's reach, or the words for having none.
-    fn live(&self) -> CommandResult<Live> {
-        let (token, connect) = self
+    // The token's reach, or the words for having none; with a `sign_in`, only that one's.
+    fn live(&self, sign_in: Option<u32>) -> CommandResult<Live> {
+        let access = self
             .github
-            .live_access()
-            .ok_or_else(|| CommandError::new(ErrorCode::NotFound, NO_TOKEN))?;
-        Ok(Live { token, connect })
+            .live_access(sign_in)
+            .map_err(|none| match none {
+                NoAccess::NoToken => CommandError::new(ErrorCode::NotFound, NO_TOKEN),
+                NoAccess::OtherToken => CommandError::new(ErrorCode::PolicyDenied, OTHER_TOKEN),
+            })?;
+        Ok(Live {
+            token: access.token,
+            connect: access.connect,
+        })
     }
 
     // Live; `ServerOffline` when GitHub can't be reached.
     pub async fn github_branches(&self, repo: String) -> CommandResult<Vec<BranchInfo>> {
         let repo = parse_repo(&repo)?;
-        let live = self.live()?;
+        let live = self.live(None)?;
         tokio::task::spawn_blocking(move || read_branches(&|| live.client(), now(), &repo))
             .await
             .map_err(CommandError::internal)?
@@ -310,7 +317,7 @@ impl App {
         if repos.is_empty() {
             return Ok(Vec::new());
         }
-        let live = self.live()?;
+        let live = self.live(None)?;
         tokio::task::spawn_blocking(move || read_runs(&|| live.client(), now(), &repos))
             .await
             .map_err(CommandError::internal)?
@@ -322,7 +329,16 @@ impl App {
         &self,
         work: impl FnOnce(&GitHubLive, &Live) -> Result<T, LiveFailure> + Send + 'static,
     ) -> CommandResult<T> {
-        let live = self.live()?;
+        self.on_github_as(None, work).await
+    }
+
+    // The same for words written under `sign_in`, refused once another token is in use.
+    pub(crate) async fn on_github_as<T: Send + 'static>(
+        &self,
+        sign_in: Option<u32>,
+        work: impl FnOnce(&GitHubLive, &Live) -> Result<T, LiveFailure> + Send + 'static,
+    ) -> CommandResult<T> {
+        let live = self.live(sign_in)?;
         tokio::task::spawn_blocking(move || {
             let api = live.client().map_err(LiveFailure::Client)?;
             work(&GitHubLive::new(api.as_ref(), now()), &live)

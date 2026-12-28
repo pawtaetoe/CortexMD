@@ -61,25 +61,43 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     openPulls(section);
   }
 
-  // The Files changed of `pull` at `headSha`; the one left with words not sent, even when the
-  // head has moved since, as those words belong to the diff they were written on.
+  // The Files changed of `pull`, new ones read at `headSha`. Two views share it, so neither
+  // misses the other's words, and one left with words or on its way to GitHub comes back.
   ReviewState reviewOf(String pull, String headSha) {
     final left = _reviews[pull];
-    if (left != null && left.holdsWords) return left;
+    if (left != null && (left.inUse || left.views > 0)) return left..views += 1;
     left?.dispose();
     return _reviews[pull] = ReviewState(
       github: backend.github,
       pull: pull,
       headSha: headSha,
       sync: sync.view,
-    );
+    )..views = 1;
   }
 
-  // The view over `review` closed: it is kept only for the words it holds.
+  // A view over `review` closed: it is kept only for the words it holds or is sending.
   void reviewLeft(ReviewState review) {
-    if (review.holdsWords) return;
+    review.views -= 1;
+    if (review.views > 0) return;
+    if (review.inUse) {
+      unawaited(review.keep());
+      return;
+    }
     review.dispose();
     if (_reviews[review.pull] == review) _reviews.remove(review.pull);
+  }
+
+  // Writes unsent review words to the device now; the pull requests whose words it couldn't
+  // within `limit`.
+  Future<List<String>> keepReviews([Duration limit = const Duration(seconds: 3)]) async {
+    final reviews = [..._reviews.values];
+    final kept = await Future.wait([
+      for (final review in reviews) review.keep().timeout(limit, onTimeout: () => false),
+    ]);
+    return [
+      for (final (at, review) in reviews.indexed)
+        if (!kept[at]) review.pull,
+    ];
   }
 
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
@@ -97,7 +115,17 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
   }
 
   // The token or the link set Settings changed: the sidebar and any open views read again.
-  Future<void> githubSettingsChanged() async {
+  // `removed` when the account is gone from this device, and its unsent reviews with it.
+  Future<void> githubSettingsChanged({bool removed = false}) async {
+    final changes = await Future.wait([
+      for (final review in _reviews.values) review.accountChanged(removed: removed),
+    ]);
+    final left = changes.nonNulls;
+    if (left.any((each) => !each.kept) && !removed) {
+      notices.error('Some unsent review comments couldn’t be kept on this device, and are gone.');
+    } else if (left.firstOrNull case (:final account?, kept: _) when !removed) {
+      notices.say('Your unsent review comments are kept on this device for $account.');
+    }
     await links.read();
     unawaited(repoLocks.read());
     for (final issues in _issues.values) {

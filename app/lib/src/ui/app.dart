@@ -13,6 +13,7 @@ import '../state/workspace.dart';
 import 'close_guard.dart';
 import 'kit/app_progress.dart';
 import 'kit/focus_area.dart';
+import 'kit/key_areas.dart';
 import 'kit/motion.dart';
 import 'kit/notice_layer.dart';
 import 'layout.dart';
@@ -107,10 +108,12 @@ class _CortexMdAppState extends State<CortexMdApp> {
       // notices show over their backdrops. The navigator takes the area's way of moving the
       // focus, so dialogs scroll to what Tab reaches too.
       builder: (context, child) {
-        final hosted = NoticeHost(
-          notices: workspace?.notices,
-          importing: workspace?.notionProgress,
-          child: FocusArea(child: child!),
+        final hosted = KeyAreas(
+          child: NoticeHost(
+            notices: workspace?.notices,
+            importing: workspace?.notionProgress,
+            child: FocusArea(child: child!),
+          ),
         );
         return chosen == null ? hosted : Themed(theme: chosen, child: hosted);
       },
@@ -157,7 +160,10 @@ class _BootState extends State<Boot> {
       },
       // A phone may end a hidden app without a word. The fields, told of it after this, keep
       // what was typed in them first.
-      onHide: () => scheduleMicrotask(() => _workspace?.pages.saveAll()),
+      onHide: () => scheduleMicrotask(() {
+        _workspace?.pages.saveAll();
+        _workspace?.keepReviews();
+      }),
       onExitRequested: () async =>
           await _mayClose() ? AppExitResponse.exit : AppExitResponse.cancel,
     );

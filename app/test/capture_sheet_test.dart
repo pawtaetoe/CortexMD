@@ -277,6 +277,7 @@ void main() {
     final backend = await _openSheet(tester);
     await _type(tester, 'Not this');
     await tester.tap(find.text('Cancel'));
+    await discardTyped(tester);
     await tester.pumpAndSettle();
     expect(find.byType(CaptureSheet), findsNothing);
     expect(backend.captures, isEmpty);

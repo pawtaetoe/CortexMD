@@ -2,7 +2,9 @@
 import 'dart:convert';
 
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/state/held_removals.dart';
 import 'package:cortexmd/src/ui/held_layer.dart';
+import 'package:cortexmd/src/ui/held_list.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -23,6 +25,8 @@ void _tell(
   int files = 0,
   int older = 0,
   bool gone = false,
+  // Made up from the counts when not given.
+  List<HeldFile>? list,
 }) => backend.eventSink.add(
   AppEvent(
     name: 'held-removals',
@@ -33,9 +37,25 @@ void _tell(
       'files': files,
       'older': older,
       'gone': gone,
+      'list': [
+        for (final file
+            in list ??
+                [
+                  for (var at = 0; at < pages; at++) (path: '$side:Lost $at.md', older: false),
+                  for (var at = 0; at < files; at++) (path: '$side:file $at.png', older: false),
+                  for (var at = 0; at < older; at++) (path: '$side:Old $at.md', older: true),
+                ])
+          {'path': file.path, 'older': file.older},
+      ],
     }),
   ),
 );
+
+ScrollPosition _listed(WidgetTester tester) => tester
+    .state<ScrollableState>(
+      find.descendant(of: find.byType(HeldList), matching: find.byType(Scrollable)),
+    )
+    .position;
 
 Future<FakeBackend> _asked(
   WidgetTester tester, {
@@ -124,9 +144,8 @@ void main() {
     _tell(backend, pages: 14);
     await tester.pumpAndSettle();
     await _tap(tester, 'Keep my pages');
-    expect(backend.removalAnswers.single.count, 12);
-
-    // App-core changed nothing for 12, as 14 wait by now.
+    // 14 wait by now, so the answer about 12 goes nowhere.
+    expect(backend.removalAnswers, isEmpty);
     final asked = <String>[];
     for (var turn = 0; turn < 2; turn++) {
       final team = find.text('Keep the pages of “Team”?').evaluate().isNotEmpty;
@@ -140,7 +159,87 @@ void main() {
       await _tap(tester, 'Keep my pages');
     }
     expect(asked, unorderedEquals(['team', 'server']));
-    expect(backend.removalAnswers.map((answer) => answer.count), unorderedEquals([12, 14, 2]));
+    expect(backend.removalAnswers.map((answer) => answer.count), unorderedEquals([14, 2]));
+    expect(find.byType(PanelCard), findsNothing);
+  });
+
+  testWidgets('it names each page as the sidebar does, else by its file', (tester) async {
+    final backend = FakeBackend(paired: true);
+    backend.pages['server'] = {'server:q3-plan.md': 'Plan for autumn'};
+    await pumpShell(tester, backend: backend);
+    _tell(
+      backend,
+      pages: 1,
+      files: 1,
+      older: 1,
+      list: [
+        (path: 'server:q3-plan.md', older: true),
+        (path: 'server:Trips/Lisbon.md', older: false),
+        (path: 'server:Trips/map.png', older: false),
+      ],
+    );
+    await tester.pumpAndSettle();
+    Finder named(String name) =>
+        find.descendant(of: find.byType(HeldList), matching: find.text(name));
+    for (final name in ['Plan for autumn', 'Lisbon', 'map.png']) {
+      expect(named(name), findsOneWidget);
+    }
+    expect(named('Older version on the server'), findsOneWidget);
+  });
+
+  testWidgets('the same pages told again are not asked about again, others are', (tester) async {
+    final backend = await _asked(tester, pages: 1);
+    await _tap(tester, 'Keep my pages');
+    _tell(backend, pages: 1);
+    await tester.pumpAndSettle();
+    expect(find.byType(PanelCard), findsNothing);
+
+    _tell(backend, pages: 1, list: [(path: 'server:Other.md', older: false)]);
+    await tester.pumpAndSettle();
+    expect(find.text('Other'), findsOneWidget);
+  });
+
+  testWidgets('an answer about pages that no longer wait is not sent for as many others', (
+    tester,
+  ) async {
+    final backend = await _asked(tester, pages: 1);
+    _tell(backend, pages: 1, list: [(path: 'server:Other.md', older: false)]);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Remove them');
+    expect(backend.removalAnswers, isEmpty);
+    expect(find.text('Other'), findsOneWidget);
+    await _tap(tester, 'Remove them');
+    expect(backend.removalAnswers, [(side: 'server', count: 1, keep: false)]);
+  });
+
+  testWidgets('a long list scrolls from the keyboard, with the buttons in reach', (tester) async {
+    await _asked(tester, pages: 1200);
+    expect(find.text('Keep my pages').hitTestable(), findsOneWidget);
+    expect(_listed(tester).pixels, 0);
+    // Not now has the focus; the list comes before it.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    expect(_listed(tester).pixels, greaterThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    expect(find.text('Lost 1199'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(_listed(tester).pixels, 0);
+  });
+
+  testWidgets('Tab passes by a list that fits', (tester) async {
+    await _asked(tester, pages: 1);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    // Round to the last button.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
     expect(find.byType(PanelCard), findsNothing);
   });
 

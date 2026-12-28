@@ -10,7 +10,9 @@ import '../../rust/api/review.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
+import '../../ui/kit/key_areas.dart';
 import '../../ui/kit/motion.dart';
+import '../../ui/kit/popup.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../review.dart';
@@ -54,7 +56,8 @@ class _ThreadsLayerState extends State<ThreadsLayer> {
     _review.show();
   }
 
-  void _close() {
+  Future<void> _close() async {
+    if (!await _mayLeave(context, _review) || !mounted) return;
     _moveFocus(_closeButton, _openButton);
     _review.close();
   }
@@ -100,11 +103,14 @@ class _ThreadsLayerState extends State<ThreadsLayer> {
                 child: _Shown(
                   shown: open,
                   duration: duration,
-                  child: ThreadsPanel(
-                    review: _review,
-                    view: view,
-                    closeFocus: _closeButton,
-                    onClose: _close,
+                  child: KeyArea(
+                    part: KeyPart.side,
+                    child: ThreadsPanel(
+                      review: _review,
+                      view: view,
+                      closeFocus: _closeButton,
+                      onClose: _close,
+                    ),
                   ),
                 ),
               ),
@@ -297,6 +303,10 @@ class _Note extends StatelessWidget {
   }
 }
 
+// Whether the panel may leave what it shows: a new comment's words are asked about.
+Future<bool> _mayLeave(BuildContext context, PageReview review) async =>
+    review.typed.trim().isEmpty || await confirmDiscard(context);
+
 // A new thread on the selected passage.
 class _Draft extends StatefulWidget {
   const _Draft({required this.review, required this.passage});
@@ -312,7 +322,14 @@ class _DraftState extends State<_Draft> {
   final _text = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _text.addListener(() => widget.review.typed = _text.text);
+  }
+
+  @override
   void dispose() {
+    widget.review.typed = '';
     _text.dispose();
     super.dispose();
   }
@@ -321,6 +338,11 @@ class _DraftState extends State<_Draft> {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     await widget.review.start(widget.passage, text);
+  }
+
+  Future<void> _cancel() async {
+    // Sent meanwhile, the panel has moved on by itself.
+    if (await _mayLeave(context, widget.review) && mounted) widget.review.show();
   }
 
   @override
@@ -369,7 +391,7 @@ class _DraftState extends State<_Draft> {
             spacing: Space.sm,
             alignment: WrapAlignment.end,
             children: [
-              LabelButton('Cancel', busy: busy, onPressed: () => widget.review.show()),
+              LabelButton('Cancel', busy: busy, onPressed: _cancel),
               LabelButton('Comment', tone: ButtonTone.primary, busy: busy, onPressed: _send),
             ],
           ),

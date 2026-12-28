@@ -23,7 +23,7 @@ use crate::db::users::UserRow;
 use crate::domain::directory::{DeviceSession, Directory};
 use crate::domain::events::ServerEvent;
 use crate::domain::git::Git;
-use crate::domain::history::{self, HistoryView, VaultChange};
+use crate::domain::history::{self, HistoryView, VaultChange, VisibleFiles};
 use crate::domain::secrets::random_hex;
 use crate::domain::shares::{self, Grant, Level, ShareView, is_share_root};
 use crate::domain::vault_host::HostedVault;
@@ -806,8 +806,12 @@ pub async fn changes(
     let (git, repo) = (Arc::clone(&state.git), root.hosted.root.clone());
     blocking(move || {
         let under = history::page_and_below(&owner);
+        let visible = VisibleFiles {
+            present,
+            ..VisibleFiles::default()
+        };
         Ok(history::changes_since_missing(
-            &git, &repo, before, &under, &present,
+            &git, &repo, before, &under, &visible,
         )?)
     })
     .await

@@ -59,11 +59,9 @@ String? _badge(Section section) {
   if (section.archived) return 'Archived';
   return switch ((section.kind, section.badge)) {
     (SideKind.space, 'owner') => 'Owner',
-    (SideKind.space, 'editor') => 'Editor',
-    (SideKind.space, 'viewer') => 'Viewer',
-    (SideKind.shared, 'view') => 'Can view',
+    (SideKind.space, 'viewer') || (SideKind.shared, 'view') => 'Can view',
     (SideKind.shared, 'comment') => 'Can comment',
-    (SideKind.shared, 'edit') => 'Can edit',
+    (SideKind.space, 'editor') || (SideKind.shared, 'edit') => 'Can edit',
     _ => null,
   };
 }

@@ -113,20 +113,30 @@ async fn every_write(app: &App) -> Vec<(&'static str, Option<String>)> {
         (
             "review_pull",
             refusal(
-                app.github_review_pull(s(ISSUE), s("APPROVE"), String::new(), Vec::new())
-                    .await,
+                app.github_review_pull(
+                    0,
+                    s(ISSUE),
+                    s("abc"),
+                    s("APPROVE"),
+                    String::new(),
+                    Vec::new(),
+                )
+                .await,
             ),
         ),
         (
             "line_comment",
             refusal(
-                app.github_line_comment(s(ISSUE), s("abc"), line_comment())
+                app.github_line_comment(0, s(ISSUE), s("abc"), line_comment())
                     .await,
             ),
         ),
         (
             "reply_line_comment",
-            refusal(app.github_reply_line_comment(s(ISSUE), 1, s("Yes")).await),
+            refusal(
+                app.github_reply_line_comment(0, s(ISSUE), 1, s("Yes"))
+                    .await,
+            ),
         ),
         (
             "create_branch",
@@ -313,5 +323,16 @@ fn every_human_write_is_refused_while_read_only_and_passes_once_editable() {
         let listed = app.github_lock_state(vec![s(REPO)]).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].editable);
+
+        // Words of another sign-in are refused before a token is looked for.
+        for (sign_in, code) in [(0, ErrorCode::NotFound), (1, ErrorCode::PolicyDenied)] {
+            let review =
+                app.github_review_pull(sign_in, s(ISSUE), s("abc"), s("COMMENT"), s("Hi"), vec![]);
+            assert_eq!(review.await.unwrap_err().code(), code);
+            let comment = app.github_line_comment(sign_in, s(ISSUE), s("abc"), line_comment());
+            assert_eq!(comment.await.unwrap_err().code(), code);
+            let reply = app.github_reply_line_comment(sign_in, s(ISSUE), 1, s("Yes"));
+            assert_eq!(reply.await.unwrap_err().code(), code);
+        }
     });
 }

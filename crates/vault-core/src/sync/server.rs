@@ -1,7 +1,7 @@
 // The server side of sync (docs/02 §4): the manifest from `changes`, file transfers, and
 // pushes, deletes and moves merged and committed under the vault's write lock.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,7 +14,7 @@ use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::{Base, SyncEffects};
-use crate::sync::log;
+use crate::sync::log::{self, Departure};
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
 use crate::vault::{Vault, conflict_copy_bytes, slug_of};
 
@@ -369,6 +369,11 @@ impl Vault {
     // The paths deleted or moved away since the last Git commit, even if back by now.
     pub fn uncommitted_deletions(&self) -> Result<HashSet<String>> {
         log::uncommitted_deletions(self.serving()?.state().conn())
+    }
+
+    // Each path's deletions and moves away, oldest first, for as long as the log keeps them.
+    pub fn departures(&self) -> Result<HashMap<String, Vec<Departure>>> {
+        log::departures(self.serving()?.state().conn())
     }
 
     // Runs `commit` under the write lock with the vault's root and `uncommitted_deletions`,

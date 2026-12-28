@@ -79,7 +79,7 @@ class _EditPanelState extends State<_EditPanel> with RunsBusy<_EditPanel> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading('Edit pull request', onClose: () => Navigator.of(context).pop()),
+          PanelHeading('Edit pull request'),
           const SizedBox(height: Space.md),
           SettingsField(controller: _title, label: 'Title', autofocus: true),
           const SizedBox(height: Space.md),

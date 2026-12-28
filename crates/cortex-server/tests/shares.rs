@@ -2013,6 +2013,38 @@ async fn a_guest_gets_an_empty_page_past_ten_pages_of_hidden_ones() {
 }
 
 #[tokio::test]
+async fn a_guest_asking_for_deletions_gets_none() {
+    let s = setup().await;
+    s.server
+        .write(BONUS, SECRET_NOTE.as_bytes(), ActorKind::Human)
+        .await;
+    commit(&s).await;
+    let subtree = share_acme(&s, "edit").await;
+    // A page with no sub-pages, shared on its own.
+    share(&s, BONUS, json!({ "user": "bob", "level": "view" })).await;
+    let page = format!("p-{}", page_id(&s, BONUS).await);
+    bin(&s, BONUS).await;
+    commit(&s).await;
+
+    let owner = format!("{VAULTS}/{}/changes?under={BONUS}", s.vault);
+    let (_, all) = call(&s.server, Method::GET, &owner, &s.alice, None).await;
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+    let guest = format!("{VAULTS}/{subtree}/changes?deletions=true");
+    assert_eq!(
+        changed_paths(&s, &s.bob, &guest).await.unwrap(),
+        ["acme.md", "acme/deep.md", "acme/notes.md"],
+    );
+    for uri in [
+        format!("{guest}&under=acme/bonus.md"),
+        format!("{VAULTS}/{page}/changes?deletions=true"),
+        format!("{VAULTS}/{}/changes?deletions=true", s.vault),
+    ] {
+        let refused = changed_paths(&s, &s.bob, &uri).await;
+        assert_eq!(refused, Err(StatusCode::NOT_FOUND), "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn a_push_appending_text_keeps_a_first_comment_made_meanwhile() {
     let s = setup().await;
     let base = owner_text(&s.server, ACME);

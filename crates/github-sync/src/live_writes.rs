@@ -389,16 +389,18 @@ impl<'a> GitHubLive<'a> {
         Ok(())
     }
 
-    // One review holding every pending line comment; an empty `body` is left out.
+    // One review holding every pending line comment; an empty `body` is left out. It is of the
+    // diff read at `sha`, or GitHub would take it for the newest commit, seen or not.
     pub fn review_pull(
         &self,
         repo: &RepoName,
         number: u64,
+        sha: &str,
         event: ReviewEvent,
         body: &str,
         comments: &[NewLineComment],
     ) -> Result<(), ApiError> {
-        let mut review = json!({ "event": event.as_str() });
+        let mut review = json!({ "event": event.as_str(), "commit_id": sha });
         if !body.trim().is_empty() {
             review["body"] = json!(body);
         }

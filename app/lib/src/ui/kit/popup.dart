@@ -1,9 +1,12 @@
 // Popups over the window (docs/03 §4, Look & Motion): a panel in the middle (dialogs) and a
 // menu under the button that opened it. Both pop open on `Motion.popSpring`, from 0.95 and
 // the edge nearest what opened them, and a quick close reverses from where they show; a
-// short fade alone under reduced motion. Esc or a click outside closes them, and the focus
-// goes back to what opened them. On a phone a menu rises as a sheet.
-// The sheet, popover and menu are parts, in popup_sheet, popup_popover and popup_menu.dart.
+// short fade alone under reduced motion. Esc or a click outside closes them, asking first if
+// that loses typed words, and the focus goes back to what opened them. On a phone a menu rises
+// as a sheet.
+// The sheet, popover, menu and that question are parts, in popup_sheet, popup_popover,
+// popup_menu and popup_guard.dart.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -12,12 +15,14 @@ import 'package:flutter/services.dart';
 import 'buttons.dart';
 import 'choice_strip.dart';
 import 'key_cap.dart';
+import '../confirm.dart';
 import '../layout.dart';
 import 'motion.dart';
 import 'notice_room.dart';
 import 'pressable.dart';
 import 'tokens.dart';
 
+part 'popup_guard.dart';
 part 'popup_menu.dart';
 part 'popup_popover.dart';
 part 'popup_sheet.dart';
@@ -56,7 +61,7 @@ Future<T?> _pop<T>(
       barrierLabel: label,
       barrierColor: backdrop,
       transitionBuilder: transition,
-      pageBuilder: (context, _, _) => builder(context),
+      pageBuilder: (context, _, _) => _TypedGuard(child: Builder(builder: builder)),
     ),
   ),
 );
@@ -150,11 +155,11 @@ class _Placement {
 const _sheetRise = 0.04;
 
 // A dialog panel in the middle of the window, or a full-screen sheet rising from the
-// bottom on a phone; what it pops with.
-Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
+// bottom on a phone; what it pops with. `dims` is off over a popup that dims already.
+Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder, {bool dims = true}) => _pop<T>(
   context,
   label: 'Close',
-  backdrop: Palette.of(context).backdrop,
+  backdrop: dims ? Palette.of(context).backdrop : Palette.clear,
   transition: (context, animation, _, child) => isPhone(context)
       ? _rise(context, animation, child)
       : PopIn(progress: animation, origin: Alignment.center, child: child),
@@ -256,13 +261,13 @@ class _PanelCardState extends State<PanelCard> {
   }
 }
 
-// A panel's heading with its close button; `editable` takes the title's place when it can be
-// changed there.
+// A panel's heading with its close button, which asks as Escape does unless `onClose` is given;
+// `editable` takes the title's place when it can be changed there.
 class PanelHeading extends StatelessWidget {
-  const PanelHeading(this.title, {super.key, required this.onClose, this.editable});
+  const PanelHeading(this.title, {super.key, this.onClose, this.editable});
 
   final String title;
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
   final Widget? editable;
 
   @override
@@ -290,7 +295,7 @@ class PanelHeading extends StatelessWidget {
               ),
         ),
         Pressable(
-          onPressed: onClose,
+          onPressed: onClose ?? () => askToClose(context),
           label: 'Close',
           padding: EdgeInsets.all(phone ? Space.snug : Space.xs),
           child: Icon(Icons.close, size: phone ? 24 : 16, color: palette.muted),
@@ -302,11 +307,11 @@ class PanelHeading extends StatelessWidget {
 
 // A panel's heading with its close button, and a few muted words under it.
 class PanelIntro extends StatelessWidget {
-  const PanelIntro(this.title, {super.key, required this.words, required this.onClose});
+  const PanelIntro(this.title, {super.key, required this.words, this.onClose});
 
   final String title;
   final String words;
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -322,7 +327,7 @@ class PanelIntro extends StatelessWidget {
   );
 }
 
-// A panel's foot: Cancel, which closes it, then the primary `action`; `onAction` null leaves
+// A panel's foot: Cancel, which asks to close it, then the primary `action`; `onAction` null leaves
 // the action off, and `busy` shows it working. `lockCancel` turns Cancel off while busy.
 // It wraps under itself when a large text size leaves no room side by side.
 class PanelFooter extends StatelessWidget {
@@ -356,10 +361,7 @@ class PanelFooter extends StatelessWidget {
       spacing: Space.sm,
       runSpacing: Space.sm,
       children: [
-        LabelButton(
-          'Cancel',
-          onPressed: lockCancel && busy ? null : () => Navigator.of(context).pop(),
-        ),
+        LabelButton('Cancel', onPressed: lockCancel && busy ? null : () => askToClose(context)),
         primary ?? LabelButton(action!, tone: ButtonTone.primary, busy: busy, onPressed: onAction),
       ],
     ),

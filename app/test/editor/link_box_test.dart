@@ -192,14 +192,40 @@ void main() {
       expect(editor.canUndo, isFalse);
     });
 
-    testWidgets('an address of another kind says how links start', (tester) async {
-      final (editor, _) = await openPage(tester, _page());
-      await _openBox(tester, editor, 0, 4);
-      await tester.enterText(_field, 'example.com');
-      await _enter(tester);
-      expect(find.text(_scheme), findsOneWidget);
-      expect(_typed(tester).text, 'example.com');
-    });
+    for (final (typed, link) in [
+      ('example.com', 'https://example.com'),
+      (' docs.example.com:8080/a?b=c#d ', 'https://docs.example.com:8080/a?b=c#d'),
+      ('http://example.com', 'http://example.com'),
+      ('mailto:ada@example.com', 'mailto:ada@example.com'),
+    ]) {
+      testWidgets('“$typed” links to $link', (tester) async {
+        final (editor, _) = await openPage(tester, _page());
+        await _openBox(tester, editor, 0, 4);
+        await tester.enterText(_field, typed);
+        await _enter(tester);
+        expect(_links(editor)['Read'], link);
+      });
+    }
+
+    for (final typed in [
+      'javascript:alert(1)',
+      'javascript.example:alert(1)',
+      'data:text/html,x',
+      'file:///etc/hosts',
+      'notes.md',
+      'notes.md#part',
+      '#part',
+      'two words.com',
+    ]) {
+      testWidgets('“$typed” is refused, and says how links start', (tester) async {
+        final (editor, _) = await openPage(tester, _page());
+        await _openBox(tester, editor, 0, 4);
+        await tester.enterText(_field, typed);
+        await _enter(tester);
+        expect(find.text(_scheme), findsOneWidget);
+        expect(_typed(tester).text, typed);
+      });
+    }
   });
 
   // In two parts, as a page crossing the phone's width gets a new editor.
@@ -221,7 +247,7 @@ void main() {
           await tester.pumpAndSettle();
           final shown = shellWorkspace(tester).pages.editorOf(editorPage) ?? editor;
           await _openBox(tester, shown, 9, 14);
-          await tester.enterText(_field, 'example.com');
+          await tester.enterText(_field, 'notes.md');
           await _enter(tester);
           for (var width = from; width <= to; width += 40) {
             tester.view.physicalSize = Size(width.toDouble(), 900);

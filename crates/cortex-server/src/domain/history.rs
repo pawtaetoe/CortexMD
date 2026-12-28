@@ -4,15 +4,17 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use vault_core::{RevHash, VaultPath};
+use vault_core::{Departure, RevHash, VaultPath};
 
-use crate::domain::git::{Git, GitResult, HISTORY_PAGE, LogEntry};
+use crate::domain::git::{CommitChanges, Git, GitResult, HISTORY_PAGE, LogEntry};
 use crate::domain::shares::ShareView;
 
 // Entries a Recent Changes page holds (docs/06 §8).
 pub const RECENT_CHANGES: usize = 50;
 // Pages of hidden changes one read passes over before answering with none.
 const HIDDEN_PAGES_SKIPPED: usize = 10;
+// Files of one long commit looked up in Git's log at once, as each is an argument to it.
+const MAX_CHECKED: usize = 500;
 // How an agent's commits name their author.
 const AGENT_SUFFIX: &str = "'s agent";
 
@@ -114,8 +116,40 @@ pub struct VaultChange {
     pub commit: String,
     pub time: i64,
     pub path: String,
+    pub deleted: bool,
     pub user: String,
     pub actor: String,
+}
+
+// The files whose changes anyone but the vault's owner sees. Read before the changes are.
+#[derive(Default)]
+pub struct VisibleFiles {
+    // Each path there now, with the path to show it at; not those new at their path since the
+    // last commit.
+    pub present: HashMap<String, String>,
+    // Each path's departures, oldest first; `deleted` only where the reader may see it.
+    pub departures: HashMap<String, Vec<Departure>>,
+}
+
+impl VisibleFiles {
+    fn shows(&self, change: &VaultChange) -> bool {
+        match change.deleted {
+            true => self.shows_deletion(change),
+            false => self.present.contains_key(&change.path),
+        }
+    }
+
+    // A commit records the path's last departure before it. One in the commit's own second may
+    // have come after it, so then each it could be must be a deletion to show.
+    fn shows_deletion(&self, change: &VaultChange) -> bool {
+        let Some(departures) = self.departures.get(&change.path) else {
+            return false;
+        };
+        let earlier = departures.iter().rfind(|left| left.at < change.time);
+        let beside = departures.iter().filter(|left| left.at == change.time);
+        let mut possible = beside.chain(earlier).peekable();
+        possible.peek().is_some() && possible.all(|left| left.deleted)
+    }
 }
 
 // What `recent_changes` keeps to for note `page`: the page and its sub-page folder.
@@ -133,28 +167,43 @@ pub fn recent_changes(
     before: Option<&str>,
     under: &[String],
 ) -> GitResult<Vec<VaultChange>> {
-    let mut changes = Vec::new();
-    for commit in git.changes(repo, before, RECENT_CHANGES, under)? {
-        let room = RECENT_CHANGES - changes.len();
-        if commit.paths.len() > room && !changes.is_empty() {
-            break;
-        }
-        let (user, actor) = match (commit.user, commit.actor) {
-            (Some(user), Some(actor)) => (user, actor),
-            _ => from_author(&commit.author),
-        };
-        changes.extend(commit.paths.into_iter().take(room).map(|path| VaultChange {
-            commit: commit.commit.clone(),
-            time: commit.time,
-            path,
-            user: user.clone(),
-            actor: actor.clone(),
-        }));
-        if changes.len() == RECENT_CHANGES {
-            break;
-        }
-    }
-    Ok(changes)
+    let commits = page_of_commits(git, repo, before, under)?;
+    let changes = commits.into_iter().flat_map(files_changed);
+    Ok(changes.take(RECENT_CHANGES).collect())
+}
+
+// The newest commits before `before`, whole, up to `RECENT_CHANGES` files in all; the first
+// however many it has.
+fn page_of_commits(
+    git: &Git,
+    repo: &Path,
+    before: Option<&str>,
+    under: &[String],
+) -> GitResult<Vec<CommitChanges>> {
+    let mut commits = git.changes(repo, before, RECENT_CHANGES, under)?;
+    let mut files = 0;
+    let fitting = commits.iter().take_while(|commit| {
+        files += commit.files.len();
+        files <= RECENT_CHANGES
+    });
+    let count = fitting.count().max(1);
+    commits.truncate(count);
+    Ok(commits)
+}
+
+fn files_changed(commit: CommitChanges) -> impl Iterator<Item = VaultChange> {
+    let (user, actor) = match (commit.user, commit.actor) {
+        (Some(user), Some(actor)) => (user, actor),
+        _ => from_author(&commit.author),
+    };
+    commit.files.into_iter().map(move |file| VaultChange {
+        commit: commit.commit.clone(),
+        time: commit.time,
+        path: file.path,
+        deleted: file.deleted,
+        user: user.clone(),
+        actor: actor.clone(),
+    })
 }
 
 // The user and actor of a commit made before trailers were written, from its author name
@@ -198,40 +247,45 @@ pub fn version_since_missing(
     }
 }
 
-// `recent_changes` for all but the owner: only of files in `present` (each path there now, with
-// the path to show it at), and only since each was last missing. `present` must be read before
-// this and leave out files new at their path since the last commit.
+// `recent_changes` for all but the owner: only those `visible` shows, and of a file there now
+// only since it was last missing.
 pub fn changes_since_missing(
     git: &Git,
     repo: &Path,
     mut before: Option<String>,
     under: &[String],
-    present: &HashMap<String, String>,
+    visible: &VisibleFiles,
 ) -> GitResult<Vec<VaultChange>> {
     // A page of only hidden changes is skipped, so the reader's cursor can move on.
     for _ in 0..HIDDEN_PAGES_SKIPPED {
-        let mut page = recent_changes(git, repo, before.as_deref(), under)?;
-        let Some(last) = page.last() else {
+        let commits = page_of_commits(git, repo, before.as_deref(), under)?;
+        let Some(last) = commits.last() else {
             break;
         };
         before = Some(last.commit.clone());
-        page.retain(|change| present.contains_key(&change.path));
-        let visible: Vec<VaultChange> = keep_since_missing(git, repo, page)?
+        // Cut to a page only once filtered, or hidden files would crowd out one to show.
+        let page = commits
             .into_iter()
-            .filter_map(|change| {
-                let path = present.get(&change.path)?.clone();
-                Some(VaultChange { path, ..change })
-            })
+            .flat_map(files_changed)
+            .filter(|change| visible.shows(change))
+            .take(MAX_CHECKED)
             .collect();
-        if !visible.is_empty() {
-            return Ok(visible);
+        let mut shown = keep_since_missing(git, repo, page)?;
+        shown.truncate(RECENT_CHANGES);
+        for change in &mut shown {
+            if let Some(path) = visible.present.get(&change.path) {
+                change.path.clone_from(path);
+            }
+        }
+        if !shown.is_empty() {
+            return Ok(shown);
         }
     }
     Ok(Vec::new())
 }
 
-// Those of `changes`, newest first, made since the file at their path was last missing. Only a
-// deletion after the oldest of them can hide one, so no commit before that is read.
+// The deletions in `changes`, newest first, and the changes made since the file at their path was
+// last missing. Only a deletion after the oldest can hide one, so no commit before it is read.
 fn keep_since_missing(
     git: &Git,
     repo: &Path,
@@ -249,6 +303,8 @@ fn keep_since_missing(
         .collect();
     Ok(changes
         .into_iter()
-        .filter(|change| kept.contains(&(change.path.as_str(), change.commit.as_str())))
+        .filter(|change| {
+            change.deleted || kept.contains(&(change.path.as_str(), change.commit.as_str()))
+        })
         .collect())
 }

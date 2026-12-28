@@ -269,7 +269,8 @@ class _ChangeRowState extends State<ChangeRow> {
                   children: [
                     if (diff.made || diff.deleted)
                       Text(
-                        diff.made ? 'Made this page.' : 'Deleted this page.',
+                        // A member can't read a deleted page, so its deletion has no text before.
+                        diff.deleted ? 'Deleted this page.' : 'Made this page.',
                         style: TextStyle(fontSize: Font.small, color: palette.muted),
                       ),
                     for (final hunk in diff.hunks) DiffHunk(lines: hunk),

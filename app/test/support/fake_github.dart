@@ -67,7 +67,13 @@ class FakeGitHub implements GitHubCalls {
       GitHubSettings(token: token, repos: _mirrored, localRepos: repos, agentRepos: agentRepos);
 
   @override
-  Future<GitHubSettings> settings() async => _settings;
+  Future<GitHubSettings> settings() async {
+    if (settingsFailure case final failure?) throw failure;
+    return _settings;
+  }
+
+  // Set to refuse reading the settings.
+  BridgeError? settingsFailure;
 
   @override
   Future<GitHubSettings> setToken(String token) async {
@@ -83,9 +89,13 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<GitHubSettings> removeToken() async {
+    if (removeFailure case final failure?) throw failure;
     token = 'none';
     return _settings;
   }
+
+  // Set to refuse forgetting the token, as a locked credential store does.
+  BridgeError? removeFailure;
 
   // Refuses the next link with these words, as the server does at its cap or on an archived space.
   String? linkFailure;
@@ -605,6 +615,23 @@ class FakeGitHub implements GitHubCalls {
   );
   final liveReads = <String>[];
 
+  // A push: the newest commit is `sha` now.
+  void moveHead(String sha) {
+    final was = defaultLive;
+    defaultLive = PullLive(
+      headSha: sha,
+      headRepo: was.headRepo,
+      mergeable: was.mergeable,
+      mergeableState: was.mergeableState,
+      mergeMethods: was.mergeMethods,
+      canDeleteBranch: was.canDeleteBranch,
+      mergeTitle: was.mergeTitle,
+      mergeMessage: was.mergeMessage,
+      squashTitle: was.squashTitle,
+      squashMessage: was.squashMessage,
+    );
+  }
+
   @override
   Future<PullLive> pullLive(String pull) async {
     _live();
@@ -899,32 +926,110 @@ class FakeGitHub implements GitHubCalls {
   @override
   Future<List<DiffFile>> pullFiles(String pull) async {
     _live();
+    await filesGate?.future;
     pullFileReads.add(pull);
-    return pullFileList;
+    final read = pullFileList;
+    duringFileRead?.call();
+    return read;
   }
+
+  // Set to hold reading files back until it completes.
+  Completer<void>? filesGate;
+  // Runs as the files are read, such as a push.
+  void Function()? duringFileRead;
 
   @override
   Future<List<LineComment>> lineComments(String pull) async {
     _live();
+    if (commentsFailure case final failure?) throw failure;
     return lineCommentList;
   }
 
   @override
-  Future<List<LineComment>> reviewPull(
+  Future<void> reviewPull(
+    int signIn,
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
   ) async {
+    _written(signIn);
     await changeGate?.future;
     _write('reviewPull');
     reviews.add((pull, event, body, comments));
+    reviewShas.add(sha);
     lineCommentList = [...lineCommentList, for (final comment in comments) _made(comment)];
-    return lineCommentList;
+  }
+
+  // Set to refuse reading line comments.
+  BridgeError? commentsFailure;
+  // The head each review was made on.
+  final reviewShas = <String>[];
+  // The device's kept review notes, by account and pull request, then id; share it between two
+  // fakes for two windows, or for the app started again.
+  var kept = <(String, String), Map<String, ReviewNote>>{};
+  String? account = 'ada';
+  // The token in use, by number.
+  var signIn = 1;
+
+  // Another token took the place of the last; GitHub says it is `login`'s, or nothing.
+  void changeToken(String? login) {
+    signIn += 1;
+    account = login;
+  }
+
+  // Refuses what was written under another token, as Rust does.
+  void _written(int under) {
+    if (under == signIn) return;
+    throw const BridgeError(code: 'POLICY_DENIED', message: 'The GitHub token was just changed.');
+  }
+
+  // Set to refuse keeping notes, as on a full disk.
+  var keepFails = false;
+  // Set to hold keeping notes back until it completes.
+  Completer<void>? keepGate;
+
+  // Set to refuse reading notes.
+  var notesFail = false;
+  // Set to hold the next answer, as it was when asked for, until it completes.
+  Completer<void>? notesGate;
+
+  @override
+  Future<KeptReview> reviewNotes(String pull) async {
+    if (notesFail) throw const BridgeError(code: 'INTERNAL', message: 'The disk can’t be read.');
+    final answer = KeptReview(
+      account: account,
+      signIn: signIn,
+      notes: [...?kept[(account ?? '', pull)]?.values],
+    );
+    final gate = notesGate;
+    notesGate = null;
+    await gate?.future;
+    return answer;
   }
 
   @override
-  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) async {
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note) async {
+    await keepGate?.future;
+    if (keepFails || account != this.account) {
+      throw const BridgeError(code: 'INTERNAL', message: 'The disk is full.');
+    }
+    (kept[(account, pull)] ??= {})[note.id] = note;
+  }
+
+  @override
+  Future<void> dropReviewNote(String account, String pull, String id) async =>
+      kept[(account, pull)]?.remove(id);
+
+  @override
+  Future<LineComment> lineComment(
+    int signIn,
+    String pull,
+    String sha,
+    NewLineComment comment,
+  ) async {
+    _written(signIn);
     _write('lineComment');
     singleComments.add((pull, sha, comment));
     final made = _made(comment);
@@ -933,7 +1038,8 @@ class FakeGitHub implements GitHubCalls {
   }
 
   @override
-  Future<LineComment> replyLineComment(String pull, int id, String body) async {
+  Future<LineComment> replyLineComment(int signIn, String pull, int id, String body) async {
+    _written(signIn);
     _write('replyLineComment');
     replies.add((pull, id, body));
     final root = lineCommentList.firstWhere((each) => each.id == id);

@@ -304,7 +304,7 @@ class _NewValuePanelState extends State<_NewValuePanel> with RunsBusy<_NewValueP
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading('Replace ${widget.name}', onClose: () => Navigator.of(context).pop()),
+          PanelHeading('Replace ${widget.name}'),
           const SizedBox(height: Space.md),
           SettingsField(
             controller: _value,

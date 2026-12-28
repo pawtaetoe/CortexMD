@@ -125,7 +125,7 @@ class _ShareSheetState extends State<ShareSheet> {
     final saved = await widget.workspace.takeShare(widget.share, page: page, title: title);
     if (!mounted || !panelOpen(context)) return;
     if (saved) {
-      Navigator.of(context).pop();
+      closePanel<void>(context);
     } else {
       setState(() => _busy = false);
     }
@@ -141,7 +141,7 @@ class _ShareSheetState extends State<ShareSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Save to CortexMD', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('Save to CortexMD'),
             const SizedBox(height: Space.md),
             _Preview(share: widget.share),
             const SizedBox(height: Space.lg),

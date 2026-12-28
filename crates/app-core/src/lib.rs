@@ -56,6 +56,7 @@ pub mod peer_commands;
 pub mod peers;
 pub mod presence;
 pub mod public_links;
+pub mod review_notes;
 pub mod secret_store;
 #[cfg(test)]
 mod server_accounts_e2e_tests;

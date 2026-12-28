@@ -221,7 +221,7 @@ class _DispatchPanelState extends State<_DispatchPanel> with RunsBusy<_DispatchP
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading('Run ${widget.workflow.name}', onClose: () => Navigator.of(context).pop()),
+          PanelHeading('Run ${widget.workflow.name}'),
           const SizedBox(height: Space.md),
           SettingsField(controller: _ref, label: 'Branch or tag', autofocus: true),
           for (final input in widget.workflow.inputs) ...[

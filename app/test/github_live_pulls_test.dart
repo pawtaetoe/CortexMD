@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/github/section_parts.dart' show RefreshButton;
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
@@ -271,6 +272,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(_inPanel('Reference already exists.'), findsOneWidget);
     });
+  });
+
+  testWidgets('Issues and Pull requests order their buttons alike', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    final workspace = shellWorkspace(tester);
+    Future<void> refreshLeads(String add) async {
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(LabelButton, add);
+      expect(tester.widget<LabelButton>(button).tone, ButtonTone.primary);
+      expect(
+        tester.getCenter(find.byType(RefreshButton)).dx,
+        lessThan(tester.getCenter(button).dx),
+      );
+    }
+
+    workspace.openIssues();
+    await refreshLeads('New issue');
+    workspace.openPulls(localSection);
+    await refreshLeads('New pull request');
   });
 
   group('New pull request', () {
@@ -1393,7 +1413,7 @@ void main() {
       expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
     });
 
-    testWidgets('stays on the diff it was written on when the head moves', (tester) async {
+    testWidgets('is set apart when the head moves and its line goes', (tester) async {
       final fake = await openFiles(tester);
       await _writeOnLine(tester, 'Use a const.');
       await _tapPane(tester, 'Add to review');
@@ -1401,12 +1421,12 @@ void main() {
       fake.github.pullFileList = const [];
       await leaveAndReturn(tester);
       expect(_inPane('Use a const.'), findsOneWidget);
-      expect(_inPane('lib/week.dart'), findsOneWidget);
+      expect(_inPane('Not sent: its line changed'), findsOneWidget);
+      expect(_inPane('New commits were pushed. This is the new diff.'), findsOneWidget);
 
-      // With nothing left to lose, the next visit reads the new head.
-      await tester.tap(find.bySemanticsLabel('Remove pending comment'));
+      await _tapPane(tester, 'Discard');
+      await tester.tap(find.widgetWithText(LabelButton, 'Discard').last);
       await tester.pumpAndSettle();
-      await leaveAndReturn(tester);
       expect(_inPane('No files changed.'), findsOneWidget);
     });
 

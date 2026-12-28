@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
+import 'package:cortexmd/src/rust/api/spaces.dart' show SpaceInfo;
 import 'package:cortexmd/src/state/share_state.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
@@ -16,6 +17,9 @@ import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/state/page_actions.dart';
+import 'package:cortexmd/src/ui/kit/popup.dart';
+import 'package:cortexmd/src/ui/page/page_menu.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -776,6 +780,24 @@ void main() {
       expect(field(name), findsNothing);
     });
 
+    testWidgets('a name typed is asked about as the dialog closes, until it is saved', (
+      tester,
+    ) async {
+      await open(tester, link(scope: 'invited', name: 'old-plan'));
+      await press(tester, 'Settings');
+      await type(tester, name, 'q4-plan');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+
+      await press(tester, 'Save name');
+      expect(typed(tester, name), 'q4-plan');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareDialog), findsNothing);
+    });
+
     testWidgets('takes a name away when its field was emptied', (tester) async {
       final backend = await open(tester, link(scope: 'invited', name: 'old-plan'));
       await press(tester, 'Settings');
@@ -1065,6 +1087,66 @@ void main() {
     await moving;
 
     expect(backend.pages['server']!.containsKey('server:Roadmap.md'), isTrue);
+  });
+
+  for (final (losing, links, lost) in [
+    (<String>[], 0, ''),
+    (['Grace Hopper'], 0, ' Grace Hopper can no longer open it.'),
+    (<String>[], 1, ' Anyone with its public link can no longer open it.'),
+    (
+      ['Ada', 'Bob', 'Cy', 'Dee'],
+      2,
+      ' Ada, Bob, 2 others and anyone with its public link can no longer open it.',
+    ),
+  ]) {
+    testWidgets('a page in the Bin names who loses it: ${losing.length}, $links links', (
+      tester,
+    ) async {
+      final backend = FakeBackend(paired: true)
+        ..impact = AccessImpact(losing: losing, gaining: [], links: links);
+      await pumpShell(tester, backend: backend);
+      await shellWorkspace(tester).binPage('server:Roadmap.md');
+      await tester.pump();
+      expect(find.text('Moved Roadmap to the Bin.$lost'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+  }
+
+  for (final (members, lost) in [
+    (1, ''),
+    (2, ' The other members of Team can no longer open it.'),
+  ]) {
+    testWidgets('a space’s page in the Bin says who loses it, of $members', (tester) async {
+      final backend = FakeBackend(paired: true)
+        ..pages['space:team'] = {'space:team:Plans.md': 'Plans'}
+        ..spaceList.add(
+          SpaceInfo(
+            slug: 'team',
+            name: 'Team',
+            role: 'editor',
+            agents: 'read_write',
+            archived: false,
+            members: members,
+            repos: const [],
+          ),
+        );
+      await pumpShell(tester, backend: backend);
+      await shellWorkspace(tester).binPage('space:team:Plans.md');
+      await tester.pump();
+      expect(find.text('Moved Plans to the Bin.$lost'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets('a page shared with the user says how to leave the share', (tester) async {
+    await pumpShell(tester, backend: FakeBackend(paired: true));
+    final context = tester.element(find.byType(TabStrip));
+    // Among the quiet lines that end the menu.
+    List<String> notes(String path) =>
+        (pageMenu(context, shellWorkspace(tester), path).last! as MenuNote).lines;
+    const words = 'To leave this share, ask its owner to remove you.';
+    expect(notes('shared:acme:acme.md'), contains(words));
+    expect(notes('server:Roadmap.md'), isNot(contains(words)));
   });
 
   testWidgets('opening the dialog redraws neither the sidebar, the tabs nor the page', (

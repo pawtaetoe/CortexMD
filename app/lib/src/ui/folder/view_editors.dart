@@ -51,7 +51,7 @@ class _Panel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
+            PanelHeading(heading),
             const SizedBox(height: Space.sm),
             ...body(context, view),
           ],

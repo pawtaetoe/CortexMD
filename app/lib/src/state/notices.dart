@@ -38,6 +38,8 @@ class Notices {
   // How long each timed notice stays, and its running timer.
   final _stays = <int, Duration>{};
   final _timers = <int, Timer>{};
+  // Those under the pointer or with the focus.
+  final _held = <int>{};
   var _nextId = 0;
 
   // Shows `words`; an action (Undo, Open) gives the reader longer, or `stay` when given. One
@@ -62,7 +64,9 @@ class Notices {
     );
     final list = [...shown.value, notice];
     while (list.length > _shownAtOnce) {
-      _forget(list.removeAt(0).id);
+      // Never one being read.
+      final oldest = list.indexWhere((notice) => !_held.contains(notice.id));
+      _forget(list.removeAt(oldest).id);
     }
     shown.value = list;
     final timed = switch ((tone, action)) {
@@ -79,10 +83,14 @@ class Notices {
   void error(String words) => say(words, tone: NoticeTone.error);
 
   // Stops a notice's clock while it is hovered or focused.
-  void pause(int id) => _timers.remove(id)?.cancel();
+  void pause(int id) {
+    _held.add(id);
+    _timers.remove(id)?.cancel();
+  }
 
   // Starts a timed notice's full time again, once the pointer and focus have left it.
   void resume(int id) {
+    _held.remove(id);
     final stay = _stays[id];
     if (stay == null) return;
     _timers.remove(id)?.cancel();
@@ -90,6 +98,7 @@ class Notices {
   }
 
   void _forget(int id) {
+    _held.remove(id);
     _stays.remove(id);
     _timers.remove(id)?.cancel();
   }

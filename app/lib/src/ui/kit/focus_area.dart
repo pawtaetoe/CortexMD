@@ -11,10 +11,20 @@ class FocusArea extends StatelessWidget {
   Widget build(BuildContext context) => FocusTraversalGroup(policy: _policy, child: child);
 }
 
-final _policy = ReadingOrderTraversalPolicy(requestFocusCallback: _focusInSight);
+final _policy = _AreaPolicy();
+
+class _AreaPolicy extends ReadingOrderTraversalPolicy {
+  _AreaPolicy() : super(requestFocusCallback: focusInSight);
+
+  FocusNode? first(List<FocusNode> nodes) =>
+      nodes.isEmpty ? null : sortDescendants(nodes, nodes.first).first;
+}
+
+// The first of `nodes` in reading order.
+FocusNode? firstInArea(List<FocusNode> nodes) => _policy.first(nodes);
 
 // Flutter scrolls only the way Tab goes, so a control past the other edge would stay unseen.
-void _focusInSight(
+void focusInSight(
   FocusNode node, {
   ScrollPositionAlignmentPolicy? alignmentPolicy,
   double? alignment,

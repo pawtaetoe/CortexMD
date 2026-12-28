@@ -144,6 +144,11 @@ class _DiffViewState extends State<DiffView> {
                 thread: item.comments,
               ),
               PendingItem() => PendingCard(review: review!, pending: item.pending),
+              UnplacedItem() => UnplacedCard(
+                workspace: widget.workspace,
+                review: review!,
+                comment: item.comment,
+              ),
               ComposerItem() => ComposerCard(
                 workspace: widget.workspace,
                 review: review!,
@@ -414,7 +419,7 @@ class _GutterState extends State<_Gutter> {
   void _end() {
     final review = widget.review!;
     final span = review.selection.value;
-    if (span != null) review.begin(span);
+    if (span != null) beginComment(context, review, span);
     _viewId = null;
   }
 
@@ -445,6 +450,8 @@ class _GutterState extends State<_Gutter> {
       );
     }
     final side = widget.side == sideLeft ? 'old' : 'new';
+    void begin() =>
+        beginComment(context, review, LineSpan(widget.path, widget.side, number, number));
     return MetaData(
       metaData: _Mark(widget.path, widget.side, number),
       behavior: HitTestBehavior.translucent,
@@ -452,7 +459,7 @@ class _GutterState extends State<_Gutter> {
         button: true,
         label: 'Comment on $side line $number',
         excludeSemantics: true,
-        onTap: () => review.begin(LineSpan(widget.path, widget.side, number, number)),
+        onTap: begin,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           // A drag and long-press range picker, so not a Pressable; screen readers get the tap.
@@ -465,7 +472,7 @@ class _GutterState extends State<_Gutter> {
             onPanCancel: () => review.selection.value = null,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => review.begin(LineSpan(widget.path, widget.side, number, number)),
+              onTap: begin,
               onLongPressStart: (_) => _start(context),
               onLongPressMoveUpdate: (details) => _follow(details.globalPosition),
               onLongPressEnd: (_) => _end(),

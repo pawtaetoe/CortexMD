@@ -151,17 +151,28 @@ abstract interface class GitHubCalls {
   Future<List<LineComment>> lineComments(String pull);
 
   // One review: `event` APPROVE, REQUEST_CHANGES or COMMENT, with the line comments waiting.
-  Future<List<LineComment>> reviewPull(
+  // This, `lineComment` and `replyLineComment` are refused once another token than that of
+  // `signIn` is in use.
+  Future<void> reviewPull(
+    int signIn,
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
   );
 
-  // "Add single comment", at `sha`, the head the diff was read at.
-  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment);
+  // What was written for `pull`'s review on this device and not sent, for the signed-in account.
+  Future<KeptReview> reviewNotes(String pull);
 
-  Future<LineComment> replyLineComment(String pull, int id, String body);
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note);
+
+  Future<void> dropReviewNote(String account, String pull, String id);
+
+  // "Add single comment", at `sha`, the head the diff was read at.
+  Future<LineComment> lineComment(int signIn, String pull, String sha, NewLineComment comment);
+
+  Future<LineComment> replyLineComment(int signIn, String pull, int id, String body);
 
   // `branch` a branch name or sha; `page` from 1, 30 a page.
   Future<CommitPage> commits(String repo, String branch, int page);
@@ -367,20 +378,40 @@ class RustGitHubCalls implements GitHubCalls {
   Future<List<LineComment>> lineComments(String pull) => _app.githubLineComments(pull: pull);
 
   @override
-  Future<List<LineComment>> reviewPull(
+  Future<void> reviewPull(
+    int signIn,
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
-  ) => _app.githubReviewPull(pull: pull, event: event, body: body, comments: comments);
+  ) => _app.githubReviewPull(
+    signIn: signIn,
+    pull: pull,
+    sha: sha,
+    event: event,
+    body: body,
+    comments: comments,
+  );
 
   @override
-  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) =>
-      _app.githubLineComment(pull: pull, sha: sha, comment: comment);
+  Future<KeptReview> reviewNotes(String pull) => _app.githubReviewNotes(pull: pull);
 
   @override
-  Future<LineComment> replyLineComment(String pull, int id, String body) =>
-      _app.githubReplyLineComment(pull: pull, id: id, body: body);
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note) =>
+      _app.githubKeepReviewNote(account: account, pull: pull, note: note);
+
+  @override
+  Future<void> dropReviewNote(String account, String pull, String id) =>
+      _app.githubDropReviewNote(account: account, pull: pull, id: id);
+
+  @override
+  Future<LineComment> lineComment(int signIn, String pull, String sha, NewLineComment comment) =>
+      _app.githubLineComment(signIn: signIn, pull: pull, sha: sha, comment: comment);
+
+  @override
+  Future<LineComment> replyLineComment(int signIn, String pull, int id, String body) =>
+      _app.githubReplyLineComment(signIn: signIn, pull: pull, id: id, body: body);
 
   @override
   Future<CommitPage> commits(String repo, String branch, int page) =>

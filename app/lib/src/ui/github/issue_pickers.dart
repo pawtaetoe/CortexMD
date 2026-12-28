@@ -108,7 +108,7 @@ class _LabelPickerState extends State<_LabelPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Labels', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('Labels'),
             const SizedBox(height: Space.md),
             FutureBuilder<List<IssueLabel>?>(
               future: _labels,
@@ -327,7 +327,7 @@ class _AssigneePickerState extends State<_AssigneePicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Assigned to', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('Assigned to'),
             const SizedBox(height: Space.md),
             FutureBuilder<List<Object>>(
               future: _loaded,

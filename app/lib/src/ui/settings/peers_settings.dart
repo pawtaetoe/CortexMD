@@ -252,7 +252,7 @@ class _EditPeerPanelState extends State<_EditPeerPanel> with RunsBusy<_EditPeerP
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading('Edit ${widget.peer.name}', onClose: () => Navigator.of(context).pop()),
+          PanelHeading('Edit ${widget.peer.name}'),
           const SizedBox(height: Space.md),
           SettingsField(controller: _name, label: 'Name', autofocus: true),
           const SizedBox(height: Space.md),

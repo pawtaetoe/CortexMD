@@ -96,7 +96,7 @@ class _NameSpaceState extends State<_NameSpace> {
     final done = await widget.onName(name);
     if (!mounted || !panelOpen(context)) return;
     if (done) {
-      Navigator.of(context).pop();
+      closePanel<void>(context);
     } else {
       setState(() => _busy = false);
     }
@@ -114,11 +114,7 @@ class _NameSpaceState extends State<_NameSpace> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelIntro(
-              widget.title,
-              words: widget.words,
-              onClose: () => Navigator.of(context).pop(),
-            ),
+            PanelIntro(widget.title, words: widget.words),
             const SizedBox(height: Space.lg),
             SettingsField(
               controller: _name,
@@ -164,6 +160,9 @@ class _NameSpaceState extends State<_NameSpace> {
     );
   }
 }
+
+// Only an owner can take a member out so far.
+const leaveSpaceHint = 'To leave it, ask its owner to remove you.';
 
 // A space's ⋯ menu (React's SpaceMenu): Members… and Recent changes for everyone; its owner
 // renames it, links repositories, sets what agents may do, hands it on, moves it back to
@@ -226,6 +225,7 @@ List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo s
         MenuNote(
           lines: [
             space.archived ? 'This space is archived.' : 'Only its owner can change this space.',
+            leaveSpaceHint,
           ],
         ),
       ],

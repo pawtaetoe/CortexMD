@@ -86,6 +86,8 @@ typedef _Saves = ({
   bool says,
   // How that starts, where it names what was typed.
   String failed,
+  // Whether what is typed is lost with the dialog, so closing it asks.
+  bool asks,
   Size size,
 });
 
@@ -97,8 +99,10 @@ _Saves _dialog(
   String? pick,
   bool says = true,
   String failed = '',
+  bool? asks,
   Size size = const Size(1440, 900),
 }) => (
+  asks: asks ?? words.isNotEmpty,
   name: name,
   open: open,
   words: words,
@@ -143,6 +147,7 @@ final _dialogs = <_Saves>[
     words: ['Two things.'],
     pick: 'Finish review',
     save: 'Submit review',
+    asks: false,
   ),
   _dialog(
     'Link repositories',
@@ -250,7 +255,8 @@ FakeBackend _held(Completer<void> held) {
   return fake;
 }
 
-// Opens the dialog, saves, and closes it with Esc: it is left fading out.
+// Opens the dialog, saves, and closes it with Esc, discarding what was typed: it is left
+// fading out.
 // The navigator and workspace are taken first, as a page over the shell hides it.
 Future<(NavigatorState, Workspace)> _closedMidSave(
   WidgetTester tester,
@@ -268,6 +274,7 @@ Future<(NavigatorState, Workspace)> _closedMidSave(
   }
   final inPanel = _panel(dialog);
   expect(inPanel, findsOneWidget);
+  final panel = tester.element(inPanel);
   for (final (index, words) in dialog.words.indexed) {
     await tester.enterText(
       find.descendant(of: inPanel, matching: find.byType(TextField)).at(index),
@@ -284,9 +291,11 @@ Future<(NavigatorState, Workspace)> _closedMidSave(
   await tester.pump();
 
   await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  if (dialog.asks) await discardTyped(tester);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 20));
-  expect(inPanel, findsOneWidget, reason: 'still fading out');
+  expect(panel.mounted, isTrue, reason: 'still fading out');
+  expect(panelOpen(panel), isFalse);
   return (navigator, workspace);
 }
 
@@ -349,6 +358,7 @@ void main() {
       );
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await discardTyped(tester);
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
       held.complete();
@@ -580,6 +590,7 @@ void main() {
     await tester.tap(find.widgetWithText(LabelButton, 'Save'));
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await discardTyped(tester);
     await tester.pumpAndSettle();
     expect(find.byType(PanelCard), findsNothing);
     held.complete();

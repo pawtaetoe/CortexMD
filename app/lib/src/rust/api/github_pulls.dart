@@ -8,9 +8,29 @@ import 'github.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `detail`, `line_comment`
+// These functions are ignored because they are not marked as `pub`: `detail`, `kept_note`, `line_comment`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `RawPull`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
+
+class KeptReview {
+  final String? account;
+  final int signIn;
+  final List<ReviewNote> notes;
+
+  const KeptReview({this.account, required this.signIn, required this.notes});
+
+  @override
+  int get hashCode => account.hashCode ^ signIn.hashCode ^ notes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeptReview &&
+          runtimeType == other.runtimeType &&
+          account == other.account &&
+          signIn == other.signIn &&
+          notes == other.notes;
+}
 
 class LineComment {
   final PlatformInt64 id;
@@ -297,4 +317,59 @@ class PullSummary {
           checks == other.checks &&
           updatedAt == other.updatedAt &&
           pending == other.pending;
+}
+
+class ReviewNote {
+  final String id;
+  final String kind;
+  final String path;
+  final String side;
+  final PlatformInt64 fromLine;
+  final PlatformInt64 toLine;
+  final String code;
+  final String around;
+  final PlatformInt64? replyTo;
+  final String body;
+
+  const ReviewNote({
+    required this.id,
+    required this.kind,
+    required this.path,
+    required this.side,
+    required this.fromLine,
+    required this.toLine,
+    required this.code,
+    required this.around,
+    this.replyTo,
+    required this.body,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      kind.hashCode ^
+      path.hashCode ^
+      side.hashCode ^
+      fromLine.hashCode ^
+      toLine.hashCode ^
+      code.hashCode ^
+      around.hashCode ^
+      replyTo.hashCode ^
+      body.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReviewNote &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          kind == other.kind &&
+          path == other.path &&
+          side == other.side &&
+          fromLine == other.fromLine &&
+          toLine == other.toLine &&
+          code == other.code &&
+          around == other.around &&
+          replyTo == other.replyTo &&
+          body == other.body;
 }

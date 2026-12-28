@@ -18,6 +18,7 @@ import '../rust/api/app.dart';
 import '../rust/api/review.dart';
 import '../state/tabs_state.dart';
 import '../ui/keys.dart';
+import '../ui/kit/key_areas.dart';
 import 'editor_backend.dart';
 import 'inline_menu.dart';
 import 'page_blocks.dart';
@@ -178,7 +179,10 @@ class EditorController {
   // one Shift+Up and Down reached.
   (int, int)? _blocks;
   // Holds the focus while blocks are selected; the view puts it around the rows.
-  late final blocksFocus = FocusNode(debugLabel: 'selected blocks')..addListener(_blocksFocusMoved);
+  late final blocksFocus = ResumingFocusNode(debugLabel: 'selected blocks', resume: resumeText)
+    ..addListener(_blocksFocusMoved);
+  // The blocks selected as the focus left the page, for when F6 brings it back.
+  (int, int)? _blocksLeft;
   // A block just put in that opens for editing once its row is built.
   int? _editOnMount;
   int _version = 0;

@@ -351,6 +351,16 @@ String _names(List<String> people) => switch (people) {
   _ => '${people.take(people.length - 1).join(', ')} and ${people.last}',
 };
 
+// Who a page in the Bin is gone for, besides the user; null when only they had it.
+String? binWords(AccessImpact impact) {
+  final losing = impact.losing;
+  final who = [
+    if (losing.length > 3) ...[...losing.take(2), '${losing.length - 2} others'] else ...losing,
+    if (impact.links > 0) '${losing.isEmpty ? 'Anyone' : 'anyone'} with its public link',
+  ];
+  return who.isEmpty ? null : '${_names(who)} can no longer open it.';
+}
+
 // What a move does to a page's access, in words; null when it changes nothing.
 String? impactWords(AccessImpact impact) {
   final lines = [

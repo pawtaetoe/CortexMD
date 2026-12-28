@@ -159,14 +159,15 @@ class _EventPopoverState extends State<EventPopover> {
     if (sent && mounted) _reply.clear();
   }
 
-  void _openPage() {
-    Navigator.of(context).pop();
-    widget.workspace.openPage(_event.path, _event.title);
+  Future<void> _openPage() async {
+    final workspace = widget.workspace;
+    if (!await askToClose(context)) return;
+    await workspace.openPage(_event.path, _event.title);
   }
 
   Future<void> _bin() async {
     final workspace = widget.workspace;
-    Navigator.of(context).pop();
+    if (!await askToClose(context)) return;
     await workspace.binPage(_event.path);
     await workspace.calendar.reload();
   }
@@ -182,7 +183,7 @@ class _EventPopoverState extends State<EventPopover> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PanelHeading(_event.title, onClose: () => Navigator.of(context).pop()),
+        PanelHeading(_event.title),
         const SizedBox(height: Space.sm),
         _Detail(
           lead: Icon(Icons.schedule, size: 16, color: palette.faint),

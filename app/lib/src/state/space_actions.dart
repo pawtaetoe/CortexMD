@@ -34,7 +34,7 @@ extension SpaceActions on Workspace {
 
   Future<bool> transferSpace(SpaceInfo space, SpaceMember member) => _change(
     () => backend.transferSpace(space.slug, member.user),
-    done: '${member.name} now owns ${space.name}. You’re an editor.',
+    done: '${member.name} now owns ${space.name}. You can still edit its pages.',
     failed: 'Couldn’t hand ${space.name} to ${member.name}.',
   );
 

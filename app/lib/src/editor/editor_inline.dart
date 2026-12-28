@@ -1,6 +1,16 @@
 // Inline atoms, marks on the selected text, and where the selection and caret show.
 part of 'editor_controller.dart';
 
+// A dotted host, then maybe a port and a path. No scheme fits, as a colon only leads a port.
+final _bareAddress = RegExp(
+  r'^(?:[\p{L}\p{N}-]+\.)+(\p{L}[\p{L}\p{N}-]+)(?::\d{1,5})?(?:[/?]\S*|#\S*)?$',
+  unicode: true,
+);
+// `notes.md` or `notes.md#part` names a page, not a host.
+final _pageFile = RegExp(r'^[^/?:]+\.md(?:#.*)?$', caseSensitive: false);
+
+bool _isBareAddress(String typed) => _bareAddress.hasMatch(typed) && !_pageFile.hasMatch(typed);
+
 extension EditorInline on EditorController {
   // ---- Inline atoms ----
 
@@ -45,12 +55,13 @@ extension EditorInline on EditorController {
   });
 
   // A link to `href` on the selected text, or none when `href` is empty; only web and mail
-  // links are taken.
+  // links are taken, a web address typed without its `https://` too.
   bool setLink(String href) {
     final range = _range();
     final selection = _selection;
     if (range == null || selection == null || _collapsed(range)) return false;
-    final url = href.trim();
+    final typed = href.trim();
+    final url = _isBareAddress(typed) ? 'https://$typed' : typed;
     final scheme = Uri.tryParse(url)?.scheme.toLowerCase();
     if (url.isNotEmpty && !const {'http', 'https', 'mailto'}.contains(scheme)) return false;
     final edit = Edit(_doc);

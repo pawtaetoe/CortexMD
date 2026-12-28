@@ -343,6 +343,7 @@ async fn the_public_listener_mounts_no_api_or_mcp() {
     for uri in [
         "/api/v1/vaults".to_owned(),
         "/api/v1/me".to_owned(),
+        format!("/s/{segment}/changes?deletions=true"),
         "/mcp".to_owned(),
         "/healthz".to_owned(),
         format!("/s/{segment}/../../api/v1/vaults"),

@@ -13,6 +13,7 @@ import '../../state/folder_state.dart';
 import '../kit/app_scroll.dart';
 import '../kit/held_draggable.dart';
 import '../kit/list_motion.dart';
+import '../page/property_fields.dart' show StatusChip;
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -141,14 +142,19 @@ class _Column extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          group.label,
-                          style: TextStyle(
-                            fontSize: Font.small,
-                            fontWeight: FontWeight.w600,
-                            color: palette.text,
-                          ),
-                        ),
+                        child: groupOf(folder) == 'status'
+                            ? Align(
+                                alignment: Alignment.centerLeft,
+                                child: StatusChip(status: group.value, label: group.label),
+                              )
+                            : Text(
+                                group.label,
+                                style: TextStyle(
+                                  fontSize: Font.small,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.text,
+                                ),
+                              ),
                       ),
                       Text(
                         '${group.rows.length}',

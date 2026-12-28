@@ -54,21 +54,20 @@ class _PullsViewState extends State<PullsView> {
     return SectionFrame(
       title: 'Pull requests',
       filter: RepoFilter(scope: _pulls.scope, onChoose: _pulls.chooseRepo),
-      actions: [
-        WhenScopeEditable(
-          workspace: widget.workspace,
-          scope: _pulls.scope,
-          builder: (context, editable) => lockedTip(
-            editable: editable,
-            child: LabelButton(
-              'New pull request',
-              spoken: editable ? null : 'New pull request, read only',
-              onPressed: editable ? () => _newPull() : null,
-            ),
+      actions: [RefreshButton(refresh: _pulls.refresh)],
+      main: WhenScopeEditable(
+        workspace: widget.workspace,
+        scope: _pulls.scope,
+        builder: (context, editable) => lockedTip(
+          editable: editable,
+          child: LabelButton(
+            'New pull request',
+            tone: ButtonTone.primary,
+            spoken: editable ? null : 'New pull request, read only',
+            onPressed: editable ? () => _newPull() : null,
           ),
         ),
-        RefreshButton(refresh: _pulls.refresh),
-      ],
+      ),
       lock: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

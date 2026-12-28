@@ -144,6 +144,45 @@ void main() {
     expect(find.text('I’ll bring two'), findsNothing);
   });
 
+  group('a typed reply is asked about before it is lost by', () {
+    final leaves = <String, Future<void> Function(WidgetTester tester)>{
+      'Open page': (tester) => tester.tap(find.text('Open page')),
+      'Delete': (tester) => tester.tap(find.text('Delete')),
+      'Escape': (tester) => tester.sendKeyEvent(LogicalKeyboardKey.escape),
+      'a click outside': (tester) => tester.tapAt(const Offset(4, 4)),
+      'the close button': (tester) => tester.tap(find.byIcon(Icons.close).last),
+    };
+    for (final MapEntry(key: how, value: leave) in leaves.entries) {
+      testWidgets(how, (tester) async {
+        final backend = _family();
+        _commented(backend);
+        await pumpShell(tester, backend: backend);
+        await _openDinner(tester);
+        await tester.enterText(find.byType(ReplyField), 'I’ll bring two');
+
+        await leave(tester);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Keep editing'));
+        await tester.pumpAndSettle();
+        expect(find.byType(EventPopover), findsOneWidget);
+        expect(find.text('I’ll bring two'), findsOneWidget);
+        expect(find.text('Body of Dinner.'), findsNothing);
+        expect(backend.pages['server'], contains(_dinner));
+
+        await leave(tester);
+        await discardTyped(tester);
+        await tester.pumpAndSettle();
+        expect(find.byType(EventPopover), findsNothing);
+        expect(backend.threadOps, isEmpty);
+        expect(find.text('Body of Dinner.'), how == 'Open page' ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Moved Dinner to the Bin.'),
+          how == 'Delete' ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+  });
+
   testWidgets('a member who can only view reads the comments but can’t reply or delete', (
     tester,
   ) async {

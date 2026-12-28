@@ -40,6 +40,9 @@ KeyEventResult editorKey(EditorController editor, LineHandle handle, KeyEvent ev
       case LogicalKeyboardKey.escape:
         editor.closeMenu();
         return KeyEventResult.handled;
+      // Would leave the menu open behind the focus.
+      case LogicalKeyboardKey.f6:
+        return KeyEventResult.handled;
     }
   }
 
@@ -257,6 +260,9 @@ KeyEventResult blocksKey(EditorController editor, KeyEvent event) {
     case LogicalKeyboardKey.keyC when command:
       editor.copyBlocks();
     case final key when _modifiers.contains(key):
+      return KeyEventResult.ignored;
+    // To the window's next area.
+    case LogicalKeyboardKey.f6:
       return KeyEventResult.ignored;
     default:
       editor.clearBlocks();

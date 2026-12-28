@@ -1060,6 +1060,8 @@ class FakeBackend implements Backend {
 
   // Device codes made, one per Add a device.
   var deviceCodes = 0;
+  // When they run out, in Unix seconds.
+  var deviceCodeEnds = 1765181400;
 
   @override
   Future<NewDeviceCode> addDevice() async {
@@ -1070,7 +1072,7 @@ class FakeBackend implements Backend {
       link: 'cortexmd://join?server=${Uri.encodeComponent(server)}&code=$code&device=1',
       code: code,
       server: server,
-      expiresAt: 1765181400,
+      expiresAt: deviceCodeEnds,
     );
   }
 
@@ -1842,10 +1844,10 @@ class FakeBackend implements Backend {
   Future<ChangeDiff> spaceChangeDiff(String path, String commit) async {
     await changeDiffGate?.future;
     if (changeDiffFailures.isNotEmpty) throw changeDiffFailures.removeAt(0);
-    return _diff;
+    return changeDiff;
   }
 
-  static const _diff = ChangeDiff(
+  var changeDiff = const ChangeDiff(
     made: false,
     deleted: false,
     hunks: [

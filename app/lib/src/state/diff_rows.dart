@@ -47,24 +47,62 @@ class LineSpan {
   int get hashCode => Object.hash(path, side, from, to);
 }
 
-// A line comment written for the review that isn't sent yet.
-class PendingComment {
-  const PendingComment(this.id, this.span, this.body);
+// The lines `span` covers, or null when the diff doesn't show them all.
+String? codeAt(List<DiffFile> files, LineSpan span) {
+  final lines = [for (final (_, text) in _linesAt(files, span)) text];
+  return lines.length == span.to - span.from + 1 ? lines.join('\n') : null;
+}
 
-  final int id;
+// How many lines on each side tell a repeated line, such as `}`, from its twins.
+const _aroundLines = 3;
+
+// The lines `span` covers and those next to them, each with its place from the first; null when
+// the diff doesn't show all it covers.
+String? aroundAt(List<DiffFile> files, LineSpan span) => codeAt(files, span) == null
+    ? null
+    : [
+        for (final (number, text) in _linesAt(files, span, _aroundLines))
+          '${number - span.from} $text',
+      ].join('\n');
+
+// The numbers and words of `span`'s lines, with up to `more` on each side.
+List<(int, String)> _linesAt(List<DiffFile> files, LineSpan span, [int more = 0]) => [
+  for (final file in files)
+    if (file.path == span.path)
+      for (final hunk in file.hunks)
+        for (final line in hunk.lines)
+          if ((span.side == sideLeft ? line.old : line.new_) case final number?
+              when number >= span.from - more && number <= span.to + more)
+            (number, line.text),
+];
+
+// A line comment written for the review that isn't sent yet; `code` the lines it was written on,
+// `around` those with the ones next to them.
+class PendingComment {
+  const PendingComment(this.id, this.span, this.body, [this.code = '', this.around = '']);
+
+  final String id;
   final LineSpan span;
   final String body;
+  final String code;
+  final String around;
 }
 
 // What goes in among the lines: comments already on the pull request, those waiting for the
-// review, and the span a new comment is being written for.
+// review, those whose lines are gone, and the span a new comment is being written for.
 class DiffNotes {
-  const DiffNotes({this.comments = const [], this.pending = const [], this.composer});
+  const DiffNotes({
+    this.comments = const [],
+    this.pending = const [],
+    this.unplaced = const [],
+    this.composer,
+  });
 
   static const none = DiffNotes();
 
   final List<LineComment> comments;
   final List<PendingComment> pending;
+  final List<PendingComment> unplaced;
   final LineSpan? composer;
 }
 
@@ -127,6 +165,13 @@ class PendingItem extends DiffItem {
   final PendingComment pending;
 }
 
+// A comment whose lines the diff no longer has, over the files.
+class UnplacedItem extends DiffItem {
+  UnplacedItem(this.comment) : super('unplaced:${comment.id}');
+
+  final PendingComment comment;
+}
+
 class ComposerItem extends DiffItem {
   ComposerItem(this.span) : super('composer:${span.path}:${span.side}:${span.from}:${span.to}');
 
@@ -160,7 +205,7 @@ List<DiffItem> diffItems(List<DiffFile> files, Set<String> loaded, DiffNotes not
   }
   final composer = notes.composer;
 
-  final items = <DiffItem>[];
+  final items = <DiffItem>[for (final each in notes.unplaced) UnplacedItem(each)];
   void notesAt(String path, String side, int? line) {
     if (line == null) return;
     final anchor = _anchor(path, side, line);

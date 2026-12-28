@@ -328,7 +328,8 @@ void main() {
       final (pull, sha, sent) = fake.github.singleComments.single;
       expect(
         (pull, sha, sent.line, sent.side, sent.body),
-        (_pull, 'abc123', 12, 'RIGHT', 'Just this.'),
+        // The head as the diff was read, not as the page last knew it.
+        (_pull, 'f00dfeed1234', 12, 'RIGHT', 'Just this.'),
       );
       expect(fake.github.reviews, isEmpty);
       expect(find.text('Just this.'), findsOneWidget);
@@ -343,6 +344,9 @@ void main() {
       await tester.tap(
         find.descendant(of: find.byType(PendingCard), matching: find.byIcon(Icons.close)),
       );
+      await tester.pumpAndSettle();
+      expect(find.text('Discard this comment?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(LabelButton, 'Discard'));
       await tester.pumpAndSettle();
       expect(find.text('Pending'), findsNothing);
       expect(find.text('Never mind.'), findsNothing);

@@ -33,6 +33,15 @@ void testDesktop(String name, WidgetTesterCallback body) =>
 // The workspace the pumped shell shows.
 Workspace shellWorkspace(WidgetTester tester) => tester.widget<Shell>(find.byType(Shell)).workspace;
 
+// Answers the question asked before typed words are lost with Discard. Not settled, as a save
+// under it may still spin.
+Future<void> discardTyped(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  expect(find.text('Discard what you typed?'), findsOneWidget);
+  await tester.tap(find.text('Discard'));
+}
+
 // Builds per widget type while counting.
 class BuildCounts {
   final _counts = <Type, int>{};

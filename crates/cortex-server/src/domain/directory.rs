@@ -578,6 +578,11 @@ impl Directory {
         }
     }
 
+    // When `user` joined the space, in unix seconds; `None` for anyone not in it now.
+    pub fn joined(&self, user: &UserRow, vault_id: &str) -> DirectoryResult<Option<i64>> {
+        Ok(spaces::joined(self.db().conn(), vault_id, user.id)?)
+    }
+
     // Whom a hosted vault's outside edits and unattributed commits count as: a personal
     // vault's user, or a space's owner. Deleted spaces have none.
     pub fn vault_owner(&self, vault_id: &str) -> DirectoryResult<UserRow> {

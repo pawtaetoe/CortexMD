@@ -4,6 +4,7 @@
 // typed in the page first, so the files it reads or moves hold it.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../core/backend.dart';
@@ -184,6 +185,8 @@ extension PageActions on Workspace {
   Future<void> binPage(String path) async {
     final title = pageName(path);
     if (!await savedFirst(path)) return;
+    // Asked first, as the server can't tell once the page is gone.
+    final losing = _binLoses(path);
     try {
       await backend.binPage(path);
     } on Object catch (error) {
@@ -205,10 +208,31 @@ extension PageActions on Workspace {
     ];
     await refreshTrees();
     notices.say(
-      'Moved $title to the Bin.',
+      ['Moved $title to the Bin.', ?await losing].join(' '),
       actionLabel: 'Undo',
       action: () => _unbin(path, title, putBack),
     );
+  }
+
+  // Who else loses the page at `path` in the Bin; null for no one, or when the server can't
+  // say in time.
+  Future<String?> _binLoses(String path) async {
+    final side = sideOf(path);
+    if (side.startsWith('shared:')) return 'Everyone it is shared with can no longer open it.';
+    if (side.startsWith('space:')) {
+      final space = spaceOf(side);
+      return space == null || space.members < 2
+          ? null
+          : 'The other members of ${space.name} can no longer open it.';
+    }
+    if (side != 'server') return null;
+    try {
+      final impact = await backend.shareImpact(path, 'local').timeout(const Duration(seconds: 2));
+      return binWords(impact);
+    } on Object catch (error) {
+      debugPrint('Couldn’t read who loses the page: ${failureWords(error)}');
+      return null;
+    }
   }
 
   // Restores the page and the choices the device kept for it.

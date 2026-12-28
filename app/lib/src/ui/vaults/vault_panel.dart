@@ -93,7 +93,7 @@ class _VaultPanelState extends State<VaultPanel> {
     try {
       await widget.workspace.switchVault(open);
       // The window started over on the vault now open.
-      if (mounted && panelOpen(context)) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) closePanel<void>(context);
     } on Object catch (error) {
       if (!mounted || !panelOpen(context)) {
         widget.workspace.notices.error('Couldn’t open “$name”. ${failureWords(error)}');

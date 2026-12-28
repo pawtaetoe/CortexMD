@@ -1,7 +1,7 @@
 // Shared spaces (docs/06 §2, §6, §8): `POST /api/v1/spaces`, and on `/vaults/{vault_id}`
 // the owner's rename, agent access, archive, delete, transfer and repository links, plus
-// presence and Recent Changes for any member, the owner's with deleted pages too. Recent
-// Changes also serve the user's own vault and, filtered to the caller's visible set, a share
+// presence and Recent Changes for any member, the owner's with deleted pages' history too.
+// Recent Changes also serve the user's own vault and, filtered to the caller's visible set, a share
 // root. New routes speak camelCase.
 
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use vault_core::{ErrorCode, VaultPath, VaultService};
 
 use crate::domain::directory::{DeviceSession, Role};
 use crate::domain::git::is_commit_id;
-use crate::domain::history;
+use crate::domain::history::{self, VisibleFiles};
 use crate::domain::shares::is_share_root;
 use crate::http::share_root;
 use crate::http::sync::on_vault;
@@ -64,6 +64,9 @@ pub struct Heartbeat {
 pub struct ChangesQuery {
     before: Option<String>,
     under: Option<String>,
+    // List deletions to a member too. Apps up to 0.5.1 don't ask, as they'd call one a new page.
+    #[serde(default)]
+    deletions: bool,
 }
 
 #[derive(Serialize)]
@@ -203,21 +206,49 @@ pub async fn presence(
 }
 
 // The files whose changes a space's member sees, each shown at its own path: those there now
-// and not new at their path since the last Git commit.
-async fn present_files(service: &VaultService) -> Result<HashMap<String, String>, ApiError> {
-    on_vault(service, |vault| {
+// and not new at their path since the last Git commit, and the pages deleted after `joined`.
+async fn visible_files(
+    service: &VaultService,
+    joined: Option<i64>,
+) -> Result<VisibleFiles, ApiError> {
+    on_vault(service, move |vault| {
         let remade = vault.uncommitted_deletions()?;
         let files = vault.sync_manifest(0, None)?.entries;
-        Ok(files
+        let present = files
             .into_iter()
             .filter(|file| !file.deleted && !remade.contains(&file.path))
             .map(|file| (file.path.clone(), file.path))
-            .collect())
+            .collect();
+        let mut departures = HashMap::new();
+        if let Some(joined) = joined {
+            departures = vault.departures()?;
+            departures.retain(|path, _| VaultPath::parse(path).is_ok_and(|path| path.is_note()));
+            for left in departures.values_mut().flatten() {
+                // One in the second they joined may have come first.
+                left.deleted &= left.at > joined;
+            }
+        }
+        Ok(VisibleFiles {
+            present,
+            departures,
+        })
     })
     .await
 }
 
-// The vault's owner sees every change; anyone else none from before a file was last missing.
+// When the session's user joined the space, if they are still in it.
+async fn joined(
+    state: &AppState,
+    session: &DeviceSession,
+    vault_id: &str,
+) -> Result<Option<i64>, ApiError> {
+    let directory = Arc::clone(&state.directory);
+    let (user, vault_id) = (session.user.clone(), vault_id.to_owned());
+    blocking(move || Ok(directory.joined(&user, &vault_id)?)).await
+}
+
+// The vault's owner sees every change; anyone else none from before a file was last missing,
+// but, if asked for, that a page they could see was deleted.
 pub async fn changes(
     State(state): State<AppState>,
     Extension(session): Extension<DeviceSession>,
@@ -240,19 +271,25 @@ pub async fn changes(
         true => share_root::changes(&state, &session.user, &vault_id, under, query.before).await?,
         false => {
             let (vault, access) = accessible(&state, &session, &vault_id).await?;
-            let present = match access.role {
+            let visible = match access.role {
                 Role::Owner => None,
-                Role::Editor | Role::Viewer => Some(present_files(&vault.service).await?),
+                Role::Editor | Role::Viewer => {
+                    let joined = match query.deletions {
+                        true => joined(&state, &session, &vault_id).await?,
+                        false => None,
+                    };
+                    Some(visible_files(&vault.service, joined).await?)
+                }
             };
             let (git, root) = (Arc::clone(&state.git), vault.root.clone());
             blocking(move || {
                 let under = under.as_ref().map(history::page_and_below);
                 let under = under.unwrap_or_default();
                 let before = query.before;
-                Ok(match present {
+                Ok(match visible {
                     None => history::recent_changes(&git, &root, before.as_deref(), &under)?,
-                    Some(present) => {
-                        history::changes_since_missing(&git, &root, before, &under, &present)?
+                    Some(visible) => {
+                        history::changes_since_missing(&git, &root, before, &under, &visible)?
                     }
                 })
             })

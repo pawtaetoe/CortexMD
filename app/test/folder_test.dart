@@ -12,6 +12,8 @@ import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_list.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
+import 'package:cortexmd/src/ui/page/property_fields.dart' show StatusChip;
 import 'package:cortexmd/src/ui/folder/folder_view.dart';
 import 'package:cortexmd/src/ui/folder/view_tabs.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -52,6 +54,21 @@ Future<void> _showAs(WidgetTester tester, String view) async {
 }
 
 void main() {
+  // The gallery's cards show their properties as the list's lines do.
+  for (final view in ['table', 'list', 'kanban']) {
+    testWidgets('a status has its colours in the $view', (tester) async {
+      await pumpShell(tester, backend: _projects());
+      await _showAs(tester, view);
+      final chip = find.widgetWithText(StatusChip, 'Active');
+      expect(chip, findsWidgets);
+      final words = tester.widget<Text>(
+        find.descendant(of: chip.first, matching: find.text('Active')),
+      );
+      final palette = Palette.of(tester.element(chip.first));
+      expect(words.style!.color, palette.tones.blue.ink);
+    });
+  }
+
   group('folder rows', () {
     test('columns lead with the keys the property bar knows, then the rest by name', () {
       final rows = [

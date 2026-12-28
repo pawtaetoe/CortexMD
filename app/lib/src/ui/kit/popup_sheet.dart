@@ -7,11 +7,16 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
   final navigator = Navigator.of(context);
   final localizations = MaterialLocalizations.of(context);
   final reduced = Motion.reduced(context);
+  final guard = GlobalKey<_TypedGuardState>();
   return _returningFocus(
     () => navigator.push(
       _SheetRoute<T>(
+        guard: guard,
         // The notices rise above the sheet, so they never cover its buttons.
-        builder: (context) => NoticeRoom(child: builder(context)),
+        builder: (context) => _TypedGuard(
+          key: guard,
+          child: NoticeRoom(child: Builder(builder: builder)),
+        ),
         capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
         isScrollControlled: true,
         barrierLabel: localizations.scrimLabel,
@@ -33,6 +38,7 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
 
 class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
   _SheetRoute({
+    required this.guard,
     required super.builder,
     super.capturedThemes,
     required super.isScrollControlled,
@@ -44,6 +50,22 @@ class _SheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.transitionAnimationController,
     super.sheetAnimationStyle,
   });
+
+  final GlobalKey<_TypedGuardState> guard;
+
+  // Dragged down, a sheet pops without asking as Back does, partly closed by then. One with
+  // typed words rises again under the question.
+  @override
+  bool didPop(T? result) {
+    final typing = guard.currentState;
+    if (controller!.value < 1 && (typing?.holdsTyped ?? false)) {
+      controller!.forward();
+      // The navigator takes no new route until this pop is over.
+      scheduleMicrotask(typing!.close);
+      return false;
+    }
+    return super.didPop(result);
+  }
 
   @override
   AnimationController createAnimationController() {

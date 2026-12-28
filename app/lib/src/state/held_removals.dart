@@ -2,14 +2,36 @@
 // app-core's `held-removals` event says, and its words.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 // What waits on one side:
 // - `name`: the space's or shared page's, when all of it is `gone` from the server.
 // - `pages`, `files`: how many pages and other files the server no longer has.
 // - `older`: how many pages the server has only in an older version.
-typedef HeldRemovals = ({String side, String? name, int pages, int files, int older, bool gone});
+// - `list`: every one of them.
+typedef HeldRemovals = ({
+  String side,
+  String? name,
+  int pages,
+  int files,
+  int older,
+  bool gone,
+  List<HeldFile> list,
+});
+
+// A file that waits; `older` when the server has an older version of it.
+typedef HeldFile = ({String path, bool older});
 
 extension HeldWords on HeldRemovals {
   int get count => pages + files + older;
+
+  // Whether `other` asks the same. Not `==`, which takes two lists of the same files as different.
+  bool asksAs(HeldRemovals other) =>
+      side == other.side &&
+      name == other.name &&
+      gone == other.gone &&
+      count == other.count &&
+      listEquals(list, other.list);
 
   // `place` is the side's name in the sidebar; a `guest` has no Synced pages of their own.
   String title(String place) => switch (gone) {
@@ -60,7 +82,8 @@ extension HeldWords on HeldRemovals {
   };
 }
 
-// The event's `{ side, name, pages, files, older, gone }`; null when it can't be read.
+// The event's `{ side, name, pages, files, older, gone, list: [{ path, older }] }`; null when it
+// can't be read.
 HeldRemovals? heldFrom(String payload) => switch (jsonDecode(payload)) {
   {
     'side': final String side,
@@ -69,8 +92,21 @@ HeldRemovals? heldFrom(String payload) => switch (jsonDecode(payload)) {
     'files': final int files,
     'older': final int older,
     'gone': final bool gone,
+    'list': final List<dynamic> list,
   } =>
-    (side: side, name: name, pages: pages, files: files, older: older, gone: gone),
+    (
+      side: side,
+      name: name,
+      pages: pages,
+      files: files,
+      older: older,
+      gone: gone,
+      list: [
+        for (final file in list)
+          if (file case {'path': final String path, 'older': final bool older})
+            (path: path, older: older),
+      ],
+    ),
   _ => null,
 };
 

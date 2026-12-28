@@ -110,6 +110,44 @@ void main() {
     });
   }
 
+  testWidgets('the question stands in for the dialog and dims the window no further', (
+    tester,
+  ) async {
+    double shown() => tester
+        .widget<FadeTransition>(
+          find.ancestor(of: _form, matching: find.byType(FadeTransition)).first,
+        )
+        .opacity
+        .value;
+    // The barriers that paint: the page's own and a popup's clear one don't.
+    int dimmed() => tester
+        .widgetList<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier))
+        .where((barrier) => (barrier.color.value?.a ?? 0) > 0)
+        .length;
+
+    await _open(tester);
+    await tester.enterText(find.byType(TextField), 'After');
+    expect((shown(), dimmed()), (1, 1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text(_question), findsOneWidget);
+    expect((shown(), dimmed()), (0, 1));
+
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect((shown(), dimmed()), (1, 1));
+
+    // Discarded, it doesn't show again on its way out.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(shown(), 0);
+    await tester.pumpAndSettle();
+    expect(_form, findsNothing);
+  });
+
   for (final words in ['', '  ', 'Before']) {
     testWidgets('words left as "$words" are not asked about', (tester) async {
       await _open(tester);

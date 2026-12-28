@@ -60,6 +60,20 @@ Future<Notices> _pumpHosted(
 }
 
 void main() {
+  testWidgets('an action under the words lines up with them', (tester) async {
+    final notices = await _pump(tester, size: const Size(390, 844));
+    const words = 'Moved Roadmap to the Bin. Grace Hopper can no longer open it.';
+    notices.say(words, actionLabel: 'Undo', action: () async {});
+    await tester.pumpAndSettle();
+    final said = tester.getRect(find.text(words));
+    final undo = tester.getRect(find.text('Undo'));
+    expect(undo.top, greaterThanOrEqualTo(said.bottom));
+    expect(undo.left, said.left);
+    // Past its time on screen.
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+  });
+
   group('over a dialog', () {
     testWidgets('an Undo raised inside it can be tapped, and the dialog keeps its focus', (
       tester,

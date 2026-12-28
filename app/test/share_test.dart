@@ -1141,10 +1141,9 @@ void main() {
   testWidgets('a page shared with the user says how to leave the share', (tester) async {
     await pumpShell(tester, backend: FakeBackend(paired: true));
     final context = tester.element(find.byType(TabStrip));
-    List<String> notes(String path) => [
-      for (final item in pageMenu(context, shellWorkspace(tester), path))
-        if (item is MenuNote) ...item.lines,
-    ];
+    // Among the quiet lines that end the menu.
+    List<String> notes(String path) =>
+        (pageMenu(context, shellWorkspace(tester), path).last! as MenuNote).lines;
     const words = 'To leave this share, ask its owner to remove you.';
     expect(notes('shared:acme:acme.md'), contains(words));
     expect(notes('server:Roadmap.md'), isNot(contains(words)));

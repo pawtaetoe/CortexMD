@@ -16,6 +16,7 @@ use crate::sync_runner::{QueuedVault, transport};
 // - `name`: the space's or shared page's, when all of it is `gone` from the server.
 // - `pages`, `files`: how many pages and other files the server no longer has.
 // - `older`: how many pages the server has only in an older version.
+// - `list`: every one of them, for the window to name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HeldRemovals {
     pub side: Side,
@@ -24,6 +25,15 @@ pub struct HeldRemovals {
     pub files: usize,
     pub older: usize,
     pub gone: bool,
+    pub list: Vec<HeldFile>,
+}
+
+// A file that waits, its path with its side's prefix; `older` when the server has an older
+// version of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HeldFile {
+    pub path: String,
+    pub older: bool,
 }
 
 impl HeldRemovals {
@@ -35,6 +45,7 @@ impl HeldRemovals {
             files: 0,
             older: 0,
             gone: false,
+            list: Vec::new(),
         }
     }
 
@@ -43,10 +54,15 @@ impl HeldRemovals {
             held.iter().partition(|held| held.is_older_there());
         let is_page = |held: &&&Held| is_page(&held.path);
         let pages = removed.iter().filter(is_page).count();
+        let list = held.iter().map(|held| HeldFile {
+            path: side.qualify(&held.path),
+            older: held.is_older_there(),
+        });
         Self {
             pages,
             files: removed.len() - pages,
             older: older.len(),
+            list: list.collect(),
             ..Self::none(side)
         }
     }
@@ -58,11 +74,16 @@ impl HeldRemovals {
     // All of the root `name`, no longer on the server, with these files here.
     pub fn whole(side: Side, name: String, files: &[VaultPath]) -> Self {
         let pages = files.iter().filter(|path| path.is_note()).count();
+        let list = files.iter().map(|path| HeldFile {
+            path: side.qualify(path.as_str()),
+            older: false,
+        });
         Self {
             name: Some(name),
             pages,
             files: files.len() - pages,
             gone: true,
+            list: list.collect(),
             ..Self::none(side)
         }
     }

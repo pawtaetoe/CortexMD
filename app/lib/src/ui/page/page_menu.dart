@@ -144,8 +144,6 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     [
       if (workspace.offersShare(path))
         MenuEntry('Share…', () => sharePage(context, workspace, path)),
-      if (isSharedRoot(path))
-        const MenuNote(lines: ['To leave this share, ask its owner to remove you.']),
     ],
     [
       // A personal shortcut, so read-only pages take it too.
@@ -233,10 +231,15 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
         ]),
       ),
     ],
-    // Why it can't change, when it can't, then when it last did and how long it is.
+    // Why it can't change, when it can't, and how to leave a share, then when it last changed
+    // and how long it is.
     [
       MenuNote(
-        lines: [?workspace.readOnlyReason(path), ?_typeLine(workspace, path)],
+        lines: [
+          ?workspace.readOnlyReason(path),
+          if (isSharedRoot(path)) 'To leave this share, ask its owner to remove you.',
+          ?_typeLine(workspace, path),
+        ],
         later: _facts(context, workspace, path),
       ),
     ],

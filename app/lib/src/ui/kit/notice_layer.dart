@@ -290,7 +290,8 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
             child: Container(
               constraints: const BoxConstraints(maxWidth: 520, minWidth: 280),
               margin: const EdgeInsets.only(top: Space.sm),
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.sm, Space.sm),
+              // The words and the action's own padding make up the rest on the left.
+              padding: const EdgeInsets.all(Space.sm),
               decoration: BoxDecoration(
                 color: palette.raised,
                 borderRadius: BorderRadius.circular(Space.radius + 2),
@@ -302,22 +303,27 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (error) ...[
-                      Icon(Icons.error_outline, size: 16, color: palette.error),
-                      const SizedBox(width: Space.sm),
-                    ],
+                    if (error)
+                      Padding(
+                        padding: const EdgeInsets.only(left: Space.sm),
+                        child: Icon(Icons.error_outline, size: 16, color: palette.error),
+                      ),
                     Flexible(
-                      // The action goes under words too long to share a line with it.
+                      // The action goes under words too long to share a line with it, its label
+                      // in line with them.
                       child: Wrap(
                         spacing: Space.md,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            notice.words,
-                            style: TextStyle(
-                              fontSize: Font.ui,
-                              height: 1.4,
-                              color: error ? palette.error : palette.text,
+                          Padding(
+                            padding: const EdgeInsets.only(left: Space.sm),
+                            child: Text(
+                              notice.words,
+                              style: TextStyle(
+                                fontSize: Font.ui,
+                                height: 1.4,
+                                color: error ? palette.error : palette.text,
+                              ),
                             ),
                           ),
                           if (notice.actionLabel case final action?)

@@ -155,11 +155,11 @@ class _Placement {
 const _sheetRise = 0.04;
 
 // A dialog panel in the middle of the window, or a full-screen sheet rising from the
-// bottom on a phone; what it pops with.
-Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
+// bottom on a phone; what it pops with. `dims` is off over a popup that dims already.
+Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder, {bool dims = true}) => _pop<T>(
   context,
   label: 'Close',
-  backdrop: Palette.of(context).backdrop,
+  backdrop: dims ? Palette.of(context).backdrop : Palette.clear,
   transition: (context, animation, _, child) => isPhone(context)
       ? _rise(context, animation, child)
       : PopIn(progress: animation, origin: Alignment.center, child: child),

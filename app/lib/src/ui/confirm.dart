@@ -15,9 +15,12 @@ Future<bool> confirm(
   String cancel = 'Cancel',
   // Off for an action that loses nothing, whose button isn't red then.
   bool destructive = true,
+  // Off over a popup that has dimmed the window already.
+  bool dims = true,
 }) async {
   final sure = await showPanel<bool>(
     context,
+    dims: dims,
     (context) => _ConfirmPanel(
       title: title,
       body: body,
@@ -31,17 +34,24 @@ Future<bool> confirm(
 
 // As `confirm`, between two answers that both change something: true for `action`, false for
 // `keep`, null when put off. Not now takes the focus, as a question sync starts can come while
-// the user types.
+// the user types. `details`, under the body, is what the question is about.
 Future<bool?> choose(
   BuildContext context, {
   required String title,
   required String body,
+  required Widget details,
   required String keep,
   required String action,
 }) => showPanel<bool>(
   context,
-  (context) =>
-      _ConfirmPanel(title: title, body: body, action: action, cancel: 'Not now', keep: keep),
+  (context) => _ConfirmPanel(
+    title: title,
+    body: body,
+    details: details,
+    action: action,
+    cancel: 'Not now',
+    keep: keep,
+  ),
 );
 
 // As `confirm`, for what can't be taken back at all (making a repository public, removing
@@ -157,10 +167,12 @@ class _ConfirmPanel extends StatelessWidget {
     required this.cancel,
     this.tone = ButtonTone.destructive,
     this.keep,
+    this.details,
   });
 
   final String title;
   final String body;
+  final Widget? details;
   final String action;
   final String cancel;
   final ButtonTone tone;
@@ -192,6 +204,7 @@ class _ConfirmPanel extends StatelessWidget {
               body,
               style: TextStyle(fontSize: Font.uiFor(context), height: 1.5, color: palette.muted),
             ),
+            if (details case final details?) ...[const SizedBox(height: Space.md), details],
             const SizedBox(height: Space.xl),
             SizedBox(
               width: double.infinity,

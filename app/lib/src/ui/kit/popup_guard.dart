@@ -17,8 +17,9 @@ void closePanel<T>(BuildContext context, [T? result]) {
 }
 
 // Whether what is typed, and saved nowhere, may go.
-Future<bool> confirmDiscard(BuildContext context) => confirm(
+Future<bool> confirmDiscard(BuildContext context, {bool dims = true}) => confirm(
   context,
+  dims: dims,
   title: 'Discard what you typed?',
   body: 'Anything not saved yet is lost.',
   cancel: 'Keep editing',
@@ -37,16 +38,32 @@ class _TypedGuard extends StatefulWidget {
 
 class _TypedGuardState extends State<_TypedGuard> {
   final _fields = <_TypedTextState>{};
+  // The question stands in for a dialog, whose edges would show around it; the dialog comes
+  // back if it is kept.
+  var _stoodIn = false;
 
   bool get holdsTyped => _fields.any((field) => field.typed);
+
+  // Whether this is a dialog, which has dimmed the window; popovers and sheets are not.
+  bool get _dialog => switch (ModalRoute.of(context)) {
+    final _PopRoute<dynamic> route => route.barrierColor != Palette.clear,
+    _ => false,
+  };
 
   // Whether it closed; a panel already fading out is left alone.
   Future<bool> close() async {
     if (!mounted || !panelOpen(context)) return false;
     if (holdsTyped) {
-      final sure = await confirmDiscard(context);
+      final dialog = _dialog;
+      // A phone's question covers the whole screen, so nothing shows around it.
+      setState(() => _stoodIn = dialog && !isPhone(context));
+      final sure = await confirmDiscard(context, dims: !dialog);
       // Saved and closed meanwhile.
-      if (!sure || !mounted || !panelOpen(context)) return false;
+      if (!mounted || !panelOpen(context)) return false;
+      if (!sure) {
+        setState(() => _stoodIn = false);
+        return false;
+      }
       _fields.clear();
     }
     closePanel<Object?>(context);
@@ -59,7 +76,12 @@ class _TypedGuardState extends State<_TypedGuard> {
     onPopInvokedWithResult: (popped, _) {
       if (!popped) close();
     },
-    child: widget.child,
+    child: AnimatedOpacity(
+      opacity: _stoodIn ? 0 : 1,
+      duration: Motion.overlay,
+      curve: Motion.curve,
+      child: widget.child,
+    ),
   );
 }
 

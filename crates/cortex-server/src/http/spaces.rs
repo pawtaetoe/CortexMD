@@ -206,7 +206,7 @@ pub async fn presence(
 }
 
 // The files whose changes a space's member sees, each shown at its own path: those there now
-// and not new at their path since the last Git commit, and the pages deleted from `joined` on.
+// and not new at their path since the last Git commit, and the pages deleted after `joined`.
 async fn visible_files(
     service: &VaultService,
     joined: Option<i64>,
@@ -219,12 +219,19 @@ async fn visible_files(
             .filter(|file| !file.deleted && !remade.contains(&file.path))
             .map(|file| (file.path.clone(), file.path))
             .collect();
-        let mut deleted = match joined {
-            Some(joined) => vault.deletions_since(joined)?,
-            None => HashMap::new(),
-        };
-        deleted.retain(|path, _| VaultPath::parse(path).is_ok_and(|path| path.is_note()));
-        Ok(VisibleFiles { present, deleted })
+        let mut departures = HashMap::new();
+        if let Some(joined) = joined {
+            departures = vault.departures()?;
+            departures.retain(|path, _| VaultPath::parse(path).is_ok_and(|path| path.is_note()));
+            for left in departures.values_mut().flatten() {
+                // One in the second they joined may have come first.
+                left.deleted &= left.at > joined;
+            }
+        }
+        Ok(VisibleFiles {
+            present,
+            departures,
+        })
     })
     .await
 }

@@ -14,7 +14,7 @@ use crate::notes::path::VaultPath;
 use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::{Base, SyncEffects};
-use crate::sync::log;
+use crate::sync::log::{self, Departure};
 use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
 use crate::vault::{Vault, conflict_copy_bytes, slug_of};
 
@@ -371,10 +371,9 @@ impl Vault {
         log::uncommitted_deletions(self.serving()?.state().conn())
     }
 
-    // Each path deleted from `since` (unix seconds) on, with when it first was, for as long as
-    // the log keeps it; a page only moved isn't one.
-    pub fn deletions_since(&self, since: i64) -> Result<HashMap<String, i64>> {
-        log::deletions_since(self.serving()?.state().conn(), since)
+    // Each path's deletions and moves away, oldest first, for as long as the log keeps them.
+    pub fn departures(&self) -> Result<HashMap<String, Vec<Departure>>> {
+        log::departures(self.serving()?.state().conn())
     }
 
     // Runs `commit` under the write lock with the vault's root and `uncommitted_deletions`,

@@ -1051,13 +1051,18 @@ async fn team() -> Team {
         let member = json!({ "user": user, "role": role });
         add_member(&server, &owner, &vault_id, member).await;
     }
-    Team {
+    let team = Team {
         editor: server.paired_token("bob", "Phone").await,
         viewer: server.paired_token("vera", "Phone").await,
         server,
         vault_id,
         owner,
+    };
+    // Long enough ago to be in the space before anything a test deletes.
+    for user in ["bob", "vera"] {
+        team.joined_at(user, 0);
     }
+    team
 }
 
 impl Team {
@@ -1374,6 +1379,165 @@ async fn a_page_only_moved_is_not_shown_as_deleted_to_members() {
     assert_eq!(paths, ["moved.md"]);
 }
 
+fn human() -> Actor {
+    Actor::new(ADMIN, ActorKind::Human)
+}
+
+// Commits and logged deletions are told apart by the second.
+async fn next_second() {
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+}
+
+fn paths(listed: &[Value]) -> Vec<&str> {
+    listed
+        .iter()
+        .map(|change| change["path"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_move_after_a_deletion_at_the_same_path_is_not_shown_as_another() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    team.binned(PLAN).await;
+    let deletion = team.listed(&team.owner, "").await[0].clone();
+    next_second().await;
+    team.committed(PLAN, "# Again\n").await;
+    team.run(|vault| {
+        let (from, to) = (VaultPath::parse(PLAN), VaultPath::parse("moved.md"));
+        vault.sync_move(&from.unwrap(), &to.unwrap(), &human())
+    })
+    .await
+    .unwrap();
+    team.commit().await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(paths(&listed), ["moved.md", PLAN]);
+    assert_eq!(listed[1], deletion);
+}
+
+#[tokio::test]
+async fn a_deletion_shows_though_a_move_from_its_path_came_in_the_same_second() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    team.run(|vault| {
+        let page = VaultPath::parse(PLAN).unwrap();
+        let away = VaultPath::parse("moved.md").unwrap();
+        vault.sync_move(&page, &away, &human()).unwrap();
+        let rev = vault.save(&page, b"# Again\n", None, &human()).unwrap();
+        vault.bin_page(&page, &rev, &human()).unwrap();
+    })
+    .await;
+    next_second().await;
+    team.commit().await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(paths(&listed), ["moved.md", PLAN]);
+}
+
+#[tokio::test]
+async fn new_capitals_in_an_accented_folder_are_not_shown_as_deletions() {
+    let team = team().await;
+    team.run(|vault| {
+        for page in ["école.md", "école/été.md"] {
+            let page = VaultPath::parse(page).unwrap();
+            vault.save(&page, b"text\n", None, &human()).unwrap();
+        }
+    })
+    .await;
+    team.commit().await;
+    // As apps up to 0.5.1 rename in case; the folder then follows its page.
+    team.delete("école.md").await;
+    team.push_as_editor("École.md", "text\n").await;
+    team.commit().await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    let listed = paths(&listed);
+    assert!(listed.contains(&"École/été.md"), "{listed:?}");
+    // The old spelling would be there only as deleted.
+    assert!(!listed.contains(&"école/été.md"), "{listed:?}");
+}
+
+// More files than a page of Recent Changes holds, each sorted before `PLAN`.
+fn many(folder: &str, suffix: &str) -> Vec<VaultPath> {
+    let path = |at| VaultPath::parse(&format!("{folder}/{at:02}{suffix}")).unwrap();
+    (0..55).map(path).collect()
+}
+
+impl Team {
+    async fn write_all(&self, paths: Vec<VaultPath>) {
+        self.run(move |vault| {
+            for path in &paths {
+                vault.sync_push(path, b"text\n", None, &human()).unwrap();
+            }
+        })
+        .await;
+        self.commit().await;
+    }
+
+    async fn delete_all(&self, paths: Vec<VaultPath>) {
+        self.run(move |vault| {
+            for path in &paths {
+                let rev = RevHash::of(b"text\n");
+                vault.sync_delete(path, &rev, &human()).unwrap();
+            }
+        })
+        .await;
+        self.commit().await;
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_shows_past_a_page_of_attachments_deleted_with_it() {
+    let team = team().await;
+    let mut files = many(".attachments", ".png");
+    files.push(VaultPath::parse(PLAN).unwrap());
+    team.write_all(files.clone()).await;
+    team.delete_all(files).await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(paths(&listed), [PLAN]);
+}
+
+#[tokio::test]
+async fn a_page_shows_past_a_page_of_earlier_ones_made_with_it() {
+    let team = team().await;
+    let remade = many("notes", ".md");
+    let mut files = remade.clone();
+    files.push(VaultPath::parse(PLAN).unwrap());
+    team.write_all(files).await;
+    team.delete_all(remade.clone()).await;
+    team.write_all(remade).await;
+
+    let newest = team.listed(&team.viewer, "").await;
+    assert_eq!(newest.len(), 50);
+    let older = format!("?before={}", newest[0]["commit"].as_str().unwrap());
+    let listed = team.listed(&team.viewer, &older).await;
+    assert_eq!(paths(&listed), [PLAN]);
+}
+
+#[tokio::test]
+async fn a_member_who_joins_right_after_a_deletion_never_sees_it() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let page = VaultPath::parse(PLAN).unwrap();
+    let rev = RevHash::of(SECRET_NOTE.as_bytes());
+    team.run(move |vault| vault.sync_delete(&page, &rev, &human()))
+        .await
+        .unwrap();
+    let member = json!({ "user": "sam", "role": "editor" });
+    add_member(&team.server, &team.owner, &team.vault_id, member).await;
+    let late = team.server.paired_token("sam", "Phone").await;
+    team.commit().await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(paths(&listed), [PLAN]);
+    for query in ["", "?deletions=true", "?deletions=true&under=plan.md"] {
+        let listed = team.listed(&late, query).await;
+        assert_eq!(paths(&listed), [""; 0], "{query}");
+    }
+}
+
 #[tokio::test]
 async fn only_who_was_in_the_space_at_a_deletion_sees_it() {
     let team = team().await;
@@ -1382,17 +1546,19 @@ async fn only_who_was_in_the_space_at_a_deletion_sees_it() {
     team.binned(PLAN).await;
     let deletion = team.listed(&team.owner, "").await[0].clone();
     // The deletion is logged at or before its commit.
-    let logged = team.run(|vault| vault.deletions_since(0).unwrap()[PLAN]);
+    let logged = team.run(|vault| vault.departures().unwrap()[PLAN][0].at);
     let logged = logged.await;
     assert!(logged <= deletion["at"].as_i64().unwrap());
 
-    team.joined_at("vera", logged);
+    team.joined_at("vera", logged - 1);
     let seen = team.listed(&team.viewer, "?deletions=true").await;
     assert_eq!(seen, [deletion]);
-    // Joined after the deletion, even if before Git recorded it.
-    team.joined_at("vera", logged + 1);
-    let seen = team.listed(&team.viewer, "?deletions=true").await;
-    assert_eq!(seen, [json!(null); 0]);
+    // Joined with or after the deletion, even if before Git recorded it.
+    for at in [logged, logged + 1] {
+        team.joined_at("vera", at);
+        let seen = team.listed(&team.viewer, "?deletions=true").await;
+        assert_eq!(seen, [json!(null); 0]);
+    }
 
     let uri = format!("{VAULTS}/{}/changes?deletions=true", team.vault_id);
     let refused = team.server.get(&uri, Some(&stranger)).await;

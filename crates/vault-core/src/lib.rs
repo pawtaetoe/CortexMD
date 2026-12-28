@@ -69,6 +69,7 @@ pub use sync::client::{
 pub use sync::client_state::{is_copy_of, unconfirmed_files, unsent_files};
 pub use sync::direct::DirectTransport;
 pub use sync::effects::Base;
+pub use sync::log::Departure;
 pub use sync::protocol::{
     BASE_HASH_HEADER, CONTENT_SHA256_HEADER, MIN_CLIENT_VERSION, Manifest, ManifestEntry,
     ManifestMove, MoveRequest, PushReply, Pushed, RemoteFile, SEQ_HEADER, SYNC_VERSION,

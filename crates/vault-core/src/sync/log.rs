@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::error::Result;
+use crate::notes::path::fold;
 use crate::store::hash::RevHash;
 use crate::sync::effects::{Base, Logged};
 use crate::sync::protocol::{ManifestEntry, ManifestMove};
@@ -156,23 +157,45 @@ pub(crate) fn uncommitted_deletions(conn: &Connection) -> Result<HashSet<String>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-// Each path deleted from `since` on, with when it first was. Not deletions:
-// - A move, logged with the path it came from.
-// - A change of capitals, logged just after the path's new spelling.
-pub(crate) fn deletions_since(conn: &Connection, since: i64) -> Result<HashMap<String, i64>> {
+// A path's file gone from it, at `at` in unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Departure {
+    pub at: i64,
+    // Known to be a deletion, not a move or a change of capitals.
+    pub deleted: bool,
+}
+
+// Each path's departures, oldest first. The row just before one tells what it was:
+// - A move: the new path, naming this one.
+// - A change of capitals: the new spelling.
+// - Unknown, once that row is pruned.
+pub(crate) fn departures(conn: &Connection) -> Result<HashMap<String, Vec<Departure>>> {
     let mut statement = conn.prepare(
-        "SELECT c.path, MIN(c.committed_at) FROM changes c
-         WHERE c.deleted = 1 AND c.committed_at >= ?1
-           AND (c.path, c.committed_at) NOT IN (
-               SELECT renamed_from, committed_at FROM changes WHERE renamed_from IS NOT NULL)
-           AND NOT EXISTS (
-               SELECT 1 FROM changes n
-               WHERE n.seq = c.seq - 1 AND n.deleted = 0
-                 AND n.path <> c.path AND lower(n.path) = lower(c.path))
-         GROUP BY c.path",
+        "SELECT c.path, c.committed_at, p.path, p.deleted, p.renamed_from
+         FROM changes c LEFT JOIN changes p ON p.seq = c.seq - 1
+         WHERE c.deleted = 1
+         ORDER BY c.seq",
     )?;
-    let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut rows = statement.query([])?;
+    let mut departures: HashMap<String, Vec<Departure>> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let path: String = row.get(0)?;
+        let deleted = match row.get::<_, Option<String>>(2)? {
+            Some(previous) => {
+                let renamed_from: Option<String> = row.get(4)?;
+                let respelled =
+                    !row.get::<_, bool>(3)? && previous != path && fold(&previous) == fold(&path);
+                renamed_from.as_ref() != Some(&path) && !respelled
+            }
+            None => false,
+        };
+        let at = row.get(1)?;
+        departures
+            .entry(path)
+            .or_default()
+            .push(Departure { at, deleted });
+    }
+    Ok(departures)
 }
 
 pub(crate) fn set_committed_through(conn: &Connection, seq: i64) -> Result<()> {
@@ -451,21 +474,52 @@ mod tests {
     }
 
     #[test]
-    fn deletions_since_a_time_leave_out_earlier_ones_and_live_pages() {
+    fn a_paths_deletions_are_each_listed_oldest_first() {
         let (_dir, db) = logged(&[
-            ("before.md", Some("text"), 10),
-            ("at.md", Some("text"), 10),
+            ("once.md", Some("text"), 10),
             ("twice.md", Some("text"), 10),
             ("live.md", Some("text"), 10),
-            ("before.md", None, 19),
-            ("at.md", None, 20),
+            ("once.md", None, 20),
             ("twice.md", None, 21),
             ("twice.md", Some("again"), 22),
             ("twice.md", None, 23),
         ]);
 
-        let expected = HashMap::from([("at.md".to_owned(), 20), ("twice.md".to_owned(), 21)]);
-        assert_eq!(deletions_since(db.conn(), 20).unwrap(), expected);
+        let deleted = |at| Departure { at, deleted: true };
+        let expected = HashMap::from([
+            ("once.md".to_owned(), vec![deleted(20)]),
+            ("twice.md".to_owned(), vec![deleted(21), deleted(23)]),
+        ]);
+        assert_eq!(departures(db.conn()).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_departure_whose_row_before_was_pruned_is_not_called_a_deletion() {
+        let (_dir, mut db) = logged(&[("old.md", Some("text"), 10)]);
+        let moved = |path: &str, from: Option<&str>, text: Option<&str>| Logged {
+            path: path.to_owned(),
+            hash: text.map(|text| RevHash::of(text.as_bytes())),
+            renamed_from: from.map(str::to_owned),
+        };
+        let tx = db.conn_mut().transaction().unwrap();
+        let rows = [
+            moved("new.md", Some("old.md"), Some("text")),
+            moved("old.md", None, None),
+            moved("new.md", None, Some("edited")),
+        ];
+        append(&tx, &rows, 20).unwrap();
+        // Keeps the departure past retention, but not the move it came of.
+        append(&tx, &[moved("old.md", None, Some("again"))], 200).unwrap();
+        tx.commit().unwrap();
+        prune(db.conn_mut(), 100).unwrap();
+        assert_eq!(seqs(db.conn()), [3, 4, 5]);
+
+        let unknown = Departure {
+            at: 20,
+            deleted: false,
+        };
+        let expected = HashMap::from([("old.md".to_owned(), vec![unknown])]);
+        assert_eq!(departures(db.conn()).unwrap(), expected);
     }
 
     #[test]
@@ -487,8 +541,9 @@ mod tests {
         let rev = vault.read(&path("gone.md")).unwrap().1;
         vault.bin_page(&path("gone.md"), &rev, &actor).unwrap();
 
-        let deleted = vault.deletions_since(0).unwrap();
-        assert_eq!(Vec::from_iter(deleted.keys()), ["gone.md"]);
+        let mut departures = vault.departures().unwrap();
+        departures.retain(|_, of| of.iter().any(|departure| departure.deleted));
+        assert_eq!(Vec::from_iter(departures.keys()), ["gone.md"]);
     }
 
     // Reopens a served vault after `work`, with every change logged long ago.

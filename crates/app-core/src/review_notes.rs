@@ -102,7 +102,7 @@ fn private_file(file: &Path) -> io::Result<File> {
     options.open(file)
 }
 
-// Every file under `folder` with its size and last change.
+// Every file under `folder` with its size and last change, without those that go meanwhile.
 fn files_under(folder: &Path, found: &mut Vec<(PathBuf, u64, SystemTime)>) -> io::Result<()> {
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -110,7 +110,10 @@ fn files_under(folder: &Path, found: &mut Vec<(PathBuf, u64, SystemTime)>) -> io
     };
     for entry in entries {
         let entry = entry?;
-        let about = entry.metadata()?;
+        let about = match entry.metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            about => about?,
+        };
         if about.is_dir() {
             files_under(&entry.path(), found)?;
         } else {
@@ -244,11 +247,24 @@ impl ReviewNotes {
     }
 
     // A token is given, so notes are kept again, once none of the removed account's are left.
-    pub fn reopen(&self) -> io::Result<()> {
+    // `Err` names what the user has to delete.
+    pub fn reopen(&self) -> Result<(), String> {
         let mut removed = lock(&self.removed);
         if *removed {
-            empty(&self.root)?;
-            gone_is_fine(fs::remove_file(&self.marker))?;
+            empty(&self.root).map_err(|error| {
+                format!(
+                    "Couldn’t delete the removed account’s unsent review comments. Delete what is \
+                     in {}, then save the token again. {error}",
+                    self.root.display()
+                )
+            })?;
+            gone_is_fine(fs::remove_file(&self.marker)).map_err(|error| {
+                format!(
+                    "Couldn’t finish removing the last account. Delete {}, then save the token \
+                     again. {error}",
+                    self.marker.display()
+                )
+            })?;
             *removed = false;
         }
         Ok(())

@@ -85,12 +85,21 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
         await reload();
       } finally {
         // Whatever failed, the account may be another one now.
-        await widget.workspace.githubSettingsChanged(removed: removesAccount);
+        await widget.workspace.githubSettingsChanged(removed: removesAccount && await _tokenGone());
       }
     } on Object catch (error) {
       _tell(part, failureWords(error));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // Not when the credential store refused to forget it, which leaves the token in use.
+  Future<bool> _tokenGone() async {
+    try {
+      return (await _backend.github.settings()).token == 'none';
+    } on Object {
+      return false;
     }
   }
 

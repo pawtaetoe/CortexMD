@@ -115,6 +115,8 @@ class ReviewKeeper {
     try {
       if (_account == null) {
         final now = await _github.reviewNotes(_pull);
+        // None yet when every read before failed.
+        _signIn ??= now.signIn;
         // Another token's account isn't the one that wrote these.
         if (now.signIn == _signIn) _account = now.account;
       }

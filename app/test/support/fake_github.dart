@@ -89,9 +89,13 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<GitHubSettings> removeToken() async {
+    if (removeFailure case final failure?) throw failure;
     token = 'none';
     return _settings;
   }
+
+  // Set to refuse forgetting the token, as a locked credential store does.
+  BridgeError? removeFailure;
 
   // Refuses the next link with these words, as the server does at its cap or on an archived space.
   String? linkFailure;
@@ -986,12 +990,18 @@ class FakeGitHub implements GitHubCalls {
   // Set to hold keeping notes back until it completes.
   Completer<void>? keepGate;
 
+  // Set to refuse reading notes.
+  var notesFail = false;
+
   @override
-  Future<KeptReview> reviewNotes(String pull) async => KeptReview(
-    account: account,
-    signIn: signIn,
-    notes: [...?kept[(account ?? '', pull)]?.values],
-  );
+  Future<KeptReview> reviewNotes(String pull) async {
+    if (notesFail) throw const BridgeError(code: 'INTERNAL', message: 'The disk can’t be read.');
+    return KeptReview(
+      account: account,
+      signIn: signIn,
+      notes: [...?kept[(account ?? '', pull)]?.values],
+    );
+  }
 
   @override
   Future<void> keepReviewNote(String account, String pull, ReviewNote note) async {

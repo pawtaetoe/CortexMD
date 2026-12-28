@@ -243,18 +243,30 @@ class ReviewState {
     );
   }
 
-  // Reads what was kept on this device; without it the review works as a new one.
+  // Reads what was kept on this device; without it the review works as a new one, and the next
+  // load reads again.
   Future<void> _restore() async {
+    // Words typed since a read that failed are kept first, as reading drops what waits.
+    if (!await keeper.flush()) {
+      _restoring = null;
+      return;
+    }
+    final known = keeper.signIn != null;
     try {
-      _take((await keeper.read()).notes);
+      final now = await keeper.read();
+      // Another account's by now.
+      if (known && !now.same) _clear();
+      _take(now.notes);
     } on Object catch (error) {
       keeper.failure.value = failureWords(error);
+      _restoring = null;
     }
   }
 
   void _take(List<ReviewNote> kept) {
-    _held = [...kept.where((note) => note.kind != noteSending)];
-    returned.value = {for (final note in _held) note.id: note.kind};
+    final back = [...kept.where((note) => note.kind != noteSending)];
+    _held = [..._held, ...back];
+    returned.value = {...returned.value, for (final note in back) note.id: note.kind};
     for (final note in kept.where((note) => note.kind == noteSending)) {
       _sendings[note.id] = note.body;
       _unanswered.add(note.id);
@@ -297,6 +309,7 @@ class ReviewState {
       // Whose words these are now can't be told, so they aren't left to be sent.
       gone = true;
       lost |= keeper.forget();
+      _restoring = null;
     }
     if (!gone && keeper.account == before) return null;
     final left = gone && holdsWords ? (account: before, kept: !lost) : null;
@@ -547,11 +560,13 @@ class ReviewState {
     Future<T> Function(int signIn) send,
     void Function(T made) accepted,
   ) async {
-    final (id, signIn) = (newNoteId(), keeper.signIn);
+    final (id, before) = (newNoteId(), keeper.signIn);
     _sendings[id] = what;
     _keep(id, noteSending, _noSpan, what);
     await keeper.flush();
     if (!_sendings.containsKey(id)) return _leftScreen;
+    // Learned by that write, when reading it failed before.
+    final signIn = before ?? keeper.signIn;
     // Without the note, a crash would leave nothing to say that it may have arrived.
     if (signIn == null || keeper.lacks(id)) {
       final why = keeper.failure.value ?? '';

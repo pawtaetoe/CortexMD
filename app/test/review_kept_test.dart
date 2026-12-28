@@ -612,6 +612,115 @@ void main() {
     });
   }
 
+  testWidgets('another account closes Finish review with the last one’s summary', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    await _press(tester, _button('Finish review'));
+    await _type(tester, 'Ada’s summary.');
+    fake.github.changeToken('grace');
+    await workspace.githubSettingsChanged();
+    await tester.pumpAndSettle();
+    expect(_button('Submit review'), findsNothing);
+    expect(_review(workspace).holdsWords, isFalse);
+    expect(fake.github.kept[_key]!.values.single.body, 'Ada’s summary.');
+
+    await _press(tester, _button('Finish review'));
+    expect(find.text('Ada’s summary.'), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    expect(fake.github.kept[('grace', _pull)] ?? {}, isEmpty);
+  });
+
+  testWidgets('a summary changed while it is sent never passes to the next account', (
+    tester,
+  ) async {
+    final (fake, workspace) = await _open(tester);
+    await _press(tester, _button('Finish review'));
+    await _type(tester, 'Ada’s summary.');
+    final gate = fake.github.changeGate = Completer<void>();
+    fake.github.writeFailures['reviewPull'] = _refused;
+    await _tap(tester, _button('Submit review'));
+    fake.github.changeToken('grace');
+    await workspace.githubSettingsChanged();
+    await tester.enterText(find.byType(TextField).last, 'Ada’s summary, longer.');
+    await tester.pump(const Duration(seconds: 1));
+    expect(_review(workspace).holdsWords, isFalse);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(_button('Submit review'), findsNothing);
+    expect([
+      for (final notice in workspace.notices.shown.value) notice.words,
+    ], contains(startsWith('Couldn’t submit your review.')));
+    await tester.pump(const Duration(seconds: 10));
+    expect(fake.github.kept[('grace', _pull)] ?? {}, isEmpty);
+  });
+
+  testWidgets('a failed first read of the notes stops neither sending nor keeping', (tester) async {
+    final (fake, _) = await _open(tester, prepare: (fake) => fake.github.notesFail = true);
+    expect(find.textContaining('The disk can’t be read.'), findsOneWidget);
+    fake.github.notesFail = false;
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Pending words.');
+    await _press(tester, _button('Add to review'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(fake.github.kept[_key]!.values.single.body, 'Pending words.');
+    await _submit(tester);
+    expect(fake.github.reviews.single.$4.single.body, 'Pending words.');
+  });
+
+  testWidgets('an approval without words goes out after a failed first read', (tester) async {
+    final (fake, workspace) = await _open(tester, prepare: (fake) => fake.github.notesFail = true);
+    fake.github.notesFail = false;
+    expect(await _review(workspace).finish('APPROVE'), isNull);
+    expect(fake.github.reviews, hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('the load after a failed first read brings the notes back beside new words', (
+    tester,
+  ) async {
+    final (fake, workspace) = await _open(
+      tester,
+      kept: _device([_note('a1')]),
+      prepare: (fake) => fake.github.notesFail = true,
+    );
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'Half a tho');
+    expect(find.text('Words of a1.'), findsNothing);
+    fake.github.notesFail = false;
+    await _review(workspace).load();
+    await tester.pumpAndSettle();
+    expect(find.text('Words of a1.'), findsOneWidget);
+    expect(find.text('Half a tho'), findsOneWidget);
+    expect(fake.github.kept[_key], hasLength(2));
+  });
+
+  for (final readable in [true, false]) {
+    testWidgets('a token that can’t be removed ${readable ? 'keeps' : 'says it lost'} words the '
+        'device lacks', (tester) async {
+      final (fake, workspace) = await _open(tester, account: null);
+      await _press(tester, _number(2, '11'));
+      await _type(tester, 'Words.');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: GitHubSettingsSection(workspace: workspace)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      fake.github
+        ..removeFailure = _refused
+        ..notesFail = !readable;
+      await _press(tester, _button('Remove…').first);
+      await _press(tester, _button('Remove token'));
+      expect(find.textContaining(_refused.message), findsOneWidget);
+      expect(_review(workspace).holdsWords, readable);
+      final notices = [for (final notice in workspace.notices.shown.value) notice.words];
+      expect(notices.where((words) => words.contains('and are gone')), hasLength(readable ? 0 : 1));
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
   testWidgets('nothing is sent when the device can’t note that it is on its way', (tester) async {
     final (fake, _) = await _open(tester, kept: _device([_note('a1')]));
     fake.github.keepFails = true;

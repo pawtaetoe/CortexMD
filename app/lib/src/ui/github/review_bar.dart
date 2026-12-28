@@ -234,25 +234,41 @@ class _FinishPanel extends StatefulWidget {
 }
 
 class _FinishPanelState extends State<_FinishPanel> {
+  // The words the panel opened with. The review has others once the account changed, or kept
+  // ones came back.
+  late final _summary = widget.review.summary;
   // Kept by the review as it is typed, so closing the panel loses nothing.
-  late final _body = TextEditingController(text: widget.review.summary.words);
+  late final _body = TextEditingController(text: _summary.words);
+  late final _swaps = Listenable.merge([widget.review.notes, widget.review.finishing]);
   var _event = _events.first;
   String? _failure;
+
+  bool get _swapped => widget.review.summary != _summary;
 
   @override
   void initState() {
     super.initState();
-    _body.addListener(() => widget.review.summary.words = _body.text);
+    _body.addListener(() {
+      if (!_swapped) _summary.words = _body.text;
+    });
+    _swaps.addListener(_closeSwapped);
   }
 
   @override
   void dispose() {
+    _swaps.removeListener(_closeSwapped);
     _body.dispose();
     super.dispose();
   }
 
+  // So one account's words never go out as another's. A send on its way ends first, as it says
+  // how it went.
+  void _closeSwapped() {
+    if (_swapped && !widget.review.finishing.value && panelOpen(context)) closePanel<void>(context);
+  }
+
   Future<void> _send() async {
-    if (widget.review.finishing.value) return;
+    if (widget.review.finishing.value || _swapped) return;
     setState(() => _failure = null);
     final failure = await widget.review.finish(_event);
     if (!mounted || !panelOpen(context)) {

@@ -309,18 +309,17 @@ impl GitHubWork {
         }
         {
             let _round = self.round.lock().await;
+            // None for a removed account, which must not come back.
+            let login = self.account();
+            // Before the removal's marker goes and the store has the new token, so no start ever
+            // finds either with the old login.
+            self.change_settings(|settings| settings.login = None)
+                .map_err(|error| format!("Couldn’t save the GitHub settings: {error}"))?;
             let notes = Arc::clone(&self.review_notes);
             self.runtime
                 .spawn_blocking(move || notes.reopen())
                 .await
-                .map_err(|error| error.to_string())?
-                .map_err(|error| {
-                    format!("Couldn’t delete the removed account’s unsent review comments: {error}")
-                })?;
-            // Before the store has the new token, so no start ever finds it with the old login.
-            let login = lock(&self.settings).login.clone();
-            self.change_settings(|settings| settings.login = None)
-                .map_err(|error| format!("Couldn’t save the GitHub settings: {error}"))?;
+                .map_err(|error| error.to_string())??;
             let had_saved = lock(&self.token).saved;
             let kept = replace_kept(&self.runtime, &self.store, &token, had_saved, "GitHub").await;
             let saved = match kept {
@@ -1301,6 +1300,105 @@ mod tests {
         assert_eq!(seen.try_recv().unwrap(), (None, None));
         assert_eq!(work.account().as_deref(), Some("grace"));
         *lock(&slot) = None;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_late_answer_about_the_old_token_is_ignored() {
+        let setup = setup();
+        // The old token's question waits until the new one is in use.
+        let (asked, waits) = std::sync::mpsc::channel();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
+        let (late, api) = (FixtureApi::new(), setup.api.clone());
+        push_login(&late, 200, serde_json::json!({ "login": "ada" }));
+        let connect: ApiFactory = Arc::new(move |token| {
+            if token == OTHER_TOKEN {
+                return Ok(Box::new(api.clone()) as Box<_>);
+            }
+            asked.send(()).unwrap();
+            lock(&gate).recv().unwrap();
+            Ok(Box::new(late.clone()) as Box<_>)
+        });
+        let work = GitHubWork::new(
+            setup.data_dir.clone(),
+            Arc::clone(&setup.store) as Arc<dyn SecretStore>,
+            connect,
+            Arc::new(|_| {}),
+            (setup.local.queue(), setup.local.queue()),
+            Handle::current(),
+        );
+        let first = Arc::clone(&work);
+        let first = tokio::spawn(async move { first.set_token(TOKEN).await });
+        tokio::task::spawn_blocking(move || waits.recv().unwrap())
+            .await
+            .unwrap();
+
+        push_login(&setup.api, 200, serde_json::json!({ "login": "grace" }));
+        work.set_token(OTHER_TOKEN).await.unwrap();
+        assert_eq!(work.account().as_deref(), Some("grace"));
+        go.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        assert_eq!(work.account().as_deref(), Some("grace"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removed_account_stays_gone_when_saving_the_next_token_fails() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "ada" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        setup.work.remove_token().await.unwrap();
+
+        // A folder in its place, so the settings can't be written.
+        let file = setup.data_dir.join("github.json");
+        let saved = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        fs::write(file.join("in-the-way"), "").unwrap();
+        let refused = setup.work.set_token(OTHER_TOKEN).await.unwrap_err();
+        assert!(refused.starts_with("Couldn’t save the GitHub settings"));
+        assert_eq!(setup.work.account(), None);
+
+        // Nor does it come back with the next start.
+        fs::remove_dir_all(&file).unwrap();
+        fs::write(&file, saved).unwrap();
+        let again = GitHubWork::new(
+            setup.data_dir.clone(),
+            Arc::clone(&setup.store) as Arc<dyn SecretStore>,
+            Arc::clone(&setup.work.connect),
+            Arc::new(|_| {}),
+            (setup.local.queue(), setup.local.queue()),
+            Handle::current(),
+        );
+        assert_eq!(again.account(), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_token_is_refused_over_undeletable_notes_and_the_folder_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "ada" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        let folder = setup.data_dir.join("review-notes");
+        let stuck = folder.join("ada");
+        fs::create_dir_all(&stuck).unwrap();
+        fs::write(stuck.join("a1.v1.json"), "{}").unwrap();
+        let allow = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        setup.work.remove_token().await.unwrap_err();
+
+        let refused = setup.work.set_token(OTHER_TOKEN).await.unwrap_err();
+        assert!(refused.contains(&*folder.to_string_lossy()), "{refused}");
+        assert_eq!(setup.work.info().token, TokenState::None);
+        assert_eq!(*setup.store.kept.lock().unwrap(), None);
+        assert_eq!(setup.work.account(), None);
+
+        allow(0o700);
+        push_login(&setup.api, 200, serde_json::json!({ "login": "grace" }));
+        setup.work.set_token(OTHER_TOKEN).await.unwrap();
+        assert_eq!(setup.work.account().as_deref(), Some("grace"));
+        assert!(!stuck.exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

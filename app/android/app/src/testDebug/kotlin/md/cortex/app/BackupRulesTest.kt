@@ -9,7 +9,8 @@ import org.w3c.dom.Element
 // Relative to the module folder, where Gradle runs unit tests.
 private val MAIN = File("src/main")
 
-// Relative to the app's private root; the names come from `secret_store.rs` and `app.rs`.
+// Relative to the app's private root; the names come from `secret_store.rs`, `app.rs` and
+// `review_notes.rs`.
 private val DEVICE_ONLY = setOf(
     "github-work-token",
     "github-work-token.tmp",
@@ -19,6 +20,7 @@ private val DEVICE_ONLY = setOf(
     "server-device-token.tmp",
     "public-links",
     "device-id",
+    "review-notes",
 )
 
 class BackupRulesTest {

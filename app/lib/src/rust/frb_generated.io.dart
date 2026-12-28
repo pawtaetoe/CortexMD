@@ -193,6 +193,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepoSettingsChange dco_decode_box_autoadd_repo_settings_change(dynamic raw);
 
   @protected
+  ReviewNote dco_decode_box_autoadd_review_note(dynamic raw);
+
+  @protected
   SecretPlace dco_decode_box_autoadd_secret_place(dynamic raw);
 
   @protected
@@ -380,6 +383,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KeptName dco_decode_kept_name(dynamic raw);
+
+  @protected
+  KeptReview dco_decode_kept_review(dynamic raw);
 
   @protected
   KnownVault dco_decode_known_vault(dynamic raw);
@@ -620,6 +626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RepoWorkflow> dco_decode_list_repo_workflow(dynamic raw);
+
+  @protected
+  List<ReviewNote> dco_decode_list_review_note(dynamic raw);
 
   @protected
   List<ReviewThread> dco_decode_list_review_thread(dynamic raw);
@@ -922,6 +931,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepoWorkflow dco_decode_repo_workflow(dynamic raw);
 
   @protected
+  ReviewNote dco_decode_review_note(dynamic raw);
+
+  @protected
   ReviewThread dco_decode_review_thread(dynamic raw);
 
   @protected
@@ -1211,6 +1223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepoSettingsChange sse_decode_box_autoadd_repo_settings_change(SseDeserializer deserializer);
 
   @protected
+  ReviewNote sse_decode_box_autoadd_review_note(SseDeserializer deserializer);
+
+  @protected
   SecretPlace sse_decode_box_autoadd_secret_place(SseDeserializer deserializer);
 
   @protected
@@ -1398,6 +1413,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   KeptName sse_decode_kept_name(SseDeserializer deserializer);
+
+  @protected
+  KeptReview sse_decode_kept_review(SseDeserializer deserializer);
 
   @protected
   KnownVault sse_decode_known_vault(SseDeserializer deserializer);
@@ -1638,6 +1656,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RepoWorkflow> sse_decode_list_repo_workflow(SseDeserializer deserializer);
+
+  @protected
+  List<ReviewNote> sse_decode_list_review_note(SseDeserializer deserializer);
 
   @protected
   List<ReviewThread> sse_decode_list_review_thread(SseDeserializer deserializer);
@@ -1940,6 +1961,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepoWorkflow sse_decode_repo_workflow(SseDeserializer deserializer);
 
   @protected
+  ReviewNote sse_decode_review_note(SseDeserializer deserializer);
+
+  @protected
   ReviewThread sse_decode_review_thread(SseDeserializer deserializer);
 
   @protected
@@ -2240,6 +2264,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_review_note(ReviewNote self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_secret_place(SecretPlace self, SseSerializer serializer);
 
   @protected
@@ -2427,6 +2454,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_kept_name(KeptName self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_kept_review(KeptReview self, SseSerializer serializer);
 
   @protected
   void sse_encode_known_vault(KnownVault self, SseSerializer serializer);
@@ -2667,6 +2697,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_repo_workflow(List<RepoWorkflow> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_review_note(List<ReviewNote> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_review_thread(List<ReviewThread> self, SseSerializer serializer);
@@ -2967,6 +3000,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repo_workflow(RepoWorkflow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_review_note(ReviewNote self, SseSerializer serializer);
 
   @protected
   void sse_encode_review_thread(ReviewThread self, SseSerializer serializer);

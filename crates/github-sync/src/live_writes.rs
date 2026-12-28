@@ -389,11 +389,13 @@ impl<'a> GitHubLive<'a> {
         Ok(())
     }
 
-    // One review holding every pending line comment; an empty `body` is left out.
+    // One review holding every pending line comment; an empty `body` is left out. The comments
+    // go on the diff read at `sha`, or GitHub would put them on the newest commit's lines.
     pub fn review_pull(
         &self,
         repo: &RepoName,
         number: u64,
+        sha: &str,
         event: ReviewEvent,
         body: &str,
         comments: &[NewLineComment],
@@ -405,6 +407,7 @@ impl<'a> GitHubLive<'a> {
         if !comments.is_empty() {
             let lines: Vec<Value> = comments.iter().map(comment_fields).collect();
             review["comments"] = json!(lines);
+            review["commit_id"] = json!(sha);
         }
         let path = format!("/repos/{repo}/pulls/{number}/reviews");
         self.send(&ApiRequest::with_body(Method::Post, path, review))?;

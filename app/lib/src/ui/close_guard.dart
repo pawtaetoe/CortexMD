@@ -20,12 +20,18 @@ Future<bool> mayClose(BuildContext context, Workspace workspace) async {
   await null;
   if (answers) await _saves(workspace);
   final pages = workspace.pages.unsaved.now;
-  if (pages.isEmpty) return true;
+  final reviews = await workspace.keepReviews().timeout(_saveTime, onTimeout: () => const []);
+  if (pages.isEmpty && reviews.isEmpty) return true;
   if (!context.mounted) return false;
+  final unsaved = [
+    if (pages.isNotEmpty) _unsaved(workspace, pages),
+    if (reviews.isNotEmpty)
+      'Your unsent review of ${listedNames(reviews)} couldn’t be kept on this device.',
+  ];
   final close = await confirm(
     context,
     title: 'Close without saving?',
-    body: '${_unsaved(workspace, pages)} If you close CortexMD now, what you typed there is lost.',
+    body: '${unsaved.join(' ')} If you close CortexMD now, what you typed there is lost.',
     action: 'Close anyway',
   );
   if (!close && (typingIn?.context?.mounted ?? false)) typingIn!.requestFocus();

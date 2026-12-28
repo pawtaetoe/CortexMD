@@ -125,6 +125,42 @@ pub struct PullCommit {
     pub authored_at: String,
 }
 
+// Written for a review and not sent: `kind` is the window's own name for it, `code` the lines
+// it was written on, `reply_to` the comment a reply answers.
+#[derive(Clone, Deserialize)]
+pub struct ReviewNote {
+    pub id: String,
+    pub kind: String,
+    pub path: String,
+    pub side: String,
+    pub from_line: i64,
+    pub to_line: i64,
+    pub code: String,
+    pub reply_to: Option<i64>,
+    pub body: String,
+}
+
+// `account` None while the token's user is unknown; nothing is kept then.
+#[derive(Deserialize)]
+pub struct KeptReview {
+    pub account: Option<String>,
+    pub notes: Vec<ReviewNote>,
+}
+
+fn kept_note(note: ReviewNote) -> app_core::review_notes::ReviewNote {
+    app_core::review_notes::ReviewNote {
+        id: note.id,
+        kind: note.kind,
+        path: note.path,
+        side: note.side,
+        from_line: note.from_line,
+        to_line: note.to_line,
+        code: note.code,
+        reply_to: note.reply_to,
+        body: note.body,
+    }
+}
+
 fn line_comment(comment: NewLineComment) -> github_sync::NewLineComment {
     github_sync::NewLineComment {
         path: comment.path,
@@ -254,19 +290,54 @@ impl CortexApp {
         on_runtime(async move { typed(app.github_line_comments(pull).await?) }).await
     }
 
-    // Live: one review. `event` APPROVE, REQUEST_CHANGES or COMMENT; `body` may be empty for
-    // APPROVE or when `comments` isn't. The line comments after.
+    // Live: one review, on the diff read at `sha`. `event` APPROVE, REQUEST_CHANGES or COMMENT;
+    // `body` may be empty for APPROVE or when `comments` isn't.
     pub async fn github_review_pull(
         &self,
         pull: String,
+        sha: String,
         event: String,
         body: String,
         comments: Vec<NewLineComment>,
-    ) -> Result<Vec<LineComment>, BridgeError> {
+    ) -> Result<(), BridgeError> {
         let app = Arc::clone(&self.app);
         let comments = comments.into_iter().map(line_comment).collect();
-        on_runtime(async move { typed(app.github_review_pull(pull, event, body, comments).await?) })
-            .await
+        on_runtime(async move {
+            Ok(app
+                .github_review_pull(pull, sha, event, body, comments)
+                .await?)
+        })
+        .await
+    }
+
+    // What was written for `pull`'s review on this device and not sent, for the signed-in
+    // account.
+    pub async fn github_review_notes(&self, pull: String) -> Result<KeptReview, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { typed(app.github_review_notes(pull).await?) }).await
+    }
+
+    // Keeps `note` on this device, over the one with its id; refused unless `account` is the
+    // signed-in one.
+    pub async fn github_keep_review_note(
+        &self,
+        account: String,
+        pull: String,
+        note: ReviewNote,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        let note = kept_note(note);
+        on_runtime(async move { Ok(app.github_keep_review_note(account, pull, note).await?) }).await
+    }
+
+    pub async fn github_drop_review_note(
+        &self,
+        account: String,
+        pull: String,
+        id: String,
+    ) -> Result<(), BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(app.github_drop_review_note(account, pull, id).await?) }).await
     }
 
     // Live: "Add single comment", at `sha`, the head the diff was read at.
@@ -343,6 +414,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = with_vault(dir.path());
         let pull = || "o/r#12".to_owned();
+        let review = |event: &str, comments| {
+            app.github_review_pull(
+                pull(),
+                "abc".to_owned(),
+                event.to_owned(),
+                String::new(),
+                comments,
+            )
+        };
         runtime().block_on(async {
             let no_token = app.github_pull_live(pull()).await.err().unwrap();
             assert_eq!(no_token.code, "NOT_FOUND");
@@ -351,9 +431,7 @@ mod tests {
             assert_eq!(code(app.github_pull_commits(pull()).await), "NOT_FOUND");
             assert_eq!(code(app.github_pull_checks(pull()).await), "NOT_FOUND");
             assert_eq!(code(app.github_line_comments(pull()).await), "NOT_FOUND");
-            let locked =
-                app.github_review_pull(pull(), "APPROVE".to_owned(), String::new(), Vec::new());
-            assert_eq!(code(locked.await), "READ_ONLY");
+            assert_eq!(code(review("APPROVE", Vec::new()).await), "READ_ONLY");
             app.github_set_always_editable("o/r".to_owned(), true)
                 .await
                 .unwrap();
@@ -389,25 +467,18 @@ mod tests {
             };
             assert_eq!(code(merge("fast-forward", "abc").await), "PATH_INVALID");
             assert_eq!(code(merge("squash", "not a sha").await), "PATH_INVALID");
-            let silent =
-                app.github_review_pull(pull(), "COMMENT".to_owned(), String::new(), Vec::new());
-            assert_eq!(code(silent.await), "PATH_INVALID");
-            let odd = app.github_review_pull(pull(), "LGTM".to_owned(), String::new(), Vec::new());
-            assert_eq!(code(odd.await), "PATH_INVALID");
-            let sideless = app.github_review_pull(
-                pull(),
-                "COMMENT".to_owned(),
-                String::new(),
-                vec![line("RIGHT", "Why?"), line("UP", "Why?")],
-            );
-            assert_eq!(code(sideless.await), "PATH_INVALID");
+            assert_eq!(code(review("COMMENT", Vec::new()).await), "PATH_INVALID");
+            assert_eq!(code(review("LGTM", Vec::new()).await), "PATH_INVALID");
+            let sideless = vec![line("RIGHT", "Why?"), line("UP", "Why?")];
+            assert_eq!(code(review("COMMENT", sideless).await), "PATH_INVALID");
             let empty = app.github_line_comment(pull(), "abc".to_owned(), line("RIGHT", " "));
             assert_eq!(code(empty.await), "PATH_INVALID");
             let reply = app.github_reply_line_comment(pull(), 5, String::new());
             assert_eq!(code(reply.await), "PATH_INVALID");
-            let approve =
-                app.github_review_pull(pull(), "APPROVE".to_owned(), String::new(), Vec::new());
-            assert_eq!(code(approve.await), "NOT_FOUND");
+            assert_eq!(code(review("APPROVE", Vec::new()).await), "NOT_FOUND");
+            // Nobody is signed in, so nothing is kept.
+            let kept = app.github_review_notes(pull()).await.ok().unwrap();
+            assert!(kept.account.is_none() && kept.notes.is_empty());
         });
     }
 

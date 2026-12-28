@@ -157,7 +157,10 @@ class _BootState extends State<Boot> {
       },
       // A phone may end a hidden app without a word. The fields, told of it after this, keep
       // what was typed in them first.
-      onHide: () => scheduleMicrotask(() => _workspace?.pages.saveAll()),
+      onHide: () => scheduleMicrotask(() {
+        _workspace?.pages.saveAll();
+        _workspace?.keepReviews();
+      }),
       onExitRequested: () async =>
           await _mayClose() ? AppExitResponse.exit : AppExitResponse.cancel,
     );

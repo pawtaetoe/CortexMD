@@ -113,7 +113,7 @@ async fn every_write(app: &App) -> Vec<(&'static str, Option<String>)> {
         (
             "review_pull",
             refusal(
-                app.github_review_pull(s(ISSUE), s("APPROVE"), String::new(), Vec::new())
+                app.github_review_pull(s(ISSUE), s("abc"), s("APPROVE"), String::new(), Vec::new())
                     .await,
             ),
         ),

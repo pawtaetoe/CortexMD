@@ -284,14 +284,16 @@ impl App {
         .await
     }
 
-    // One review with every pending line comment; the line comments after.
+    // One review with every pending line comment, on the diff read at `sha`. It reads nothing
+    // after, so an error always means the review itself failed.
     pub async fn github_review_pull(
         &self,
         pull: String,
+        sha: String,
         event: String,
         body: String,
         comments: Vec<NewLineComment>,
-    ) -> CommandResult<Vec<LineComment>> {
+    ) -> CommandResult<()> {
         let (repo, number) = pull_number(&pull)?;
         self.editable(&repo)?;
         let event = ReviewEvent::parse(&event)
@@ -302,11 +304,8 @@ impl App {
         comments.iter().try_for_each(check_line_comment)?;
         self.on_github(move |github, _| {
             github
-                .review_pull(&repo, number, event, &body, &comments)
-                .map_err(LiveFailure::write(&repo, REVIEW_PULL))?;
-            github
-                .line_comments(&repo, number)
-                .map_err(LiveFailure::read(&repo))
+                .review_pull(&repo, number, &sha, event, &body, &comments)
+                .map_err(LiveFailure::write(&repo, REVIEW_PULL))
         })
         .await
     }

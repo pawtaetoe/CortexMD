@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../../core/github_calls.dart';
 import '../../rust/api/github_code.dart';
+import '../../state/review_keeper.dart';
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
+import '../confirm.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
@@ -39,6 +41,7 @@ class ReviewBar extends StatelessWidget {
           runSpacing: Space.sm,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            _KeptLine(review: review),
             Text(
               '${files.length} ${files.length == 1 ? 'file' : 'files'} changed, '
               '+$added −$removed',
@@ -68,6 +71,75 @@ class ReviewBar extends StatelessWidget {
       showPanel<void>(context, (context) => _FinishPanel(workspace: workspace, review: review));
 }
 
+const _maybeSent = 'This may already be on GitHub. Check there before you send it again.';
+
+// Says that unsent words came back from this device, may have been sent, or can't be kept, with
+// a way to discard them; nothing otherwise.
+class _KeptLine extends StatelessWidget {
+  const _KeptLine({required this.review});
+
+  final ReviewState review;
+
+  String? get _words {
+    if (review.unsure.value) return _maybeSent;
+    final kinds = review.returned.value.values;
+    if (kinds.isEmpty) return null;
+    final count = kinds.where((kind) => kind != noteSummary).length;
+    if (count == 0) return 'Your unsent review summary came back.';
+    final summary = count < kinds.length ? ' and a summary' : '';
+    return '$count unsent ${count == 1 ? 'comment' : 'comments'}$summary came back.';
+  }
+
+  Future<void> _discard(BuildContext context) async {
+    final sure = await confirm(
+      context,
+      title: 'Discard your unsent review?',
+      body:
+          'All your unsent comments and the summary for ${review.pull} are deleted from this '
+          'device. What is on GitHub stays.',
+      action: 'Discard',
+    );
+    if (sure) review.discardAll();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([review.returned, review.unsure, review.keeper.failure]),
+    builder: (context, _) {
+      final (words, failed) = (_words, review.keeper.failure.value);
+      if (words == null && failed == null) return const SizedBox.shrink();
+      final palette = Palette.of(context);
+      // A line of its own over the counts.
+      return SizedBox(
+        width: double.infinity,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (words != null)
+              Wrap(
+                spacing: Space.md,
+                runSpacing: Space.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      words,
+                      style: TextStyle(fontSize: Font.ui, color: palette.text),
+                    ),
+                  ),
+                  LabelButton('Discard', onPressed: () => _discard(context)),
+                ],
+              ),
+            if (failed != null)
+              FailureLine('Couldn’t keep your unsent review on this device. $failed'),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 const _events = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'];
 
 String _eventName(String event) => switch (event) {
@@ -87,10 +159,17 @@ class _FinishPanel extends StatefulWidget {
 }
 
 class _FinishPanelState extends State<_FinishPanel> {
-  final _body = TextEditingController();
+  // Kept by the review as it is typed, so closing the panel loses nothing.
+  late final _body = TextEditingController(text: widget.review.summary.words);
   var _event = _events.first;
   String? _failure;
   var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _body.addListener(() => widget.review.summary.words = _body.text);
+  }
 
   @override
   void dispose() {
@@ -103,7 +182,7 @@ class _FinishPanelState extends State<_FinishPanel> {
       _busy = true;
       _failure = null;
     });
-    final failure = await widget.review.finish(_event, _body.text);
+    final failure = await widget.review.finish(_event);
     if (!mounted || !panelOpen(context)) {
       if (failure != null) {
         widget.workspace.notices.error('Couldn’t submit your review. $failure');
@@ -135,7 +214,7 @@ class _FinishPanelState extends State<_FinishPanel> {
           children: [
             PanelHeading('Finish your review'),
             const SizedBox(height: Space.md),
-            CommentField(controller: _body, label: 'Review summary'),
+            CommentField(controller: _body, label: 'Review summary', kept: true),
             const SizedBox(height: Space.md),
             Align(
               alignment: Alignment.centerLeft,
@@ -152,7 +231,7 @@ class _FinishPanelState extends State<_FinishPanel> {
             ),
             const SizedBox(height: Space.sm),
             ListenableBuilder(
-              listenable: Listenable.merge([review.pending, review.offline, _body]),
+              listenable: Listenable.merge([review.pending, review.offline, review.unsure, _body]),
               builder: (context, _) {
                 final waiting = review.pending.value.length;
                 // GitHub wants words with a comment or a request for changes, unless line
@@ -169,7 +248,8 @@ class _FinishPanelState extends State<_FinishPanel> {
                                 'with this review.',
                       style: TextStyle(fontSize: Font.ui, color: palette.muted),
                     ),
-                    if (_failure != null) FailureLine(_failure!),
+                    if (_failure != null)
+                      FailureLine(review.unsure.value ? '$_failure $_maybeSent' : _failure!),
                     if (offline)
                       Padding(
                         padding: const EdgeInsets.only(top: Space.sm),

@@ -16,6 +16,15 @@ void closePanel<T>(BuildContext context, [T? result]) {
     ..pop(result);
 }
 
+// Whether what is typed, and saved nowhere, may go.
+Future<bool> confirmDiscard(BuildContext context) => confirm(
+  context,
+  title: 'Discard what you typed?',
+  body: 'Anything not saved yet is lost.',
+  cancel: 'Keep editing',
+  action: 'Discard',
+);
+
 // Around a popup's content: asks before what is typed in its `TypedText` fields is lost.
 class _TypedGuard extends StatefulWidget {
   const _TypedGuard({super.key, required this.child});
@@ -35,13 +44,7 @@ class _TypedGuardState extends State<_TypedGuard> {
   Future<bool> close() async {
     if (!mounted || !panelOpen(context)) return false;
     if (holdsTyped) {
-      final sure = await confirm(
-        context,
-        title: 'Discard what you typed?',
-        body: 'Anything not saved yet is lost.',
-        cancel: 'Keep editing',
-        action: 'Discard',
-      );
+      final sure = await confirmDiscard(context);
       // Saved and closed meanwhile.
       if (!sure || !mounted || !panelOpen(context)) return false;
       _fields.clear();

@@ -338,6 +338,12 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> githubDeleteBranch({required String repo, required String name});
 
+  Future<void> githubDropReviewNote({
+    required String account,
+    required String pull,
+    required String id,
+  });
+
   Future<QueuedWrite> githubEditIssue({
     required String issue,
     required IssueEdit edit,
@@ -363,6 +369,12 @@ abstract class CortexApp implements RustOpaqueInterface {
   });
 
   Future<JobLog> githubJobLog({required String repo, required PlatformInt64 job});
+
+  Future<void> githubKeepReviewNote({
+    required String account,
+    required String pull,
+    required ReviewNote note,
+  });
 
   Future<List<IssueLabel>> githubLabels({required String repo});
 
@@ -423,8 +435,11 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<void> githubResolve({required String opId, required bool mine});
 
-  Future<List<LineComment>> githubReviewPull({
+  Future<KeptReview> githubReviewNotes({required String pull});
+
+  Future<void> githubReviewPull({
     required String pull,
+    required String sha,
     required String event,
     required String body,
     required List<NewLineComment> comments,

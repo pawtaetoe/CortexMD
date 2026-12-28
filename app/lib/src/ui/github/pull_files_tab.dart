@@ -71,13 +71,13 @@ class _FilesBodyState extends State<_FilesBody> {
         child: ReviewBar(workspace: widget.workspace, review: _review),
       ),
       body: ListenableBuilder(
-        listenable: Listenable.merge([_review.files, _review.failure]),
+        listenable: Listenable.merge([_review.files, _review.failure, _review.unplaced]),
         builder: (context, _) {
           final files = _review.files.value;
           final failure = _review.failure.value;
           if (failure != null) return FailureRetry(failure, onRetry: _review.load);
           if (files == null) return const Skeleton(label: 'Reading the changes');
-          if (files.isEmpty) {
+          if (files.isEmpty && _review.unplaced.value.isEmpty) {
             return Text(
               'No files changed.',
               style: TextStyle(fontSize: Font.ui, color: palette.muted),

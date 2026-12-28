@@ -26,6 +26,7 @@ use crate::commands::human;
 use crate::github_locks::{RepoLock, RepoLocked, RepoLocks};
 use crate::github_settings::GitHubSettings;
 use crate::lock;
+use crate::review_notes::ReviewNotes;
 use crate::secret_store::{SecretStore, replace};
 use crate::sides::Side;
 
@@ -128,6 +129,8 @@ pub struct GitHubWork {
     server: VaultQueue,
     runtime: Handle,
     settings: Mutex<GitHubSettings>,
+    // What is written for reviews and not sent, by account.
+    pub(crate) review_notes: Arc<ReviewNotes>,
     locks: RepoLocks,
     // The openable spaces' links, as the space list last gave them; not saved.
     space_repos: Mutex<Vec<RepoName>>,
@@ -153,7 +156,9 @@ impl GitHubWork {
         runtime: Handle,
     ) -> Arc<Self> {
         let settings = GitHubSettings::load(&data_dir);
+        let review_notes = Arc::new(ReviewNotes::new(&data_dir));
         Arc::new(Self {
+            review_notes,
             data_dir,
             store,
             connect,
@@ -177,6 +182,12 @@ impl GitHubWork {
     // At launch: the token from the credential store, its login if not yet known, then a
     // round.
     pub fn launch(self: &Arc<Self>) {
+        let notes = Arc::clone(&self.review_notes);
+        self.runtime.spawn_blocking(move || {
+            if let Err(error) = notes.sweep(std::time::SystemTime::now()) {
+                eprintln!("Couldn't clear out old review comments: {error}");
+            }
+        });
         let work = Arc::clone(self);
         self.runtime.spawn(async move {
             {
@@ -247,6 +258,12 @@ impl GitHubWork {
         union(&local, &lock(&self.space_repos))
     }
 
+    // The work token's GitHub login; None until GitHub has said, and once it is removed.
+    pub(crate) fn account(&self) -> Option<String> {
+        let login = lock(&self.settings).login.clone();
+        login.filter(|_| !self.review_notes.is_removed())
+    }
+
     // Whether `token` is the work token, so it is never also kept as the admin token.
     pub fn holds_token(&self, token: &str) -> bool {
         same_token(lock(&self.token).value.as_deref(), token)
@@ -277,6 +294,7 @@ impl GitHubWork {
             self.reconnect().await;
         }
         self.learn_login().await;
+        self.review_notes.reopen();
         let work = Arc::clone(self);
         self.runtime.spawn(async move { work.run_round().await });
         Ok(self.info())
@@ -347,11 +365,14 @@ impl GitHubWork {
         Ok(self.lock_state(repo))
     }
 
-    // Forgets the token here and in the credential store; queued edits stay queued.
+    // Forgets the token here and in the credential store, and the unsent review comments;
+    // queued edits stay queued.
     pub async fn remove_token(&self) -> Result<GitHubInfo, String> {
         let store = Arc::clone(&self.store);
-        self.runtime
-            .spawn_blocking(move || store.clear())
+        let notes = Arc::clone(&self.review_notes);
+        let forgotten = self
+            .runtime
+            .spawn_blocking(move || store.clear().map(|()| notes.forget()))
             .await
             .map_err(|error| error.to_string())
             .and_then(|cleared| cleared)?;
@@ -361,6 +382,7 @@ impl GitHubWork {
             self.reconnect().await;
         }
         self.update(|status| status.problem = Some(Problem::NoToken));
+        forgotten.map_err(|error| format!("Couldn't delete unsent review comments: {error}"))?;
         Ok(self.info())
     }
 
@@ -1116,6 +1138,26 @@ mod tests {
         assert_eq!(info.token, TokenState::None);
         assert_eq!(*setup.store.kept.lock().unwrap(), None);
         assert_eq!(setup.work.status().problem, Some(Problem::NoToken));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_the_token_deletes_unsent_review_comments_and_another_account_does_not() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "ada" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        assert_eq!(setup.work.account().as_deref(), Some("ada"));
+        let folder = setup.data_dir.join("review-notes");
+        fs::create_dir_all(folder.join("ada")).unwrap();
+        fs::write(folder.join("ada/a1.v1.json"), "{}").unwrap();
+
+        push_login(&setup.api, 200, serde_json::json!({ "login": "grace" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        assert_eq!(setup.work.account().as_deref(), Some("grace"));
+        assert!(folder.join("ada/a1.v1.json").exists());
+
+        setup.work.remove_token().await.unwrap();
+        assert!(!folder.exists());
+        assert_eq!(setup.work.account(), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

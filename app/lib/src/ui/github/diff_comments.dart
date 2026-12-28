@@ -3,6 +3,7 @@
 // at a known height, so the rows below can slide down by exactly its room. Buttons that go to
 // GitHub at once are off, with the reason beside them, while GitHub can't be reached.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
@@ -35,7 +36,25 @@ BoxDecoration _cardLook(Palette palette) => BoxDecoration(
   border: Border.all(color: palette.border),
 );
 
-// A multi-line box for a comment's words; `fills` takes the height it is given.
+// Opens a box on `span`, asking first when the open one has words.
+Future<void> beginComment(BuildContext context, ReviewState review, LineSpan span) async {
+  final (open, written) = (review.composer.value, review.draft);
+  if (open != null && open != span && written.hasWords) {
+    final sure = await confirmDiscard(context);
+    review.selection.value = null;
+    // Sent or added to the review meanwhile, there is nothing left to discard.
+    if (!sure || review.draft != written) return;
+  }
+  review.begin(span);
+}
+
+// Runs `close` on the box `draft` is written in, asking first when it has words.
+Future<void> _closeDraft(BuildContext context, CommentDraft draft, VoidCallback close) async {
+  if (!draft.hasWords || await confirmDiscard(context)) close();
+}
+
+// A multi-line box for a comment's words; `fills` takes the height it is given. Unless `kept`,
+// a popup around it asks before what is typed is lost.
 class CommentField extends StatelessWidget {
   const CommentField({
     super.key,
@@ -43,8 +62,11 @@ class CommentField extends StatelessWidget {
     required this.label,
     this.fills = false,
     this.autofocus = false,
+    this.kept = false,
   });
 
+  // Whether its words outlive the popup.
+  final bool kept;
   final TextEditingController controller;
   // What screen readers call it.
   final String label;
@@ -58,32 +80,30 @@ class CommentField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radiusSm),
       borderSide: BorderSide(color: colour),
     );
+    Widget field([VoidCallback? onTyped]) => TextField(
+      controller: controller,
+      onChanged: (_) => onTyped?.call(),
+      autofocus: autofocus,
+      expands: fills,
+      minLines: fills ? null : 2,
+      maxLines: fills ? null : 6,
+      textAlignVertical: TextAlignVertical.top,
+      keyboardType: TextInputType.multiline,
+      style: TextStyle(fontSize: Font.ui, color: palette.text),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: 'Leave a comment',
+        hintStyle: TextStyle(color: palette.faint),
+        filled: true,
+        fillColor: palette.page,
+        contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
+        enabledBorder: border(palette.fieldLine),
+        focusedBorder: border(palette.focus),
+      ),
+    );
     return Semantics(
       label: label,
-      child: TypedText(
-        controller: controller,
-        builder: (onTyped) => TextField(
-          controller: controller,
-          onChanged: (_) => onTyped(),
-          autofocus: autofocus,
-          expands: fills,
-          minLines: fills ? null : 2,
-          maxLines: fills ? null : 6,
-          textAlignVertical: TextAlignVertical.top,
-          keyboardType: TextInputType.multiline,
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: 'Leave a comment',
-            hintStyle: TextStyle(color: palette.faint),
-            filled: true,
-            fillColor: palette.page,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
-            enabledBorder: border(palette.fieldLine),
-            focusedBorder: border(palette.focus),
-          ),
-        ),
-      ),
+      child: kept ? field() : TypedText(controller: controller, builder: field),
     );
   }
 }
@@ -248,7 +268,12 @@ class _ComposerCardState extends State<ComposerCard> {
                       spacing: Space.sm,
                       runSpacing: Space.sm,
                       children: [
-                        LabelButton('Cancel', onPressed: review.cancelComposer),
+                        LabelButton(
+                          'Cancel',
+                          onPressed: () => _closeDraft(context, _draft, () {
+                            if (review.draft == _draft) review.cancelComposer();
+                          }),
+                        ),
                         LabelButton(
                           'Add to review',
                           onPressed: send == null ? null : review.addToReview,
@@ -320,6 +345,78 @@ class PendingCard extends StatelessWidget {
   }
 }
 
+// A comment whose lines the diff no longer has: it stays until discarded, and isn't sent.
+class UnplacedCard extends StatelessWidget {
+  const UnplacedCard({
+    super.key,
+    required this.workspace,
+    required this.review,
+    required this.comment,
+  });
+
+  final Workspace workspace;
+  final ReviewState review;
+  final PendingComment comment;
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: comment.body));
+    workspace.notices.say('Comment copied.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final span = comment.span;
+    final lines = span.isRange ? 'lines ${span.from} to ${span.to}' : 'line ${span.to}';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.md, Space.xs),
+      padding: const EdgeInsets.all(Space.md),
+      decoration: _cardLook(palette),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const StatusChip(
+            icon: Icons.history,
+            text: 'Not sent: its line changed',
+            tone: ChipTone.waiting,
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            '${span.path}, $lines',
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
+          ),
+          if (comment.code.isNotEmpty)
+            Text(
+              comment.code,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: Font.mono,
+                fontFamilyFallback: Font.monoFallback,
+                fontSize: Font.small,
+                color: palette.muted,
+              ),
+            ),
+          const SizedBox(height: Space.xs),
+          SelectableText(
+            comment.body,
+            style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text),
+          ),
+          const SizedBox(height: Space.sm),
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              LabelButton('Copy', onPressed: _copy),
+              LabelButton('Discard', onPressed: () => review.removePending(comment.id)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // A comment on a line with its replies, and a box to reply in.
 class ThreadCard extends StatefulWidget {
   const ThreadCard({
@@ -340,7 +437,6 @@ class ThreadCard extends StatefulWidget {
 
 class _ThreadCardState extends State<ThreadCard> {
   late final _root = widget.thread.first.id;
-  // Keeps its words after Cancel, for the next Reply.
   late final _reply = TextEditingController(text: _draft?.words);
   // Whether Reply was pressed here: a box that came back with its words doesn't take the focus.
   var _opened = false;
@@ -362,10 +458,14 @@ class _ThreadCardState extends State<ThreadCard> {
 
   void _open() => setState(() {
     _opened = true;
-    widget.review.replies[_root] = CommentDraft()..words = _reply.text;
+    _reply.clear();
+    widget.review.beginReply(_root);
   });
 
-  void _cancel() => setState(() => widget.review.replies.remove(_root));
+  Future<void> _cancel(CommentDraft draft) => _closeDraft(context, draft, () {
+    if (_draft == draft) widget.review.cancelReply(_root);
+    if (mounted) setState(() {});
+  });
 
   Future<void> _send() async {
     await widget.review.reply(_root);
@@ -407,7 +507,7 @@ class _ThreadCardState extends State<ThreadCard> {
                         spacing: Space.sm,
                         runSpacing: Space.sm,
                         children: [
-                          LabelButton('Cancel', onPressed: _cancel),
+                          LabelButton('Cancel', onPressed: () => _cancel(draft)),
                           LockedButton(
                             'Reply',
                             workspace: widget.workspace,

@@ -298,6 +298,7 @@ fn a_review_with_two_pending_line_comments_posts_one_review_with_both() {
         .review_pull(
             &repo(),
             12,
+            "abc",
             ReviewEvent::RequestChanges,
             "Two things",
             &comments,
@@ -310,6 +311,7 @@ fn a_review_with_two_pending_line_comments_posts_one_review_with_both() {
         json!({
             "event": "REQUEST_CHANGES",
             "body": "Two things",
+            "commit_id": "abc",
             "comments": [
                 { "path": "src/a.rs", "line": 4, "side": "RIGHT", "start_line": 2, "start_side": "RIGHT", "body": "About line 4" },
                 { "path": "src/b.rs", "line": 9, "side": "RIGHT", "body": "About line 9" },
@@ -330,7 +332,7 @@ fn an_approval_without_words_sends_no_body() {
     );
 
     GitHubLive::new(&api, NOW)
-        .review_pull(&repo(), 12, ReviewEvent::Approve, " ", &[])
+        .review_pull(&repo(), 12, "abc", ReviewEvent::Approve, " ", &[])
         .unwrap();
 
     assert_eq!(sent_body(&api, 0), json!({ "event": "APPROVE" }));

@@ -76,6 +76,8 @@ class PageReview {
   // The signed-in user's name, whose comments can be deleted; null until known or unpaired.
   final me = ValueNotifier<String?>(null);
   var _disposed = false;
+  // What is typed for the new thread, kept nowhere else.
+  var typed = '';
 
   bool get open => view.value is! ThreadsClosed;
 

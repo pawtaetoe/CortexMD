@@ -906,12 +906,14 @@ class FakeGitHub implements GitHubCalls {
   @override
   Future<List<LineComment>> lineComments(String pull) async {
     _live();
+    if (commentsFailure case final failure?) throw failure;
     return lineCommentList;
   }
 
   @override
-  Future<List<LineComment>> reviewPull(
+  Future<void> reviewPull(
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
@@ -919,9 +921,36 @@ class FakeGitHub implements GitHubCalls {
     await changeGate?.future;
     _write('reviewPull');
     reviews.add((pull, event, body, comments));
+    reviewShas.add(sha);
     lineCommentList = [...lineCommentList, for (final comment in comments) _made(comment)];
-    return lineCommentList;
   }
+
+  // Set to refuse reading line comments.
+  BridgeError? commentsFailure;
+  // The head each review was made on.
+  final reviewShas = <String>[];
+  // The device's kept review notes, by account and pull request, then id; share it between two
+  // fakes for two windows, or for the app started again.
+  var kept = <(String, String), Map<String, ReviewNote>>{};
+  String? account = 'ada';
+  // Set to refuse keeping notes, as on a full disk.
+  var keepFails = false;
+
+  @override
+  Future<KeptReview> reviewNotes(String pull) async =>
+      KeptReview(account: account, notes: [...?kept[(account ?? '', pull)]?.values]);
+
+  @override
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note) async {
+    if (keepFails || account != this.account) {
+      throw const BridgeError(code: 'INTERNAL', message: 'The disk is full.');
+    }
+    (kept[(account, pull)] ??= {})[note.id] = note;
+  }
+
+  @override
+  Future<void> dropReviewNote(String account, String pull, String id) async =>
+      kept[(account, pull)]?.remove(id);
 
   @override
   Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) async {

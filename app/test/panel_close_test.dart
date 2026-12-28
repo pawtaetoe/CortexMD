@@ -86,6 +86,8 @@ typedef _Saves = ({
   bool says,
   // How that starts, where it names what was typed.
   String failed,
+  // Whether what is typed is lost with the dialog, so closing it asks.
+  bool asks,
   Size size,
 });
 
@@ -97,8 +99,10 @@ _Saves _dialog(
   String? pick,
   bool says = true,
   String failed = '',
+  bool? asks,
   Size size = const Size(1440, 900),
 }) => (
+  asks: asks ?? words.isNotEmpty,
   name: name,
   open: open,
   words: words,
@@ -143,6 +147,7 @@ final _dialogs = <_Saves>[
     words: ['Two things.'],
     pick: 'Finish review',
     save: 'Submit review',
+    asks: false,
   ),
   _dialog(
     'Link repositories',
@@ -286,7 +291,7 @@ Future<(NavigatorState, Workspace)> _closedMidSave(
   await tester.pump();
 
   await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-  if (dialog.words.isNotEmpty) await discardTyped(tester);
+  if (dialog.asks) await discardTyped(tester);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 20));
   expect(panel.mounted, isTrue, reason: 'still fading out');

@@ -9,4 +9,5 @@
     <exclude domain="root" path="server-device-token.tmp" />
     <exclude domain="root" path="public-links" />
     <exclude domain="root" path="device-id" />
+    <exclude domain="root" path="review-notes" />
 </full-backup-content>

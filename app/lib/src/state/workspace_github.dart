@@ -65,21 +65,39 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
   // head has moved since, as those words belong to the diff they were written on.
   ReviewState reviewOf(String pull, String headSha) {
     final left = _reviews[pull];
-    if (left != null && left.holdsWords) return left;
-    left?.dispose();
+    // Two views of one diff share it, so neither misses the other's words.
+    if (left != null && (left.holdsWords || (left.views > 0 && left.headSha == headSha))) {
+      return left..views += 1;
+    }
+    if (left?.views == 0) left!.dispose();
     return _reviews[pull] = ReviewState(
       github: backend.github,
       pull: pull,
       headSha: headSha,
       sync: sync.view,
-    );
+    )..views = 1;
   }
 
-  // The view over `review` closed: it is kept only for the words it holds.
+  // A view over `review` closed: it is kept only for the words it holds.
   void reviewLeft(ReviewState review) {
-    if (review.holdsWords) return;
+    review.views -= 1;
+    if (review.views > 0) return;
+    if (review.holdsWords) {
+      unawaited(review.keep());
+      return;
+    }
     review.dispose();
     if (_reviews[review.pull] == review) _reviews.remove(review.pull);
+  }
+
+  // Writes unsent review words to the device now; the pull requests whose words it couldn't.
+  Future<List<String>> keepReviews() async {
+    final reviews = [..._reviews.values];
+    final kept = await Future.wait([for (final review in reviews) review.keep()]);
+    return [
+      for (final (at, review) in reviews.indexed)
+        if (!kept[at]) review.pull,
+    ];
   }
 
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
@@ -98,6 +116,7 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
 
   // The token or the link set Settings changed: the sidebar and any open views read again.
   Future<void> githubSettingsChanged() async {
+    await Future.wait([for (final review in _reviews.values) review.accountChanged()]);
     await links.read();
     unawaited(repoLocks.read());
     for (final issues in _issues.values) {

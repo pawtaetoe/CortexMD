@@ -151,12 +151,20 @@ abstract interface class GitHubCalls {
   Future<List<LineComment>> lineComments(String pull);
 
   // One review: `event` APPROVE, REQUEST_CHANGES or COMMENT, with the line comments waiting.
-  Future<List<LineComment>> reviewPull(
+  Future<void> reviewPull(
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
   );
+
+  // What was written for `pull`'s review on this device and not sent, for the signed-in account.
+  Future<KeptReview> reviewNotes(String pull);
+
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note);
+
+  Future<void> dropReviewNote(String account, String pull, String id);
 
   // "Add single comment", at `sha`, the head the diff was read at.
   Future<LineComment> lineComment(String pull, String sha, NewLineComment comment);
@@ -367,12 +375,24 @@ class RustGitHubCalls implements GitHubCalls {
   Future<List<LineComment>> lineComments(String pull) => _app.githubLineComments(pull: pull);
 
   @override
-  Future<List<LineComment>> reviewPull(
+  Future<void> reviewPull(
     String pull,
+    String sha,
     String event,
     String body,
     List<NewLineComment> comments,
-  ) => _app.githubReviewPull(pull: pull, event: event, body: body, comments: comments);
+  ) => _app.githubReviewPull(pull: pull, sha: sha, event: event, body: body, comments: comments);
+
+  @override
+  Future<KeptReview> reviewNotes(String pull) => _app.githubReviewNotes(pull: pull);
+
+  @override
+  Future<void> keepReviewNote(String account, String pull, ReviewNote note) =>
+      _app.githubKeepReviewNote(account: account, pull: pull, note: note);
+
+  @override
+  Future<void> dropReviewNote(String account, String pull, String id) =>
+      _app.githubDropReviewNote(account: account, pull: pull, id: id);
 
   @override
   Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) =>

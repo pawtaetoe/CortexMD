@@ -154,6 +154,38 @@ void main() {
     expect(find.byType(ThreadCard), findsOneWidget);
   });
 
+  testWidgets('Cancel and close ask before a new comment’s words are lost', (tester) async {
+    final backend = _reviewed(
+      rights: const PageRights(access: EditAccess.comment, startsThreads: true),
+    );
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    final first = editor.idAt(0);
+    editor.setSelection(DocSelection(DocPosition(first, 0), DocPosition(first, 5)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Comment'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, 'Why first?');
+
+    final close = find.descendant(
+      of: find.byType(ThreadsPanel),
+      matching: find.byIcon(Icons.close),
+    );
+    for (final leave in [find.text('Cancel'), close]) {
+      await tester.tap(leave);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard what you typed?'), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Why first?'), findsOneWidget);
+    }
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Why first?'), findsNothing);
+    expect(backend.threadOps, isEmpty);
+  });
+
   testWidgets('code and page links can not be commented on, as their words may be elsewhere', (
     tester,
   ) async {

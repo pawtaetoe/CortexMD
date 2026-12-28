@@ -237,7 +237,7 @@ async fn visible_files(
 }
 
 // When the session's user joined the space, if they are still in it.
-async fn joined(
+pub(super) async fn joined(
     state: &AppState,
     session: &DeviceSession,
     vault_id: &str,

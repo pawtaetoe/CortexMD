@@ -265,13 +265,11 @@ mod tests {
         assert_eq!(
             *lock(&heard),
             [
-                ("p-0123".to_owned(), "under=family%2Emd".to_owned()),
-                (
-                    "u-alice".to_owned(),
-                    "under=family%2Emd&before=abc".to_owned()
-                ),
-                ("s-team".to_owned(), String::new()),
+                ("p-0123", "deletions=true&under=family%2Emd"),
+                ("u-alice", "deletions=true&under=family%2Emd&before=abc"),
+                ("s-team", "deletions=true"),
             ]
+            .map(|(vault, query)| (vault.to_owned(), query.to_owned())),
         );
     }
 

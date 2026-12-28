@@ -172,21 +172,17 @@ pub(crate) async fn recent_changes(
     under: Option<&VaultPath>,
     before: Option<&str>,
 ) -> CommandResult<Vec<SpaceChange>> {
-    let mut query = Vec::new();
+    // Asks a server that knows it for deletions too; an older one passes over it.
+    let mut route = format!(
+        "/api/v1/vaults/{}/changes?deletions=true",
+        segment(vault_id)
+    );
     if let Some(page) = under {
-        query.push(format!("under={}", segment(page.as_str())));
+        route.push_str(&format!("&under={}", segment(page.as_str())));
     }
     if let Some(commit) = before {
-        query.push(format!("before={}", segment(commit)));
+        route.push_str(&format!("&before={}", segment(commit)));
     }
-    let route = match query.is_empty() {
-        true => format!("/api/v1/vaults/{}/changes", segment(vault_id)),
-        false => format!(
-            "/api/v1/vaults/{}/changes?{}",
-            segment(vault_id),
-            query.join("&")
-        ),
-    };
     let changes: Vec<SpaceChange> = api.get(session, &route).await.map_err(space_failed)?;
     Ok(qualified(side, changes))
 }

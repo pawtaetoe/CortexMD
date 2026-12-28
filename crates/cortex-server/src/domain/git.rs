@@ -59,7 +59,14 @@ pub struct CommitChanges {
     pub author: String,
     pub user: Option<String>,
     pub actor: Option<String>,
-    pub paths: Vec<String>,
+    pub files: Vec<ChangedFile>,
+}
+
+// A file as one commit left it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub deleted: bool,
 }
 
 pub struct Git {
@@ -238,9 +245,9 @@ impl Git {
         Ok(())
     }
 
-    // Up to `count` commits newest first, older than `before` if given, each with the paths it
+    // Up to `count` commits newest first, older than `before` if given, each with the files it
     // touched and its `Cortex-User`/`Cortex-Actor` trailers. With `under` (literal paths, each a
-    // file or a folder), only commits touching them, listing only their paths.
+    // file or a folder), only commits touching them, listing only their files.
     pub fn changes(
         &self,
         repo: &Path,
@@ -256,7 +263,7 @@ impl Git {
         );
         let output = run(
             self.command(repo)
-                .args(["log", "-z", "--name-only", "--no-renames"])
+                .args(["log", "-z", "--name-status", "--no-renames"])
                 .arg(format)
                 .arg(format!("--max-count={}", count + 1))
                 .arg(before.unwrap_or("HEAD"))
@@ -426,8 +433,8 @@ fn parse_since_missing(stdout: &[u8]) -> GitResult<HashMap<String, Vec<LogEntry>
     Ok(kept)
 }
 
-// `changes` records: `\x1e` then `%H\x1f%at\x1f%an\x1f<user>\x1f<actor>`, then the paths,
-// each ended by NUL (or a newline, which vault paths never hold).
+// `changes` records: `\x1e` then `%H\x1f%at\x1f%an\x1f<user>\x1f<actor>`, then a status and a
+// path for each file, each ended by NUL (or a newline, which vault paths never hold).
 fn parse_changes(stdout: &[u8]) -> GitResult<Vec<CommitChanges>> {
     String::from_utf8_lossy(stdout)
         .split('\x1e')
@@ -440,6 +447,13 @@ fn parse_changes(stdout: &[u8]) -> GitResult<Vec<CommitChanges>> {
                 return Err(GitError::Unparsed(header.to_owned()));
             };
             let given = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+            let listed: Vec<&str> = rest
+                .split(['\0', '\n'])
+                .filter(|field| !field.is_empty())
+                .collect();
+            let (files, []) = listed.as_chunks::<2>() else {
+                return Err(GitError::Unparsed(record.to_owned()));
+            };
             Ok(CommitChanges {
                 commit: (*commit).to_owned(),
                 time: time
@@ -448,10 +462,12 @@ fn parse_changes(stdout: &[u8]) -> GitResult<Vec<CommitChanges>> {
                 author: (*author).to_owned(),
                 user: given(user),
                 actor: given(actor),
-                paths: rest
-                    .split(['\0', '\n'])
-                    .filter(|path| !path.is_empty())
-                    .map(str::to_owned)
+                files: files
+                    .iter()
+                    .map(|[status, path]| ChangedFile {
+                        path: (*path).to_owned(),
+                        deleted: *status == "D",
+                    })
                     .collect(),
             })
         })

@@ -114,8 +114,31 @@ pub struct VaultChange {
     pub commit: String,
     pub time: i64,
     pub path: String,
+    pub deleted: bool,
     pub user: String,
     pub actor: String,
+}
+
+// The files whose changes anyone but the vault's owner sees. Read before the changes are.
+#[derive(Default)]
+pub struct VisibleFiles {
+    // Each path there now, with the path to show it at; not those new at their path since the
+    // last commit.
+    pub present: HashMap<String, String>,
+    // When each path was first deleted while the reader could see it. Only that is shown.
+    pub deleted: HashMap<String, i64>,
+}
+
+impl VisibleFiles {
+    fn shows(&self, change: &VaultChange) -> bool {
+        match change.deleted {
+            true => self
+                .deleted
+                .get(&change.path)
+                .is_some_and(|at| *at <= change.time),
+            false => self.present.contains_key(&change.path),
+        }
+    }
 }
 
 // What `recent_changes` keeps to for note `page`: the page and its sub-page folder.
@@ -136,17 +159,18 @@ pub fn recent_changes(
     let mut changes = Vec::new();
     for commit in git.changes(repo, before, RECENT_CHANGES, under)? {
         let room = RECENT_CHANGES - changes.len();
-        if commit.paths.len() > room && !changes.is_empty() {
+        if commit.files.len() > room && !changes.is_empty() {
             break;
         }
         let (user, actor) = match (commit.user, commit.actor) {
             (Some(user), Some(actor)) => (user, actor),
             _ => from_author(&commit.author),
         };
-        changes.extend(commit.paths.into_iter().take(room).map(|path| VaultChange {
+        changes.extend(commit.files.into_iter().take(room).map(|file| VaultChange {
             commit: commit.commit.clone(),
             time: commit.time,
-            path,
+            path: file.path,
+            deleted: file.deleted,
             user: user.clone(),
             actor: actor.clone(),
         }));
@@ -198,15 +222,14 @@ pub fn version_since_missing(
     }
 }
 
-// `recent_changes` for all but the owner: only of files in `present` (each path there now, with
-// the path to show it at), and only since each was last missing. `present` must be read before
-// this and leave out files new at their path since the last commit.
+// `recent_changes` for all but the owner: only those `visible` shows, and of a file there now
+// only since it was last missing.
 pub fn changes_since_missing(
     git: &Git,
     repo: &Path,
     mut before: Option<String>,
     under: &[String],
-    present: &HashMap<String, String>,
+    visible: &VisibleFiles,
 ) -> GitResult<Vec<VaultChange>> {
     // A page of only hidden changes is skipped, so the reader's cursor can move on.
     for _ in 0..HIDDEN_PAGES_SKIPPED {
@@ -215,23 +238,22 @@ pub fn changes_since_missing(
             break;
         };
         before = Some(last.commit.clone());
-        page.retain(|change| present.contains_key(&change.path));
-        let visible: Vec<VaultChange> = keep_since_missing(git, repo, page)?
-            .into_iter()
-            .filter_map(|change| {
-                let path = present.get(&change.path)?.clone();
-                Some(VaultChange { path, ..change })
-            })
-            .collect();
-        if !visible.is_empty() {
-            return Ok(visible);
+        page.retain(|change| visible.shows(change));
+        let mut shown = keep_since_missing(git, repo, page)?;
+        for change in &mut shown {
+            if let Some(path) = visible.present.get(&change.path) {
+                change.path.clone_from(path);
+            }
+        }
+        if !shown.is_empty() {
+            return Ok(shown);
         }
     }
     Ok(Vec::new())
 }
 
-// Those of `changes`, newest first, made since the file at their path was last missing. Only a
-// deletion after the oldest of them can hide one, so no commit before that is read.
+// The deletions in `changes`, newest first, and the changes made since the file at their path was
+// last missing. Only a deletion after the oldest can hide one, so no commit before it is read.
 fn keep_since_missing(
     git: &Git,
     repo: &Path,
@@ -249,6 +271,8 @@ fn keep_since_missing(
         .collect();
     Ok(changes
         .into_iter()
-        .filter(|change| kept.contains(&(change.path.as_str(), change.commit.as_str())))
+        .filter(|change| {
+            change.deleted || kept.contains(&(change.path.as_str(), change.commit.as_str()))
+        })
         .collect())
 }

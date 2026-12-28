@@ -1,7 +1,7 @@
 // The server side of sync (docs/02 §4): the manifest from `changes`, file transfers, and
 // pushes, deletes and moves merged and committed under the vault's write lock.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -369,6 +369,12 @@ impl Vault {
     // The paths deleted or moved away since the last Git commit, even if back by now.
     pub fn uncommitted_deletions(&self) -> Result<HashSet<String>> {
         log::uncommitted_deletions(self.serving()?.state().conn())
+    }
+
+    // Each path deleted from `since` (unix seconds) on, with when it first was, for as long as
+    // the log keeps it; a page only moved isn't one.
+    pub fn deletions_since(&self, since: i64) -> Result<HashMap<String, i64>> {
+        log::deletions_since(self.serving()?.state().conn(), since)
     }
 
     // Runs `commit` under the write lock with the vault's root and `uncommitted_deletions`,

@@ -109,6 +109,15 @@ pub fn role_of(conn: &Connection, vault_id: &str, user_id: i64) -> DbResult<Opti
     .optional()
 }
 
+pub fn joined(conn: &Connection, vault_id: &str, user_id: i64) -> DbResult<Option<i64>> {
+    conn.query_row(
+        "SELECT added_at FROM members WHERE vault_id = ?1 AND user_id = ?2",
+        params![vault_id, user_id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 // The owner's user id.
 pub fn owner_id(conn: &Connection, vault_id: &str) -> DbResult<Option<i64>> {
     conn.query_row(

@@ -156,6 +156,25 @@ pub(crate) fn uncommitted_deletions(conn: &Connection) -> Result<HashSet<String>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+// Each path deleted from `since` on, with when it first was. Not deletions:
+// - A move, logged with the path it came from.
+// - A change of capitals, logged just after the path's new spelling.
+pub(crate) fn deletions_since(conn: &Connection, since: i64) -> Result<HashMap<String, i64>> {
+    let mut statement = conn.prepare(
+        "SELECT c.path, MIN(c.committed_at) FROM changes c
+         WHERE c.deleted = 1 AND c.committed_at >= ?1
+           AND (c.path, c.committed_at) NOT IN (
+               SELECT renamed_from, committed_at FROM changes WHERE renamed_from IS NOT NULL)
+           AND NOT EXISTS (
+               SELECT 1 FROM changes n
+               WHERE n.seq = c.seq - 1 AND n.deleted = 0
+                 AND n.path <> c.path AND lower(n.path) = lower(c.path))
+         GROUP BY c.path",
+    )?;
+    let rows = statement.query_map([since], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(crate) fn set_committed_through(conn: &Connection, seq: i64) -> Result<()> {
     set_meta(conn, COMMITTED_THROUGH, &seq.to_string())
 }
@@ -429,6 +448,47 @@ mod tests {
         let given = vault.with_git_commit(|_, deleted| Ok::<_, ()>(deleted.clone()));
         assert_eq!(given.unwrap(), Ok(both));
         assert_eq!(vault.uncommitted_deletions().unwrap(), HashSet::new());
+    }
+
+    #[test]
+    fn deletions_since_a_time_leave_out_earlier_ones_and_live_pages() {
+        let (_dir, db) = logged(&[
+            ("before.md", Some("text"), 10),
+            ("at.md", Some("text"), 10),
+            ("twice.md", Some("text"), 10),
+            ("live.md", Some("text"), 10),
+            ("before.md", None, 19),
+            ("at.md", None, 20),
+            ("twice.md", None, 21),
+            ("twice.md", Some("again"), 22),
+            ("twice.md", None, 23),
+        ]);
+
+        let expected = HashMap::from([("at.md".to_owned(), 20), ("twice.md".to_owned(), 21)]);
+        assert_eq!(deletions_since(db.conn(), 20).unwrap(), expected);
+    }
+
+    #[test]
+    fn pages_only_moved_or_spelled_otherwise_are_not_deletions() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, cache) = (home.path().join("vault"), home.path().join("cache"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        let actor = Actor::new("alice", ActorKind::Sync);
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        let path = |text: &str| VaultPath::parse(text).unwrap();
+        for name in ["plan.md", "plan/sub.md", "trip.md", "gone.md"] {
+            vault.save(&path(name), b"text\n", None, &actor).unwrap();
+        }
+        for (from, to) in [("plan.md", "work.md"), ("trip.md", "Trip.md")] {
+            vault.sync_move(&path(from), &path(to), &actor).unwrap();
+        }
+        let rev = vault.read(&path("gone.md")).unwrap().1;
+        vault.bin_page(&path("gone.md"), &rev, &actor).unwrap();
+
+        let deleted = vault.deletions_since(0).unwrap();
+        assert_eq!(Vec::from_iter(deleted.keys()), ["gone.md"]);
     }
 
     // Reopens a served vault after `work`, with every change logged long ago.

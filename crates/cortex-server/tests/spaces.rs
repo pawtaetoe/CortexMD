@@ -1044,7 +1044,7 @@ struct Team {
 }
 
 async fn team() -> Team {
-    let server = TestServer::start(&["bob", "vera"], idle_worker()).await;
+    let server = TestServer::start(&["bob", "vera", "sam"], idle_worker()).await;
     let owner = server.paired_token(ADMIN, "Laptop").await;
     let vault_id = create_space(&server, &owner, "Team").await;
     for (user, role) in [("bob", "editor"), ("vera", "viewer")] {
@@ -1274,6 +1274,146 @@ async fn a_member_never_reads_a_page_moved_away_by_making_one_at_its_old_path() 
     // At its new path the page's history starts with the move.
     team.assert_members_read("moved.md", &[SECRET_NOTE], &[])
         .await;
+}
+
+impl Team {
+    async fn listed(&self, token: &str, query: &str) -> Vec<Value> {
+        let uri = format!("{VAULTS}/{}/changes{query}", self.vault_id);
+        let response = self.server.get(&uri, Some(token)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        json(response).await.as_array().unwrap().clone()
+    }
+
+    async fn binned(&self, path: &str) {
+        let path = VaultPath::parse(path).unwrap();
+        self.run(move |vault| {
+            let rev = vault.read(&path).unwrap().1;
+            vault.bin_page(&path, &rev, &Actor::new(ADMIN, ActorKind::Human))
+        })
+        .await
+        .unwrap();
+        self.commit().await;
+    }
+
+    fn joined_at(&self, user: &str, at: i64) {
+        let user = self.server.directory.user(user).unwrap();
+        let db = ServerDb::open(&self.server.data.server_db()).unwrap();
+        let changed = db.conn().execute(
+            "UPDATE members SET added_at = ?1 WHERE user_id = ?2",
+            [at, user.id],
+        );
+        assert_eq!(changed.unwrap(), 1);
+    }
+}
+
+#[tokio::test]
+async fn members_see_that_a_page_was_deleted_and_nothing_else_of_it() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.binned(PLAN).await;
+    // Only pages' deletions are shown to members.
+    let image = ".attachments/plan.png";
+    team.push_as_editor(image, "Secret chart").await;
+    team.commit().await;
+    team.delete(image).await;
+    team.commit().await;
+
+    let all = team.listed(&team.owner, "").await;
+    let paths: Vec<&Value> = all.iter().map(|change| &change["path"]).collect();
+    assert_eq!(paths, [image, image, PLAN, PLAN]);
+    let deletion = &all[2];
+    let commit = deletion["commit"].as_str().unwrap();
+    for token in [&team.editor, &team.viewer] {
+        assert_eq!(
+            team.listed(token, "?deletions=true").await,
+            std::slice::from_ref(deletion)
+        );
+        // An app that doesn't ask couldn't tell it from a new page.
+        assert_eq!(team.listed(token, "").await, [json!(null); 0]);
+        assert_eq!(team.version(token, PLAN, commit).await, None);
+        let older = format!("?deletions=true&before={commit}");
+        assert_eq!(team.listed(token, &older).await, [json!(null); 0]);
+    }
+    team.assert_members_read(PLAN, &[], &old).await;
+}
+
+#[tokio::test]
+async fn members_see_a_deletion_beside_the_page_made_in_its_place() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let old = [(team.newest(PLAN).await, SECRET_NOTE)];
+    team.binned(PLAN).await;
+    let deletion = team.listed(&team.owner, "").await[0].clone();
+    team.push_as_editor(PLAN, "# Mine\n").await;
+    team.commit().await;
+    let made = team.newest(PLAN).await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["commit"], made.as_str());
+    assert_eq!(listed[1], deletion);
+    team.assert_members_read(PLAN, &["# Mine\n"], &old).await;
+}
+
+#[tokio::test]
+async fn a_page_only_moved_is_not_shown_as_deleted_to_members() {
+    let team = team().await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    let uri = format!("{VAULTS}/{}/sync/move", team.vault_id);
+    let body = json!({ "from": PLAN, "to": "moved.md" });
+    let moved = team
+        .server
+        .call(Method::POST, &uri, Some(&team.owner), Some(body))
+        .await;
+    assert_eq!(moved.status(), StatusCode::OK);
+    team.commit().await;
+
+    let listed = team.listed(&team.viewer, "?deletions=true").await;
+    let paths: Vec<&Value> = listed.iter().map(|change| &change["path"]).collect();
+    assert_eq!(paths, ["moved.md"]);
+}
+
+#[tokio::test]
+async fn only_who_was_in_the_space_at_a_deletion_sees_it() {
+    let team = team().await;
+    let stranger = team.server.paired_token("sam", "Phone").await;
+    team.committed(PLAN, SECRET_NOTE).await;
+    team.binned(PLAN).await;
+    let deletion = team.listed(&team.owner, "").await[0].clone();
+    // The deletion is logged at or before its commit.
+    let logged = team.run(|vault| vault.deletions_since(0).unwrap()[PLAN]);
+    let logged = logged.await;
+    assert!(logged <= deletion["at"].as_i64().unwrap());
+
+    team.joined_at("vera", logged);
+    let seen = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(seen, [deletion]);
+    // Joined after the deletion, even if before Git recorded it.
+    team.joined_at("vera", logged + 1);
+    let seen = team.listed(&team.viewer, "?deletions=true").await;
+    assert_eq!(seen, [json!(null); 0]);
+
+    let uri = format!("{VAULTS}/{}/changes?deletions=true", team.vault_id);
+    let refused = team.server.get(&uri, Some(&stranger)).await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    let refused = team.server.get(&uri, None).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    let bob = format!("{VAULTS}/{}/members/bob", team.vault_id);
+    let removed = team
+        .server
+        .call(Method::DELETE, &bob, Some(&team.owner), None)
+        .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let refused = team.server.get(&uri, Some(&team.editor)).await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    // Back in the space, a former member sees only deletions from then on.
+    let member = json!({ "user": "bob", "role": "editor" });
+    add_member(&team.server, &team.owner, &team.vault_id, member).await;
+    team.joined_at("bob", logged + 1);
+    let seen = team.listed(&team.editor, "?deletions=true").await;
+    assert_eq!(seen, [json!(null); 0]);
 }
 
 #[tokio::test]

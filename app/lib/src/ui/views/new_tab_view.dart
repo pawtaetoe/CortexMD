@@ -242,13 +242,21 @@ class _SearchBox extends StatelessWidget {
           children: [
             Icon(Icons.search, size: 18, color: palette.faint),
             const SizedBox(width: Space.sm),
+            // In a narrow window with large text the key goes under the words.
             Expanded(
-              child: Text(
-                'Search pages',
-                style: TextStyle(fontSize: Font.body, color: palette.faint),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: Space.sm,
+                children: [
+                  Text(
+                    'Search pages',
+                    style: TextStyle(fontSize: Font.body, color: palette.faint),
+                  ),
+                  KeyCap(keyLabel('K')),
+                ],
               ),
             ),
-            KeyCap(keyLabel('K')),
           ],
         ),
       ),

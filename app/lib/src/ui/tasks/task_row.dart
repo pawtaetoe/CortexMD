@@ -86,10 +86,7 @@ class _TaskBody extends StatelessWidget {
           Flexible(
             child: Text(task.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: meta),
           ),
-          if (side != null) ...[
-            const SizedBox(width: Space.xs),
-            Text(side!, style: meta.copyWith(color: palette.faint)),
-          ],
+          if (side != null) ...[const SizedBox(width: Space.xs), Text(side!, style: meta)],
         ],
       ),
       if (due != null)

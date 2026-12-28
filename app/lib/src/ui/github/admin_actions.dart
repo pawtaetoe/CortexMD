@@ -1,8 +1,11 @@
 // Actions runs and workflows, and webhooks with their deliveries (docs/04 §5). A webhook's
-// secret goes in a masked field once and is never shown again.
+// secret goes in a masked field, cleared once GitHub has it, and is never shown again.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
+import '../../state/notices.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
@@ -61,19 +64,17 @@ class _ActionsAreaState extends State<ActionsArea>
     await reload();
   }
 
-  Future<void> _dispatch(RepoWorkflow workflow) async {
-    final sent = await showPanel<(String, List<(String, String)>)>(
-      context,
-      (context) => _DispatchPanel(workflow: workflow),
-    );
-    if (sent == null) return;
-    await adminAct(
-      widget.workspace,
-      () => widget.workspace.backend.repoAdmin.dispatch(widget.repo, workflow.id, sent.$1, sent.$2),
-      'Started ${workflow.name} on ${sent.$1}.',
-    );
-    await reload();
-  }
+  Future<void> _dispatch(RepoWorkflow workflow) => showPanel<void>(
+    context,
+    (context) => _DispatchPanel(
+      workflow: workflow,
+      notices: widget.workspace.notices,
+      start: (ref, inputs) async {
+        await widget.workspace.backend.repoAdmin.dispatch(widget.repo, workflow.id, ref, inputs);
+        unawaited(reload());
+      },
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -158,23 +159,25 @@ class _ActionsAreaState extends State<ActionsArea>
   }
 }
 
-// The branch and inputs to start a workflow with; pops with them.
+// The branch and inputs to start a workflow with. It starts it and closes, or stays and says
+// why not.
 class _DispatchPanel extends StatefulWidget {
-  const _DispatchPanel({required this.workflow});
+  const _DispatchPanel({required this.workflow, required this.notices, required this.start});
 
   final RepoWorkflow workflow;
+  final Notices notices;
+  final Future<void> Function(String ref, List<(String, String)> inputs) start;
 
   @override
   State<_DispatchPanel> createState() => _DispatchPanelState();
 }
 
-class _DispatchPanelState extends State<_DispatchPanel> {
+class _DispatchPanelState extends State<_DispatchPanel> with RunsBusy<_DispatchPanel> {
   final _ref = TextEditingController(text: 'main');
   late final _inputs = {
     for (final input in widget.workflow.inputs)
       input.name: TextEditingController(text: input.default_ ?? ''),
   };
-  String? _failure;
 
   @override
   void dispose() {
@@ -185,25 +188,28 @@ class _DispatchPanelState extends State<_DispatchPanel> {
     super.dispose();
   }
 
-  void _start() {
+  Future<void> _start() async {
     final missing = widget.workflow.inputs.where(
       (input) => input.required_ && _inputs[input.name]!.text.trim().isEmpty,
     );
-    if (_ref.text.trim().isEmpty || missing.isNotEmpty) {
+    final ref = _ref.text.trim();
+    if (ref.isEmpty || missing.isNotEmpty) {
       setState(
-        () => _failure = missing.isEmpty
+        () => failure = missing.isEmpty
             ? 'Name the branch or tag to run on.'
             : 'Fill in ${missing.first.name}.',
       );
       return;
     }
-    Navigator.of(context).pop((
-      _ref.text.trim(),
-      [
-        for (final MapEntry(:key, :value) in _inputs.entries)
-          if (value.text.isNotEmpty) (key, value.text),
-      ],
-    ));
+    final name = widget.workflow.name;
+    final inputs = [
+      for (final MapEntry(:key, :value) in _inputs.entries)
+        if (value.text.isNotEmpty) (key, value.text),
+    ];
+    await runInPanel(widget.notices, () async {
+      await widget.start(ref, inputs);
+      widget.notices.say('Started $name on $ref.');
+    }, doing: 'start $name');
   }
 
   @override
@@ -226,11 +232,16 @@ class _DispatchPanelState extends State<_DispatchPanel> {
               hint: input.options.isEmpty ? input.description : input.options.join(', '),
             ),
           ],
-          if (_failure != null) FailureLine(_failure!),
+          if (failure case final failure?) FailureLine(failure),
           const SizedBox(height: Space.xl),
           Align(
             alignment: Alignment.centerRight,
-            child: LabelButton('Run workflow', tone: ButtonTone.primary, onPressed: _start),
+            child: LabelButton(
+              'Run workflow',
+              tone: ButtonTone.primary,
+              busy: busy,
+              onPressed: _start,
+            ),
           ),
         ],
       ),
@@ -280,7 +291,7 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
     }
     setState(() => _busy = true);
     final secret = _secret.text.isEmpty ? null : _secret.text;
-    if (await adminAct(
+    final done = await adminAct(
       widget.workspace,
       () => widget.workspace.backend.repoAdmin.addHook(
         widget.repo,
@@ -289,11 +300,13 @@ class _WebhooksAreaState extends State<WebhooksArea> with Loads<WebhooksArea, Li
         events: events,
       ),
       'Added the webhook to $url.',
-    )) {
+    );
+    if (!mounted) return;
+    if (done) {
       _url.clear();
+      _secret.clear();
     }
-    _secret.clear();
-    if (mounted) setState(() => _busy = false);
+    setState(() => _busy = false);
     await reload();
   }
 

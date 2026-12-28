@@ -160,6 +160,7 @@ class _PhoneShellState extends State<PhoneShell> {
         floatingActionButton: _AboveKeyboard(
           child: CaptureButton(
             nav: _nav,
+            history: workspace.history,
             onCapture: () => showCaptureSheet(context, workspace),
             onReadOnly: () => workspace.notices.say(readOnlyVaultHint),
             readOnly: workspace.vaultReadOnly,
@@ -335,8 +336,8 @@ class _PagesBar extends StatelessWidget {
       workspace.sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title),
     BinTarget() => 'Bin',
     ChangesTarget(:final name) => 'Changes in $name',
-    AdminTarget() => 'Settings',
-    IssuesTarget() => 'Tasks',
+    AdminTarget() => 'Manage repository',
+    IssuesTarget() => 'Issues',
     PullsTarget() => 'Pull requests',
     CodeTarget() => 'Code',
     RunsTarget() => 'CI runs',

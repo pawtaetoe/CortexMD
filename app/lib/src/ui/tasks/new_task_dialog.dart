@@ -3,7 +3,6 @@
 // if it fails.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
@@ -36,14 +35,12 @@ class _NewTask extends StatefulWidget {
   State<_NewTask> createState() => _NewTaskState();
 }
 
-class _NewTaskState extends State<_NewTask> {
+class _NewTaskState extends State<_NewTask> with RunsBusy<_NewTask> {
   final _text = TextEditingController();
   // The page the task goes to; null for today's note.
   late String? _page = widget.workspace.tasks.filter.value.page;
   // Picked, so always a real `YYYY-MM-DD`, or '' for no due date.
   var _due = '';
-  var _busy = false;
-  String? _failure;
 
   @override
   void dispose() {
@@ -68,33 +65,19 @@ class _NewTaskState extends State<_NewTask> {
   Future<void> _add() async {
     final text = _text.text.trim();
     if (text.isEmpty) {
-      setState(() => _failure = 'Type the task first.');
+      setState(() => failure = 'Type the task first.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
+    final workspace = widget.workspace;
     final where = _where;
-    try {
-      final path = await widget.workspace.tasks.addTask(
+    await runInPanel(workspace.notices, () async {
+      final path = await workspace.tasks.addTask(
         text,
         due: _due.isEmpty ? null : _due,
         page: _page,
       );
-      if (!mounted) return;
-      final title = _page == null
-          ? widget.workspace.sidebar.titleOf(path) ?? 'today’s note'
-          : where;
-      Navigator.of(context).pop((path, title));
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _failure = 'Couldn’t add the task. ${failureWords(error)}';
-        });
-      }
-    }
+      return (path, _page == null ? workspace.sidebar.titleOf(path) ?? 'today’s note' : where);
+    }, doing: 'add the task');
   }
 
   @override
@@ -130,13 +113,15 @@ class _NewTaskState extends State<_NewTask> {
               ),
             ),
             const SizedBox(height: Space.md),
-            Row(
+            // The page goes below the words where both don't fit on a line.
+            Wrap(
+              spacing: Space.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   'Add to',
                   style: TextStyle(fontSize: Font.ui, color: palette.muted),
                 ),
-                const SizedBox(width: Space.sm),
                 Builder(
                   builder: (context) => Pressable(
                     label: 'Add to: $_where',
@@ -157,8 +142,7 @@ class _NewTaskState extends State<_NewTask> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 220),
+                        Flexible(
                           child: Text(
                             _where,
                             maxLines: 1,
@@ -173,9 +157,9 @@ class _NewTaskState extends State<_NewTask> {
                 ),
               ],
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: 'Add task', onAction: _add, busy: _busy),
+            PanelFooter(action: 'Add task', onAction: _add, busy: busy),
           ],
         ),
       ),

@@ -102,7 +102,7 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
         ),
       // The open page's own actions, as its menu offers them.
       if (tabs.currentPath.value case final open?) ...[
-        if (canShare(open) && shareWith != null)
+        if (workspace.offersShare(open) && shareWith != null)
           PaletteCommand(
             'share',
             'Share…',
@@ -203,9 +203,9 @@ mixin _WorkspaceCommands on _WorkspaceCore, _WorkspacePages, _WorkspaceGitHub {
 // What each view command does, as React's palette says it.
 const _viewHints = {
   PageMode.document: 'Show this page as a document again',
-  PageMode.table: 'Show the pages inside this one as a table',
-  PageMode.kanban: 'Show the pages inside this one as a board by status',
-  PageMode.gallery: 'Show the pages inside this one as cards',
-  PageMode.list: 'Show the pages inside this one as a list',
-  PageMode.calendar: 'Show the pages inside this one on a calendar, by their date',
+  PageMode.table: 'Show its sub-pages as a table',
+  PageMode.kanban: 'Show its sub-pages as a board by status',
+  PageMode.gallery: 'Show its sub-pages as cards',
+  PageMode.list: 'Show its sub-pages as a list',
+  PageMode.calendar: 'Show its sub-pages on a calendar, by their date',
 };

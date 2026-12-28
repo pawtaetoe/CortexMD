@@ -1,12 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
+import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'calendar_titles.dart';
 
 // Shows an event's popover beside `anchor`, the chip pressed.
@@ -27,6 +31,7 @@ class EventChip extends StatelessWidget {
   final CalendarEvent event;
   final CalendarState calendar;
   final EventTap onOpen;
+  // Off where a day is too narrow for a time and a title; screen readers hear it all the same.
   final bool showTime;
   // Fills a Week block: the time on its own line, the title wrapped below as far as fits.
   final bool fills;
@@ -35,15 +40,24 @@ class EventChip extends StatelessWidget {
   // The width of the calendar's bar down a chip's left edge.
   static const _bar = 3.0;
 
+  // The height of a chip of one line at the text size `scaler` gives.
+  static double heightOf(TextScaler scaler) =>
+      math.max(minHitDesktop, scaler.scale(Font.small) * lineHeight + 2 * Space.xxs);
+
   void _moveBy(int days) => calendar.moveEvent(event, addDays(event.date, days));
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final allDay = event.time == null;
-    final words = [if (showTime && !allDay) event.time!, event.title].join(' ');
+    final words = [if (!allDay) event.time!, event.title].join(' ');
     final style = TextStyle(fontSize: Font.small, height: lineHeight, color: palette.text);
-    Widget oneLine() => Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    Widget oneLine() => Text(
+      showTime ? words : event.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
     // As many lines as the block's height holds; the time alone on the first when two fit. A
     // lane too narrow for the time gives every line to the title (the tooltip has both).
     Widget wrapped() => LayoutBuilder(
@@ -95,6 +109,7 @@ class EventChip extends StatelessWidget {
     // Its calendar's bar and tint; a bar can't take the rounded border, so it is laid over.
     final tone = palette.calendarTone(calendar.list.colourOf(event.calendar));
     Widget chip({bool lifted = false}) => Container(
+      constraints: BoxConstraints(minHeight: heightOf(MediaQuery.textScalerOf(context))),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tone.tint,
@@ -102,14 +117,15 @@ class EventChip extends StatelessWidget {
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
       child: Stack(
+        alignment: fills && !lifted
+            ? AlignmentDirectional.topStart
+            : AlignmentDirectional.centerStart,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              Space.tight + _bar,
-              Space.xxs,
-              Space.tight,
-              Space.xxs,
-            ),
+            // A narrow day's chip gives its room to letters.
+            padding: showTime
+                ? const EdgeInsets.fromLTRB(Space.tight + _bar, Space.xxs, Space.tight, Space.xxs)
+                : const EdgeInsets.fromLTRB(Space.xs + _bar, Space.xxs, Space.xxs, Space.xxs),
             child: fills && !lifted ? wrapped() : oneLine(),
           ),
           Positioned(
@@ -147,9 +163,15 @@ class EventChip extends StatelessWidget {
             radius: 4,
             // Chips pack tight in a day; their height is the grid's to count.
             growHit: false,
-            // A block's title may be cut; hovering shows it whole.
-            child: fills
-                ? Tooltip(message: words, excludeFromSemantics: true, child: chip())
+            // A narrow chip or a block may leave out words; hovering shows them all.
+            child: fills || !showTime
+                ? Tooltip(
+                    message: words,
+                    excludeFromSemantics: true,
+                    // On touch a long press lifts the chip.
+                    triggerMode: isTouch(context) ? TooltipTriggerMode.manual : null,
+                    child: chip(),
+                  )
                 : chip(),
           ),
         );
@@ -165,7 +187,7 @@ class EventChip extends StatelessWidget {
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
           },
           child: moves
-              ? Draggable<CalendarEvent>(
+              ? HeldDraggable<CalendarEvent>(
                   data: event,
                   feedback: Material(
                     type: MaterialType.transparency,

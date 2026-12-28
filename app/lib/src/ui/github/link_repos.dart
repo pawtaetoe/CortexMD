@@ -3,7 +3,6 @@
 // on this device; a space's live on the server, where only its owner may change them.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/workspace.dart';
 import '../kit/popup.dart';
@@ -34,12 +33,10 @@ class _LinkRepos extends StatefulWidget {
   State<_LinkRepos> createState() => _LinkReposState();
 }
 
-class _LinkReposState extends State<_LinkRepos> {
+class _LinkReposState extends State<_LinkRepos> with RunsBusy<_LinkRepos> {
   late final Future<RepoChoices> _choices = widget.workspace.backend.github.availableRepos();
   final _typed = TextEditingController();
   final _picked = <String>{};
-  String? _failure;
-  var _busy = false;
 
   List<String> get _linked => widget.workspace.links.of(widget.section);
 
@@ -53,21 +50,15 @@ class _LinkReposState extends State<_LinkRepos> {
     final typed = _typed.text.trim();
     final names = [..._picked, if (typed.isNotEmpty && !_picked.contains(typed)) typed];
     if (names.isEmpty) {
-      setState(() => _failure = 'Pick a repository, or type its name as owner/repository.');
+      setState(() => failure = 'Pick a repository, or type its name as owner/repository.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      await widget.workspace.linkRepos(widget.section, names);
-      if (mounted) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    await runInPanel(
+      widget.workspace.notices,
+      () => widget.workspace.linkRepos(widget.section, names),
+      doing: 'link ${names.join(', ')}',
+      bare: true,
+    );
   }
 
   @override
@@ -139,9 +130,9 @@ class _LinkReposState extends State<_LinkRepos> {
               hint: 'owner/name',
               onSubmitted: (_) => _link(),
             ),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: 'Link', onAction: _link, busy: _busy, lockCancel: true),
+            PanelFooter(action: 'Link', onAction: _link, busy: busy, lockCancel: true),
           ],
         ),
       ),

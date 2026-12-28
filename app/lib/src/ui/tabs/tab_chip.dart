@@ -127,7 +127,7 @@ class _TabChipState extends State<TabChip> {
         },
         builder: (context, candidates, _) => Stack(
           children: [
-            Draggable<TabEntry>(
+            HeldDraggable<TabEntry>(
               data: _tab,
               axis: Axis.horizontal,
               feedback: _TabGhost(tab: _tab, width: _ghostWidth),
@@ -262,10 +262,8 @@ class TabFace extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Expanded(
-                      child: Text(
+                      child: CutText(
                         title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: Font.small,
                           color: active ? palette.text : palette.muted,

@@ -11,6 +11,7 @@ import '../core/backend.dart';
 import '../core/device_store.dart';
 import '../rust/api/views.dart';
 import 'calendar_list.dart';
+import 'turns.dart';
 
 // What the calendar shows for the days in view: the index's events and tasks, with moves
 // and ticks made here laid over them until the next read.
@@ -75,10 +76,13 @@ class CalendarState {
   final data = ValueNotifier<CalendarData>(const CalendarData());
   // Why the last change failed, above the grid; null when nothing did.
   final failure = ValueNotifier<String?>(null);
+  // Whether some of the days in view are still being read, so their entries don't show yet.
+  final reading = ValueNotifier<bool>(false);
+  // The first and last day `data` was read for.
+  (String, String)? _have;
   // The read failure last shown, so a good read clears it but not a move's or a tick's.
   String? _readFailure;
-  // Changes run one after another.
-  Future<void> _queue = Future.value();
+  final _changes = Turns();
   var _reading = 0;
   var _shown = false;
   // The locale's first day of the week, 0 for Sunday; the view sets it.
@@ -102,6 +106,7 @@ class CalendarState {
     cursor.dispose();
     data.dispose();
     failure.dispose();
+    reading.dispose();
     list.dispose();
   }
 
@@ -154,11 +159,14 @@ class CalendarState {
 
   // Reads the days in view; a newer read wins, and the last data shows until it lands.
   Future<void> reload() async {
-    final reading = ++_reading;
+    final turn = ++_reading;
     final days = viewDays(mode.value, day.value, weekStart);
+    reading.value = !_has(days);
     try {
       final range = await _backend.calendar(days.first, days.last, today);
-      if (reading != _reading) return;
+      if (turn != _reading) return;
+      _have = (days.first, days.last);
+      reading.value = false;
       data.value = CalendarData(
         events: range.events,
         tasks: range.tasks,
@@ -167,15 +175,17 @@ class CalendarState {
       );
       if (readFailed) failure.value = null;
     } on Object catch (error) {
-      if (reading != _reading) return;
+      if (turn != _reading) return;
+      reading.value = false;
       failure.value = _readFailure = 'Couldn’t read the calendar. ${failureWords(error)}';
     }
   }
 
-  Future<T> _inTurn<T>(Future<T> Function() change) {
-    final done = _queue.then((_) => change());
-    _queue = done.then((_) {}, onError: (_) {});
-    return done;
+  // Whether `data` was read for all of `days`.
+  bool _has(List<String> days) {
+    final have = _have;
+    if (have == null) return false;
+    return have.$1.compareTo(days.first) <= 0 && have.$2.compareTo(days.last) >= 0;
   }
 
   // Moves `event` to start on `date`, keeping its length: it shows there at once and goes
@@ -186,7 +196,7 @@ class CalendarState {
     final moved = _movedEvent(event, date);
     _replaceEvent(event, moved);
     failure.value = null;
-    return _inTurn(() async {
+    return _changes.run(() async {
       try {
         await _backend.editProperties(event.path, [
           PropertyEdit(key: 'date', valueJson: jsonEncode(date)),
@@ -222,7 +232,7 @@ class CalendarState {
     String? endTime,
     String? parent,
     required String side,
-  }) => _inTurn(() async {
+  }) => _changes.run(() async {
     final path = await _backend.createEvent(
       title: title,
       date: date,
@@ -239,7 +249,7 @@ class CalendarState {
   Future<void> tick(CalendarTask task, bool done) {
     failure.value = null;
     _replaceTask(task, _ticked(task, done, task.rev));
-    return _inTurn(() async {
+    return _changes.run(() async {
       try {
         final rev = await _backend.setTaskDone(task.path, task.rev, task.line, done);
         _replaceTask(task, _ticked(task, done, rev));

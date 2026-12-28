@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
+import '../kit/scroll_away_header.dart';
 import '../kit/tokens.dart';
 import 'calendar_titles.dart';
 import 'day_cell.dart';
@@ -29,18 +32,35 @@ class WeekColumns extends StatelessWidget {
   final NewEventAt onNewEventAt;
   final EventTap onOpen;
 
+  // The all-day row's most height at the normal text size; it scrolls past it.
+  static const _allDayMost = 96.0;
+  static const _letterLine = 1.25;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: _week);
+
+  Widget _week(BuildContext context, BoxConstraints room) {
     final palette = Palette.of(context);
     final days = weekDays(calendar.day.value, calendar.weekStart);
     final today = calendar.today;
     final words = MaterialLocalizations.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
     final line = BorderSide(color: palette.border);
+    final gutter = _gutterOf(scaler);
+    // A day's letter goes over its number where they don't fit side by side.
+    final number = DayNumber.sizeOf(scaler);
+    final letter = scaler.scale(Font.small) * _letterLine;
+    final inline = (room.maxWidth - gutter) / 7 >= letter + Space.xs + number + 2 * Space.sm;
+    final heading = (inline ? number : letter + number) + 2 * Space.tight;
+    final allDay = math.max(
+      EventChip.heightOf(scaler) + Space.xs,
+      math.min(scaler.scale(_allDayMost), (room.maxHeight - heading) / 2),
+    );
     // A row of seven day cells beside the hour gutter.
     Widget week(Widget Function(int at, String day) cell) => Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(width: hourGutter),
+        SizedBox(width: gutter),
         for (final (at, day) in days.indexed)
           Expanded(
             child: DecoratedBox(
@@ -61,21 +81,26 @@ class WeekColumns extends StatelessWidget {
         children: [
           ExcludeSemantics(
             child: SizedBox(
-              height: 36,
+              height: heading,
               child: week(
                 (at, day) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                  // A day on a narrow screen shrinks its letter and number to fit.
+                  padding: EdgeInsets.symmetric(horizontal: inline ? Space.sm : 0),
+                  // The narrowest screens shrink them to fit.
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(
+                    alignment: inline ? Alignment.centerLeft : Alignment.center,
+                    child: Flex(
+                      direction: inline ? Axis.horizontal : Axis.vertical,
+                      spacing: inline ? Space.xs : 0,
                       children: [
                         Text(
                           words.narrowWeekdays[weekday(day)],
-                          style: TextStyle(fontSize: Font.small, color: palette.faint),
+                          style: TextStyle(
+                            fontSize: Font.small,
+                            height: _letterLine,
+                            color: palette.faint,
+                          ),
                         ),
-                        const SizedBox(width: Space.xs),
                         DayNumber(day: day, today: day == today, dim: false),
                       ],
                     ),
@@ -90,30 +115,12 @@ class WeekColumns extends StatelessWidget {
               border: Border(top: line, bottom: line),
             ),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 28, maxHeight: 96),
-              child: IntrinsicHeight(
-                child: week(
-                  (at, day) => DayCell(
-                    day: day,
-                    calendar: calendar,
-                    onNewEvent: onNewEvent,
-                    label: '${dayTitle(context, day)}${day == today ? ', today' : ''}',
-                    child: Padding(
-                      padding: const EdgeInsets.all(Space.xs),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final event in eventsOn(events, day))
-                            if (event.time == null || isMultiDay(event))
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: Space.xxs),
-                                child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
-                              ),
-                        ],
-                      ),
-                    ),
-                  ),
+              constraints: BoxConstraints(maxHeight: allDay),
+              child: SingleChildScrollView(
+                primary: false,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: IntrinsicHeight(child: week((at, day) => _allDayCell(context, day))),
                 ),
               ),
             ),
@@ -131,11 +138,43 @@ class WeekColumns extends StatelessWidget {
       ),
     );
   }
+
+  Widget _allDayCell(BuildContext context, String day) {
+    final shown = [
+      for (final event in eventsOn(events, day))
+        if (event.time == null || isMultiDay(event)) event,
+    ];
+    return DayCell(
+      day: day,
+      calendar: calendar,
+      onNewEvent: onNewEvent,
+      // It would cover the first event; a press on an hour still makes one.
+      adds: shown.isEmpty,
+      label: '${dayTitle(context, day)}${day == calendar.today ? ', today' : ''}',
+      child: Padding(
+        padding: const EdgeInsets.all(Space.xs),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final event in shown)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.xxs),
+                child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-// Week's hour gutter width and hour height.
+// Week's hour gutter width and hour height at the normal text size; both grow with it.
 const hourGutter = 48.0;
 const hourHeight = 44.0;
+
+double _gutterOf(TextScaler scaler) => scaler.scale(hourGutter - Space.sm) + Space.sm;
+double _hourHeightOf(TextScaler scaler) => scaler.scale(hourHeight);
 
 // The 24 hours of a week, opened at 7:00: timed events sized by their length (an hour when
 // they have no end), overlapping ones side by side.
@@ -160,7 +199,10 @@ class HourGrid extends StatefulWidget {
 }
 
 class HourGridState extends State<HourGrid> {
-  final _scroll = ScrollController(initialScrollOffset: 7 * hourHeight);
+  late final _scroll = ScrollAwayHeader.listController(
+    context,
+    start: 7 * _hourHeightOf(MediaQuery.textScalerOf(context)),
+  );
 
   @override
   void dispose() {
@@ -172,6 +214,8 @@ class HourGridState extends State<HourGrid> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final line = BorderSide(color: palette.border);
+    final scaler = MediaQuery.textScalerOf(context);
+    final hourHeight = _hourHeightOf(scaler);
     return SingleChildScrollView(
       controller: _scroll,
       child: SizedBox(
@@ -180,13 +224,14 @@ class HourGridState extends State<HourGrid> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              width: hourGutter,
+              width: _gutterOf(scaler),
               child: ExcludeSemantics(
                 child: Stack(
                   children: [
                     for (var hour = 1; hour < 24; hour++)
                       Positioned(
-                        top: hour * hourHeight - 7,
+                        // Level with its hour's line.
+                        top: hour * hourHeight - scaler.scale(7),
                         right: Space.sm,
                         child: Text(
                           // As the event chips write times.
@@ -267,7 +312,7 @@ class _Slots extends StatefulWidget {
 }
 
 class _SlotsState extends State<_Slots> {
-  static const _slotHeight = hourHeight / 2;
+  double get _slotHeight => _hourHeightOf(MediaQuery.textScalerOf(context)) / 2;
 
   int? _over;
 

@@ -36,6 +36,11 @@ bool onComputer(BuildContext context) =>
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;
 
+// A least width or height worked out from the text: `count` ems of the interface's text at its
+// size now.
+double ems(BuildContext context, double count) =>
+    MediaQuery.textScalerOf(context).scale(Font.ui) * count;
+
 // Room under a scrolling view's last block, so it clears the window's foot.
 const viewBottomRoom = 120.0;
 
@@ -51,4 +56,11 @@ class NoteWidth extends InheritedWidget {
 
   @override
   bool updateShouldNotify(NoteWidth old) => old.width != width;
+}
+
+// The room above a page's title that its header bar doesn't take: all of it on a phone, which
+// has none, and nothing under a tablet's, a finger tall.
+double pageTopRoom(BuildContext context) {
+  if (isPhone(context)) return Space.xxl + Space.xl;
+  return isTouch(context) ? 0 : Space.lg + Space.xs;
 }

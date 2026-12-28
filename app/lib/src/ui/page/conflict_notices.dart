@@ -8,43 +8,41 @@ import '../../editor/note_saver.dart';
 import '../kit/buttons.dart';
 import '../kit/tokens.dart';
 
-// Shows while the last save went to a copy; nothing otherwise. Only it listens to the
-// saves, so a save rebuilds it and not the page. `onCompare` is null when the page can't be
-// written.
+// Shows while edits are in a copy the user hasn't dealt with, whatever later saves do; nothing
+// otherwise. Only it listens, so a copy rebuilds it and not the page. `onCompare` is null when
+// the page can't be written.
 class CopyNotice extends StatelessWidget {
   const CopyNotice({
     super.key,
-    required this.saving,
+    required this.copy,
     required this.onOpenCopy,
     required this.onCompare,
+    required this.onDismiss,
   });
 
-  final ValueListenable<SaveState> saving;
+  final ValueListenable<KeptCopy?> copy;
   final ValueChanged<String> onOpenCopy;
   final ValueChanged<String>? onCompare;
+  final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<SaveState>(
-      valueListenable: saving,
-      builder: (context, state, _) {
-        final compare = onCompare;
-        return switch (state) {
-          SaveConflict(:final copy) => NoticeBox(
-            words:
-                'This page changed elsewhere while you were typing, and the changes overlapped. '
-                'Your version was kept as a copy, and this shows the page as it is now.',
-            actions: [
-              if (compare != null) LabelButton('Compare', onPressed: () => compare(copy)),
-              LabelButton('Open copy', onPressed: () => onOpenCopy(copy)),
-            ],
-          ),
-          SaveDeleted(:final copy) => NoticeBox(
-            words: 'This page was deleted elsewhere. What you typed was kept as a copy.',
-            actions: [LabelButton('Open copy', onPressed: () => onOpenCopy(copy))],
-          ),
-          _ => const SizedBox.shrink(),
-        };
+    return ValueListenableBuilder<KeptCopy?>(
+      valueListenable: copy,
+      builder: (context, kept, _) {
+        if (kept == null) return const SizedBox.shrink();
+        final compare = kept.deleted ? null : onCompare;
+        return NoticeBox(
+          words: kept.deleted
+              ? 'This page was moved or deleted. What you typed was kept as a copy.'
+              : 'This page changed elsewhere while you were typing, and the changes overlapped. '
+                    'Your version was kept as a copy, and this shows the page as it is now.',
+          actions: [
+            if (compare != null) LabelButton('Compare', onPressed: () => compare(kept.path)),
+            LabelButton('Open copy', onPressed: () => onOpenCopy(kept.path)),
+            LabelButton('Dismiss', onPressed: onDismiss),
+          ],
+        );
       },
     );
   }

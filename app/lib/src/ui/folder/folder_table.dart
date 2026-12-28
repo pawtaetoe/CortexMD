@@ -4,6 +4,7 @@
 // yes/no as a box, a date or time in the picker, a relation's pages from the page picker, the
 // rest as text (tags split at commas, a number column numbers only, "Link a page" to make it
 // a relation). Enter keeps an edit, Esc drops it.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,7 +16,9 @@ import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_paths.dart';
+import '../../state/page_views.dart';
 import '../kit/app_scroll.dart';
+import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
 import '../page/property_editor.dart';
 import '../page/property_fields.dart' show DateKind, dateWords, pickDateValue, showChoices;
@@ -27,7 +30,8 @@ import '../layout.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
 
-const _titleWidth = 260.0;
+// The Name column's least width at the normal text size; it takes what the others leave.
+const _leastTitle = 260.0;
 const _cellWidth = 160.0;
 const _addWidth = 40.0;
 const _rowHeight = 36.0;
@@ -52,11 +56,33 @@ class _FolderTableState extends State<FolderTable> {
   late final _motion = ListMotion(extentOf: (_) => _extent);
   var _extent = _rowHeight;
   final _columns = ScrollController();
+  // The whole table is going, as when its page is left, rather than one row or column.
+  var _leaving = false;
+
+  @override
+  void activate() {
+    super.activate();
+    _leaving = false;
+  }
+
+  @override
+  void deactivate() {
+    _leaving = true;
+    super.deactivate();
+  }
 
   @override
   void dispose() {
     _columns.dispose();
     super.dispose();
+  }
+
+  // What was still typed in a cell that went is kept, once the tree, locked as cells go, can
+  // redraw. Not in a row or column taken out. Another layout takes columns out before the table
+  // has faded.
+  void _cellLeft(FolderRow row, String column, Typed typed) {
+    if (!_leaving && folder.layout == PageMode.table) return;
+    scheduleMicrotask(() => folder.editTyped(row, column, typed));
   }
 
   FolderState get folder => widget.folder;
@@ -81,48 +107,51 @@ class _FolderTableState extends State<FolderTable> {
         final view = folder.view.value;
         final columns = shownKeys(view, folder.properties.value);
         final adds = links.editable;
-        final width = _titleWidth + columns.length * _cellWidth + (adds ? _addWidthOf(context) : 0);
+        final least =
+            MediaQuery.textScalerOf(context).scale(_leastTitle) +
+            columns.length * _cellWidth +
+            (adds ? _addWidthOf(context) : 0);
+        final table = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Header(
+              columns: columns,
+              sort: view.sorts.firstOrNull,
+              folder: folder,
+              links: links,
+              onSort: (column) => folder.change(view.copyWith(sorts: [_pressed(view, column)])),
+            ),
+            Divider(height: 1, thickness: 1, color: palette.border),
+            Expanded(
+              child: rows.isEmpty
+                  ? const NoMatches()
+                  : ListView.builder(
+                      itemExtent: _extent,
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) => MotionItem(
+                        key: ValueKey(rows[index].path),
+                        motion: _motion,
+                        list: '',
+                        id: rows[index].path,
+                        child: _Row(
+                          row: rows[index],
+                          columns: columns,
+                          folder: folder,
+                          links: links,
+                          onLeft: _cellLeft,
+                        ),
+                      ),
+                    ),
+            ),
+          ],
+        );
         return AppScrollbar(
           controller: _columns,
-          child: SingleChildScrollView(
-            controller: _columns,
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: width,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Header(
-                    columns: columns,
-                    sort: view.sorts.firstOrNull,
-                    folder: folder,
-                    links: links,
-                    onSort: (column) =>
-                        folder.change(view.copyWith(sorts: [_pressed(view, column)])),
-                  ),
-                  Divider(height: 1, thickness: 1, color: palette.border),
-                  Expanded(
-                    child: rows.isEmpty
-                        ? const NoMatches()
-                        : ListView.builder(
-                            itemExtent: _extent,
-                            itemCount: rows.length,
-                            itemBuilder: (context, index) => MotionItem(
-                              key: ValueKey(rows[index].path),
-                              motion: _motion,
-                              list: '',
-                              id: rows[index].path,
-                              child: _Row(
-                                row: rows[index],
-                                columns: columns,
-                                folder: folder,
-                                links: links,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
+          child: LayoutBuilder(
+            builder: (context, room) => SingleChildScrollView(
+              controller: _columns,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(width: math.max(least, room.maxWidth), child: table),
             ),
           ),
         );
@@ -196,7 +225,7 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final writes = links.editable;
-    Widget heading(String key, String label, double width) {
+    Widget heading(String key, String label, [double? width]) {
       final sorted = sort?.property == key;
       final down = sort?.descending ?? false;
       final defined = key == 'title' ? null : folder.schema.of(key);
@@ -257,7 +286,7 @@ class _Header extends StatelessWidget {
 
     return Row(
       children: [
-        heading('title', 'Name', _titleWidth),
+        Expanded(child: heading('title', 'Name')),
         for (final key in columns) heading(key, columnLabel(key), _cellWidth),
         if (writes)
           SizedBox(
@@ -286,12 +315,19 @@ class _Header extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.row, required this.columns, required this.folder, required this.links});
+  const _Row({
+    required this.row,
+    required this.columns,
+    required this.folder,
+    required this.links,
+    required this.onLeft,
+  });
 
   final FolderRow row;
   final List<String> columns;
   final FolderState folder;
   final FolderLinks links;
+  final CellLeft onLeft;
 
   @override
   Widget build(BuildContext context) {
@@ -302,8 +338,7 @@ class _Row extends StatelessWidget {
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: _titleWidth,
+          Expanded(
             child: Pressable(
               onPressed: () => links.openRow(row),
               label: 'Open ${row.title}',
@@ -312,10 +347,8 @@ class _Row extends StatelessWidget {
                   Text(row.icon ?? '', style: const TextStyle(fontSize: Font.ui)),
                   if (row.icon != null) const SizedBox(width: Space.tight),
                   Expanded(
-                    child: Text(
+                    child: CutText(
                       row.title.isEmpty ? 'Untitled' : row.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: Font.ui,
                         fontWeight: FontWeight.w500,
@@ -330,13 +363,23 @@ class _Row extends StatelessWidget {
           for (final key in columns)
             SizedBox(
               width: _cellWidth,
-              child: FolderCell(row: row, column: key, folder: folder, links: links),
+              child: FolderCell(
+                row: row,
+                column: key,
+                folder: folder,
+                links: links,
+                onLeft: onLeft,
+              ),
             ),
+          // Under the header's "+", so the columns line up.
+          if (links.editable) SizedBox(width: _addWidthOf(context)),
         ],
       ),
     );
   }
 }
+
+typedef CellLeft = void Function(FolderRow row, String column, Typed typed);
 
 // One property of a row, edited in place.
 class FolderCell extends StatefulWidget {
@@ -346,12 +389,15 @@ class FolderCell extends StatefulWidget {
     required this.column,
     required this.folder,
     required this.links,
+    required this.onLeft,
   });
 
   final FolderRow row;
   final String column;
   final FolderState folder;
   final FolderLinks links;
+  // Told what was typed and not kept yet as the cell goes; the tree is locked then.
+  final CellLeft onLeft;
 
   @override
   State<FolderCell> createState() => _FolderCellState();
@@ -366,8 +412,12 @@ class _FolderCellState extends State<FolderCell> {
 
   CellKind get _kind => kindOf(widget.row, widget.column, _defined);
 
+  // The text the edit under way began with.
+  var _before = '';
+
   @override
   void dispose() {
+    if (_typed() case final typed?) widget.onLeft(widget.row, widget.column, typed);
     _editing?.dispose();
     super.dispose();
   }
@@ -376,6 +426,7 @@ class _FolderCellState extends State<FolderCell> {
     final text = _kind == CellKind.tags
         ? tagsOf(widget.row.properties).join(', ')
         : cellText(_value);
+    _before = text;
     setState(() {
       _editing = TextEditingController(text: text)
         ..selection = TextSelection(baseOffset: 0, extentOffset: text.length);
@@ -387,31 +438,34 @@ class _FolderCellState extends State<FolderCell> {
     setState(() => _editing = null);
   }
 
-  // Keeps the text typed as the column's kind of value.
+  // Keeps the text typed; a cell whose text can't be goes back and says why.
   void _keep() {
-    final text = _editing!.text.trim();
-    final Object? value;
+    final typed = _typed();
+    _stop();
+    if (typed != null) widget.folder.editTyped(widget.row, widget.column, typed);
+  }
+
+  // The text typed as the column's kind of value; null when nothing changed.
+  Typed? _typed() {
+    final text = _editing?.text.trim();
+    if (text == null || text == _before.trim()) return null;
     if (_kind == CellKind.tags) {
       final tags = [
         for (final tag in text.split(','))
           if (tag.trim().isNotEmpty) tag.trim(),
       ];
-      value = tags.isEmpty ? null : tags;
-    } else if (_kind == CellKind.number && text.isNotEmpty) {
-      // A number column keeps numbers only; the cell goes back and says why.
-      value = numberOf(text);
-      if (value == null) {
-        _stop();
-        widget.folder.failure.value =
-            'Couldn’t change ${columnLabel(widget.column)} of “${widget.row.title}”. '
-            '“$text” isn’t a number.';
-        return;
-      }
-    } else {
-      value = typedValue(text, _value);
+      return (value: tags.isEmpty ? null : tags, problem: null);
     }
-    _stop();
-    if (value != _value) widget.folder.edit(widget.row, widget.column, value);
+    final typed = _kind == CellKind.number
+        ? typedNumber(text)
+        : (value: typedValue(text, _value), problem: null);
+    return typed.problem == null && typed.value == _value ? null : typed;
+  }
+
+  // Leaving the cell keeps the edit, as in the property bar; not for another window.
+  void _focusMoved(bool inside) {
+    final app = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (!inside && _editing != null && app == AppLifecycleState.resumed) _keep();
   }
 
   // A date or time is picked, never typed; Clear empties it.
@@ -479,34 +533,40 @@ class _FolderCellState extends State<FolderCell> {
       final line = BorderSide(color: palette.focus);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
-        child: TextField(
-          controller: editing,
-          autofocus: true,
-          onSubmitted: (_) => _keep(),
-          onTapOutside: (_) => _keep(),
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: label,
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-            suffixIcon: _kind == CellKind.text
-                ? Tooltip(
-                    message: 'Link a page',
-                    child: TapRegion(
-                      // Pressing it leaves the edit to the picker, not to a tap outside.
-                      groupId: EditableText,
-                      child: Pressable(
-                        onPressed: _link,
-                        label: 'Link a page',
-                        padding: const EdgeInsets.all(Space.xs),
-                        child: Icon(Icons.link, size: 15, color: palette.muted),
+        // Hears the focus leave the field and its button both.
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: _focusMoved,
+          child: TextField(
+            controller: editing,
+            autofocus: true,
+            onSubmitted: (_) => _keep(),
+            onTapOutside: (_) => _keep(),
+            style: TextStyle(fontSize: Font.ui, color: palette.text),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: label,
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
+              suffixIcon: _kind == CellKind.text
+                  ? Tooltip(
+                      message: 'Link a page',
+                      child: TapRegion(
+                        // Pressing it leaves the edit to the picker, not to a tap outside.
+                        groupId: EditableText,
+                        child: Pressable(
+                          onPressed: _link,
+                          label: 'Link a page',
+                          padding: const EdgeInsets.all(Space.xs),
+                          child: Icon(Icons.link, size: 15, color: palette.muted),
+                        ),
                       ),
-                    ),
-                  )
-                : null,
-            suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-            border: OutlineInputBorder(borderSide: line),
-            focusedBorder: OutlineInputBorder(borderSide: line),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+              border: OutlineInputBorder(borderSide: line),
+              focusedBorder: OutlineInputBorder(borderSide: line),
+            ),
           ),
         ),
       );

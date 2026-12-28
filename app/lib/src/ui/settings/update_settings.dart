@@ -23,6 +23,19 @@ class UpdateRows extends StatelessWidget {
           builder: (context, state, _) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              AnimatedSwitcher(
+                duration: Motion.switchFor(context),
+                switchInCurve: Motion.curve,
+                switchOutCurve: Motion.curve,
+                child: switch (state) {
+                  UpdateFailed(words: final failure) || UpdateOut(:final failure?) => Align(
+                    key: ValueKey(failure),
+                    alignment: Alignment.centerLeft,
+                    child: FailureLine(failure),
+                  ),
+                  _ => const SizedBox.shrink(),
+                },
+              ),
               SettingsRow(
                 label: 'Updates',
                 detail: _found(context, state),
@@ -33,14 +46,6 @@ class UpdateRows extends StatelessWidget {
                   switchOutCurve: Motion.curve,
                   child: _button(state),
                 ),
-              ),
-              AnimatedSwitcher(
-                duration: Motion.switchFor(context),
-                switchInCurve: Motion.curve,
-                switchOutCurve: Motion.curve,
-                child: state is UpdateFailed
-                    ? FailureLine(state.words, key: ValueKey(state.words))
-                    : const SizedBox.shrink(),
               ),
             ],
           ),

@@ -11,6 +11,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/app.dart';
 import '../../state/folder_state.dart';
+import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -148,10 +149,8 @@ class _Card extends StatelessWidget {
                   Divider(height: 1, thickness: 1, color: palette.border),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, 0),
-                    child: Text(
+                    child: CutText(
                       row.icon == null ? title : '${row.icon} $title',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: Font.ui,
                         fontWeight: FontWeight.w600,

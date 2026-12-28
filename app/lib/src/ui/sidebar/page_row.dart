@@ -1,8 +1,8 @@
 part of 'tree_row.dart';
 
 // A page's row with its ⋯ (and, on desktop, "+" to add a page inside), shown while the
-// pointer is over the row or the keyboard is on them, always on a phone. A right-click, the
-// Menu key or Shift+F10 opens the page menu too; on a phone a long press does. The row stays
+// pointer is over the row or the keyboard is on them, always on touch. A right-click, the
+// Menu key or Shift+F10 opens the page menu too; on touch a long press does. The row stays
 // lit while its menu is open. Hovering or the menu rebuilds no `RowBody`. Pinned rows use it
 // too.
 class PageRow extends StatefulWidget {
@@ -112,7 +112,8 @@ class _PageRowState extends State<PageRow> {
         // Only a right click; the keys above and the row's Options button do the same.
         child: GestureDetector(
           onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
-          child: row,
+          // Tab goes from the name to the row's own buttons, not to the next name.
+          child: FocusArea(child: row),
         ),
       ),
     );
@@ -128,7 +129,7 @@ class _RowActions extends StatefulWidget {
   });
 
   final String title;
-  // Whether the pointer is over the row; null on a phone, where they always show.
+  // Whether the pointer is over the row; null on touch, where they always show.
   final ValueListenable<bool>? shown;
   final void Function(BuildContext anchor) onMenu;
   final VoidCallback? onAddInside;

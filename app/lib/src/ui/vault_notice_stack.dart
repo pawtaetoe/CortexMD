@@ -1,4 +1,5 @@
-// The vault's notices above every view (React's App notices): sync that needs the user, pages
+// The vault's notices above every view (React's App notices): pages whose text couldn't be
+// saved, sync that needs the user, pages
 // waiting for an answer before they go, pages the server doesn't take as they are, the
 // fallback vault with Try again and Choose folder…, a network drive, pages renamed or left out on opening,
 // and spaces this device lost access to with their kept edits. Each listens to its own
@@ -9,6 +10,7 @@ import '../rust/api/vaults.dart';
 import '../state/page_paths.dart';
 import '../state/settings_part.dart';
 import '../state/sync_watch.dart';
+import '../state/unsaved_text.dart';
 import '../state/vault_notices.dart';
 import '../state/workspace.dart';
 import 'held_layer.dart';
@@ -16,8 +18,12 @@ import 'kit/buttons.dart';
 import 'page/conflict_notices.dart';
 import 'kit/tokens.dart';
 
-// Pages listed before "and N more".
+// Pages listed before "and N more"; those not saved take a whole notice each, with two buttons.
 const _shown = 5;
+const _shownNotSaved = 3;
+
+String _moreNotSaved(int more) =>
+    more == 1 ? 'and 1 more page that isn’t saved' : 'and $more more pages that aren’t saved';
 
 // Room above each notice; the first keeps clear of the tabs.
 const _gap = EdgeInsets.only(top: Space.md);
@@ -39,6 +45,31 @@ class VaultNoticeStack extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _Pad(
+              // First, as what was typed is only in memory; each gone once its page saves.
+              ValueListenableBuilder<List<NotSaved>>(
+                valueListenable: workspace.pages.unsaved.failed,
+                builder: (context, pages, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final page in pages.take(_shownNotSaved))
+                      NotSavedNotice(
+                        key: ValueKey(page.path),
+                        page: page,
+                        name: workspace.unsavedName(page.path, page.title),
+                        onRetry: () => workspace.pages.unsaved.retry(page.path),
+                        onOpen: workspace.openPage,
+                      ),
+                    if (pages.length > _shownNotSaved)
+                      Padding(
+                        padding: _gap,
+                        child: Text(_moreNotSaved(pages.length - _shownNotSaved)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            _Pad(
               // Gone once sync recovers.
               ValueListenableBuilder<SyncView?>(
                 valueListenable: workspace.sync.view,
@@ -48,12 +79,17 @@ class VaultNoticeStack extends StatelessWidget {
                         label: 'Sync needs you',
                         words: view?.problem ?? 'This device isn’t syncing.',
                         actions: [
-                          LabelButton(switch (view?.fix) {
-                            SettingsPart.signIn => 'Sign in again',
-                            // The phone has no update row to see.
-                            SettingsPart.updates when workspace.updates != null => 'See the update',
-                            _ => 'Open Settings',
-                          }, onPressed: () => workspace.openSettings(view?.fix)),
+                          // A round that failed: Settings has nothing to put right.
+                          if (view?.fix == SettingsPart.server)
+                            LabelButton('Try again', onPressed: workspace.backend.foreground)
+                          else
+                            LabelButton(switch (view?.fix) {
+                              SettingsPart.signIn => 'Sign in again',
+                              // The phone has no update row to see.
+                              SettingsPart.updates when workspace.updates != null =>
+                                'See the update',
+                              _ => 'Open Settings',
+                            }, onPressed: () => workspace.openSettings(view?.fix)),
                         ],
                       )
                     : const SizedBox.shrink(),
@@ -98,9 +134,13 @@ class VaultNoticeStack extends StatelessWidget {
                             RetryRefused(:final words) => words,
                           },
                           retry: retry,
-                          onRetry: () => notices.retryFallback(
-                            () => workspace.switchVault(workspace.backend.reopenVault),
-                          ),
+                          onRetry: () => notices.retryFallback(() async {
+                            // A field keeps what was typed in it, in this vault, as it loses
+                            // the focus a microtask later.
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            await null;
+                            await workspace.switchVault(workspace.backend.reopenVault);
+                          }),
                           onChoose: workspace.chooseVaultFolder,
                           onDismiss: notices.dismissFallback,
                         ),
@@ -308,6 +348,61 @@ class RenamedNotice extends StatelessWidget {
     for (final item in items.take(_shown)) row(item),
     if (items.length > _shown) Text('and ${items.length - _shown} more', style: style),
   ];
+}
+
+// A page whose text couldn't be saved, and why. Try again is off while its save runs, and has
+// the focus back after one that failed too; Open the page shows once the page was left.
+class NotSavedNotice extends StatefulWidget {
+  const NotSavedNotice({
+    super.key,
+    required this.page,
+    required this.name,
+    required this.onRetry,
+    required this.onOpen,
+  });
+
+  final NotSaved page;
+  final String name;
+  final Future<void> Function() onRetry;
+  final void Function(String path, String title) onOpen;
+
+  @override
+  State<NotSavedNotice> createState() => _NotSavedNoticeState();
+}
+
+class _NotSavedNoticeState extends State<NotSavedNotice> {
+  final _retryFocus = FocusNode(debugLabel: 'Try again');
+  var _trying = false;
+
+  Future<void> _retry() async {
+    setState(() => _trying = true);
+    await widget.onRetry();
+    if (!mounted) return;
+    setState(() => _trying = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _retryFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _retryFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NoticeBox(
+    margin: _gap,
+    label: 'Page not saved',
+    words:
+        'Couldn’t save “${widget.name}”. ${widget.page.words} What you typed is kept while '
+        'CortexMD stays open.',
+    actions: [
+      LabelButton('Try again', onPressed: _retry, busy: _trying, focusNode: _retryFocus),
+      if (!widget.page.open)
+        LabelButton('Open the page', onPressed: () => widget.onOpen(widget.page.path, widget.name)),
+    ],
+  );
 }
 
 // A page the server doesn't take as it is, and why.

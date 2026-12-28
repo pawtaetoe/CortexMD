@@ -13,6 +13,7 @@ import '../core/pick_folder.dart';
 import '../core/pick_zip.dart';
 import '../core/presence.dart';
 import '../editor/file_import.dart';
+import '../editor/note_saver.dart';
 import '../editor/page_changes.dart';
 import '../editor/widgets/embed_block.dart';
 import '../folder/saved_views.dart';
@@ -21,6 +22,7 @@ import '../rust/api/import.dart';
 import '../rust/api/people.dart';
 import '../rust/api/review.dart';
 import '../rust/api/settings.dart';
+import '../rust/api/share.dart';
 import '../rust/api/sharing.dart';
 import '../rust/api/spaces.dart';
 import '../rust/api/tasks.dart';
@@ -50,6 +52,7 @@ import 'pins.dart';
 import 'presence_state.dart';
 import 'pulls_state.dart';
 import 'recents.dart';
+import 'review_state.dart';
 import 'runs_state.dart';
 import 'section_scope.dart';
 import 'settings_part.dart';
@@ -84,6 +87,9 @@ abstract class _WorkspaceCore {
       tasks = TasksState(backend),
       pages = PageStore(backend) {
     spelling.onFailure = notices.error;
+    pages.unsaved
+      ..onLateSave = _savedLate
+      ..onLeftCopy = _leftCopy;
     dayClock.addListener(_dayChanged);
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
@@ -141,6 +147,8 @@ abstract class _WorkspaceCore {
   final _lists = <String, SectionList<Object?>>{};
   // Each section's Code tab, over its Branches.
   final _codes = <String, CodeState>{};
+  // The pull requests' Files changed that are open or hold words not sent, by pull request.
+  final _reviews = <String, ReviewState>{};
   final tabs = TabsState();
   final notices = Notices();
   late final vaultNotices = VaultNotices(backend.device);
@@ -163,6 +171,9 @@ abstract class _WorkspaceCore {
   Future<String?> Function() pickFolder = pickVaultFolder;
   // Starts the window over on the vault now open, as the app's root does it.
   Future<void> Function()? restart;
+  // Saves what was typed before the app closes and asks when it can't, as the app's root does
+  // it; false to stay open.
+  Future<bool> Function()? mayClose;
   // Desktop updates, kept by the app's root across vaults; null on a phone and in tests.
   UpdateController? updates;
   // What other apps share in, from the phone's share sheet; tests give their own.
@@ -188,7 +199,7 @@ abstract class _WorkspaceCore {
   Future<void> Function(String template, String title)? nameFromTemplate;
   // The part of Settings to land on, until the Settings view takes it.
   final settingsPart = ValueNotifier<SettingsPart?>(null);
-  // Ask for a new task or event, or open the Share dialog, as the shell shows them.
+  // Ask for a new task or event, or share a page, as the shell shows them.
   Future<void> Function()? addTask;
   Future<void> Function()? addEvent;
   Future<void> Function(String path)? shareWith;
@@ -198,6 +209,8 @@ abstract class _WorkspaceCore {
   // the Server side shows.
   var guest = false;
   var _guestRead = false;
+  // The side a page was last moved to the Bin from, which the Bin opens on.
+  String? lastBinnedSide;
   StreamSubscription<AppEvent>? _events;
   Timer? _treesSoon;
   String? _root;
@@ -218,8 +231,8 @@ abstract class _WorkspaceCore {
       throw const BridgeError(
         code: 'NOT_SAVED',
         message:
-            'Couldn’t save what you typed, so this vault stayed open. Your edits are still '
-            'there.',
+            'Couldn’t save what you typed, so this notes folder stayed open. Your edits '
+            'are still there.',
       );
     }
     await open();
@@ -258,7 +271,7 @@ abstract class _WorkspaceCore {
     links.changes.addListener(_linksChanged);
     unawaited(links.read());
     unawaited(repoLocks.read());
-    updates?.showIn(notices, saveFirst: pages.saveAll);
+    updates?.showIn(notices, saveFirst: mayClose ?? pages.saveAll);
   }
 
   void dispose() {
@@ -268,6 +281,9 @@ abstract class _WorkspaceCore {
       ..dispose();
     links.changes.removeListener(_linksChanged);
     repoLocks.dispose();
+    for (final review in _reviews.values) {
+      review.dispose();
+    }
     _treesSoon?.cancel();
     presence.editingHere(null);
     tabs.changes.removeListener(_keepTabs);
@@ -280,6 +296,7 @@ abstract class _WorkspaceCore {
     tasks.dispose();
     pageSearch.dispose();
     _vaultChanges.close();
+    pages.dispose();
   }
 
   void _dayChanged() {
@@ -340,8 +357,21 @@ abstract class _WorkspaceCore {
   // Whether pages may be made, moved or binned on the side of `path`.
   bool writable(String path) => sidebar.section(sideOf(path))?.writable ?? false;
 
+  // Whether `path` is shared where it is, or can be once moved from This device.
+  bool offersShare(String path) => canShare(path) || (sideOf(path) == 'local' && writable(path));
+
   // Whether the Server side shows, which Local's paths are told apart from by agents.
   bool get serverShown => sidebar.sections.value.any((section) => section.id == 'server');
+
+  // What `waitsToSync` depends on.
+  late final Listenable syncChanges = Listenable.merge([sync.view, vaultNotices.unsaved]);
+
+  // Whether what was saved in `path` is only on this device until sync is back online. Not said
+  // of a page the server refuses, as being online wouldn't send it.
+  bool waitsToSync(String path) =>
+      sideOf(path) != 'local' &&
+      sync.view.value?.look == SyncLook.offline &&
+      !vaultNotices.unsaved.value.any((page) => page.path == path);
 
   // Whether `path` is a page of a vault opened read-only, which its own rights don't say.
   bool lockedByVault(String path) => vaultReadOnly.value && sideOf(path) == 'local';
@@ -458,6 +488,44 @@ abstract class _WorkspaceCore {
   // The page's title for notices, or "the page" while it has none.
   String pageName(String path) => sidebar.titleOf(path) ?? 'the page';
 
+  // The name of a page whose text isn't saved: its title as typed, else as listed.
+  String unsavedName(String path, String? typed) => typed ?? sidebar.titleOf(path) ?? 'Untitled';
+
+  // Saves what was typed in `page` or its sub-pages; says so and returns false when it can't.
+  Future<bool> savedFirst(String page) async {
+    if (await pages.saveWithin(page)) return true;
+    notices.error(
+      'Couldn’t save what you typed in ${pageName(page)}, so nothing changed. Your edits are '
+      'still there.',
+    );
+    return false;
+  }
+
+  // Text a page was left with was saved after all, or went to a copy.
+  void _savedLate(UnsavedEdit edit, KeptCopy? copy) {
+    final name = unsavedName(edit.path, edit.title);
+    if (copy == null) return notices.say('Saved “$name”.');
+    _sayCopied(name, copy, changed: 'before your text could be saved');
+  }
+
+  // A page was left before its notice of a copy could be seen.
+  void _leftCopy(String path, String? title, KeptCopy copy) => _sayCopied(
+    unsavedName(path, title),
+    copy,
+    changed: 'while you were typing, and the changes overlapped',
+  );
+
+  // `changed` says when the page changed elsewhere, if it is still there. One that isn't may
+  // have been moved or deleted here too, while its text was typed.
+  void _sayCopied(String name, KeptCopy copy, {required String changed}) => notices.say(
+    copy.deleted
+        ? '“$name” was moved or deleted. What you typed was kept as a copy.'
+        : '“$name” changed elsewhere $changed. Your version was kept as a copy.',
+    tone: NoticeTone.error,
+    actionLabel: 'Open copy',
+    action: () => openPage(copy.path, conflicts.titleOf(copy.path)),
+  );
+
   String _sideName(String side) => sidebar.section(side)?.name ?? side;
 
   SpaceInfo? spaceOf(String sectionId) =>
@@ -504,8 +572,6 @@ abstract class _WorkspaceCore {
     }
   }
 
-  void openBin([String side = 'local']) => tabs.openView(BinTarget(side));
-
   // The open page's history panel.
   void openHistory() {
     final path = tabs.currentPath.value;
@@ -532,7 +598,7 @@ class Workspace extends _WorkspaceCore
 
 // Why a vault made by a newer CortexMD takes no changes (React's READ_ONLY_HINT).
 const readOnlyVaultHint =
-    'This vault was made by a newer version of CortexMD, so it’s open read-only. '
+    'These notes were made by a newer version of CortexMD, so they’re open read-only. '
     'Update CortexMD to make changes.';
 
 // Import from Notion is desktop only (docs/03 §6).

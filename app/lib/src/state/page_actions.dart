@@ -14,16 +14,6 @@ import 'tabs_state.dart';
 import 'workspace.dart';
 
 extension PageActions on Workspace {
-  // Saves what was typed in `page` or its sub-pages; says so and returns false when it can't.
-  Future<bool> _savedFirst(String page) async {
-    if (await pages.saveWithin(page)) return true;
-    notices.error(
-      'Couldn’t save what you typed in ${pageName(page)}, so nothing changed. Your edits are '
-      'still there.',
-    );
-    return false;
-  }
-
   // Opens the page in a new tab after the current one, and shows it.
   Future<void> openInNewTab(String path, String title) async {
     await pages.load(path);
@@ -77,7 +67,7 @@ extension PageActions on Workspace {
       notices.error('Couldn’t ask for a review of ${pageName(path)}. ${failureWords(error)}');
       return;
     }
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     final prompt = reviewPrompt(
       path: path,
       title: sidebar.titleOf(path) ?? 'Untitled',
@@ -91,7 +81,7 @@ extension PageActions on Workspace {
   // The page's file, selected in the system's file manager; saved first, so the file holds
   // what was typed.
   Future<void> showInFileManager(String path) async {
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     try {
       await backend.revealPage(path);
     } on Object catch (error) {
@@ -101,7 +91,7 @@ extension PageActions on Workspace {
 
   // The page's body as Markdown, as saved.
   Future<void> copyContents(String path) async {
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     try {
       final page = await backend.readPage(path);
       await Clipboard.setData(ClipboardData(text: page.note.body));
@@ -114,7 +104,7 @@ extension PageActions on Workspace {
   // A copy of the page and its sub-pages beside it, opened with its title selected.
   Future<void> duplicatePage(String path) async {
     final title = pageName(path);
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     try {
       final copy = await backend.duplicatePage(path);
       await refreshTrees();
@@ -133,7 +123,7 @@ extension PageActions on Workspace {
   // on its side, made when there is none. The copy keeps the page's title.
   Future<void> saveAsTemplate(String path) async {
     final title = pageName(path);
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     try {
       final side = sideOf(path);
       final home = sidebar.pageTitles.keys
@@ -193,13 +183,14 @@ extension PageActions on Workspace {
   // offers Undo, which puts them back.
   Future<void> binPage(String path) async {
     final title = pageName(path);
-    if (!await _savedFirst(path)) return;
+    if (!await savedFirst(path)) return;
     try {
       await backend.binPage(path);
     } on Object catch (error) {
       notices.error('Couldn’t move $title to the Bin. ${failureWords(error)}');
       return;
     }
+    lastBinnedSide = sideOf(path);
     final shown = history.value;
     if (shown != null && isWithin(shown, path)) history.value = null;
     tabs.closeWithin(path);

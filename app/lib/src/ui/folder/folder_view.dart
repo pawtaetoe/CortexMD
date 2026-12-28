@@ -20,7 +20,9 @@ import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
+import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
+import '../settings/settings_parts.dart';
 import 'folder_board.dart';
 import 'folder_calendar.dart';
 import 'folder_gallery.dart';
@@ -70,6 +72,7 @@ class _FolderViewState extends State<FolderView> {
     );
     _folder.onLayout = (mode) => _workspace.views.set(widget.path, mode);
     _folder.onOpened = (name) => _workspace.openViews.set(widget.path, name);
+    _folder.onLateFailure = _workspace.notices.error;
     _links = FolderLinks.of(context, _workspace, _folder);
     unawaited(_folder.load());
     _changes = _workspace.vaultChanges.listen(_folder.changed);
@@ -100,7 +103,7 @@ class _FolderViewState extends State<FolderView> {
       child: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(side, 56, side, 0),
+            padding: EdgeInsets.fromLTRB(side, pageTopRoom(context), side, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -138,13 +141,13 @@ class _FolderViewState extends State<FolderView> {
                     listenable: _folder.view,
                     select: (view) => modeOf(view.layout) == PageMode.calendar,
                     builder: (context, calendar, child) {
-                      final least = calendar ? calendarLeastHeight : _minBody;
+                      final least = calendar ? calendarLeastHeight(context) : _minBody;
                       return SizedBox(height: room < least ? least : room, child: child);
                     },
                     child: ValueListenableBuilder<FolderStatus>(
                       valueListenable: _folder.status,
                       builder: (context, status, _) => switch (status) {
-                        FolderStatus.loading => const SizedBox.shrink(),
+                        FolderStatus.loading => const Skeleton(label: 'Reading the pages'),
                         FolderStatus.failed => _Failed(folder: _folder),
                         FolderStatus.ready => _Body(
                           workspace: _workspace,
@@ -242,7 +245,8 @@ class _WithNew extends StatelessWidget {
   );
 }
 
-// Why a view shows less than it might: a views file read in part, a failed write or edit.
+// Why a view shows less than it might: a views file read in part, a failed write or edit, or
+// rows that couldn't be read again.
 class _Notices extends StatelessWidget {
   const _Notices({required this.folder});
 
@@ -252,11 +256,20 @@ class _Notices extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([folder.warnings, folder.failure]),
+      listenable: Listenable.merge([
+        folder.warnings,
+        folder.failure,
+        folder.readFailure,
+        folder.status,
+      ]),
       builder: (context, _) {
         final warnings = folder.warnings.value;
         final failure = folder.failure.value;
-        if (warnings.isEmpty && failure == null) return const SizedBox(height: Space.md);
+        // With no rows yet, it stands in their place.
+        final unread = folder.status.value == FolderStatus.ready ? folder.readFailure.value : null;
+        if (warnings.isEmpty && failure == null && unread == null) {
+          return const SizedBox(height: Space.md);
+        }
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: Space.sm),
           child: Semantics(
@@ -275,6 +288,7 @@ class _Notices extends StatelessWidget {
                     failure,
                     style: TextStyle(fontSize: Font.ui, color: palette.error),
                   ),
+                if (unread != null) FailureRetry(unread, onRetry: folder.query),
               ],
             ),
           ),
@@ -499,7 +513,7 @@ class _Failed extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Couldn’t list the sub-pages. ${folder.readFailure}',
+            folder.readFailure.value ?? '',
             style: TextStyle(fontSize: Font.ui, color: palette.error),
           ),
           const SizedBox(height: Space.sm),

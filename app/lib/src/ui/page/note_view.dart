@@ -59,6 +59,7 @@ class NoteView extends StatelessWidget {
     this.around,
     this.readOnly = false,
     this.conflicts,
+    this.syncWait,
   });
 
   final String path;
@@ -80,6 +81,8 @@ class NoteView extends StatelessWidget {
   final bool readOnly;
   // Conflict copies, for the notices above the page and Compare.
   final Conflicts? conflicts;
+  // For the save line, so it doesn't sound synced while offline.
+  final SyncWait? syncWait;
 
   @override
   Widget build(BuildContext context) {
@@ -99,6 +102,7 @@ class NoteView extends StatelessWidget {
           around: around,
           readOnly: readOnly,
           conflicts: conflicts,
+          syncWait: syncWait,
         ),
         PageLoading() => _PageSkeleton(title: title),
         PageFailed(:final words) => _PageFailed(
@@ -110,9 +114,6 @@ class NoteView extends StatelessWidget {
     );
   }
 }
-
-// The room above a page's column, for the page tools' bar.
-const pageTopRoom = Space.xxl + Space.xl;
 
 // The page's title and editor; public so render-scope tests can count its rebuilds. It
 // builds once per page: another app's change to the page reaches the editor through
@@ -131,6 +132,7 @@ class PageBody extends StatefulWidget {
     this.around,
     this.readOnly = false,
     this.conflicts,
+    this.syncWait,
   });
 
   final PageDoc doc;
@@ -144,6 +146,7 @@ class PageBody extends StatefulWidget {
   final PagesAround? around;
   final bool readOnly;
   final Conflicts? conflicts;
+  final SyncWait? syncWait;
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -162,9 +165,6 @@ class _PageBodyState extends State<PageBody> {
   StreamSubscription<List<String>>? _schemaChanges;
   late final Widget _view;
   final _hovered = ValueNotifier(false);
-  late final OpenEdits _edits = (flush: _saver.flush, unsaved: _unsaved);
-
-  bool _unsaved() => _saver.hasUnsaved;
 
   @override
   void initState() {
@@ -191,6 +191,8 @@ class _PageBodyState extends State<PageBody> {
       editor: _editor,
       onSaved: widget.pages.saved,
     );
+    final kept = widget.pages.unsaved.take(doc.path);
+    if (kept != null) _saver.resume(kept);
     _review = PageReview(
       backend: backend,
       path: doc.path,
@@ -221,9 +223,8 @@ class _PageBodyState extends State<PageBody> {
           : null;
     _webImages = WebImages(_editor, backend.webImages);
     _editor.webImages = _webImages;
-    _title = ValueNotifier(doc.title ?? widget.listedTitle);
-    widget.pages.editing(doc.path, _edits);
-    widget.pages.showsSaver(doc.path, _saver);
+    _title = ValueNotifier(kept?.title ?? doc.title ?? widget.listedTitle);
+    widget.pages.unsaved.opens(_saver);
     final parent = parentOf(doc.path);
     if (parent != null) {
       final schema = PropertySchema(backend, parent);
@@ -252,7 +253,7 @@ class _PageBodyState extends State<PageBody> {
         title: _title,
         renaming: widget.pages.renaming,
         saving: _saver.state,
-        onRetry: _saver.retry,
+        syncWait: widget.syncWait,
         editable: editable,
         onTitle: (title) => _saver.setProperty('title', title.trim().isEmpty ? null : title),
         onEnter: _toFirstLine,
@@ -303,10 +304,10 @@ class _PageBodyState extends State<PageBody> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         CopyNotice(
-          saving: _saver.state,
-          onOpenCopy: (copy) =>
-              widget.onOpenPage?.call(copy, conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here),
+          copy: _saver.copy,
+          onOpenCopy: _openCopy,
           onCompare: editable ? _compare : null,
+          onDismiss: _copyDealtWith,
         ),
         if (conflicts != null && copyOf != null)
           CopyOfNotice(
@@ -317,6 +318,16 @@ class _PageBodyState extends State<PageBody> {
           ),
       ],
     );
+  }
+
+  void _copyDealtWith() => _saver.copy.value = null;
+
+  // Opens the copy, with what was typed last: a deleted page's text is saved there.
+  Future<void> _openCopy(String copy) async {
+    await _saver.flush();
+    if (!mounted) return;
+    _copyDealtWith();
+    widget.onOpenPage?.call(copy, widget.conflicts?.titleOf(copy) ?? 'Untitled', OpenIn.here);
   }
 
   // Compare with original… opened this page to compare it with a copy.
@@ -338,17 +349,20 @@ class _PageBodyState extends State<PageBody> {
     await showConflictCompare(
       context,
       title: _title.value,
+      notices: widget.notices,
       compare: () async {
         copyRev = (await backend.readPage(copy)).note.rev;
         return backend.compareNotes(path, copy);
       },
       keep: (side) async {
-        await _saver.exclusive((rev) async {
+        // A window resized meanwhile shows the page in a new editor.
+        final saver = widget.pages.unsaved.saverOf(path) ?? _saver;
+        await saver.exclusive((rev) async {
           if (side == KeptSide.mine) return backend.keepCopy(path, rev, copy, copyRev);
           await backend.keepTheirs(path, rev, copy, copyRev);
           return backend.readPage(path);
         });
-        if (_saver.state.value is SaveConflict) _saver.state.value = const SaveIdle();
+        if (saver.copy.value?.path == copy) saver.copy.value = null;
         await widget.conflicts?.binned(copy);
         widget.notices?.say(
           side == KeptSide.mine ? 'Kept your version.' : 'Kept the page as it was.',
@@ -381,16 +395,20 @@ class _PageBodyState extends State<PageBody> {
   @override
   void didUpdateWidget(PageBody old) {
     super.didUpdateWidget(old);
-    if (!identical(widget.doc, old.doc)) {
-      _title.value = widget.doc.title ?? widget.listedTitle;
-      _saver.adoptExternal(widget.doc);
+    if (identical(widget.doc, old.doc)) return;
+    // Text the page's editor before this one left behind, as its save failed.
+    final kept = _saver.untouched ? widget.pages.unsaved.take(widget.doc.path) : null;
+    // A title typed and not saved yet stays.
+    if (kept != null || !_saver.hasUnsaved) {
+      _title.value = kept?.title ?? widget.doc.title ?? widget.listedTitle;
     }
+    kept == null ? _saver.adoptExternal(widget.doc) : _saver.resume(kept);
   }
 
   @override
   void dispose() {
-    widget.pages.closed(widget.doc.path, _edits);
-    widget.pages.hidesSaver(widget.doc.path, _saver);
+    // Before the editor goes, as its text is taken from it.
+    widget.pages.unsaved.closes(_saver);
     final schema = _schema;
     if (schema != null) {
       widget.pages.hidesSchema(widget.doc.path, schema);
@@ -399,7 +417,6 @@ class _PageBodyState extends State<PageBody> {
     }
     widget.pages.reveal.removeListener(_revealAsked);
     widget.conflicts?.asked.removeListener(_compareAsked);
-    _saver.leave();
     _webImages.dispose();
     _editor.dispose();
     _review.dispose();

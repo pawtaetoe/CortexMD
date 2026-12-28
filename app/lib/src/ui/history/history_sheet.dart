@@ -1,7 +1,9 @@
 // A page's history (docs/03 §4): a side sheet over the right of the main area listing past
-// versions, newest first, each restorable. Restoring writes that text as a new version, so
-// it can itself be undone from here. The sheet slides 12 px and fades in over `Motion.view`
-// (at once under reduced motion); Esc or × closes it.
+// versions, newest first; each opens into its changes and can be restored. Restoring writes that
+// text as a new version, so it can itself be undone from here.
+// The sheet slides 12 px and fades in over `Motion.view`
+// (at once under reduced motion); Esc or × closes it. It takes the focus as it opens and gives
+// it back as it closes.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,7 +13,10 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
+import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
+import 'version_row.dart';
 
 const _sheetWidth = 360.0;
 
@@ -29,6 +34,10 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
   late final _eased = CurvedAnimation(parent: _shown, curve: Motion.curve);
   // The page shown, kept while the sheet leaves.
   String? _path;
+  final _sheet = FocusScopeNode(debugLabel: 'History');
+  final _close = FocusNode(debugLabel: 'Close history');
+  // What had the focus as the sheet opened.
+  FocusNode? _before;
 
   ValueNotifier<String?> get _history => widget.workspace.history;
 
@@ -45,6 +54,8 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
     widget.workspace.tabs.currentPath.removeListener(_pageChanged);
     _eased.dispose();
     _shown.dispose();
+    _close.dispose();
+    _sheet.dispose();
     super.dispose();
   }
 
@@ -61,9 +72,26 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
     if (path != null) {
       setState(() => _path = path);
       _shown.forward();
+      // Once the sheet is built, and a menu that opened it has given the focus back.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeFocus());
     } else {
       _shown.reverse();
+      _returnFocus();
     }
+  }
+
+  void _takeFocus() {
+    if (!mounted || _history.value == null) return;
+    if (!_sheet.hasFocus) _before = FocusManager.instance.primaryFocus;
+    _close.requestFocus();
+  }
+
+  // Not when a click has taken the focus elsewhere since, nor to what has gone.
+  void _returnFocus() {
+    final before = _before;
+    _before = null;
+    if (!_sheet.hasFocus || before == null) return;
+    if (before.context != null && before.canRequestFocus) before.requestFocus();
   }
 
   @override
@@ -86,6 +114,8 @@ class _HistoryLayerState extends State<HistoryLayer> with SingleTickerProviderSt
               key: ValueKey(_path),
               workspace: widget.workspace,
               path: _path!,
+              focus: _sheet,
+              closeFocus: _close,
               onClose: () => _history.value = null,
             ),
     );
@@ -97,11 +127,15 @@ class HistorySheet extends StatefulWidget {
     super.key,
     required this.workspace,
     required this.path,
+    required this.focus,
+    required this.closeFocus,
     required this.onClose,
   });
 
   final Workspace workspace;
   final String path;
+  final FocusScopeNode focus;
+  final FocusNode closeFocus;
   final VoidCallback onClose;
 
   @override
@@ -120,14 +154,15 @@ class _HistorySheetState extends State<HistorySheet> {
     return '${words.formatMediumDate(at)}, ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
   }
 
-  Future<void> _restore(PageVersion version, String when) async {
+  Future<bool> _restore(PageVersion version, String when) async {
     setState(() => _restoring = version.hash);
     final done = await widget.workspace.restoreVersion(widget.path, version, when);
-    if (!mounted) return;
+    if (!mounted) return done;
     setState(() {
       _restoring = null;
       if (done) _versions = _read();
     });
+    return done;
   }
 
   @override
@@ -137,7 +172,7 @@ class _HistorySheetState extends State<HistorySheet> {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): widget.onClose},
       child: FocusScope(
-        autofocus: true,
+        node: widget.focus,
         child: Semantics(
           container: true,
           explicitChildNodes: true,
@@ -177,6 +212,7 @@ class _HistorySheetState extends State<HistorySheet> {
                         ),
                         Pressable(
                           onPressed: widget.onClose,
+                          focusNode: widget.closeFocus,
                           label: 'Close history',
                           padding: const EdgeInsets.all(Space.xs),
                           child: Icon(Icons.close, size: 16, color: palette.muted),
@@ -184,19 +220,28 @@ class _HistorySheetState extends State<HistorySheet> {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.lg),
-                    child: Text(
-                      'Earlier versions of $title. Restoring one keeps today’s text here too.',
-                      style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
-                    ),
-                  ),
-                  const SizedBox(height: Space.sm),
-                  Divider(height: 1, thickness: 1, color: palette.border),
+                  // Only the note scrolls away in a low window: Close stays.
                   Expanded(
-                    child: FutureBuilder<List<PageVersion>>(
-                      future: _versions,
-                      builder: (context, snapshot) => _list(context, palette, snapshot),
+                    child: ScrollAwayHeader(
+                      header: Padding(
+                        padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
+                        child: Text(
+                          'Earlier versions of $title. Restoring one keeps today’s text here too.',
+                          style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.muted),
+                        ),
+                      ),
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Divider(height: 1, thickness: 1, color: palette.border),
+                          Expanded(
+                            child: FutureBuilder<List<PageVersion>>(
+                              future: _versions,
+                              builder: (context, snapshot) => _list(context, palette, snapshot),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -210,8 +255,14 @@ class _HistorySheetState extends State<HistorySheet> {
 
   Widget _list(BuildContext context, Palette palette, AsyncSnapshot<List<PageVersion>> snapshot) {
     final words = TextStyle(fontSize: Font.ui, color: palette.muted);
+    if (firstRead(snapshot)) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
+        child: Skeleton(label: 'Reading history'),
+      );
+    }
     if (snapshot.hasError) {
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -226,10 +277,9 @@ class _HistorySheetState extends State<HistorySheet> {
         ),
       );
     }
-    if (!snapshot.hasData) return const SizedBox.shrink();
     final versions = snapshot.data!;
     if (versions.isEmpty) {
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(Space.lg),
         child: Text('No earlier versions yet. They appear as you change the page.', style: words),
       );
@@ -240,36 +290,25 @@ class _HistorySheetState extends State<HistorySheet> {
       itemBuilder: (context, index) {
         final version = versions[index];
         final when = _when(context, version);
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      when,
-                      style: TextStyle(fontSize: Font.ui, color: palette.text),
-                    ),
-                    Text(
-                      'Replaced by ${version.actor}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: Font.small, color: palette.muted),
-                    ),
-                  ],
-                ),
-              ),
-              LabelButton(
-                'Restore',
-                busy: _restoring == version.hash,
-                onPressed: _restoring == null ? () => _restore(version, when) : null,
-              ),
-            ],
-          ),
+        return VersionRow(
+          key: _keyOf(version),
+          workspace: widget.workspace,
+          path: widget.path,
+          version: version,
+          when: when,
+          restoring: _restoring == version.hash,
+          onRestore: _restoring == null ? () => _restore(version, when) : null,
         );
+      },
+      // An open version stays open as a newer one takes its place in the list.
+      findChildIndexCallback: (key) {
+        final index = versions.indexWhere((version) => _keyOf(version) == key);
+        return index < 0 ? null : index;
       },
     );
   }
+
+  // The same text can be replaced more than once.
+  static ValueKey<(String, int)> _keyOf(PageVersion version) =>
+      ValueKey((version.hash, version.replacedAt));
 }

@@ -122,10 +122,7 @@ void main() {
       await _openPalette(tester);
       await tester.enterText(_inPalette(find.byType(TextField)), 'kanban');
       await tester.pumpAndSettle();
-      expect(
-        _inPalette(find.text('Show the pages inside this one as a board by status')),
-        findsOneWidget,
-      );
+      expect(_inPalette(find.text('Show its sub-pages as a board by status')), findsOneWidget);
       await tester.tap(_inPalette(find.text('Show as kanban')));
       await tester.pumpAndSettle();
       expect(workspace.views.of('Journal.md').value, PageMode.kanban);

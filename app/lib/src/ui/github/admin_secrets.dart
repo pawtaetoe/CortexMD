@@ -1,8 +1,12 @@
-// Secrets and variables (docs/04 §5). A secret's value goes in a masked field, is sent once
-// and cleared, and is never shown, logged or copied; GitHub only lists names.
+// Secrets and variables (docs/04 §5). A secret's value goes in a masked field, cleared once
+// GitHub has it and when left, and is never shown, logged or copied; GitHub only lists names.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../../core/repo_admin_calls.dart';
 import '../../rust/api/github_admin.dart';
+import '../../state/notices.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
@@ -13,6 +17,15 @@ import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
 import 'admin_view.dart';
 import 'lock_parts.dart';
+
+// Without environments, only the repository's own secrets and variables are offered.
+Future<List<String>> _environmentsOf(RepoAdminCalls admin, String repo) async {
+  try {
+    return await admin.environments(repo);
+  } on Object {
+    return const [];
+  }
+}
 
 // The repository's own, or one of its Actions environments'.
 class _EnvironmentButton extends StatelessWidget {
@@ -62,13 +75,7 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
   @override
   Future<List<SecretName>> load() async {
     final admin = widget.workspace.backend.repoAdmin;
-    if (_environments.isEmpty) {
-      try {
-        _environments = await admin.environments(widget.repo);
-      } on Object {
-        // Without environments, only the repository's own secrets are offered.
-      }
-    }
+    if (_environments.isEmpty) _environments = await _environmentsOf(admin, widget.repo);
     return admin.secrets(widget.repo, _place);
   }
 
@@ -95,15 +102,60 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
       () => widget.workspace.backend.repoAdmin.setSecret(widget.repo, _place, name, value),
       'Saved the secret $name.',
     );
-    _value.clear();
-    if (done) _name.clear();
-    if (mounted) setState(() => _busy = false);
+    if (!mounted) return;
+    if (done) {
+      _name.clear();
+      _value.clear();
+    }
+    setState(() => _busy = false);
     await reload();
   }
 
-  Future<void> _replace(SecretName secret) async {
-    final value = await showPanel<String>(context, (context) => _NewValuePanel(name: secret.name));
-    if (value != null) await _set(secret.name, value);
+  // Add secret: a name already in use asks first, as its old value is gone for good.
+  Future<void> _add() async {
+    final (name, value) = (_name.text.trim(), _value.text);
+    // GitHub keeps names in capitals.
+    final stored = name.toUpperCase();
+    final taken = loaded?.any((each) => each.name.toUpperCase() == stored) ?? false;
+    if (taken && value.isNotEmpty) {
+      final sure = await confirm(
+        context,
+        title: 'Replace $stored?',
+        body: 'Its old value can’t be brought back.',
+        action: 'Replace',
+      );
+      if (!sure || !mounted) return;
+    }
+    await _set(name, value);
+  }
+
+  // Another place's secrets; the old list goes, as its names aren't this place's.
+  void _show(VoidCallback choose) {
+    setState(() {
+      choose();
+      loaded = null;
+    });
+    reload();
+  }
+
+  Future<void> _replace(SecretName secret) {
+    final place = _place;
+    return showPanel<void>(
+      context,
+      (context) => _NewValuePanel(
+        name: secret.name,
+        notices: widget.workspace.notices,
+        save: (value) async {
+          await widget.workspace.backend.repoAdmin.setSecret(
+            widget.repo,
+            place,
+            secret.name,
+            value,
+          );
+          unawaited(reload());
+        },
+      ),
+    );
   }
 
   Future<void> _delete(SecretName secret) async {
@@ -145,20 +197,14 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
                 values: const ['actions', 'dependabot'],
                 nameOf: (kind) => kind == 'actions' ? 'Actions' : 'Dependabot',
                 chosen: _kind,
-                onChosen: (kind) {
-                  setState(() => _kind = kind);
-                  reload();
-                },
+                onChosen: (kind) => _show(() => _kind = kind),
               ),
             ),
             if (_kind == 'actions' && _environments.isNotEmpty)
               _EnvironmentButton(
                 environments: _environments,
                 chosen: _environment,
-                onChosen: (environment) {
-                  setState(() => _environment = environment);
-                  reload();
-                },
+                onChosen: (environment) => _show(() => _environment = environment),
               ),
           ],
         ),
@@ -170,8 +216,9 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
             SettingsRow(
               label: secret.name,
               detail: 'Updated ${isoDate(context, secret.updatedAt)}',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LockedButton(
                     'Replace…',
@@ -179,7 +226,6 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
                     repo: widget.repo,
                     onPressed: () => _replace(secret),
                   ),
-                  const SizedBox(width: Space.sm),
                   LockedButton(
                     'Delete…',
                     workspace: widget.workspace,
@@ -208,7 +254,8 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
               repo: widget.repo,
               tone: ButtonTone.primary,
               busy: _busy,
-              onPressed: () => _set(_name.text.trim(), _value.text),
+              // Until the names are read, a name in use can't be told.
+              onPressed: secrets == null ? null : _add,
             ),
           ],
         ),
@@ -217,17 +264,19 @@ class _SecretsAreaState extends State<SecretsArea> with Loads<SecretsArea, List<
   }
 }
 
-// A new value for a secret, masked; what it pops with.
+// A new value for a secret, masked. It saves it and closes, or stays and says why not.
 class _NewValuePanel extends StatefulWidget {
-  const _NewValuePanel({required this.name});
+  const _NewValuePanel({required this.name, required this.notices, required this.save});
 
   final String name;
+  final Notices notices;
+  final Future<void> Function(String value) save;
 
   @override
   State<_NewValuePanel> createState() => _NewValuePanelState();
 }
 
-class _NewValuePanelState extends State<_NewValuePanel> {
+class _NewValuePanelState extends State<_NewValuePanel> with RunsBusy<_NewValuePanel> {
   final _value = TextEditingController();
 
   @override
@@ -237,8 +286,13 @@ class _NewValuePanelState extends State<_NewValuePanel> {
     super.dispose();
   }
 
-  void _save() {
-    if (_value.text.isNotEmpty) Navigator.of(context).pop(_value.text);
+  Future<void> _save() async {
+    final (name, value) = (widget.name, _value.text);
+    if (busy || value.isEmpty) return;
+    await runInPanel(widget.notices, () async {
+      await widget.save(value);
+      widget.notices.say('Saved the secret $name.');
+    }, doing: 'save the secret $name');
   }
 
   @override
@@ -259,10 +313,16 @@ class _NewValuePanelState extends State<_NewValuePanel> {
             autofocus: true,
             onSubmitted: (_) => _save(),
           ),
+          if (failure case final failure?) FailureLine(failure),
           const SizedBox(height: Space.xl),
           Align(
             alignment: Alignment.centerRight,
-            child: LabelButton('Save secret', tone: ButtonTone.primary, onPressed: _save),
+            child: LabelButton(
+              'Save secret',
+              tone: ButtonTone.primary,
+              busy: busy,
+              onPressed: _save,
+            ),
           ),
         ],
       ),
@@ -291,13 +351,7 @@ class _VariablesAreaState extends State<VariablesArea>
   @override
   Future<List<ActionsVariable>> load() async {
     final admin = widget.workspace.backend.repoAdmin;
-    if (_environments.isEmpty) {
-      try {
-        _environments = await admin.environments(widget.repo);
-      } on Object {
-        // Without environments, only the repository's own variables are offered.
-      }
-    }
+    if (_environments.isEmpty) _environments = await _environmentsOf(admin, widget.repo);
     return admin.variables(widget.repo, _environment);
   }
 
@@ -314,15 +368,17 @@ class _VariablesAreaState extends State<VariablesArea>
       return;
     }
     setState(() => _busy = true);
-    if (await adminAct(
+    final done = await adminAct(
       widget.workspace,
       () => widget.workspace.backend.repoAdmin.setVariable(widget.repo, _environment, name, value),
       'Saved the variable $name.',
-    )) {
+    );
+    if (!mounted) return;
+    if (done) {
       _name.clear();
       _value.clear();
     }
-    if (mounted) setState(() => _busy = false);
+    setState(() => _busy = false);
     await reload();
   }
 
@@ -374,8 +430,9 @@ class _VariablesAreaState extends State<VariablesArea>
             SettingsRow(
               label: variable.name,
               detail: variable.value,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
                 children: [
                   LabelButton(
                     'Edit',
@@ -384,7 +441,6 @@ class _VariablesAreaState extends State<VariablesArea>
                       _value.text = variable.value;
                     },
                   ),
-                  const SizedBox(width: Space.sm),
                   LockedButton(
                     'Delete…',
                     workspace: widget.workspace,

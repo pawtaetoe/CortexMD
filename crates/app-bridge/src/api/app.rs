@@ -10,10 +10,11 @@ use app_core::{App, AppPaths, StartOptions};
 use flutter_rust_bridge::frb;
 
 use crate::api::page::{NoteBase, PageDoc, SaveOutcome, SaveStatus, page_doc};
+use crate::api::spaces::DiffLine;
 use crate::api::tree::{ConflictCopy, SideTree};
 use crate::core_calls::{
     AttachmentInfo, Binned, Created, Found, History, ListedNote, Moves, NoteBody, NoteSaved,
-    PageInfo, ServerActive, VaultOpen, base_of, on_runtime, side_named, stores, typed,
+    PageInfo, ServerActive, VaultOpen, base_of, diff_lines, on_runtime, side_named, stores, typed,
 };
 use crate::events::DartEvents;
 use crate::frb_generated::StreamSink;
@@ -457,6 +458,18 @@ impl CortexApp {
         .await
     }
 
+    // The changes restoring version `hash` would make: `removed` lines are only on the page as
+    // saved now, `added` lines only in the version. Empty when they match; writes nothing.
+    pub async fn compare_version(
+        &self,
+        path: String,
+        hash: String,
+    ) -> Result<Vec<Vec<DiffLine>>, BridgeError> {
+        let app = Arc::clone(&self.app);
+        on_runtime(async move { Ok(diff_lines(typed(app.compare_version(path, hash).await?)?)) })
+            .await
+    }
+
     // Writes version `hash` back over the page as it is now, as a new version, so nothing is
     // lost.
     pub async fn restore_version(&self, path: String, hash: String) -> Result<(), BridgeError> {
@@ -798,6 +811,64 @@ pub(crate) mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "---\ntitle: Plan\n---\nNew text\n"
         );
+    }
+
+    #[test]
+    fn a_version_compares_with_the_page_as_saved_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("CortexMD/plan.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "---\ntitle: Plan\nstatus: todo\n---\nText\n").unwrap();
+        let app = started(dir.path());
+        let compared = |hash: &str| {
+            let hunks = runtime()
+                .block_on(app.compare_version("plan.md".to_owned(), hash.to_owned()))
+                .unwrap();
+            let lines = hunks.into_iter().flatten();
+            lines
+                .filter(|line| line.kind != "same")
+                .map(|line| (line.kind, line.text))
+                .collect::<Vec<_>>()
+        };
+        let versions = runtime().block_on(async {
+            let page = app.read_page("plan.md".to_owned()).await.unwrap();
+            let done = "---\ntitle: Plan\nstatus: done\n---\n".to_owned();
+            app.save_page("plan.md".to_owned(), page.note, done, "Text\n".to_owned())
+                .await
+                .unwrap();
+            app.history("plan.md".to_owned()).await.unwrap()
+        });
+        let saved = std::fs::read(&file).unwrap();
+
+        // Only a property differs.
+        let change = |kind: &str, text: &str| (kind.to_owned(), text.to_owned());
+        assert_eq!(
+            compared(&versions[0].hash),
+            [
+                change("removed", "status: done"),
+                change("added", "status: todo"),
+            ]
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        let after = runtime()
+            .block_on(app.history("plan.md".to_owned()))
+            .unwrap();
+        assert_eq!(after.len(), versions.len());
+
+        // Deleted by another app: all of the version would come back.
+        std::fs::remove_file(&file).unwrap();
+        let whole = compared(&versions[0].hash);
+        assert_eq!(whole.len(), 5);
+        assert!(whole.iter().all(|(kind, _)| kind == "added"), "{whole:?}");
+        assert!(!file.exists());
+
+        std::fs::write(&file, "---\ntitle: Plan\nstatus: todo\n---\nText\n").unwrap();
+        assert!(compared(&versions[0].hash).is_empty());
+        let unknown = runtime()
+            .block_on(app.compare_version("plan.md".to_owned(), "0".repeat(64)))
+            .err()
+            .unwrap();
+        assert_eq!(unknown.code, "NOT_FOUND");
     }
 
     #[test]

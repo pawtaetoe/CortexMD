@@ -123,7 +123,7 @@ class _ShareSheetState extends State<ShareSheet> {
     final title = _title.text.trim().isEmpty ? _suggested : _title.text.trim();
     setState(() => _busy = true);
     final saved = await widget.workspace.takeShare(widget.share, page: page, title: title);
-    if (!mounted) return;
+    if (!mounted || !panelOpen(context)) return;
     if (saved) {
       Navigator.of(context).pop();
     } else {
@@ -176,7 +176,6 @@ class _ShareSheetState extends State<ShareSheet> {
     return [
       Semantics(
         label: 'Find a page',
-        textField: true,
         child: TextField(
           controller: _find,
           autofocus: true,

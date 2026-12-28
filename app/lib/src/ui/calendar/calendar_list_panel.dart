@@ -25,11 +25,12 @@ class CalendarListPanel extends StatelessWidget {
 
   final Workspace workspace;
 
-  static const width = 232.0;
+  // Room for a calendar's name at the reader's text size.
+  static double widthOf(BuildContext context) => MediaQuery.textScalerOf(context).scale(232);
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: width,
+    width: widthOf(context),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

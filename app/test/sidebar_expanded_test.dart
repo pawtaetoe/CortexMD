@@ -131,7 +131,7 @@ void main() {
       expect(_inSidebar('Native app'), findsOneWidget);
     });
 
-    testWidgets('an unfolded page moved stays unfolded at its new place', (tester) async {
+    testDesktop('an unfolded page moved stays unfolded at its new place', (tester) async {
       final fake = await pumpShell(
         tester,
         backend: FakeBackend(device: MemoryDeviceStore()..write(_key, ['Projects'])),

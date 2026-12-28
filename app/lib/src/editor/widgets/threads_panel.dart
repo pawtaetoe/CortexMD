@@ -18,53 +18,93 @@ import '../review.dart';
 part 'threads_cards.dart';
 
 const threadsWidth = 340.0;
-// Below the page's History and ⋯ tools at its top right, which stay usable over the sheet.
-const _belowTools = 44.0;
+// The sheet's room above it on a phone, and under the page's header bar elsewhere.
+const _phoneTop = 44.0;
+const _top = Space.sm;
 
-class ThreadsLayer extends StatelessWidget {
+// The room around what scrolls in the sheet; on a phone its end clears the Capture button.
+EdgeInsets _scrollRoom(BuildContext context) =>
+    EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, isPhone(context) ? viewBottomRoom : Space.xl);
+
+class ThreadsLayer extends StatefulWidget {
   const ThreadsLayer({super.key, required this.review});
 
   final PageReview review;
+
+  @override
+  State<ThreadsLayer> createState() => _ThreadsLayerState();
+}
+
+class _ThreadsLayerState extends State<ThreadsLayer> {
+  final _openButton = FocusNode(debugLabel: 'Open comments');
+  final _closeButton = FocusNode(debugLabel: 'Close comments');
+
+  PageReview get _review => widget.review;
+
+  @override
+  void dispose() {
+    _openButton.dispose();
+    _closeButton.dispose();
+    super.dispose();
+  }
+
+  // The focus goes from the button pressed to the one that takes its place.
+  void _show() {
+    _moveFocus(_openButton, _closeButton);
+    _review.show();
+  }
+
+  void _close() {
+    _moveFocus(_closeButton, _openButton);
+    _review.close();
+  }
+
+  void _moveFocus(FocusNode from, FocusNode to) {
+    if (!from.hasFocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && to.context != null) to.requestFocus();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final duration = Motion.reduced(context) ? Duration.zero : Motion.view;
     // A phone's sheet takes the screen's width.
     final phone = isPhone(context);
+    final top = phone ? _phoneTop : _top;
     return ValueListenableBuilder<ThreadsView>(
-      valueListenable: review.view,
+      valueListenable: _review.view,
       builder: (context, view, _) {
         final open = view is! ThreadsClosed;
         return Stack(
           children: [
             Positioned(
-              top: _belowTools,
+              top: top,
               right: Space.md,
-              child: IgnorePointer(
-                ignoring: open,
-                child: AnimatedOpacity(
-                  opacity: open ? 0 : 1,
-                  duration: duration,
-                  child: _OpenButton(review: review),
-                ),
+              child: _Shown(
+                shown: !open,
+                duration: duration,
+                child: _OpenButton(review: _review, focusNode: _openButton, onPressed: _show),
               ),
             ),
             Positioned(
-              top: _belowTools,
+              top: top,
               bottom: 0,
               right: 0,
               left: phone ? 0 : null,
               width: phone ? null : threadsWidth,
-              child: IgnorePointer(
-                ignoring: !open,
-                child: AnimatedSlide(
-                  offset: open ? Offset.zero : const Offset(1, 0),
+              child: AnimatedSlide(
+                offset: open ? Offset.zero : const Offset(1, 0),
+                duration: duration,
+                curve: Motion.curve,
+                child: _Shown(
+                  shown: open,
                   duration: duration,
-                  curve: Motion.curve,
-                  child: AnimatedOpacity(
-                    opacity: open ? 1 : 0,
-                    duration: duration,
-                    child: ThreadsPanel(review: review, view: view),
+                  child: ThreadsPanel(
+                    review: _review,
+                    view: view,
+                    closeFocus: _closeButton,
+                    onClose: _close,
                   ),
                 ),
               ),
@@ -76,11 +116,35 @@ class ThreadsLayer extends StatelessWidget {
   }
 }
 
+// Fades its child in and out; hidden, it is out of reach of the pointer, the keyboard and
+// screen readers too.
+class _Shown extends StatelessWidget {
+  const _Shown({required this.shown, required this.duration, required this.child});
+
+  final bool shown;
+  final Duration duration;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: !shown,
+    child: ExcludeFocus(
+      excluding: !shown,
+      child: ExcludeSemantics(
+        excluding: !shown,
+        child: AnimatedOpacity(opacity: shown ? 1 : 0, duration: duration, child: child),
+      ),
+    ),
+  );
+}
+
 // "3 comments", or "Comment" on a page without any where threads can start.
 class _OpenButton extends StatelessWidget {
-  const _OpenButton({required this.review});
+  const _OpenButton({required this.review, required this.focusNode, required this.onPressed});
 
   final PageReview review;
+  final FocusNode focusNode;
+  final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +162,8 @@ class _OpenButton extends StatelessWidget {
         };
         return Pressable(
           label: 'Open comments',
-          onPressed: review.show,
+          focusNode: focusNode,
+          onPressed: onPressed,
           padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -119,10 +184,18 @@ class _OpenButton extends StatelessWidget {
 
 // The open sheet; public so render-scope tests can count its builds.
 class ThreadsPanel extends StatelessWidget {
-  const ThreadsPanel({super.key, required this.review, required this.view});
+  const ThreadsPanel({
+    super.key,
+    required this.review,
+    required this.view,
+    required this.closeFocus,
+    required this.onClose,
+  });
 
   final PageReview review;
   final ThreadsView view;
+  final FocusNode closeFocus;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +231,8 @@ class ThreadsPanel extends StatelessWidget {
                   ),
                   Pressable(
                     label: 'Close comments',
-                    onPressed: review.close,
+                    focusNode: closeFocus,
+                    onPressed: onClose,
                     padding: const EdgeInsets.all(Space.xs),
                     child: Icon(Icons.close, size: 18, color: palette.muted),
                   ),
@@ -258,7 +332,7 @@ class _DraftState extends State<_Draft> {
       borderSide: BorderSide(color: palette.fieldLine),
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl),
+      padding: _scrollRoom(context),
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),

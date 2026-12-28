@@ -324,6 +324,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<PageDoc> keepCopy(String path, String rev, String copy, String copyRev) async {
+    await changeGate?.future;
     _conflictMaybeFails();
     kept.add(('mine', path, copy, rev, copyRev));
     bodies[path] = (await readPage(copy)).docJson;
@@ -370,25 +371,47 @@ class FakeBackend implements Backend {
         frontmatter: '---\n$json\n---\n',
         body: doc,
         review: reviews[path] ?? '',
-        rev: 'rev-0',
+        rev: revs[path] ?? 'rev-0',
         properties: json,
       ),
       docJson: doc,
     );
   }
 
-  // Errors the next saves throw, in order; then copies the next saves overlap into.
+  // Revs of pages changed elsewhere, by path.
+  final revs = <String, String>{};
+
+  // Errors the next saves throw, in order; then copies the next saves overlap into; then what
+  // the next saves merge to, as document JSON.
   final saveFailures = <BridgeError>[];
   final saveConflicts = <String>[];
+  final saveMerges = <String>[];
+  // Fails every save until cleared, as a full disk does; `saveGate` holds saves until completed.
+  BridgeError? saveFails;
+  Completer<void>? saveGate;
+  // Every save asked for, as (path, base rev), and the base revs of those that went through.
+  final saveTries = <(String, String)>[];
+  final savedOver = <String>[];
 
   @override
   Future<SaveOutcome> savePage(String path, NoteBase base, String frontmatter, String body) async {
+    saveTries.add((path, base.rev));
+    await saveGate?.future;
+    if (saveFails case final fails?) throw fails;
     if (saveFailures.isNotEmpty) throw saveFailures.removeAt(0);
+    if (_titleOf(path) == null) {
+      // The page has gone, so the whole text goes to a copy beside where it was.
+      final copy = '${_key(path)}.conflict-1.md';
+      _side(sideOf(path))[copy] = 'Copy of ${_key(path)}';
+      bodies[copy] = body;
+      return SaveOutcome(status: SaveStatus.deleted, copy: copy);
+    }
     if (saveConflicts.isNotEmpty) {
       // The edits go to a copy beside the note, which stays as it was.
       final copy = saveConflicts.removeAt(0);
       _side(sideOf(path))[copy] = _titleOf(path) ?? 'Untitled';
       conflicts[copy] = path;
+      bodies[copy] = body;
       final page = await readPage(path);
       return SaveOutcome(
         status: SaveStatus.conflict,
@@ -399,6 +422,12 @@ class FakeBackend implements Backend {
     }
     saved.add(body);
     savedFrontmatter.add(frontmatter);
+    savedOver.add(base.rev);
+    if (saveMerges.isNotEmpty) {
+      bodies[path] = saveMerges.removeAt(0);
+      final page = await readPage(path);
+      return SaveOutcome(status: SaveStatus.merged, note: page.note, docJson: page.docJson);
+    }
     return SaveOutcome(
       status: SaveStatus.saved,
       note: NoteBase(
@@ -502,6 +531,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> createPage(String side) async {
+    _maybeFail();
     created++;
     final path = '${_prefix(side)}Untitled $created.md';
     _side(side)[path] = 'Untitled';
@@ -577,6 +607,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> newFromTemplate(String template, String title) async {
+    await changeGate?.future;
     if (title == 'fail') {
       throw const BridgeError(code: 'UNREACHABLE', message: 'The server is unreachable.');
     }
@@ -600,6 +631,9 @@ class FakeBackend implements Backend {
 
   // Text shared in from other apps, as (page, text).
   final sharedIn = <(String, String)>[];
+  // Set to hold shareInto, createCalendar, createSpace, transferSpace, newFromTemplate, addTask,
+  // openKnownVault and keepCopy back until it completes.
+  Completer<void>? changeGate;
 
   @override
   Future<SharedPage> shareInto({
@@ -609,6 +643,7 @@ class FakeBackend implements Backend {
     required String text,
     String? subject,
   }) async {
+    await changeGate?.future;
     var path = page;
     if (path == null) {
       created++;
@@ -664,8 +699,21 @@ class FakeBackend implements Backend {
         );
   }
 
+  // Holds a read until completed, and refuses it, each while set, by name: bin, history,
+  // calendar, viewRows or members.
+  final readGates = <String, Completer<void>>{};
+  final readFailures = <String, BridgeError>{};
+
+  Future<void> _reading(String name) async {
+    await readGates[name]?.future;
+    if (readFailures[name] case final failure?) throw failure;
+  }
+
   @override
-  Future<List<BinEntry>> bin(String side) async => [...?binned[side]];
+  Future<List<BinEntry>> bin(String side) async {
+    await _reading('bin');
+    return [...?binned[side]];
+  }
 
   @override
   Future<String> restoreBinned(String side, int id) async {
@@ -811,7 +859,25 @@ class FakeBackend implements Backend {
   }
 
   @override
-  Future<List<PageVersion>> history(String path) async => [...?versions[path]];
+  Future<List<PageVersion>> history(String path) async {
+    await _reading('history');
+    return [...?versions[path]];
+  }
+
+  // What a version and its page differ in, by the version's hash; `compared` otherwise.
+  final versionLines = <String, List<List<DiffLine>>>{};
+  final comparedVersions = <(String, String)>[];
+  // Holds a compare until completed, and fails the next ones.
+  Completer<void>? versionGate;
+  final versionFailures = <BridgeError>[];
+
+  @override
+  Future<List<List<DiffLine>>> compareVersion(String path, String hash) async {
+    comparedVersions.add((path, hash));
+    await versionGate?.future;
+    if (versionFailures.isNotEmpty) throw versionFailures.removeAt(0);
+    return versionLines[hash] ?? compared;
+  }
 
   @override
   Future<void> restoreVersion(String path, String hash) async => restoredVersions.add((path, hash));
@@ -1107,6 +1173,7 @@ class FakeBackend implements Backend {
     required String side,
     String? parent,
   }) async {
+    await changeGate?.future;
     if (title.trim().isEmpty) {
       throw const BridgeError(code: 'PATH_INVALID', message: 'Name the calendar.');
     }
@@ -1145,6 +1212,7 @@ class FakeBackend implements Backend {
   @override
   Future<CalendarRange> calendar(String from, String to, String today) async {
     calendarReads.add((from, to));
+    await _reading('calendar');
     bool within(String day) => day.compareTo(from) >= 0 && day.compareTo(to) <= 0;
     return CalendarRange(
       events: [
@@ -1238,6 +1306,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<String> addTask(String text, {String? due, String? page}) async {
+    await changeGate?.future;
     addedTasks.add((text, due, page));
     final path = page ?? await openToday();
     taskItems.add(
@@ -1255,6 +1324,7 @@ class FakeBackend implements Backend {
     String? parent,
     required String side,
   }) async {
+    await changeGate?.future;
     final path = _newPagePath(title, side, parent);
     properties[path] = {'date': date, 'time': ?time, 'end_time': ?endTime};
     return path;
@@ -1269,13 +1339,27 @@ class FakeBackend implements Backend {
   var _viewRev = 0;
   final _viewRevs = <String, String>{};
 
+  // Refuse to read a page's views and properties, or to write a property, with these words
+  // while set; `definePropertyHeld` holds a new or changed one back until it completes.
+  String? folderViewsFailure;
+  String? definePropertyFailure;
+  String? renamePropertyFailure;
+  Future<void>? definePropertyHeld;
+
+  static void _refuse(String? failure) {
+    if (failure != null) throw BridgeError(code: 'IO', message: failure);
+  }
+
   @override
-  Future<FolderViewSet> folderViews(String path) async => FolderViewSet(
-    views: [...?savedViews[path]],
-    properties: [...?propertyDefs[path]],
-    warnings: [...?viewWarnings[path]],
-    rev: _viewRevs[path],
-  );
+  Future<FolderViewSet> folderViews(String path) async {
+    _refuse(folderViewsFailure);
+    return FolderViewSet(
+      views: [...?savedViews[path]],
+      properties: [...?propertyDefs[path]],
+      warnings: [...?viewWarnings[path]],
+      rev: _viewRevs[path],
+    );
+  }
 
   // Each page's own properties for its sub-pages, as its views file holds them.
   final propertyDefs = <String, List<PropertyDefinition>>{};
@@ -1291,6 +1375,8 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> defineProperty(String path, PropertyDefinition property) async {
+    await definePropertyHeld;
+    _refuse(definePropertyFailure);
     final defs = propertyDefs.putIfAbsent(path, () => []);
     final at = defs.indexWhere((each) => each.name == property.name);
     at < 0 ? defs.add(property) : defs[at] = property;
@@ -1299,6 +1385,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> renameProperty(String path, {required String from, required String to}) async {
+    _refuse(renamePropertyFailure);
     final defs = propertyDefs[path]!;
     final at = defs.indexWhere((each) => each.name == from);
     defs[at] = PropertyDefinition(name: to, kind: defs[at].kind, choices: defs[at].choices);
@@ -1391,6 +1478,7 @@ class FakeBackend implements Backend {
     String search = '',
     bool previews = false,
   }) async {
+    await _reading('viewRows');
     final inside = '${_key(path)}/';
     final side = pages[sideOf(path)] ?? const {};
     final children = [
@@ -1669,6 +1757,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<SpaceInfo> createSpace(String name) async {
+    await changeGate?.future;
     final space = _space(name);
     spaceList.add(space);
     return space;
@@ -1679,6 +1768,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<List<SpaceMember>> spaceMembers(String slug) async {
+    await _reading('members');
     if (memberFailures.isNotEmpty) throw memberFailures.removeAt(0);
     return [...?members[slug]];
   }
@@ -1803,8 +1893,10 @@ class FakeBackend implements Backend {
       _spaceEdit('agents', slug, agents, (space) => _spaceWith(space, agents: agents));
 
   @override
-  Future<void> transferSpace(String slug, String user) async =>
-      _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+  Future<void> transferSpace(String slug, String user) async {
+    await changeGate?.future;
+    _spaceEdit('transfer', slug, user, (space) => _spaceWith(space, role: 'editor'));
+  }
 
   @override
   Future<void> deleteSpace(String slug) async {
@@ -1848,6 +1940,7 @@ class FakeBackend implements Backend {
 
   @override
   Future<void> openKnownVault(String root) async {
+    await changeGate?.future;
     if (vaultFailures.isNotEmpty) throw vaultFailures.removeAt(0);
     vaultsOpened.add(root);
   }
@@ -1934,7 +2027,10 @@ class FakeBackend implements Backend {
   Stream<AppEvent> get events => eventSink.stream;
 
   @override
-  void foreground() {}
+  void foreground() => foregrounds++;
+
+  // Times the app asked to catch up with the server.
+  var foregrounds = 0;
 
   // Rights by page path (Edit, no new threads otherwise); review blocks by page path, and
   // the threads each block holds, keyed by the block's text.
@@ -1946,7 +2042,8 @@ class FakeBackend implements Backend {
   PageDoc Function(String path)? answerThreads;
   // Fails the next thread operation or import with this message.
   String? failNext;
-  // Imports, as (path, rev, at, name, size); `fileGate` holds them until completed.
+  // Imports, as (path, rev, at, name, size); `fileGate` holds them, thread operations and
+  // block moves until completed.
   final imports = <(String, String, int?, String?, int)>[];
   Completer<void>? fileGate;
   Uint8List? clipboardPng;
@@ -1962,6 +2059,7 @@ class FakeBackend implements Backend {
   }
 
   Future<PageDoc> _threadOp(String op) async {
+    await fileGate?.future;
     _maybeFail();
     threadOps.add(op);
     final path = op.split(' ')[1];

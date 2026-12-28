@@ -13,6 +13,7 @@ import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -42,7 +43,7 @@ class LogView extends StatefulWidget {
 }
 
 class _LogViewState extends State<LogView> {
-  final _scroll = ScrollController();
+  late final ScrollController _scroll;
   JobLog? _log;
   String? _failure;
   var _reading = true;
@@ -59,6 +60,7 @@ class _LogViewState extends State<LogView> {
   @override
   void initState() {
     super.initState();
+    _scroll = ScrollAwayHeader.listController(context);
     widget.reads.addListener(_followRun);
     _load();
   }
@@ -179,11 +181,9 @@ class _LogViewState extends State<LogView> {
               onAction: _load,
               icon: Icons.receipt_long_outlined,
             )
-          // A list that doesn't scroll, so the skeleton is clipped where the pane is short.
-          : ListView(
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(Space.md),
-              children: const [Skeleton(label: 'Reading the log', rows: 8)],
+          : const Padding(
+              padding: EdgeInsets.all(Space.md),
+              child: Skeleton(label: 'Reading the log', rows: 8),
             );
     }
     if (log.sections.isEmpty) {

@@ -159,10 +159,15 @@ Future<T?> showPanel<T>(BuildContext context, WidgetBuilder builder) => _pop<T>(
       ? _rise(context, animation, child)
       : PopIn(progress: animation, origin: Alignment.center, child: child),
   // A phone's panel fills the screen, its buttons at the foot; the notices stay above them.
-  builder: isPhone(context)
-      ? (context) => NoticeRoom(height: touchTarget + 2 * Space.lg, child: builder(context))
-      : builder,
+  builder: (context) => NoticeRoom(
+    height: isPhone(context) ? touchTarget + 2 * Space.lg : 0,
+    child: builder(context),
+  ),
 );
+
+// Whether the panel at `context` is still open once its work is done. One the user closed is
+// mounted until it has faded, and a second pop would take the page under it.
+bool panelOpen(BuildContext context) => ModalRoute.of(context)?.isActive ?? false;
 
 Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
   final faded = FadeTransition(opacity: animation, child: child);
@@ -174,9 +179,8 @@ Widget _rise(BuildContext context, Animation<double> animation, Widget child) {
 }
 
 // The raised card a panel sits in, named for screen readers; on a phone it fills the
-// screen inside the safe area, above the keyboard. On a computer, what doesn't fit the
-// window scrolls.
-class PanelCard extends StatelessWidget {
+// screen inside the safe area, above the keyboard. What doesn't fit scrolls.
+class PanelCard extends StatefulWidget {
   const PanelCard({
     super.key,
     required this.label,
@@ -192,44 +196,58 @@ class PanelCard extends StatelessWidget {
   final bool scrolls;
 
   @override
+  State<PanelCard> createState() => _PanelCardState();
+}
+
+class _PanelCardState extends State<PanelCard> {
+  // Carries what is typed and the focus over when a resized window swaps the two cards.
+  final _body = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final body = Material(
+      key: _body,
+      type: MaterialType.transparency,
+      child: widget.scrolls ? SingleChildScrollView(child: widget.child) : widget.child,
+    );
     if (isPhone(context)) {
       return _namedRoute(
-        label,
+        widget.label,
         ColoredBox(
           color: palette.raised,
           child: SafeArea(
             maintainBottomViewPadding: true,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: Material(type: MaterialType.transparency, child: child),
-              ),
+              child: Align(alignment: Alignment.topCenter, child: body),
             ),
           ),
         ),
       );
     }
-    return Center(
-      child: _namedRoute(
-        label,
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: width,
-            maxHeight: MediaQuery.sizeOf(context).height - 2 * Space.xxl,
-          ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: palette.raised,
-              borderRadius: BorderRadius.circular(Space.radius + 4),
-              border: Border.all(color: palette.border),
-              boxShadow: Elevation.overlay(palette),
+    // A tablet's keyboard takes room too.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final room = MediaQuery.sizeOf(context).height - keyboard;
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: Center(
+        child: _namedRoute(
+          widget.label,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: widget.width,
+              // The margin gives way first where little is left.
+              maxHeight: room - 2 * math.min(Space.xxl, room / 10),
             ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: scrolls ? SingleChildScrollView(child: child) : child,
+            child: Container(
+              decoration: BoxDecoration(
+                color: palette.raised,
+                borderRadius: BorderRadius.circular(Space.radius + 4),
+                border: Border.all(color: palette.border),
+                boxShadow: Elevation.overlay(palette),
+              ),
+              child: body,
             ),
           ),
         ),
@@ -260,7 +278,8 @@ class PanelHeading extends StatelessWidget {
                 header: true,
                 child: Text(
                   title,
-                  maxLines: 1,
+                  // A page's, person's or pull request's name can be long.
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: Font.heading,

@@ -17,6 +17,8 @@ import '../../state/workspace.dart';
 import '../calendar/calendar_body.dart';
 import '../calendar/calendar_titles.dart';
 import '../calendar/calendar_toolbar.dart';
+import '../calendar/month_grid.dart';
+import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -41,7 +43,13 @@ class FolderCalendarView extends StatefulWidget {
 
 // The height the calendar, its toolbar and the tray need to show a month's chips; the folder
 // view gives it at least this, scrolling as one where the window is shorter.
-const calendarLeastHeight = 600.0;
+double calendarLeastHeight(BuildContext context) {
+  final row = math.max(minHit(context), ems(context, 2)) + Space.md;
+  return MonthGrid.leastHeight(context) + _rowsOverDays * row;
+}
+
+// The toolbar's title, stepper and views, and the tray.
+const _rowsOverDays = 4;
 
 // A tray chip's height at the normal text size.
 const _trayChipHeight = 28.0;
@@ -92,6 +100,7 @@ class _FolderCalendarViewState extends State<FolderCalendarView> {
           onNewEvent: _add,
           onNewEventAt: (day, time) => _add(day, time: time),
           onOpen: (event, _) => widget.links.openPage(event.path, event.title),
+          monthScrolls: false,
         ),
       ),
     ],
@@ -223,17 +232,9 @@ class _TrayChip extends StatelessWidget {
             const SingleActivator(LogicalKeyboardKey.contextMenu): menu,
             const SingleActivator(LogicalKeyboardKey.f10, shift: true): menu,
           },
-          // On touch a swipe scrolls the tray, so a chip lifts on a long press.
           child: !moves
               ? button
-              : isTouch(context)
-              ? LongPressDraggable<CalendarEvent>(
-                  data: calendar.undated(row),
-                  feedback: feedback,
-                  childWhenDragging: dragged,
-                  child: button,
-                )
-              : Draggable<CalendarEvent>(
+              : HeldDraggable<CalendarEvent>(
                   data: calendar.undated(row),
                   feedback: feedback,
                   childWhenDragging: dragged,

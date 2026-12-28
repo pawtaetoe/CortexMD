@@ -286,29 +286,34 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                       const SizedBox(width: Space.sm),
                     ],
                     Flexible(
-                      child: Text(
-                        notice.words,
-                        style: TextStyle(
-                          fontSize: Font.ui,
-                          height: 1.4,
-                          color: error ? palette.error : palette.text,
-                        ),
+                      // The action goes under words too long to share a line with it.
+                      child: Wrap(
+                        spacing: Space.md,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            notice.words,
+                            style: TextStyle(
+                              fontSize: Font.ui,
+                              height: 1.4,
+                              color: error ? palette.error : palette.text,
+                            ),
+                          ),
+                          if (notice.actionLabel case final action?)
+                            Pressable(
+                              onPressed: widget.onAct,
+                              child: Text(
+                                action,
+                                style: TextStyle(
+                                  fontSize: Font.ui,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.link,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    if (notice.actionLabel != null) ...[
-                      const SizedBox(width: Space.md),
-                      Pressable(
-                        onPressed: widget.onAct,
-                        child: Text(
-                          notice.actionLabel!,
-                          style: TextStyle(
-                            fontSize: Font.ui,
-                            fontWeight: FontWeight.w600,
-                            color: palette.link,
-                          ),
-                        ),
-                      ),
-                    ],
                     const SizedBox(width: Space.xs),
                     if (notice.closeLabel case final closeLabel?)
                       Pressable(

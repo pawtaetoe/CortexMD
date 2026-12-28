@@ -97,7 +97,8 @@ class _SourceBlockState extends State<SourceBlock> {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
       return KeyEventResult.ignored;
     }
-    _focus.unfocus();
+    // Selected whole, as a line's block is, so Tab can leave it.
+    widget.editor.selectBlock(widget.lineId);
     return KeyEventResult.handled;
   }
 
@@ -123,6 +124,7 @@ class _SourceBlockState extends State<SourceBlock> {
       children: [
         Focus(
           onKeyEvent: _key,
+          skipTraversal: true,
           child: CodeBox(
             text: '',
             label: math ? 'Equation' : 'Diagram',

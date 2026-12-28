@@ -200,7 +200,7 @@ void main() {
     expect(tabs.currentPath.value, 'Projects.md');
   });
 
-  testWidgets('a page dragged onto another moves inside it, and Undo moves it back', (
+  testDesktop('a page dragged onto another moves inside it, and Undo moves it back', (
     tester,
   ) async {
     final backend = await pumpShell(tester);
@@ -215,7 +215,7 @@ void main() {
     expect(find.text('Moved Journal back.'), findsOneWidget);
   });
 
-  testWidgets('with a server, sections fold and a page drags across to Server', (tester) async {
+  testDesktop('with a server, sections fold and a page drags across to Server', (tester) async {
     final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
     expect(find.text('Synced'), findsOneWidget);
     expect(find.text('This device'), findsOneWidget);
@@ -237,7 +237,7 @@ void main() {
     expect(backend.pages['server'], isNot(contains('server:Journal.md')));
   });
 
-  testWidgets('a tab dragged onto another takes its place', (tester) async {
+  testDesktop('a tab dragged onto another takes its place', (tester) async {
     await pumpShell(tester);
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
@@ -398,6 +398,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.pages['local'], contains('Journal.md'));
     expect(find.text('Restored Journal.'), findsOneWidget);
+    expect(find.textContaining('then are deleted forever.'), findsOneWidget);
 
     await tester.tap(find.text('Delete forever…'));
     await tester.pumpAndSettle();
@@ -411,6 +412,7 @@ void main() {
     await tester.tap(find.text('Delete forever'));
     await tester.pumpAndSettle();
     expect(backend.binned['local'], isEmpty);
+    expect(find.text('Deleted Reading list forever.'), findsOneWidget);
     expect(find.text('The Bin is empty. Deleted pages wait here for 30 days.'), findsOneWidget);
   });
 
@@ -425,7 +427,8 @@ void main() {
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Replaced by you on Laptop'), findsOneWidget);
+    await tester.tap(find.text('Replaced by you on Laptop'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
     expect(backend.restoredVersions, [('Journal.md', 'abc')]);

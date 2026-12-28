@@ -4,6 +4,7 @@
 // menu's Properties and Add property open the same choices, pickers and fields here.
 // app-core edits the frontmatter and refuses a value of the wrong shape, which shows under
 // the field. A page whose frontmatter can't be read says so instead.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -165,6 +166,8 @@ class _PropertyBarState extends State<PropertyBar> {
   final _tagsFocus = FocusNode(debugLabel: 'tags');
   // The typed fields of the parent's own properties, for the keyboard to go to.
   final _typed = <String, FocusNode>{};
+  // The whole bar is going, as when its page is left, rather than one row.
+  var _leaving = false;
 
   List<PropertyDefinition> get _defined => widget.schema?.definitions.value ?? const [];
 
@@ -177,6 +180,18 @@ class _PropertyBarState extends State<PropertyBar> {
     widget.asked?.addListener(_askedChanged);
     // Asked for before the page showed.
     WidgetsBinding.instance.addPostFrameCallback((_) => _askedChanged());
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _leaving = false;
+  }
+
+  @override
+  void deactivate() {
+    _leaving = true;
+    super.deactivate();
   }
 
   @override
@@ -288,6 +303,23 @@ class _PropertyBarState extends State<PropertyBar> {
     }
   }
 
+  // What was still typed in a field that went: the page's last save takes it. Not in a row
+  // removed or changed to another type, which would put the property back.
+  void _left(String key, Typed typed) {
+    if (!_leaving) return;
+    var problem = typed.problem;
+    if (problem == null) {
+      try {
+        return widget.saver.setProperty(key, typed.value);
+      } on BridgeError catch (error) {
+        problem = error.message;
+      }
+    }
+    final notices = widget.notices;
+    // Once the tree, locked as fields go, can redraw.
+    scheduleMicrotask(() => notices?.error('Couldn’t change ${propertyLabel(key)}. $problem'));
+  }
+
   // A value that was set comes back with Undo; an empty row being filled in had none to lose.
   void _remove(String key, Map<String, Object?> properties) {
     setState(() {
@@ -317,16 +349,16 @@ class _PropertyBarState extends State<PropertyBar> {
   }
 
   // The menu of the parent's own property, from its name.
-  void _menu(PropertyDefinition defined) {
-    final row = _rows[defined.name]?.currentContext;
+  void _menu(BuildContext name, PropertyDefinition defined) {
     final schema = widget.schema;
-    if (row == null || schema == null) return;
+    if (schema == null) return;
     showPropertyMenu(
-      row,
+      name,
       owner: schema,
       property: defined,
       folder: widget.folder,
       notices: widget.notices,
+      fromStart: true,
     );
   }
 
@@ -373,7 +405,7 @@ class _PropertyBarState extends State<PropertyBar> {
                   icon: _iconOf(key, defined),
                   problem: _problems[key],
                   onLabel: widget.editable && _definitionOf(key) != null
-                      ? () => _menu(_definitionOf(key)!)
+                      ? (name) => _menu(name, _definitionOf(key)!)
                       : null,
                   onRemove: widget.editable ? () => _remove(key, properties) : null,
                   child: _field(key, properties, fresh: !properties.containsKey(key)),
@@ -422,6 +454,7 @@ class _PropertyBarState extends State<PropertyBar> {
         autofocus: fresh,
         focusNode: _tagsFocus,
         onChanged: (tags) => _set(key, tags.isEmpty ? null : tags),
+        onLeft: (tags) => _left(key, (value: tags, problem: null)),
       ),
       _ => DateField(
         kind: key == 'time' || key == 'end_time' ? DateKind.time : DateKind.date,
@@ -468,6 +501,7 @@ class _PropertyBarState extends State<PropertyBar> {
         autofocus: fresh,
         focusNode: _typed.putIfAbsent(key, () => FocusNode(debugLabel: key)),
         onChanged: (value) => _set(key, value),
+        onLeft: (typed) => _left(key, typed),
         onProblem: (problem) {
           if (problem == null && !_problems.containsKey(key)) return;
           setState(() => problem == null ? _problems.remove(key) : _problems[key] = problem);
@@ -495,7 +529,8 @@ class _PropertyRow extends StatelessWidget {
   final String? problem;
   // None where the page can't change.
   final VoidCallback? onRemove;
-  final VoidCallback? onLabel;
+  // Given the name's own context, for a menu to open from.
+  final ValueChanged<BuildContext>? onLabel;
   final Widget child;
 
   static const _labelWidth = 136.0;
@@ -534,21 +569,24 @@ class _PropertyRow extends StatelessWidget {
                   constraints: BoxConstraints(
                     minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
                   ),
-                  child: onLabel == null
-                      ? name
-                      : Pressable(
-                          onPressed: onLabel,
-                          label: 'Property $label',
-                          padding: const EdgeInsets.only(right: Space.xs),
-                          child: ExcludeSemantics(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
-                              ),
-                              child: name,
+                  child: switch (onLabel) {
+                    null => name,
+                    final onLabel => Builder(
+                      builder: (button) => Pressable(
+                        onPressed: () => onLabel(button),
+                        label: 'Property $label',
+                        padding: const EdgeInsets.only(right: Space.xs),
+                        child: ExcludeSemantics(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: MediaQuery.textScalerOf(context).scale(_labelHeight),
                             ),
+                            child: name,
                           ),
                         ),
+                      ),
+                    ),
+                  },
                 ),
               ),
               Expanded(child: child),

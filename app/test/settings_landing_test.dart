@@ -1,6 +1,7 @@
 // When sync stops, the notice's action opens Settings at the part that fixes it: scrolled
 // to it, and for a sign-in the password field ready to type in.
 import 'package:cortexmd/src/rust/api/settings.dart';
+import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/state/sync_watch.dart';
 import 'package:cortexmd/src/state/updates.dart';
@@ -148,7 +149,7 @@ void main() {
       tester,
       const SyncStatus(reach: SyncReach.online, state: SyncState.failed, lastSynced: 1),
     );
-    await tester.tap(find.text('Open Settings'));
+    await tester.tap(find.byType(SyncFace));
     await tester.pumpAndSettle();
 
     expect(tester.getTopLeft(_heading('Server')).dy, lessThan(200));

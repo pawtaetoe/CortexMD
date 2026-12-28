@@ -8,19 +8,19 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/spaces.dart';
+import '../../state/notices.dart';
+import '../compared_lines.dart';
 import '../kit/buttons.dart';
-import '../diff_hunk.dart';
 import '../kit/motion.dart';
+import '../kit/popup.dart';
 import '../kit/pressable.dart';
+import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 
 enum KeptSide { mine, theirs }
 
 const _sheetWidth = 720.0;
-
-// Read out before each line, so a side doesn't hang on its colour.
-const _spoken = {'removed': 'On the page now:', 'added': 'Your copy:'};
 
 const _stale =
     'The page or your copy changed while this was open, so nothing was changed. Here they are '
@@ -34,6 +34,7 @@ Future<void> showConflictCompare(
   required String title,
   required Future<List<List<DiffLine>>> Function() compare,
   required Future<void> Function(KeptSide side) keep,
+  Notices? notices,
 }) {
   final palette = Palette.of(context);
   return showGeneralDialog<void>(
@@ -54,7 +55,8 @@ Future<void> showConflictCompare(
         ),
       );
     },
-    pageBuilder: (context, _, _) => ConflictCompare(title: title, compare: compare, keep: keep),
+    pageBuilder: (context, _, _) =>
+        ConflictCompare(title: title, compare: compare, keep: keep, notices: notices),
   );
 }
 
@@ -64,11 +66,14 @@ class ConflictCompare extends StatefulWidget {
     required this.title,
     required this.compare,
     required this.keep,
+    this.notices,
   });
 
   final String title;
   final Future<List<List<DiffLine>>> Function() compare;
   final Future<void> Function(KeptSide side) keep;
+  // Says why a keep was refused once the sheet is closed.
+  final Notices? notices;
 
   @override
   State<ConflictCompare> createState() => _ConflictCompareState();
@@ -78,8 +83,24 @@ class _ConflictCompareState extends State<ConflictCompare> {
   late Future<List<List<DiffLine>>> _hunks = widget.compare();
   KeptSide? _keeping;
   String? _failure;
+  // Its button takes the focus as the sheet opens; the route gives it back as it closes.
+  final _closeFocus = FocusNode(debugLabel: 'Close compare');
 
   bool get _busy => _keeping != null;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _closeFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _closeFocus.dispose();
+    super.dispose();
+  }
 
   void _close() {
     if (!_busy) Navigator.of(context).pop();
@@ -93,13 +114,17 @@ class _ConflictCompareState extends State<ConflictCompare> {
     });
     try {
       await widget.keep(side);
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (!mounted) return;
       final stale = error is BridgeError && error.code == 'STALE_REV';
+      final words = stale ? _stale : 'Couldn’t keep that version. ${failureWords(error)}';
+      if (!mounted || !panelOpen(context)) {
+        widget.notices?.error(words);
+        return;
+      }
       setState(() {
         _keeping = null;
-        _failure = stale ? _stale : 'Couldn’t keep that version. ${failureWords(error)}';
+        _failure = words;
         if (stale) _hunks = widget.compare();
       });
     }
@@ -119,7 +144,6 @@ class _ConflictCompareState extends State<ConflictCompare> {
           child: CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
             child: FocusScope(
-              autofocus: true,
               child: Semantics(
                 scopesRoute: true,
                 namesRoute: true,
@@ -136,20 +160,22 @@ class _ConflictCompareState extends State<ConflictCompare> {
                   child: Material(
                     type: MaterialType.transparency,
                     child: SafeArea(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _heading(palette),
-                          Divider(height: 1, thickness: 1, color: palette.border),
-                          Expanded(
-                            child: FutureBuilder<List<List<DiffLine>>>(
-                              future: _hunks,
-                              builder: (context, snapshot) => _changes(palette, snapshot),
+                      child: ScrollAwayHeader(
+                        header: _heading(palette),
+                        body: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Divider(height: 1, thickness: 1, color: palette.border),
+                            Expanded(
+                              child: FutureBuilder<List<List<DiffLine>>>(
+                                future: _hunks,
+                                builder: (context, snapshot) => _changes(palette, snapshot),
+                              ),
                             ),
-                          ),
-                          Divider(height: 1, thickness: 1, color: palette.border),
-                          _footer(palette),
-                        ],
+                            Divider(height: 1, thickness: 1, color: palette.border),
+                            _footer(palette),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -193,6 +219,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
         ),
         Pressable(
           onPressed: _busy ? null : _close,
+          focusNode: _closeFocus,
           label: 'Close compare',
           padding: const EdgeInsets.all(Space.tight),
           child: Icon(Icons.close, size: 18, color: palette.muted),
@@ -202,24 +229,13 @@ class _ConflictCompareState extends State<ConflictCompare> {
   );
 
   Widget _changes(Palette palette, AsyncSnapshot<List<List<DiffLine>>> snapshot) {
-    final words = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted);
     const padding = EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg);
     if (snapshot.hasError) {
       return Padding(
         padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                'Couldn’t compare the page with your copy. ${failureWords(snapshot.error!)}',
-                style: words.copyWith(color: palette.error),
-              ),
-            ),
-            const SizedBox(height: Space.sm),
-            LabelButton('Try again', onPressed: () => setState(() => _hunks = widget.compare())),
-          ],
+        child: CompareFailed(
+          'Couldn’t compare the page with your copy. ${failureWords(snapshot.error!)}',
+          onRetry: () => setState(() => _hunks = widget.compare()),
         ),
       );
     }
@@ -235,21 +251,11 @@ class _ConflictCompareState extends State<ConflictCompare> {
         padding: padding,
         child: Text(
           'Your copy matches the page as it is now. Keep the page to clear the copy away.',
-          style: words,
+          style: comparedWords(palette),
         ),
       );
     }
-    return ListView(
-      padding: padding,
-      children: [
-        Text(
-          'Lines marked − (red) are on the page now. Lines marked + (green) are in your copy.',
-          style: words,
-        ),
-        const SizedBox(height: Space.sm),
-        for (final hunk in hunks) DiffHunk(lines: hunk, spoken: _spoken),
-      ],
-    );
+    return ListView(padding: padding, children: comparedLines(palette, hunks, OtherText.copy));
   }
 
   Widget _footer(Palette palette) => FutureBuilder<List<List<DiffLine>>>(
@@ -260,33 +266,40 @@ class _ConflictCompareState extends State<ConflictCompare> {
       final failure = _failure;
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
-        child: Row(
+        // The buttons go under the note where they don't fit beside it.
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: Space.md,
+          runSpacing: Space.sm,
           children: [
-            Expanded(
-              child: Semantics(
-                liveRegion: failure != null,
-                child: Text(
-                  failure ?? 'Either way the copy goes to the Bin, where you can restore it.',
-                  style: TextStyle(
-                    fontSize: Font.small,
-                    height: 1.4,
-                    color: failure != null ? palette.error : palette.muted,
-                  ),
+            Semantics(
+              liveRegion: failure != null,
+              child: Text(
+                failure ?? 'Either way the copy goes to the Bin, where you can restore it.',
+                style: TextStyle(
+                  fontSize: Font.small,
+                  height: 1.4,
+                  color: failure != null ? palette.error : palette.muted,
                 ),
               ),
             ),
-            const SizedBox(width: Space.md),
-            LabelButton(
-              _keeping == KeptSide.theirs ? 'Keeping…' : 'Keep the page',
-              busy: _busy,
-              onPressed: ready ? () => _keep(KeptSide.theirs) : null,
-            ),
-            const SizedBox(width: Space.sm),
-            LabelButton(
-              _keeping == KeptSide.mine ? 'Keeping…' : 'Use my copy',
-              tone: ButtonTone.primary,
-              busy: _busy,
-              onPressed: ready && !identical ? () => _keep(KeptSide.mine) : null,
+            Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                LabelButton(
+                  _keeping == KeptSide.theirs ? 'Keeping…' : 'Keep the page',
+                  busy: _busy,
+                  onPressed: ready ? () => _keep(KeptSide.theirs) : null,
+                ),
+                LabelButton(
+                  _keeping == KeptSide.mine ? 'Keeping…' : 'Use my copy',
+                  tone: ButtonTone.primary,
+                  busy: _busy,
+                  onPressed: ready && !identical ? () => _keep(KeptSide.mine) : null,
+                ),
+              ],
             ),
           ],
         ),

@@ -1,12 +1,16 @@
 // The pieces Settings' sections share: a section with its heading and note, a labelled row,
-// a text field and a password field, a line saying what failed, and a mixin reading what a
-// section shows.
+// a text field and a password field, a row of fields that adds something, a line saying what
+// failed, and a mixin reading what a section shows.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
+import '../../state/notices.dart';
 import '../kit/app_checkbox.dart';
 import '../kit/app_switch.dart';
 import '../kit/buttons.dart';
+import '../kit/popup.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
@@ -62,6 +66,9 @@ class SettingsSection extends StatelessWidget {
 class SettingsRow extends StatelessWidget {
   const SettingsRow({super.key, required this.label, required this.child, this.detail});
 
+  // The narrowest row, in ems of its text, that keeps the control beside its words.
+  static const _sideBySideEms = 36.0;
+
   final String label;
   final String? detail;
   final Widget child;
@@ -83,32 +90,34 @@ class SettingsRow extends StatelessWidget {
           ),
       ],
     );
-    // A phone stacks the control under its words, so the explanation keeps the full width.
-    final row = isPhone(context)
-        ? Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                words,
-                const SizedBox(height: Space.sm),
-                Align(alignment: Alignment.centerLeft, child: child),
-              ],
-            ),
-          )
-        : Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.sm),
-            child: Row(
-              children: [
-                Expanded(child: words),
-                const SizedBox(width: Space.md),
-                child,
-              ],
-            ),
-          );
+    // A phone and a row too narrow for both stack the control under its words, so the
+    // explanation keeps the full width. A lone switch or box always fits beside them.
+    final small = child is AppSwitch || child is AppCheckbox;
+    final least = small ? 0.0 : ems(context, _sideBySideEms);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: LayoutBuilder(
+        builder: (context, box) => isPhone(context) || box.maxWidth < least
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  words,
+                  const SizedBox(height: Space.sm),
+                  Align(alignment: Alignment.centerLeft, child: child),
+                ],
+              )
+            : Row(
+                children: [
+                  Expanded(child: words),
+                  const SizedBox(width: Space.md),
+                  child,
+                ],
+              ),
+      ),
+    );
     // A lone switch, box or value is read out once, with its name. Rows of several
     // controls, like a strip of choices, keep a node for each.
-    final single = child is AppSwitch || child is AppCheckbox || child is SettingsValue;
+    final single = small || child is SettingsValue;
     return single ? MergeSemantics(child: row) : row;
   }
 }
@@ -137,7 +146,7 @@ class SettingsLabel extends StatelessWidget {
   );
 }
 
-class SettingsField extends StatelessWidget {
+class SettingsField extends StatefulWidget {
   const SettingsField({
     super.key,
     required this.controller,
@@ -172,7 +181,8 @@ class SettingsField extends StatelessWidget {
   // Named above the field and to screen readers.
   final String label;
   final String? hint;
-  final ValueChanged<String>? onSubmitted;
+  // What Enter does. Its future ends once it's done, when a refused save gets the focus back.
+  final FutureOr<void> Function(String text)? onSubmitted;
   final bool monospace;
   // The keyboard a phone opens for the field, such as one with @ for email.
   final TextInputType? keyboardType;
@@ -182,6 +192,30 @@ class SettingsField extends StatelessWidget {
   final Widget? suffix;
 
   @override
+  State<SettingsField> createState() => _SettingsFieldState();
+}
+
+class _SettingsFieldState extends State<SettingsField> {
+  FocusNode? _own;
+
+  FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
+
+  // Enter drops the focus, so a second one can't save twice. Text still there afterwards wasn't
+  // taken, so the field has the focus back, unless the form closed or something else took it.
+  Future<void> _submit(String text) async {
+    await widget.onSubmitted?.call(text);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !panelOpen(context) || widget.controller.text != text) return;
+    if (_focus.enclosingScope?.hasPrimaryFocus ?? false) _focus.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     OutlineInputBorder border(Color colour) => OutlineInputBorder(
@@ -189,47 +223,78 @@ class SettingsField extends StatelessWidget {
       borderSide: BorderSide(color: colour),
     );
     return SettingsLabel(
-      label,
+      widget.label,
       child: Semantics(
-        label: label,
-        textField: true,
+        label: widget.label,
         child: TextField(
-          controller: controller,
-          focusNode: focusNode,
-          onSubmitted: onSubmitted,
-          onChanged: onChanged,
-          autofocus: autofocus,
-          obscureText: obscure,
-          maxLength: maxLength,
-          minLines: minLines,
-          maxLines: obscure ? 1 : maxLines,
-          keyboardType: maxLines == 1 ? keyboardType : TextInputType.multiline,
-          autofillHints: autofillHints,
+          controller: widget.controller,
+          focusNode: _focus,
+          onSubmitted: widget.onSubmitted == null ? null : _submit,
+          onChanged: widget.onChanged,
+          autofocus: widget.autofocus,
+          obscureText: widget.obscure,
+          maxLength: widget.maxLength,
+          minLines: widget.minLines,
+          maxLines: widget.obscure ? 1 : widget.maxLines,
+          keyboardType: widget.maxLines == 1 ? widget.keyboardType : TextInputType.multiline,
+          autofillHints: widget.autofillHints,
           buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
           autocorrect: false,
           enableSuggestions: false,
           style: TextStyle(
             fontSize: Font.ui,
             color: palette.text,
-            fontFamily: monospace ? Font.mono : null,
-            fontFamilyFallback: monospace ? Font.monoFallback : null,
+            fontFamily: widget.monospace ? Font.mono : null,
+            fontFamilyFallback: widget.monospace ? Font.monoFallback : null,
           ),
           decoration: InputDecoration(
             isDense: true,
-            hintText: hint,
+            hintText: widget.hint,
             hintStyle: TextStyle(color: palette.faint),
             filled: true,
             fillColor: palette.raised,
             contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
             enabledBorder: border(palette.fieldLine),
             focusedBorder: border(palette.focus),
-            suffixIcon: suffix,
+            suffixIcon: widget.suffix,
             suffixIconConstraints: const BoxConstraints(),
           ),
         ),
       ),
     );
   }
+}
+
+// Fields side by side with their button at the end, for adding a row; on a phone and in a
+// narrow area, one under the other, each across the width.
+class AddRow extends StatelessWidget {
+  const AddRow({super.key, required this.children});
+
+  // The fields may be wrapped in Expanded to share a row's width; a column drops that.
+  final List<Widget> children;
+
+  // The narrowest row, in ems of its text, that keeps the fields side by side.
+  static const _sideBySideEms = 28.0;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: Space.lg),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final stacked = isPhone(context) || box.maxWidth < ems(context, _sideBySideEms);
+        return Flex(
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stacked ? CrossAxisAlignment.stretch : CrossAxisAlignment.end,
+          children: [
+            for (final (at, child) in children.indexed) ...[
+              if (at > 0) SizedBox(width: stacked ? 0 : Space.sm, height: stacked ? Space.sm : 0),
+              stacked && child is Expanded ? child.child : child,
+            ],
+          ],
+        );
+      },
+    ),
+  );
 }
 
 // Shown under a new password; the server's own rule says when one is refused.
@@ -251,7 +316,7 @@ class PasswordField extends StatefulWidget {
   final TextEditingController controller;
   final String label;
   final bool newPassword;
-  final ValueChanged<String>? onSubmitted;
+  final FutureOr<void> Function(String text)? onSubmitted;
   final FocusNode? focusNode;
 
   @override
@@ -309,6 +374,57 @@ class FailureLine extends StatelessWidget {
       ),
     );
   }
+}
+
+// A sheet's room for two lines of what went wrong, so the buttons under it never move. The words
+// scroll into sight as they show, and as the keyboard moves the sheet's edge.
+class FailureSlot extends StatefulWidget {
+  const FailureSlot(this.words, {super.key});
+
+  final String? words;
+
+  @override
+  State<FailureSlot> createState() => _FailureSlotState();
+}
+
+class _FailureSlotState extends State<FailureSlot> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.viewInsetsOf(context);
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(FailureSlot old) {
+    super.didUpdateWidget(old);
+    if (widget.words != old.words) _reveal();
+  }
+
+  void _reveal() {
+    if (widget.words == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // To the top at most, so the buttons below show too where there is room.
+      if (mounted) Scrollable.ensureVisible(context);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(minHeight: Space.sm + MediaQuery.textScalerOf(context).scale(40)),
+    child: Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: Space.sm),
+        child: Text(
+          widget.words ?? '',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: Font.small, color: Palette.of(context).error),
+        ),
+      ),
+    ),
+  );
 }
 
 // A read-only value beside its label.
@@ -373,6 +489,45 @@ mixin RunsBusy<W extends StatefulWidget> on State<W> {
       if (mounted) setState(() => failure = doing == null ? words : 'Couldn’t $doing. $words');
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  // Runs `work` in a panel:
+  // - Done, the panel closes with its result, still busy as it fades.
+  // - Failed, it stays and says why, led by "Couldn’t `doing`." unless `bare`.
+  // - Closed by the user meanwhile, `notices` says a failure and `onLate` gets a result.
+  // - Asked again while it runs, as by Enter in a field, it does nothing.
+  Future<void> runInPanel<T>(
+    Notices notices,
+    Future<T> Function() work, {
+    required String doing,
+    bool bare = false,
+    ValueChanged<T>? onLate,
+  }) async {
+    if (busy) return;
+    final panel = ModalRoute.of(context);
+    setState(() {
+      busy = true;
+      failure = null;
+    });
+    try {
+      final result = await work();
+      if (mounted && panelOpen(context)) {
+        // A menu or picker opened meanwhile lies over the panel, and would take the pop.
+        Navigator.of(context)
+          ..popUntil((route) => route == panel)
+          ..pop(result);
+      } else {
+        onLate?.call(result);
+      }
+    } on Object catch (error) {
+      final why = failureWords(error);
+      final full = 'Couldn’t $doing. $why';
+      if (!mounted || !panelOpen(context)) return notices.error(full);
+      setState(() {
+        busy = false;
+        failure = bare ? why : full;
+      });
     }
   }
 }

@@ -69,4 +69,24 @@ void main() {
     expect(shellWorkspace(tester).palette.selected.value, count - 1);
     _expectSelectedShown(tester);
   });
+
+  testWidgets('the arrows say the row they move to and its place; typing says nothing', (
+    tester,
+  ) async {
+    final count = await _openLongPalette(tester);
+    final items = shellWorkspace(tester).palette.results.value.items;
+    tester.takeAnnouncements();
+
+    await _arrow(tester, LogicalKeyboardKey.arrowDown, 2);
+    await _arrow(tester, LogicalKeyboardKey.arrowUp);
+    expect(tester.takeAnnouncements().map((said) => said.message), [
+      '${items[1].name}, 2 of $count',
+      '${items[2].name}, 3 of $count',
+      '${items[1].name}, 2 of $count',
+    ]);
+
+    await tester.enterText(_inPalette(find.byType(TextField)), 'read');
+    await tester.pumpAndSettle();
+    expect(tester.takeAnnouncements(), isEmpty);
+  });
 }

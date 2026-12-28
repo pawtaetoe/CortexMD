@@ -2,7 +2,6 @@
 // a sheet from the bottom on a phone. The page lands at the top level of its template's side.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
@@ -15,10 +14,11 @@ Future<void> showTemplateDialog(
   String template,
   String title,
 ) {
+  // It stays the kind it opened as, whatever the window's width becomes.
+  final sheet = isPhone(context);
   Widget dialog(BuildContext context) =>
-      TemplateDialog(workspace: workspace, template: template, title: title);
-  if (!isPhone(context)) return showPanel<void>(context, dialog);
-  return showSheet<void>(context, dialog);
+      TemplateDialog(workspace: workspace, template: template, title: title, sheet: sheet);
+  return sheet ? showSheet<void>(context, dialog) : showPanel<void>(context, dialog);
 }
 
 class TemplateDialog extends StatefulWidget {
@@ -27,21 +27,20 @@ class TemplateDialog extends StatefulWidget {
     required this.workspace,
     required this.template,
     required this.title,
+    required this.sheet,
   });
 
   final Workspace workspace;
   final String template;
   final String title;
+  final bool sheet;
 
   @override
   State<TemplateDialog> createState() => _TemplateDialogState();
 }
 
-class _TemplateDialogState extends State<TemplateDialog> {
+class _TemplateDialogState extends State<TemplateDialog> with RunsBusy<TemplateDialog> {
   final _name = TextEditingController();
-  var _busy = false;
-  // Why the last try failed; the title typed stays.
-  var _failure = '';
 
   @override
   void dispose() {
@@ -50,27 +49,17 @@ class _TemplateDialogState extends State<TemplateDialog> {
   }
 
   Future<void> _create() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _failure = '';
-    });
-    try {
-      await widget.workspace.newFromTemplate(widget.template, _name.text.trim());
-      if (mounted) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _failure = failureWords(error);
-        });
-      }
-    }
+    if (busy) return;
+    await runInPanel(
+      widget.workspace.notices,
+      () => widget.workspace.newFromTemplate(widget.template, _name.text.trim()),
+      doing: 'make the page',
+      bare: true,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     final heading = 'New from “${widget.title}”';
     final form = Padding(
       padding: const EdgeInsets.all(Space.xl),
@@ -91,32 +80,14 @@ class _TemplateDialogState extends State<TemplateDialog> {
             autofocus: true,
             onSubmitted: (_) => _create(),
           ),
-          // A slot of two lines at the reader's text size, so the buttons never move when a
-          // failure shows.
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: Space.sm + MediaQuery.textScalerOf(context).scale(40),
-            ),
-            child: Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.only(top: Space.sm),
-                child: Text(
-                  _failure,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.small, color: palette.error),
-                ),
-              ),
-            ),
-          ),
+          FailureSlot(failure),
           const SizedBox(height: Space.sm),
-          PanelFooter(action: _busy ? 'Creating…' : 'Create page', onAction: _create, busy: _busy),
+          PanelFooter(action: busy ? 'Creating…' : 'Create page', onAction: _create, busy: busy),
         ],
       ),
     );
-    if (!isPhone(context)) return PanelCard(label: heading, child: form);
-    // On a phone, a sheet over the keyboard.
+    if (!widget.sheet) return PanelCard(label: heading, child: form);
+    // Over the keyboard.
     return Semantics(
       scopesRoute: true,
       namesRoute: true,
@@ -125,7 +96,7 @@ class _TemplateDialogState extends State<TemplateDialog> {
       child: SafeArea(
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: form,
+          child: SingleChildScrollView(child: form),
         ),
       ),
     );

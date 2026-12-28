@@ -10,6 +10,7 @@ import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
+import '../kit/held_draggable.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
@@ -46,20 +47,6 @@ class _IssuesViewState extends State<IssuesView> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final phone = isPhone(context);
-    final title = Semantics(
-      header: true,
-      child: Text(
-        'Issues',
-        style: TextStyle(
-          fontSize: Font.title - 6,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.5,
-          color: palette.text,
-        ),
-      ),
-    );
     // Without an admin key Manage stays hidden; with several repositories it asks which.
     final manage = ValueListenableBuilder<bool>(
       valueListenable: widget.workspace.links.canManage,
@@ -72,13 +59,10 @@ class _IssuesViewState extends State<IssuesView> {
                 if (choices.isEmpty) choices.addAll(_issues.repos.value);
                 return choices.isEmpty
                     ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.only(right: Space.sm),
-                        child: Builder(
-                          builder: (button) => LabelButton(
-                            'Manage repository',
-                            onPressed: () => manageRepo(button, widget.workspace, choices),
-                          ),
+                    : Builder(
+                        builder: (button) => LabelButton(
+                          'Manage repository',
+                          onPressed: () => manageRepo(button, widget.workspace, choices),
                         ),
                       );
               },
@@ -97,69 +81,30 @@ class _IssuesViewState extends State<IssuesView> {
         ),
       ),
     );
-    final listing = IssuesListing(workspace: widget.workspace, issues: _issues);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), 0),
-      child: Column(
+    final refresh = RefreshButton(refresh: _issues.refresh);
+    return SectionFrame(
+      title: 'Issues',
+      filter: RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
+      // A phone puts the rarer Manage last, on its own line.
+      actions: isPhone(context) ? [refresh, manage] : [manage, refresh],
+      main: newIssue,
+      options: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // A phone puts the repository, Refresh and its admin under the title.
-          if (phone) ...[
-            Row(
-              children: [
-                Expanded(child: title),
-                newIssue,
-              ],
-            ),
-            const SizedBox(height: Space.sm),
-            Wrap(
-              spacing: Space.sm,
-              runSpacing: Space.sm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
-                RefreshButton(refresh: _issues.refresh),
-                manage,
-              ],
-            ),
-          ] else
-            Row(
-              children: [
-                title,
-                const SizedBox(width: Space.md),
-                // Takes the free space so the buttons sit at the right edge; shortens,
-                // never pushes them off the row, when names are long.
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: RepoFilter(scope: _issues.scope, onChoose: _issues.chooseRepo),
-                  ),
-                ),
-                const SizedBox(width: Space.md),
-                manage,
-                RefreshButton(refresh: _issues.refresh),
-                const SizedBox(width: Space.sm),
-                newIssue,
-              ],
-            ),
-          const SizedBox(height: Space.md),
           _Filters(issues: _issues),
           _StatusLine(issues: _issues),
-          const SizedBox(height: Space.sm),
-          SectionLockBar(workspace: widget.workspace, scope: _issues.scope),
-          Expanded(
-            child: ListWithDetail(
-              selected: _issues.selected,
-              list: listing,
-              detail: (selected) => IssueDetailPane(
-                key: ValueKey(selected),
-                workspace: widget.workspace,
-                issues: _issues,
-                issue: selected,
-              ),
-            ),
-          ),
         ],
+      ),
+      lock: SectionLockBar(workspace: widget.workspace, scope: _issues.scope),
+      body: ListWithDetail(
+        selected: _issues.selected,
+        list: IssuesListing(workspace: widget.workspace, issues: _issues),
+        detail: (selected) => IssueDetailPane(
+          key: ValueKey(selected),
+          workspace: widget.workspace,
+          issues: _issues,
+          issue: selected,
+        ),
       ),
     );
   }
@@ -187,6 +132,7 @@ class _Filters extends StatelessWidget {
             nameOf: (each) => each == IssuesMode.list ? 'List' : 'Board',
             chosen: mode,
             onChosen: issues.showMode,
+            scrolls: true,
           ),
           if (mode == IssuesMode.board) _ProjectPicker(issues: issues),
           if (mode == IssuesMode.list) ...[
@@ -202,6 +148,7 @@ class _Filters extends StatelessWidget {
                 },
                 chosen: state,
                 onChosen: issues.showState,
+                scrolls: true,
               ),
             ),
             ValueListenableBuilder<String?>(
@@ -219,9 +166,13 @@ class _Filters extends StatelessWidget {
                     children: [
                       Icon(Icons.sell_outlined, size: 15, color: palette.muted),
                       const SizedBox(width: Space.xs),
-                      Text(
-                        label ?? 'Any label',
-                        style: TextStyle(fontSize: Font.ui, color: palette.text),
+                      Flexible(
+                        child: Text(
+                          label ?? 'Any label',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: Font.ui, color: palette.text),
+                        ),
                       ),
                     ],
                   ),
@@ -266,9 +217,13 @@ class _ProjectPicker extends StatelessWidget {
               children: [
                 Icon(Icons.view_kanban_outlined, size: 15, color: palette.muted),
                 const SizedBox(width: Space.xs),
-                Text(
-                  active?.title ?? 'Project',
-                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                Flexible(
+                  child: Text(
+                    active?.title ?? 'Project',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: Font.ui, color: palette.text),
+                  ),
                 ),
                 Icon(Icons.expand_more, size: 18, color: palette.muted),
               ],
@@ -530,7 +485,7 @@ class _DraggableCard extends StatelessWidget {
       repo: issueRepo(issue.issue),
       builder: (context, editable) => !editable
           ? card
-          : Draggable<IssueSummary>(
+          : HeldDraggable<IssueSummary>(
               data: issue,
               feedback: Material(
                 type: MaterialType.transparency,

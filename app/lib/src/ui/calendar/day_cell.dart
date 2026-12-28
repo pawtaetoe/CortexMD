@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'calendar_titles.dart';
 
 // Moves an event dropped on it to `day`; `builder` is told whether one is over it.
@@ -47,6 +49,7 @@ class DayCell extends StatefulWidget {
     required this.onNewEvent,
     required this.child,
     this.label,
+    this.adds = true,
   });
 
   final String day;
@@ -54,6 +57,8 @@ class DayCell extends StatefulWidget {
   final ValueChanged<String> onNewEvent;
   final Widget child;
   final String? label;
+  // Whether there is room for the + beside what the day shows at its top.
+  final bool adds;
 
   @override
   State<DayCell> createState() => _DayCellState();
@@ -90,10 +95,16 @@ class _DayCellState extends State<DayCell> {
     _firstPress = Timer(kDoubleTapTimeout, () {});
   }
 
+  // A swipe that scrolls the month is no first press.
+  void _moved(PointerMoveEvent event) {
+    if ((event.position - _firstAt).distance > kTouchSlop) _firstPress?.cancel();
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final calendar = widget.calendar;
+    final number = DayNumber.sizeOf(MediaQuery.textScalerOf(context));
     return DayDropTarget(
       day: _day,
       calendar: calendar,
@@ -101,15 +112,20 @@ class _DayCellState extends State<DayCell> {
         listenable: calendar.cursor,
         select: (cursor) => cursor == _day,
         builder: (context, current, child) {
-          final plus = calendar.canEdit && (current || _pointerOver || _focusInside);
+          final plus = widget.adds && calendar.canEdit && (current || _pointerOver || _focusInside);
           final cell = Stack(
             fit: StackFit.passthrough,
             children: [
               // Under the chips, so a double-click on one still opens it alone.
               Positioned.fill(
-                child: Listener(behavior: HitTestBehavior.translucent, onPointerDown: _pressed),
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: _pressed,
+                  onPointerMove: _moved,
+                ),
               ),
-              child!,
+              // As high as the day's number, so it covers neither that nor the chips. A finger's
+              // target is larger, so it lies under them and takes none of their taps.
               Positioned(
                 top: Space.xxs,
                 right: Space.xxs,
@@ -123,12 +139,22 @@ class _DayCellState extends State<DayCell> {
                           key: const ValueKey('plus'),
                           onPressed: () => widget.onNewEvent(_day),
                           label: 'New ${calendar.noun} on ${dayTitle(context, _day)}',
-                          padding: const EdgeInsets.all(3),
-                          child: Icon(Icons.add, size: 14, color: palette.muted),
+                          padding: EdgeInsets.zero,
+                          growHit: false,
+                          child: Container(
+                            width: math.max(minHit(context), number),
+                            height: math.max(minHit(context), number),
+                            alignment: Alignment.topRight,
+                            child: SizedBox.square(
+                              dimension: number,
+                              child: Icon(Icons.add, size: 14, color: palette.muted),
+                            ),
+                          ),
                         )
                       : const SizedBox.shrink(key: ValueKey('none')),
                 ),
               ),
+              child!,
             ],
           );
           return MouseRegion(
@@ -180,16 +206,23 @@ class DayNumber extends StatelessWidget {
   final bool today;
   final bool dim;
 
+  // Its height, and its width where the day has room, at the text size `scaler` gives.
+  static double sizeOf(TextScaler scaler) => math.max(24, scaler.scale(Font.small) * 1.5);
+
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final size = sizeOf(MediaQuery.textScalerOf(context));
     return Container(
-      width: 24,
-      height: 24,
+      width: size,
+      height: size,
       alignment: Alignment.center,
       decoration: today ? BoxDecoration(color: palette.accentFill, shape: BoxShape.circle) : null,
       child: Text(
         '${dayToUtc(day).day}',
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
           fontSize: Font.small,
           fontWeight: today ? FontWeight.w600 : FontWeight.w400,

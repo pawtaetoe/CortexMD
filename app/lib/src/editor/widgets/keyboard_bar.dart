@@ -1,6 +1,6 @@
 // A phone's formatting bar, riding on the keyboard while a line has the focus: insert a
-// block, the block's menu, bold, italic, underline, strike, code, link, undo, redo, and a button that
-// puts the keyboard away. It takes the place of the toolbar over a selection and of the
+// block, the block's menu, bold, italic, underline, strike, code, link, comment, undo, redo, and a
+// button that puts the keyboard away. It takes the place of the toolbar over a selection and of the
 // block handle a mouse would hover. Taps never take the focus from the line.
 import 'package:flutter/material.dart';
 
@@ -50,6 +50,7 @@ class KeyboardBarRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final selected = !(editor.selection?.isCollapsed ?? true);
+    final review = editor.review;
     return Semantics(
       container: true,
       label: 'Formatting',
@@ -104,6 +105,12 @@ class KeyboardBarRow extends StatelessWidget {
                     on: editor.selectionHasMark('link'),
                     onPressed: selected ? _link : null,
                   ),
+                  if (review != null && review.rights.startsThreads)
+                    _BarButton(
+                      'Comment',
+                      Icons.add_comment_outlined,
+                      onPressed: selected ? () => review.draft(editor.selectedPassage()) : null,
+                    ),
                   _BarButton('Undo', Icons.undo, onPressed: editor.undo),
                   _BarButton('Redo', Icons.redo, onPressed: editor.redo),
                 ],

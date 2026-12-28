@@ -39,7 +39,7 @@ Finder _inIssues(String text) =>
 
 Future<FakeBackend> _openAdmin(WidgetTester tester, {FakeBackend? backend}) async {
   final fake = await _openIssues(tester, backend: backend);
-  await tester.tap(find.text('Manage repository'));
+  await tester.tap(_inIssues('Manage repository'));
   await tester.pumpAndSettle();
   return fake;
 }
@@ -99,7 +99,7 @@ void main() {
       expect(counts.of(MainArea), 0);
     });
 
-    testWidgets('a Board card dragged to another column moves there at once', (tester) async {
+    testDesktop('a Board card dragged to another column moves there at once', (tester) async {
       final fake = await _openIssues(tester);
       await tester.tap(_inIssues('Board'));
       await tester.pumpAndSettle();
@@ -146,7 +146,7 @@ void main() {
       );
     });
 
-    testWidgets('a card that can’t move goes back and says why', (tester) async {
+    testDesktop('a card that can’t move goes back and says why', (tester) async {
       final fake = FakeBackend();
       fake.github.failStatus = 'The project can’t be changed with this token.';
       await _openIssues(tester, backend: fake);
@@ -436,7 +436,7 @@ void main() {
       await _openIssues(tester);
 
       final counts = BuildCounts()..start();
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       counts.stop();
 
@@ -478,6 +478,70 @@ void main() {
       expect(fake.repoAdmin.calls, ['set secret API_KEY']);
       expect(tester.widget<TextField>(value).controller!.text, isEmpty);
       expect(find.text('hunter2'), findsNothing);
+    });
+
+    group('adding a secret whose name is in use', () {
+      final name = find.widgetWithText(TextField, 'DEPLOY_TOKEN');
+      final value = find.byWidgetPredicate((widget) => widget is TextField && widget.obscureText);
+
+      testWidgets('asks before the old value goes, and Cancel keeps what was typed', (
+        tester,
+      ) async {
+        final fake = await _openAdmin(tester);
+        // GitHub stores it in capitals, so this is DEPLOY_KEY.
+        await tester.enterText(name, 'deploy_key');
+        await tester.enterText(value, 'hunter2');
+        await tester.tap(find.text('Add secret'));
+        await tester.pumpAndSettle();
+        expect(find.text('Replace DEPLOY_KEY?'), findsOneWidget);
+        expect(find.text('Its old value can’t be brought back.'), findsOneWidget);
+        expect(fake.repoAdmin.calls, isEmpty);
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(fake.repoAdmin.calls, isEmpty);
+        expect(tester.widget<TextField>(name).controller!.text, 'deploy_key');
+        expect(tester.widget<TextField>(value).controller!.text, 'hunter2');
+
+        await tester.tap(find.text('Add secret'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Replace'));
+        await tester.pumpAndSettle();
+        expect(fake.repoAdmin.calls, ['set secret deploy_key']);
+        expect(tester.widget<TextField>(value).controller!.text, isEmpty);
+      });
+
+      testWidgets('Replace… on its row doesn’t ask a second time', (tester) async {
+        final fake = await _openAdmin(tester);
+        await tester.tap(find.text('Replace…').first);
+        await tester.pumpAndSettle();
+        await tester.enterText(value.last, 'hunter2');
+        await tester.tap(find.text('Save secret'));
+        await tester.pumpAndSettle();
+        expect(fake.repoAdmin.calls, ['set secret DEPLOY_KEY']);
+      });
+
+      testWidgets('can’t be done before the names of the place chosen are read', (tester) async {
+        final fake = await _openAdmin(tester);
+        await tester.enterText(name, 'NPM_TOKEN');
+        await tester.enterText(value, 'hunter2');
+
+        final held = Completer<void>();
+        fake.repoAdmin.secretsHeld = held.future;
+        await tester.tap(find.text('Dependabot'));
+        await tester.pump(const Duration(seconds: 1));
+        // Actions' names aren't Dependabot's.
+        expect(find.text('DEPLOY_KEY'), findsNothing);
+        await tester.tap(find.text('Add secret'), warnIfMissed: false);
+        await tester.pump(const Duration(seconds: 1));
+        expect(fake.repoAdmin.calls, isEmpty);
+
+        held.complete();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add secret'));
+        await tester.pumpAndSettle();
+        expect(find.text('Replace NPM_TOKEN?'), findsOneWidget);
+      });
     });
 
     testWidgets('removing a collaborator asks first', (tester) async {
@@ -669,7 +733,7 @@ void main() {
       fake.repoAdmin.locked = true;
       await _openIssues(tester, backend: fake);
       shellWorkspace(tester).confirmPresence = () async => true;
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       expect(
         find.text('Unlock to manage repositories. It stays unlocked for 5 minutes.'),
@@ -697,7 +761,7 @@ void main() {
       await _openIssues(tester, backend: fake);
       shellWorkspace(tester).confirmPresence = () async =>
           throw const PresenceUnavailable('Set a screen lock on this phone first.');
-      await tester.tap(find.text('Manage repository'));
+      await tester.tap(_inIssues('Manage repository'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Unlock'));
       await tester.pumpAndSettle();

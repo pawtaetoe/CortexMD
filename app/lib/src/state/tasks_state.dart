@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../calendar/calendar_dates.dart';
 import '../core/backend.dart';
 import '../rust/api/tasks.dart';
+import 'turns.dart';
 
 enum TasksLayout { list, board }
 
@@ -125,7 +126,7 @@ class TasksState {
   final _rows = <String, ValueNotifier<TaskItem>>{};
   // Each page's rev as last read or written, so ticks on one page follow each other.
   final _revs = <String, String>{};
-  Future<void> _queue = Future.value();
+  final _changes = Turns();
   var _reading = 0;
   var _shown = false;
   // The locale's first day of the week, 0 for Sunday; the view sets it.
@@ -261,12 +262,6 @@ class TasksState {
     );
   }
 
-  Future<T> _inTurn<T>(Future<T> Function() change) {
-    final done = _queue.then((_) => change());
-    _queue = done.then((_) {}, onError: (_) {});
-    return done;
-  }
-
   // Ticks or unticks a task: its row shows it at once and goes back, saying why, if the
   // write fails. It stays where it is until the next read.
   Future<void> tick(String key, bool done) {
@@ -275,7 +270,7 @@ class TasksState {
     if (before.done == done) return Future.value();
     failure.value = null;
     row.value = _ticked(before, done);
-    return _inTurn(() async {
+    return _changes.run(() async {
       final path = before.path;
       try {
         _revs[path] = await _backend.setTaskDone(
@@ -293,7 +288,7 @@ class TasksState {
 
   // A new task at the end of `page`, or of today's note; its page's path. A failure throws,
   // so the dialog stays with why.
-  Future<String> addTask(String text, {String? due, String? page}) => _inTurn(() async {
+  Future<String> addTask(String text, {String? due, String? page}) => _changes.run(() async {
     final path = await _backend.addTask(text, due: due, page: page);
     await reload();
     return path;

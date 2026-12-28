@@ -1,12 +1,11 @@
 // One sidebar row: a caret for a page with sub-pages, its icon and title. Only its mark
 // listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
-// row opens its page menu from its ⋯, a right-click or, on a phone, a long press.
+// row opens its page menu from its ⋯, a right-click or, on touch, a long press.
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -14,7 +13,10 @@ import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
+import '../kit/cut_text.dart';
 import '../kit/flip.dart';
+import '../kit/focus_area.dart';
+import '../kit/held_draggable.dart';
 import '../keys.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -71,7 +73,7 @@ class TreeRowTile extends StatelessWidget {
   final int generation;
   // The row's height, which a slide from another place is measured in.
   final double extent;
-  // On a phone: taller rows, and a drag starts with a long press so a swipe scrolls.
+  // On touch: taller rows, and the buttons always show.
   final bool touch;
   // Whether the row's slide or fade from the last change still plays.
   final bool animate;
@@ -130,7 +132,7 @@ class TreeRowTile extends StatelessWidget {
             ),
     );
     final padding = EdgeInsets.only(left: shown.depth * _indent);
-    // A phone's row takes a tap anywhere in its height.
+    // A touch row takes a tap anywhere in its height.
     final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
     return FlipSlide(
       generation: generation,
@@ -167,7 +169,6 @@ class TreeRowTile extends StatelessWidget {
                                 path: path,
                                 title: row.title,
                                 onDrop: onDrop,
-                                touch: touch,
                                 onHeld: menu,
                                 // A folded page unfolds once a drag rests on it.
                                 onRest: hasChildren && !shown.expanded
@@ -210,10 +211,8 @@ class RowBody extends StatelessWidget {
     final palette = Palette.of(context);
     final row = shown.row;
     final folder = row.path == null;
-    final title = Text(
+    final title = CutText(
       row.title,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: Font.ui,
         color: folder ? palette.muted : palette.text,
@@ -304,7 +303,7 @@ class _Caret extends StatelessWidget {
     required this.onTap,
   });
 
-  // Its whole cell takes the tap on a phone.
+  // Its whole cell takes the tap on touch.
   final bool touch;
   final bool expanded;
   final String title;

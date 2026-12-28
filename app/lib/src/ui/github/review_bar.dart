@@ -57,11 +57,7 @@ class ReviewBar extends StatelessWidget {
               tone: ButtonTone.primary,
               onPressed: offline ? null : () => _finish(context),
             ),
-            if (offline)
-              Text(
-                needsConnection,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
+            if (offline) ReviewOffline(review: review),
           ],
         );
       },
@@ -108,7 +104,12 @@ class _FinishPanelState extends State<_FinishPanel> {
       _failure = null;
     });
     final failure = await widget.review.finish(_event, _body.text);
-    if (!mounted) return;
+    if (!mounted || !panelOpen(context)) {
+      if (failure != null) {
+        widget.workspace.notices.error('Couldn’t submit your review. $failure');
+      }
+      return;
+    }
     if (failure == null) {
       Navigator.of(context).pop();
     } else {
@@ -172,9 +173,9 @@ class _FinishPanelState extends State<_FinishPanel> {
                     if (offline)
                       Padding(
                         padding: const EdgeInsets.only(top: Space.sm),
-                        child: Text(
-                          needsConnection,
-                          style: TextStyle(fontSize: Font.small, color: palette.muted),
+                        child: ReviewOffline(
+                          review: review,
+                          onRetry: _failure == null || needsWords ? null : _send,
                         ),
                       ),
                     const SizedBox(height: Space.lg),

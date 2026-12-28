@@ -153,21 +153,34 @@ void main() {
       expect(find.text('Undo'), findsOneWidget);
     });
 
-    testWidgets('Share opens the share dialog on a Server page only', (tester) async {
+    testDesktop('Share opens the share dialog on a Server page', (tester) async {
       await pumpShell(tester, backend: FakeBackend(paired: true));
+      await tester.tap(find.text('Team notes'));
+      await tester.pumpAndSettle();
+      await _command(tester, 'share', 'Share…');
+      expect(find.byType(ShareDialog), findsOneWidget);
+    });
+
+    testDesktop('Share offers to move a page of This device, as its menu does', (tester) async {
+      final backend = await pumpShell(tester, backend: FakeBackend(paired: true));
+      await tester.tap(find.text('Journal'));
+      await tester.pumpAndSettle();
+      await _command(tester, 'share', 'Share…');
+      expect(find.byType(ShareDialog), findsNothing);
+      expect(find.text('Move this page to Synced to share it?'), findsOneWidget);
+      await tester.tap(find.text('Move to Synced'));
+      await tester.pumpAndSettle();
+      expect(backend.pages['server'], contains('server:Journal.md'));
+    });
+
+    testWidgets('a read-only vault’s page has no Share, as it can’t move', (tester) async {
+      await pumpShell(tester, backend: FakeBackend()..readOnly = true);
       await tester.tap(find.text('Journal'));
       await tester.pumpAndSettle();
       await openPalette(tester);
       await tester.enterText(find.byType(CommandPalette), 'share');
       await tester.pumpAndSettle();
       expect(find.text('Share…'), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Team notes'));
-      await tester.pumpAndSettle();
-      await _command(tester, 'share', 'Share…');
-      expect(find.byType(ShareDialog), findsOneWidget);
     });
 
     testWidgets('a page shared with me offers no Rename, Duplicate or Move to Bin', (tester) async {

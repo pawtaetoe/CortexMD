@@ -1,6 +1,6 @@
 // Pages as the window last read them, one listenable per page, so a page another app
-// changed updates in place and a page opened again shows at once; and the edits of pages open
-// in an editor, saved before the page menu reads or moves their files.
+// changed updates in place and a page opened again shows at once; and what was typed and isn't
+// saved, saved before the page menu reads or moves its files.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +12,7 @@ import '../editor/page_changes.dart';
 import '../rust/api/page.dart';
 import 'page_paths.dart';
 import 'property_schema.dart';
+import 'unsaved_text.dart';
 
 @immutable
 sealed class PageState {
@@ -35,10 +36,7 @@ class PageFailed extends PageState {
 }
 
 // Pages kept in memory; the least recently opened go first.
-const _kept = 32;
-
-// An open page's edits: saves them now, and whether some still aren't saved after.
-typedef OpenEdits = ({Future<void> Function() flush, bool Function() unsaved});
+const _inMemory = 32;
 
 class PageStore {
   PageStore(this._backend);
@@ -46,58 +44,29 @@ class PageStore {
   final Backend _backend;
   // In the order last watched, so the first is the least recent.
   final _pages = <String, ValueNotifier<PageState>>{};
-  // The edits of each page open in an editor, by path.
-  final _open = <String, OpenEdits>{};
+  // What was typed in the pages open, or left with a save that failed.
+  late final unsaved = UnsavedText(_backend, onSaved: saved, onGone: _gone, onKept: _kept);
   // The page whose title should take the cursor, selected, once it shows (Rename).
   final renaming = ValueNotifier<String?>(null);
 
-  // An editor opened the page at `path`.
-  void editing(String path, OpenEdits edits) => _open[path] = edits;
-
-  // The editor holding `edits` closed; another editor of the same page may have opened since.
-  void closed(String path, OpenEdits edits) {
-    if (_open[path] == edits) _open.remove(path);
-  }
-
   // Saves what was typed in `page` or its sub-pages, so a read of their files has it; false
   // when some of it couldn't be saved.
-  Future<bool> saveWithin(String page) => _save((path) => isWithin(path, page));
+  Future<bool> saveWithin(String page) => unsaved.save((path) => isWithin(path, page));
 
-  // Saves what was typed in every open page, as before switching vaults.
-  Future<bool> saveAll() => _save((_) => true);
-
-  Future<bool> _save(bool Function(String path) which) async {
-    final open = [
-      for (final MapEntry(key: path, value: edits) in _open.entries)
-        if (which(path)) edits,
-    ];
-    for (final edits in open) {
-      await edits.flush();
-    }
-    return !open.any((edits) => edits.unsaved());
-  }
-
-  // The saver of each page open in an editor, by path; it holds the page's properties, null
-  // where its frontmatter can't be read.
-  final _savers = <String, NoteSaver>{};
-
-  void showsSaver(String path, NoteSaver saver) => _savers[path] = saver;
-
-  void hidesSaver(String path, NoteSaver saver) {
-    if (identical(_savers[path], saver)) _savers.remove(path);
-  }
+  // Saves what was typed in every page, as before switching vaults.
+  Future<bool> saveAll() => unsaved.save((_) => true);
 
   // The properties of the page at `path` while it is open; null otherwise, or when they
   // can't be read.
-  Map<String, Object?>? propertiesOf(String path) => _savers[path]?.properties.value;
+  Map<String, Object?>? propertiesOf(String path) => unsaved.saverOf(path)?.properties.value;
 
   // The editor of the page at `path` while it is open; null otherwise.
-  EditorController? editorOf(String path) => _savers[path]?.editor;
+  EditorController? editorOf(String path) => unsaved.saverOf(path)?.editor;
 
   // Sets property `key` of the open page at `path` (removes it on null), saved with its body;
   // false when the page isn't open. Throws the BridgeError app-core refuses a value with.
   bool setProperty(String path, String key, Object? value) {
-    final saver = _savers[path];
+    final saver = unsaved.saverOf(path);
     if (saver == null) return false;
     saver.setProperty(key, value);
     return true;
@@ -134,13 +103,15 @@ class PageStore {
   // page clears it.
   final reveal = ValueNotifier<({String path, String words})?>(null);
 
-  // The page at `path`, read now if not kept.
+  // The page at `path`, read now if not kept, or once the text it was just left with is saved.
   ValueListenable<PageState> watch(String path) {
     final kept = _pages.remove(path);
     final page = kept ?? ValueNotifier<PageState>(const PageLoading());
     _pages[path] = page;
-    if (_pages.length > _kept) _pages.remove(_pages.keys.first);
-    if (kept == null) _read(path, page);
+    if (_pages.length > _inMemory) _pages.remove(_pages.keys.first);
+    final writing = page.value is PageLoaded && unsaved.writing(path) != null;
+    if (writing) page.value = const PageLoading();
+    if (kept == null || writing) _read(path, page);
     return page;
   }
 
@@ -158,6 +129,15 @@ class PageStore {
     }
   }
 
+  // Reads the page at `path` again, as a save found it gone. Once closed, it isn't shown from
+  // memory meanwhile, as typing there would replace the copy.
+  void _gone(String path) {
+    final page = _pages[path];
+    if (page == null) return;
+    if (page.value is PageLoaded && unsaved.saverOf(path) == null) page.value = const PageLoading();
+    unawaited(_read(path, page));
+  }
+
   // Keeps `page` as the editor just saved it, so the page opened again shows the edits.
   void saved(PageDoc page) {
     final kept = _pages[page.path];
@@ -172,7 +152,23 @@ class PageStore {
     return _read(path, page);
   }
 
+  // The text the page at `edit.path` was left with couldn't be saved: a page in sight shows it,
+  // unless something was typed there since.
+  void _kept(UnsavedEdit edit) {
+    final page = _pages[edit.path];
+    if (page == null || page.value is PageLoading) return;
+    if (unsaved.saverOf(edit.path)?.untouched ?? true) page.value = PageLoaded(edit.page);
+  }
+
   Future<void> _read(String path, ValueNotifier<PageState> page) async {
+    // The text it was left with is saved first, and shows when it can't be.
+    if (unsaved.writing(path) case final writing?) await writing;
+    if (unsaved.saverOf(path) == null) {
+      if (unsaved.keptAt(path) case final edit?) {
+        page.value = PageLoaded(edit.page);
+        return;
+      }
+    }
     try {
       page.value = PageLoaded(await _backend.readPage(path));
     } on Object catch (error) {
@@ -192,4 +188,6 @@ class PageStore {
     page.addListener(settle);
     return done.future;
   }
+
+  void dispose() => unsaved.dispose();
 }

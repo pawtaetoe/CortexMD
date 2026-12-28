@@ -91,14 +91,8 @@ class _PressableState extends State<Pressable> {
             child: _MinHit(
               minSize: widget.growHit ? minHit(context) : 0,
               // The ring shows at once; only the fill eases.
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(widget.radius + 2),
-                  border: Border.all(
-                    color: _focused ? palette.focus : palette.focus.withAlpha(0),
-                    width: 2,
-                  ),
-                ),
+              child: CustomPaint(
+                foregroundPainter: _focused ? _FocusRing(palette, widget.radius) : null,
                 child: AnimatedContainer(
                   duration: Motion.colour,
                   curve: Motion.curve,
@@ -116,6 +110,34 @@ class _PressableState extends State<Pressable> {
       ),
     );
   }
+}
+
+// The focus ring, drawn over the button's edge with a line of the panel's colour inside it, so
+// it shows on a fill of any colour, the ring's own too.
+class _FocusRing extends CustomPainter {
+  const _FocusRing(this.palette, this.radius);
+
+  final Palette palette;
+  final double radius;
+
+  static const _ring = 2.0;
+  static const _gap = 1.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final edge = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
+    final inner = edge.deflate(_ring);
+    canvas
+      ..drawDRRect(edge, inner, Paint()..color = palette.focus)
+      ..drawDRRect(inner, inner.deflate(_gap), Paint()..color = palette.raised);
+  }
+
+  // Shows only; the button under it takes the press.
+  @override
+  bool hitTest(Offset position) => false;
+
+  @override
+  bool shouldRepaint(_FocusRing old) => old.palette != palette || old.radius != radius;
 }
 
 // Grows to at least `minSize` square when its child is smaller, keeping the child centred.

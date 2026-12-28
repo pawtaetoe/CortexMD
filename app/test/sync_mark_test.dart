@@ -8,6 +8,8 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/state/sync_watch.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/editor/note_saver.dart';
+import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -15,6 +17,7 @@ import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -22,6 +25,8 @@ import 'support/shell_harness.dart';
 
 // 9 Dec 2026, 10:30 local time.
 final _lastSynced = DateTime(2026, 12, 9, 10, 30).millisecondsSinceEpoch ~/ 1000;
+const _failed = 'Couldn’t sync. CortexMD tries again when you change something or come back to it.';
+const _onlyHere = 'Saved on this device. Syncs when you’re back online.';
 // As the app's other dates read it.
 const _when = 'Wed, Dec 9, 10:30 AM';
 
@@ -61,6 +66,10 @@ void main() {
       expect(
         syncView(const SyncStatus(reach: SyncReach.refused, state: SyncState.idle))?.problem,
         'This device isn’t syncing. Sign it in again to keep your Synced pages up to date.',
+      );
+      expect(
+        syncView(const SyncStatus(reach: SyncReach.online, state: SyncState.failed))?.problem,
+        _failed,
       );
     });
 
@@ -186,6 +195,20 @@ void main() {
       expect(find.text('Update CortexMD to keep syncing'), findsOneWidget);
     });
 
+    testWidgets('starts a round with Try again when the last one failed', (tester) async {
+      final backend = await _paired(
+        tester,
+        SyncStatus(reach: SyncReach.online, state: SyncState.failed, lastSynced: _lastSynced),
+      );
+      expect(find.text(_failed), findsOneWidget);
+      expect(find.text('Open Settings'), findsNothing);
+      final before = backend.foregrounds;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(backend.foregrounds, before + 1);
+      expect(shellWorkspace(tester).tabs.current.value, isNot(const SettingsTarget()));
+    });
+
     testWidgets('stays out while synced, offline or syncing', (tester) async {
       final backend = await _paired(
         tester,
@@ -215,7 +238,114 @@ void main() {
     });
   });
 
-  testWidgets('a status change rebuilds the mark only', (tester) async {
+  group('a page’s save line', () {
+    // Opens the page, sets a property on it and lets it save.
+    Future<FakeBackend> save(
+      WidgetTester tester,
+      String path, {
+      required String reach,
+      Size size = const Size(1440, 900),
+    }) async {
+      final backend = await pumpShell(
+        tester,
+        size: size,
+        backend: FakeBackend(paired: true)
+          ..sync = SyncStatus(
+            reach: reach == 'offline' ? SyncReach.offline : SyncReach.online,
+            state: SyncState.idle,
+            lastSynced: _lastSynced,
+          ),
+      );
+      final workspace = shellWorkspace(tester);
+      await workspace.openPage(path, 'Page');
+      await tester.pumpAndSettle();
+      workspace.pages.setProperty(path, 'status', 'active');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      return backend;
+    }
+
+    testWidgets('says a Synced page saved offline is only on this device, until back online', (
+      tester,
+    ) async {
+      final backend = await save(tester, 'server:Team notes.md', reach: 'offline');
+      expect(find.text(_onlyHere), findsOneWidget);
+      expect(find.text('Saved'), findsNothing);
+
+      _send(backend, reach: 'online', state: 'idle', lastSynced: _lastSynced + 60);
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsOneWidget);
+      expect(find.text(_onlyHere), findsNothing);
+    });
+
+    testWidgets('says Saved on a This device page, and on a Synced one online', (tester) async {
+      await save(tester, 'Journal.md', reach: 'offline');
+      expect(find.text('Saved'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await save(tester, 'server:Team notes.md', reach: 'online');
+      expect(find.text('Saved'), findsOneWidget);
+    });
+
+    testWidgets('doesn’t promise to sync a page the server refuses', (tester) async {
+      final backend = await save(tester, 'server:Team notes.md', reach: 'offline');
+      backend.eventSink.add(
+        AppEvent(
+          name: 'unsaved-pages',
+          payload: jsonEncode({
+            'side': 'server',
+            'pages': [
+              {'path': 'server:Team notes.md', 'reason': 'too large'},
+            ],
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(_onlyHere), findsNothing);
+      expect(find.text('Saved'), findsOneWidget);
+    });
+
+    testWidgets('fits and keeps its height through a save, at any width and text size', (
+      tester,
+    ) async {
+      final saving = ValueNotifier<SaveState>(const SaveIdle());
+      final none = ValueNotifier(0);
+      addTearDown(saving.dispose);
+      addTearDown(none.dispose);
+      for (final scale in [1.0, 1.3, 1.6, 2.0]) {
+        for (var width = 240.0; width <= 760; width += 40) {
+          final at = '$width at $scale';
+          saving.value = const SaveIdle();
+          await tester.pumpWidget(
+            MaterialApp(
+              home: MediaQuery.withClampedTextScaling(
+                minScaleFactor: scale,
+                maxScaleFactor: scale,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: SaveLine(saving: saving, syncWait: (changes: none, now: () => true)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final height = tester.getSize(find.byType(SaveLine)).height;
+          saving.value = const SaveRunning();
+          await tester.pump();
+          expect(tester.getSize(find.byType(SaveLine)).height, height, reason: at);
+          saving.value = const SaveDone(merged: false);
+          await tester.pump();
+          expect(tester.getSize(find.byType(SaveLine)).height, height, reason: at);
+          final words = tester.renderObject<RenderParagraph>(find.text(_onlyHere));
+          expect(words.didExceedMaxLines, isFalse, reason: at);
+          expect(tester.takeException(), isNull, reason: at);
+        }
+      }
+    });
+  });
+
+  testDesktop('a status change rebuilds the mark only', (tester) async {
     final backend = await _paired(
       tester,
       SyncStatus(reach: SyncReach.online, state: SyncState.idle, lastSynced: _lastSynced),

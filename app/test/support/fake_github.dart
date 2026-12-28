@@ -94,6 +94,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<List<String>> linkRepos(String section, List<String> repos) async {
+    await changeGate?.future;
     final failure = linkFailure;
     if (failure != null) {
       linkFailure = null;
@@ -180,8 +181,18 @@ class FakeGitHub implements GitHubCalls {
     for (final repo in {..._mirrored, ...repos}) lockOf(repo),
   ];
 
+  // Refuses to unlock a repository or make it always editable with these words, while set.
+  String? lockFailure;
+
+  void _refuseLock() {
+    if (lockFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
+  }
+
   @override
   Future<RepoLockState> unlock(String repo) async {
+    _refuseLock();
     lockCalls.add('unlock $repo');
     unlocked.add(repo);
     unlockedUntil = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 1800;
@@ -197,6 +208,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<RepoLockState> setAlwaysEditable(String repo, {required bool always}) async {
+    _refuseLock();
     lockCalls.add('always $repo ${always ? 'on' : 'off'}');
     if (always) {
       alwaysEditable.add(repo);
@@ -321,6 +333,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<QueuedWrite> createIssue(String repo, String title, String body) async {
+    await createGate?.future;
     created.add((repo, title, body));
     final target = '$repo#local-${created.length}';
     list.insert(
@@ -563,6 +576,13 @@ class FakeGitHub implements GitHubCalls {
     }
   }
 
+  // Refuses reading what GitHub says about a pull request, while set.
+  BridgeError? liveRefusal;
+  // Set to hold createIssue, createPull and createBranch back until it completes.
+  Completer<void>? createGate;
+  // Set to hold editPull, reviewPull and linkRepos back until it completes.
+  Completer<void>? changeGate;
+
   void _write(String name) {
     _live();
     final failure = writeFailures.remove(name);
@@ -589,6 +609,7 @@ class FakeGitHub implements GitHubCalls {
   Future<PullLive> pullLive(String pull) async {
     _live();
     liveReads.add(pull);
+    if (liveRefusal case final refusal?) throw refusal;
     return liveOf[pull] ?? defaultLive;
   }
 
@@ -604,6 +625,7 @@ class FakeGitHub implements GitHubCalls {
     String body, {
     required bool draft,
   }) async {
+    await createGate?.future;
     _write('createPull');
     createdPulls.add((repo: repo, base: base, head: head, title: title, body: body, draft: draft));
     final number = 30 + createdPulls.length;
@@ -618,6 +640,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<PullDetail> editPull(String pull, PullEdit edit) async {
+    await changeGate?.future;
     _write('editPull');
     pullEdits.add((pull, edit));
     final was = pullList.firstWhere((each) => each.pull == pull);
@@ -782,6 +805,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<BranchInfo> createBranch(String repo, String name, String from) async {
+    await createGate?.future;
     _write('createBranch');
     createdBranches.add((name, from));
     // A branch made from a branch points at its sha; from a sha, at that sha.
@@ -892,6 +916,7 @@ class FakeGitHub implements GitHubCalls {
     String body,
     List<NewLineComment> comments,
   ) async {
+    await changeGate?.future;
     _write('reviewPull');
     reviews.add((pull, event, body, comments));
     lineCommentList = [...lineCommentList, for (final comment in comments) _made(comment)];
@@ -1152,8 +1177,14 @@ class FakeRepoAdmin implements RepoAdminCalls {
   @override
   Future<AdminSettings> settings() async => _settings;
 
+  // Refuses an admin token with these words, while set.
+  String? tokenFailure;
+
   @override
   Future<AdminSettings> setToken(String token) async {
+    if (tokenFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
     this.token = 'saved';
     return _settings;
   }
@@ -1174,12 +1205,29 @@ class FakeRepoAdmin implements RepoAdminCalls {
   @override
   Future<List<String>> environments(String repo) async => const ['production'];
 
+  // Set to hold the next reads of the secrets back until it completes.
+  Future<void>? secretsHeld;
+
   @override
-  Future<List<SecretName>> secrets(String repo, SecretPlace place) async => [...secretNames];
+  Future<List<SecretName>> secrets(String repo, SecretPlace place) async {
+    await secretsHeld;
+    return [...secretNames];
+  }
+
+  // Refuses saving a secret or variable, adding a webhook and starting a workflow with these
+  // words, while set; `saveGate` holds them until it completes.
+  String? saveRefusal;
+  Completer<void>? saveGate;
+
+  Future<void> _save(String call) async {
+    await saveGate?.future;
+    if (saveRefusal case final refusal?) throw BridgeError(code: 'GITHUB', message: refusal);
+    calls.add(call);
+  }
 
   @override
   Future<void> setSecret(String repo, SecretPlace place, String name, String value) async {
-    calls.add('set secret $name');
+    await _save('set secret $name');
     secretNames.add(SecretName(name: name, updatedAt: '2026-12-08T10:00:00Z'));
   }
 
@@ -1195,8 +1243,8 @@ class FakeRepoAdmin implements RepoAdminCalls {
   ];
 
   @override
-  Future<void> setVariable(String repo, String? environment, String name, String value) async =>
-      calls.add('set variable $name');
+  Future<void> setVariable(String repo, String? environment, String name, String value) =>
+      _save('set variable $name');
 
   @override
   Future<void> deleteVariable(String repo, String? environment, String name) async =>
@@ -1308,7 +1356,7 @@ class FakeRepoAdmin implements RepoAdminCalls {
     int workflowId,
     String gitRef,
     List<(String, String)> inputs,
-  ) async => calls.add('dispatch $workflowId on $gitRef');
+  ) => _save('dispatch $workflowId on $gitRef');
 
   @override
   Future<List<RepoHook>> hooks(String repo) async => const [
@@ -1323,12 +1371,8 @@ class FakeRepoAdmin implements RepoAdminCalls {
   ];
 
   @override
-  Future<void> addHook(
-    String repo,
-    String url, {
-    String? secret,
-    required List<String> events,
-  }) async => calls.add('add hook $url');
+  Future<void> addHook(String repo, String url, {String? secret, required List<String> events}) =>
+      _save('add hook $url');
 
   @override
   Future<void> deleteHook(String repo, int id) async => calls.add('delete hook $id');
@@ -1453,6 +1497,9 @@ class FakePeople implements PeopleCalls {
   @override
   void joinLinkArrived(String text) => waiting = readJoinLink(text);
 
+  // Holds a join until completed, when set.
+  Completer<void>? joinGate;
+
   @override
   Future<ServerState> joinServer(
     String server,
@@ -1460,6 +1507,7 @@ class FakePeople implements PeopleCalls {
     String password,
     String deviceName,
   ) async {
+    await joinGate?.future;
     if (code == 'USED') {
       throw const BridgeError(
         code: 'NOT_FOUND',
@@ -1544,8 +1592,16 @@ class FakePeople implements PeopleCalls {
     return peer;
   }
 
+  // Holds an edit back until it completes, then refuses it with `editFailure`, each while set.
+  Future<void>? editHeld;
+  String? editFailure;
+
   @override
   Future<Peer> editPeer(String id, {String? name, String? email, String? githubLogin}) async {
+    await editHeld;
+    if (editFailure case final failure?) {
+      throw BridgeError(code: 'SERVER_OFFLINE', message: failure);
+    }
     final at = peerList.indexWhere((each) => each.id == id);
     final old = peerList[at];
     final peer = Peer(

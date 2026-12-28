@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
+import '../kit/scroll_away_header.dart';
 import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
@@ -24,7 +25,7 @@ class PullFilesTab extends StatelessWidget {
   // The head the diff is read at, which a single comment is made on.
   final String headSha;
 
-  // A new head is a new diff: the old one's comments and waiting words go with it.
+  // A new head is a new diff, unless words wait on the old one: the workspace gives that back.
   @override
   Widget build(BuildContext context) => _FilesBody(
     key: ValueKey('$pull@$headSha'),
@@ -46,52 +47,45 @@ class _FilesBody extends StatefulWidget {
 }
 
 class _FilesBodyState extends State<_FilesBody> {
-  late final _review = ReviewState(
-    github: widget.workspace.backend.github,
-    pull: widget.pull,
-    headSha: widget.headSha,
-    sync: widget.workspace.sync.view,
-  );
+  late final ReviewState _review;
 
   @override
   void initState() {
     super.initState();
-    _review.load();
+    _review = widget.workspace.reviewOf(widget.pull, widget.headSha);
+    if (_review.files.value == null) _review.load();
   }
 
   @override
   void dispose() {
-    _review.dispose();
+    widget.workspace.reviewLeft(_review);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ReviewBar(workspace: widget.workspace, review: _review),
-        const SizedBox(height: Space.md),
-        Expanded(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([_review.files, _review.failure]),
-            builder: (context, _) {
-              final files = _review.files.value;
-              final failure = _review.failure.value;
-              if (failure != null) return FailureRetry(failure, onRetry: _review.load);
-              if (files == null) return const Skeleton(label: 'Reading the changes');
-              if (files.isEmpty) {
-                return Text(
-                  'No files changed.',
-                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                );
-              }
-              return DiffView(workspace: widget.workspace, files: files, review: _review);
-            },
-          ),
-        ),
-      ],
+    return ScrollAwayHeader(
+      header: Padding(
+        padding: const EdgeInsets.only(bottom: Space.md),
+        child: ReviewBar(workspace: widget.workspace, review: _review),
+      ),
+      body: ListenableBuilder(
+        listenable: Listenable.merge([_review.files, _review.failure]),
+        builder: (context, _) {
+          final files = _review.files.value;
+          final failure = _review.failure.value;
+          if (failure != null) return FailureRetry(failure, onRetry: _review.load);
+          if (files == null) return const Skeleton(label: 'Reading the changes');
+          if (files.isEmpty) {
+            return Text(
+              'No files changed.',
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
+            );
+          }
+          return DiffView(workspace: widget.workspace, files: files, review: _review);
+        },
+      ),
     );
   }
 }

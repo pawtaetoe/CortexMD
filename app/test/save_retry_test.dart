@@ -1,4 +1,4 @@
-// A failed save says so with Retry, which saves at once (the React app's SaveStatus).
+// A failed save says so above the view with Try again, which saves at once.
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
@@ -18,15 +18,17 @@ const _refused = BridgeError(
   message: '“Journal.md” is read-only. Turn off Read-only in its Properties, then try again.',
 );
 
-// Taps Retry. Tests run as Android, a touch screen, where the page tools' 48 px row sits
-// above the save line rather than over it.
+const _notice =
+    'Couldn’t save “Journal 2026”. “Journal.md” is read-only. Turn off Read-only in its '
+    'Properties, then try again. What you typed is kept while CortexMD stays open.';
+
 Future<void> _retry(WidgetTester tester) async {
-  await tester.tap(find.text('Retry'));
+  await tester.tap(find.text('Try again'));
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('a failed save offers Retry, which saves at once', (tester) async {
+  testWidgets('a failed save offers Try again, which saves at once', (tester) async {
     final semantics = tester.ensureSemantics();
     final backend = await pumpShell(tester);
     await tester.tap(_row('Journal'));
@@ -36,22 +38,24 @@ void main() {
     await tester.enterText(_titleField('Journal'), 'Journal 2026');
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Couldn’t save. “Journal.md” is read-only.'), findsOneWidget);
+    expect(find.text(_notice), findsOneWidget);
+    // The page is in sight already.
+    expect(find.text('Open the page'), findsNothing);
     expect(backend.saved, isEmpty);
 
     final counts = BuildCounts()..start();
     await _retry(tester);
     expect(backend.savedFrontmatter.single, contains('Journal 2026'));
     expect(find.text('Saved'), findsOneWidget);
-    expect(find.text('Retry'), findsNothing);
-    // The line's own builder redraws, not the line, the editor or its text.
+    expect(find.text('Try again'), findsNothing);
+    // The line's and the notice's own builders redraw, not the line, the editor or its text.
     expect(counts.of(SaveLine), 0);
     expect(counts.of(EditorView), 0);
     expect(counts.of(EditableText), 0);
     semantics.dispose();
   });
 
-  testWidgets('Retry that fails again keeps the edits and says so', (tester) async {
+  testWidgets('Try again that fails again keeps the edits and says so', (tester) async {
     final semantics = tester.ensureSemantics();
     final backend = await pumpShell(tester);
     await tester.tap(_row('Journal'));
@@ -62,7 +66,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     await _retry(tester);
-    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text(_notice), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
     expect(backend.saved, isEmpty);
 
     await _retry(tester);

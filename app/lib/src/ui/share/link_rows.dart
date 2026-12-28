@@ -122,6 +122,9 @@ String _summary(BuildContext context, PublicLink link) {
   ].join(', ');
 }
 
+// A custom name needs a password or invited scope, as a name alone can be guessed.
+bool _canName(PublicLink link) => link.password || link.scope == 'invited';
+
 class _LinkRow extends StatefulWidget {
   const _LinkRow({super.key, required this.link, required this.share, required this.notices});
 
@@ -135,8 +138,63 @@ class _LinkRow extends StatefulWidget {
 
 class _LinkRowState extends State<_LinkRow> {
   var _open = false;
+  // A password or name is on its way; one at a time, so an older one can't land last.
+  var _saving = false;
+  // Held here, as Done saves what was typed in the settings below it.
+  late final _name = TextEditingController(text: _link.name ?? '');
+  final _password = TextEditingController();
 
   PublicLink get _link => widget.link;
+
+  // A name field left as it was follows the link, so Done can't put an old name back.
+  @override
+  void didUpdateWidget(_LinkRow old) {
+    super.didUpdateWidget(old);
+    final before = old.link.name ?? '';
+    final now = _link.name ?? '';
+    if (now != before && _name.text == before) _name.text = now;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  // The password and name typed but not saved; null when there are none.
+  LinkChange? get _typed {
+    final password = _password.text;
+    final name = _name.text.trim();
+    final renamed = _canName(_link) && name != (_link.name ?? '');
+    if (password.isEmpty && !renamed) return null;
+    return linkChange(
+      setPassword: password.isNotEmpty,
+      password: password.isEmpty ? null : password,
+      setName: renamed,
+      name: !renamed || name.isEmpty ? null : name,
+    );
+  }
+
+  // Saves a password or name; the password field empties only once the server took it.
+  Future<bool> _save(LinkChange change) async {
+    if (_saving) return false;
+    setState(() => _saving = true);
+    final saved = await widget.share.update(_link, change);
+    if (!mounted) return false;
+    setState(() => _saving = false);
+    if (saved && _password.text == change.password) _password.clear();
+    return saved;
+  }
+
+  // Saves what was typed, then closes; stays open when refused or more was typed meanwhile.
+  Future<void> _done() async {
+    final name = _name.text;
+    final change = _typed;
+    if (change != null && !await _save(change)) return;
+    if (!mounted || (change != null && (_password.text.isNotEmpty || _name.text != name))) return;
+    setState(() => _open = false);
+  }
 
   Future<void> _copy() async {
     final url = await widget.share.copyable(_link);
@@ -206,14 +264,22 @@ class _LinkRowState extends State<_LinkRow> {
                 const SizedBox(width: Space.xs),
                 LabelButton(
                   _open ? 'Done' : 'Settings',
-                  onPressed: () => setState(() => _open = !_open),
+                  busy: _saving,
+                  onPressed: _open ? _done : () => setState(() => _open = true),
                 ),
               ],
             ],
           ),
           if (_open && via == null) ...[
             const SizedBox(height: Space.md),
-            _LinkSettings(link: _link, share: widget.share),
+            _LinkSettings(
+              link: _link,
+              share: widget.share,
+              name: _name,
+              password: _password,
+              saving: _saving,
+              onSave: _save,
+            ),
             const SizedBox(height: Space.md),
             Row(
               children: [
@@ -229,33 +295,26 @@ class _LinkRowState extends State<_LinkRow> {
   }
 }
 
-class _LinkSettings extends StatefulWidget {
-  const _LinkSettings({required this.link, required this.share});
+class _LinkSettings extends StatelessWidget {
+  const _LinkSettings({
+    required this.link,
+    required this.share,
+    required this.name,
+    required this.password,
+    required this.saving,
+    required this.onSave,
+  });
 
   final PublicLink link;
   final ShareState share;
+  // Owned by the link's row.
+  final TextEditingController name;
+  final TextEditingController password;
+  // A password or name is on its way.
+  final bool saving;
+  final ValueChanged<LinkChange> onSave;
 
-  @override
-  State<_LinkSettings> createState() => _LinkSettingsState();
-}
-
-class _LinkSettingsState extends State<_LinkSettings> {
-  late final _name = TextEditingController(text: widget.link.name ?? '');
-  final _password = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  PublicLink get _link => widget.link;
-
-  // A custom name needs a password or invited scope, as a name alone can be guessed.
-  bool get _canName => _link.password || _link.scope == 'invited';
-
-  void _change(LinkChange change) => widget.share.update(_link, change);
+  void _change(LinkChange change) => share.update(link, change);
 
   @override
   Widget build(BuildContext context) {
@@ -267,14 +326,14 @@ class _LinkSettingsState extends State<_LinkSettings> {
         LinkChoice<String>(
           label: 'Link level',
           values: linkLevels,
-          chosen: _link.level,
+          chosen: link.level,
           onChosen: (level) => _change(linkChange(level: level)),
         ),
         const SizedBox(height: Space.sm),
         LinkChoice<String>(
           label: 'Who the link opens for',
           values: _scopes,
-          chosen: _link.scope,
+          chosen: link.scope,
           onChosen: (scope) => _change(linkChange(scope: scope)),
         ),
         const SizedBox(height: Space.sm),
@@ -286,7 +345,7 @@ class _LinkSettingsState extends State<_LinkSettings> {
             ),
             const SizedBox(width: Space.sm),
             MenuButton(
-              _link.expiresAt == null ? 'Never' : 'Change',
+              link.expiresAt == null ? 'Never' : 'Change',
               entries: [
                 for (final (days, words) in _expiries)
                   MenuEntry(
@@ -298,9 +357,9 @@ class _LinkSettingsState extends State<_LinkSettings> {
           ],
         ),
         // Previews stay off, and hidden, on password and invite-only links.
-        if (!_link.password && _link.scope != 'invited')
+        if (!link.password && link.scope != 'invited')
           AppCheckboxRow(
-            value: _link.showPreview,
+            value: link.showPreview,
             onChanged: (on) => _change(linkChange(showPreview: on)),
             label: 'Show preview',
             detail: 'The title and first lines appear when the link is pasted in a chat.',
@@ -311,28 +370,31 @@ class _LinkSettingsState extends State<_LinkSettings> {
           children: [
             Expanded(
               child: SettingsField(
-                controller: _password,
+                controller: password,
                 obscure: true,
-                label: _link.password ? 'New password' : 'Password (optional)',
+                label: link.password ? 'New password' : 'Password (optional)',
               ),
             ),
             const SizedBox(width: Space.sm),
             LabelButton(
               'Set',
+              busy: saving,
               onPressed: () {
-                final words = _password.text;
-                if (words.isEmpty) return;
-                _password.clear();
-                _change(linkChange(setPassword: true, password: words));
+                final words = password.text;
+                if (words.isNotEmpty) onSave(linkChange(setPassword: true, password: words));
               },
             ),
-            if (_link.password) ...[
+            if (link.password) ...[
               const SizedBox(width: Space.xs),
-              LabelButton('Remove', onPressed: () => _change(linkChange(setPassword: true))),
+              LabelButton(
+                'Remove',
+                busy: saving,
+                onPressed: () => onSave(linkChange(setPassword: true)),
+              ),
             ],
           ],
         ),
-        if (_link.password)
+        if (link.password)
           Padding(
             padding: const EdgeInsets.only(top: Space.xs),
             child: Text(
@@ -341,13 +403,13 @@ class _LinkSettingsState extends State<_LinkSettings> {
             ),
           ),
         const SizedBox(height: Space.sm),
-        if (_canName)
+        if (_canName(link))
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: SettingsField(
-                  controller: _name,
+                  controller: name,
                   label: 'Custom name (optional)',
                   hint: 'q4-plan',
                 ),
@@ -355,9 +417,10 @@ class _LinkSettingsState extends State<_LinkSettings> {
               const SizedBox(width: Space.sm),
               LabelButton(
                 'Save name',
+                busy: saving,
                 onPressed: () {
-                  final name = _name.text.trim();
-                  _change(linkChange(setName: true, name: name.isEmpty ? null : name));
+                  final words = name.text.trim();
+                  onSave(linkChange(setName: true, name: words.isEmpty ? null : words));
                 },
               ),
             ],

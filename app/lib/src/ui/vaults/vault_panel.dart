@@ -93,9 +93,9 @@ class _VaultPanelState extends State<VaultPanel> {
     try {
       await widget.workspace.switchVault(open);
       // The window started over on the vault now open.
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && panelOpen(context)) Navigator.of(context).pop();
     } on Object catch (error) {
-      if (!mounted) {
+      if (!mounted || !panelOpen(context)) {
         widget.workspace.notices.error('Couldn’t open “$name”. ${failureWords(error)}');
         return;
       }
@@ -119,6 +119,8 @@ class _VaultPanelState extends State<VaultPanel> {
     } on Object catch (error) {
       return _show(_Refused(failureWords(error)));
     }
+    // Closed while choosing: nothing opens.
+    if (!mounted || !panelOpen(context)) return;
     switch (choice.status) {
       case 'refused':
         _show(_Refused(choice.message));
@@ -151,7 +153,6 @@ class _VaultPanelState extends State<VaultPanel> {
     final problem = _problem;
     return PanelCard(
       label: 'Notes folders',
-      scrolls: false,
       child: Padding(
         padding: const EdgeInsets.all(Space.xl),
         child: Column(
@@ -165,22 +166,17 @@ class _VaultPanelState extends State<VaultPanel> {
               onClose: _busy ? () {} : () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.md),
-            Flexible(
-              child: FutureBuilder<List<KnownVault>>(
-                future: _vaults,
-                builder: (context, listed) => _VaultList(
-                  vaults: listed.data,
-                  failure: listed.hasError ? failureWords(listed.error!) : null,
-                  // Only while nothing else runs, so one switch at a time.
-                  onOpen: _step is _Idle
-                      ? (vault) => _open(
-                          vault.name,
-                          () => _backend.openKnownVault(vault.root),
-                          listed: true,
-                        )
-                      : null,
-                  onForget: _step is _Idle ? _forget : null,
-                ),
+            FutureBuilder<List<KnownVault>>(
+              future: _vaults,
+              builder: (context, listed) => _VaultList(
+                vaults: listed.data,
+                failure: listed.hasError ? failureWords(listed.error!) : null,
+                // Only while nothing else runs, so one switch at a time.
+                onOpen: _step is _Idle
+                    ? (vault) =>
+                          _open(vault.name, () => _backend.openKnownVault(vault.root), listed: true)
+                    : null,
+                onForget: _step is _Idle ? _forget : null,
               ),
             ),
             if (problem != null) FailureLine(problem),
@@ -302,8 +298,8 @@ class _VaultList extends StatelessWidget {
     final vaults = this.vaults;
     // Room kept for two rows, so the panel doesn't jump when they come.
     if (vaults == null) return SizedBox(height: 2 * touchTarget);
-    return ListView(
-      shrinkWrap: true,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [for (final vault in vaults) _row(context, palette, vault)],
     );
   }
@@ -325,15 +321,16 @@ class _VaultList extends StatelessWidget {
             color: unavailable == null ? palette.text : palette.muted,
           ),
         ),
+        // Whole: folders of one name differ only here.
         Text(
-          unavailable ?? vault.root,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: Font.small,
-            color: unavailable == null ? palette.muted : palette.error,
-          ),
+          vault.root,
+          style: TextStyle(fontSize: Font.small, color: palette.muted),
         ),
+        if (unavailable != null)
+          Text(
+            unavailable,
+            style: TextStyle(fontSize: Font.small, color: palette.error),
+          ),
       ],
     );
     final Widget row;

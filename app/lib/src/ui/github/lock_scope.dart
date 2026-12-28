@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../kit/buttons.dart';
 import '../kit/menu_button.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
+import '../settings/settings_parts.dart';
 import 'lock_parts.dart';
 
 // The one lock bar over a section's views, for the repositories its filter reads now.
@@ -142,33 +144,82 @@ class LockedSwitch extends StatelessWidget {
 String? startRepo(Workspace workspace, List<String> repos, String? chosen) =>
     chosen ?? repos.where(workspace.repoLocks.editable).firstOrNull ?? repos.firstOrNull;
 
-// Why a form's button is off, in a line that opens and closes without a jump.
-class ReadOnlyNote extends StatelessWidget {
+// Why a form's button is off, with the unlock beside it, in a line that opens and closes
+// without a jump.
+class ReadOnlyNote extends StatefulWidget {
   const ReadOnlyNote({super.key, required this.workspace, required this.repo});
 
   final Workspace workspace;
   final String? repo;
 
   @override
+  State<ReadOnlyNote> createState() => _ReadOnlyNoteState();
+}
+
+class _ReadOnlyNoteState extends State<ReadOnlyNote> with RunsBusy<ReadOnlyNote> {
+  final _button = FocusNode(debugLabel: 'Unlock');
+
+  @override
+  void dispose() {
+    _button.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(ReadOnlyNote old) {
+    super.didUpdateWidget(old);
+    if (old.repo != widget.repo) failure = null;
+  }
+
+  Future<void> _unlock(String repo) async {
+    await runBusy(() => widget.workspace.repoLocks.unlock(repo), doing: 'unlock $repo');
+    // The button goes once it worked. Its focus goes back to the field before it, as Cancel is
+    // next and a second Enter there would lose what was typed.
+    if (mounted && failure == null && _button.hasFocus) _button.previousFocus();
+  }
+
+  @override
   Widget build(BuildContext context) => WhenEditable(
-    workspace: workspace,
-    repo: repo,
+    workspace: widget.workspace,
+    repo: widget.repo,
     builder: (context, editable) => AnimatedSize(
       duration: Motion.switchFor(context),
       curve: Motion.curve,
       alignment: Alignment.topLeft,
-      child: editable || repo == null
-          ? const SizedBox(width: double.infinity)
-          : Padding(
-              padding: const EdgeInsets.only(top: Space.sm),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  '$repo is read only. Unlock it to make changes.',
-                  style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
-                ),
+      child: switch (widget.repo) {
+        final repo? when !editable => _note(context, repo),
+        _ => const SizedBox(width: double.infinity),
+      },
+    ),
+  );
+
+  Widget _note(BuildContext context, String repo) => Padding(
+    padding: const EdgeInsets.only(top: Space.sm),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: Space.md,
+          runSpacing: Space.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                '$repo is read only. Unlock it to make changes.',
+                style: TextStyle(fontSize: Font.small, color: Palette.of(context).muted),
               ),
             ),
+            LabelButton(
+              'Unlock for 30 min',
+              busy: busy,
+              focusNode: _button,
+              onPressed: () => _unlock(repo),
+            ),
+          ],
+        ),
+        if (failure case final failure?) FailureLine(failure),
+      ],
     ),
   );
 }

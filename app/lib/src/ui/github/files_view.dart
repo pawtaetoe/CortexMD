@@ -1,5 +1,5 @@
-// The Code tab's Files (Phase D): one branch's tree with a file open beside it; on a phone the
-// file takes the tree's place. Only the rows that show are built, so a tree of thousands of
+// The Code tab's Files (Phase D): one branch's tree with a file open beside it, or in its
+// place where both don't fit. Only the rows that show are built, so a tree of thousands of
 // files costs a screenful, and opening a folder rebuilds the list alone.
 import 'package:flutter/material.dart';
 
@@ -14,6 +14,10 @@ import '../settings/settings_parts.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 import 'file_view.dart';
+
+const _treeWidth = 320.0;
+// The least width of a file beside the tree.
+const _leastFileEms = 20.0;
 
 class FilesView extends StatefulWidget {
   const FilesView({super.key, required this.workspace, required this.repo, required this.branch});
@@ -40,64 +44,70 @@ class _FilesViewState extends State<FilesView> {
     final tree = _TreePane(tree: _tree);
     Widget file(String path) =>
         FileView(workspace: widget.workspace, repo: widget.repo, branch: widget.branch, path: path);
-    return ValueListenableBuilder<String?>(
-      valueListenable: _tree.selected,
-      builder: (context, selected, _) {
-        if (isPhone(context)) {
-          return AnimatedSwitcher(
-            duration: Motion.switchFor(context),
-            child: selected == null
-                ? tree
-                : Column(
-                    key: ValueKey(selected),
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Pressable(
-                          label: 'Back to files',
-                          onPressed: () => _tree.selected.value = null,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.arrow_back, size: 16, color: Palette.of(context).muted),
-                              const SizedBox(width: Space.xs),
-                              Text(
-                                'Files',
-                                style: TextStyle(
-                                  fontSize: Font.uiFor(context),
-                                  color: Palette.of(context).muted,
-                                ),
+    // One at a time on a phone, and where the tree would leave a file too narrow to read.
+    Widget shown(BuildContext context, BoxConstraints box, String? selected) {
+      final beside = box.maxWidth - _treeWidth - Space.xl;
+      if (isPhone(context) || beside < ems(context, _leastFileEms)) {
+        return AnimatedSwitcher(
+          duration: Motion.switchFor(context),
+          child: selected == null
+              ? tree
+              : Column(
+                  key: ValueKey(selected),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Pressable(
+                        label: 'Back to files',
+                        onPressed: () => _tree.selected.value = null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.arrow_back, size: 16, color: Palette.of(context).muted),
+                            const SizedBox(width: Space.xs),
+                            Text(
+                              'Files',
+                              style: TextStyle(
+                                fontSize: Font.uiFor(context),
+                                color: Palette.of(context).muted,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
-                      Expanded(child: file(selected)),
-                    ],
-                  ),
-          );
-        }
-        final palette = Palette.of(context);
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(width: 320, child: tree),
-            VerticalDivider(width: Space.xl, color: palette.border),
-            Expanded(
-              child: selected == null
-                  ? Align(
-                      alignment: Alignment.topLeft,
-                      child: Text(
-                        'Choose a file to read it.',
-                        style: TextStyle(fontSize: Font.ui, color: palette.muted),
-                      ),
-                    )
-                  : file(selected),
-            ),
-          ],
+                    ),
+                    Expanded(child: file(selected)),
+                  ],
+                ),
         );
-      },
+      }
+      final palette = Palette.of(context);
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(width: _treeWidth, child: tree),
+          VerticalDivider(width: Space.xl, color: palette.border),
+          Expanded(
+            child: selected == null
+                ? Align(
+                    alignment: Alignment.topLeft,
+                    child: Text(
+                      'Choose a file to read it.',
+                      style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                    ),
+                  )
+                : file(selected),
+          ),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, box) => ValueListenableBuilder<String?>(
+        valueListenable: _tree.selected,
+        builder: (context, selected, _) => shown(context, box, selected),
+      ),
     );
   }
 }

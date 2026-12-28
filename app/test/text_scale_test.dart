@@ -22,13 +22,13 @@ const _phone = Size(390, 844);
 
 void main() {
   group('sidebar', () {
-    testWidgets('rows are 32 px at the normal size', (tester) async {
+    testDesktop('rows are 32 px at the normal size', (tester) async {
       await pumpShell(tester);
       expect(tester.getSize(find.byType(TreeRowTile).first).height, 32);
     });
 
     // 14 px text at 2x is 28; a line of it is 28 * 1.1 = 30.8, and 8 px above and below.
-    testWidgets('rows grow with the text and nothing overflows', (tester) async {
+    testDesktop('rows grow with the text and nothing overflows', (tester) async {
       _scaleText(tester, 2);
       await pumpShell(tester);
       expect(tester.takeException(), isNull);
@@ -62,7 +62,13 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpShell(tester);
       final box = find.descendant(of: find.byType(Sidebar), matching: find.byType(TextField));
-      expect(tester.getSemantics(box), isSemantics(isTextField: true, label: 'Search pages'));
+      // Typed in, as an empty box says its hint after its name.
+      await tester.enterText(box, 'plan');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(box),
+        isSemantics(isTextField: true, label: 'Search pages', value: 'plan'),
+      );
       semantics.dispose();
     });
   });

@@ -4,6 +4,7 @@
 import '../calendar/calendar_dates.dart';
 import '../rust/api/saved_views.dart';
 import '../state/page_views.dart';
+import 'property_types.dart';
 
 // The folder layouts, as a saved view's file names them.
 const layoutNames = {
@@ -41,6 +42,36 @@ const conditions = [
   ('checked', 'is checked', Takes.nothing),
   ('unchecked', 'is not checked', Takes.nothing),
 ];
+
+// Whether `condition` can hold for a property of `type`.
+bool _suits(String condition, PropertyType type) => switch (condition) {
+  'contains' => const {
+    PropertyType.text,
+    PropertyType.url,
+    PropertyType.multiSelect,
+  }.contains(type),
+  'before' || 'after' => type == PropertyType.date,
+  'checked' || 'unchecked' => type == PropertyType.checkbox,
+  _ => type != PropertyType.checkbox,
+};
+
+// The conditions offered for `property`, in the table's order: those that suit its type, or
+// every one when its type isn't known.
+List<String> conditionsFor(String property, PropertyDefinition? defined) {
+  final type =
+      defined?.type ??
+      switch (property) {
+        'title' => PropertyType.text,
+        'status' || 'write_policy' => PropertyType.select,
+        'tags' => PropertyType.multiSelect,
+        'date' || 'end' => PropertyType.date,
+        _ => null,
+      };
+  return [
+    for (final (condition, _, _) in conditions)
+      if (type == null || _suits(condition, type)) condition,
+  ];
+}
 
 Takes takesOf(String condition) =>
     conditions.where((each) => each.$1 == condition).firstOrNull?.$3 ?? Takes.text;

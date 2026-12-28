@@ -8,6 +8,7 @@ export 'app_switch.dart';
 export 'app_time_picker.dart';
 export 'buttons.dart';
 export 'choice_strip.dart';
+export 'copy_button.dart';
 export 'flip.dart';
 export 'flip_column.dart';
 export 'list_motion.dart';

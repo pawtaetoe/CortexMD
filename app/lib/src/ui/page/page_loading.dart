@@ -15,7 +15,7 @@ class _NoteColumn extends StatelessWidget {
           double.infinity,
         );
         return ListView.builder(
-          padding: EdgeInsets.fromLTRB(side, pageTopRoom, side, viewBottomRoom),
+          padding: EdgeInsets.fromLTRB(side, pageTopRoom(context), side, viewBottomRoom),
           itemCount: itemCount,
           itemBuilder: itemBuilder,
         );

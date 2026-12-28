@@ -61,6 +61,27 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     openPulls(section);
   }
 
+  // The Files changed of `pull` at `headSha`; the one left with words not sent, even when the
+  // head has moved since, as those words belong to the diff they were written on.
+  ReviewState reviewOf(String pull, String headSha) {
+    final left = _reviews[pull];
+    if (left != null && left.holdsWords) return left;
+    left?.dispose();
+    return _reviews[pull] = ReviewState(
+      github: backend.github,
+      pull: pull,
+      headSha: headSha,
+      sync: sync.view,
+    );
+  }
+
+  // The view over `review` closed: it is kept only for the words it holds.
+  void reviewLeft(ReviewState review) {
+    if (review.holdsWords) return;
+    review.dispose();
+    if (_reviews[review.pull] == review) _reviews.remove(review.pull);
+  }
+
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
   Future<void> openOnGitHub(String url) async {
     try {

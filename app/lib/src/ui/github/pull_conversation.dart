@@ -22,6 +22,7 @@ class PullConversation extends StatefulWidget {
     required this.pulls,
     required this.detail,
     required this.live,
+    required this.liveFailure,
     required this.offline,
     required this.onMerged,
     required this.onRefresh,
@@ -31,9 +32,10 @@ class PullConversation extends StatefulWidget {
   final PullsState pulls;
   final PullDetail detail;
   final PullLive? live;
+  final String? liveFailure;
   final bool offline;
   final ValueChanged<PullDetail> onMerged;
-  final VoidCallback onRefresh;
+  final Future<void> Function() onRefresh;
 
   @override
   State<PullConversation> createState() => _PullConversationState();
@@ -99,6 +101,7 @@ class _PullConversationState extends State<PullConversation> {
           workspace: widget.workspace,
           pull: summary,
           live: widget.live,
+          liveFailure: widget.liveFailure,
           offline: widget.offline,
           onMerged: widget.onMerged,
           onRefresh: widget.onRefresh,

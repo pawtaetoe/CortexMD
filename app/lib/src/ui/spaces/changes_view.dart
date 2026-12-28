@@ -211,21 +211,27 @@ class _ChangeRowState extends State<ChangeRow> {
                 else
                   Icon(Icons.description_outlined, size: 16, color: palette.faint),
                 const SizedBox(width: Space.xs),
+                // Who and when go under the title where they don't fit beside it.
                 Expanded(
-                  child: Text(
-                    _title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Font.ui,
-                      fontWeight: FontWeight.w500,
-                      color: palette.text,
-                    ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: Space.md,
+                    children: [
+                      Text(
+                        _title,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          fontWeight: FontWeight.w500,
+                          color: palette.text,
+                        ),
+                      ),
+                      Text(
+                        '$who, $when',
+                        style: TextStyle(fontSize: Font.small, color: palette.muted),
+                      ),
+                    ],
                   ),
-                ),
-                Text(
-                  '$who, $when',
-                  style: TextStyle(fontSize: Font.small, color: palette.muted),
                 ),
               ],
             ),

@@ -4,8 +4,11 @@
 // read-only vault; and typing rebuilding only Save.
 import 'dart:async';
 
+import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
+import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
+import 'package:cortexmd/src/ui/history/history_sheet.dart';
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
@@ -73,6 +76,63 @@ void main() {
       Destination.tasks: true,
       Destination.settings: false,
     });
+  });
+
+  testWidgets('Capture steps aside while History is open over the page', (tester) async {
+    await pumpShell(tester, size: _phone);
+    final workspace = shellWorkspace(tester);
+    workspace.openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    expect(_captureItem, findsOneWidget);
+    workspace.openHistory();
+    await tester.pumpAndSettle();
+    expect(find.byType(HistorySheet), findsOneWidget);
+    expect(_captureItem, findsNothing);
+    workspace.history.value = null;
+    await tester.pumpAndSettle();
+    expect(_captureItem, findsOneWidget);
+  });
+
+  for (final place in [Destination.calendar, Destination.tasks]) {
+    testWidgets('Capture shows on ${place.label} after leaving Pages with History open', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: _phone);
+      final workspace = shellWorkspace(tester)..openPage('Journal.md', 'Journal');
+      await tester.pumpAndSettle();
+      workspace.openHistory();
+      await tester.pumpAndSettle();
+      expect(_captureItem, findsNothing);
+      await tester.tap(find.widgetWithText(NavItem, place.label));
+      await tester.pumpAndSettle();
+      expect(workspace.phoneNav.current.value, place);
+      expect(find.byType(HistorySheet), findsNothing);
+      expect(_captureItem, findsOneWidget);
+    });
+  }
+
+  testWidgets('the last comment scrolls clear of Capture', (tester) async {
+    final backend = FakeBackend()
+      ..reviews['Journal.md'] = 'review'
+      ..threads['review'] = [
+        for (var at = 1; at <= 12; at++)
+          ReviewThread(
+            id: 'c$at',
+            title: '“Line $at.”',
+            comments: [ThreadComment(id: 'm$at', writer: 'Agent', text: 'Shorter?')],
+            onPage: true,
+          ),
+      ];
+    await pumpShell(tester, backend: backend, size: _phone);
+    shellWorkspace(tester).openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('12 comments'));
+    await tester.pumpAndSettle();
+    final list = find.descendant(of: find.byType(ThreadsPanel), matching: find.byType(ListView));
+    await tester.fling(list, const Offset(0, -6000), 4000);
+    await tester.pumpAndSettle();
+    final last = find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == 'c12');
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
   });
 
   testWidgets('Capture steps aside while the keyboard is up', (tester) async {
@@ -178,6 +238,40 @@ void main() {
     expect(backend.captures, ['Call the plumber']);
     expect(find.byType(CaptureSheet), findsNothing);
   });
+
+  for (final (size, scale) in const [
+    (Size(740, 360), 1.0),
+    (Size(740, 360), 2.0),
+    (Size(667, 375), 1.3),
+  ]) {
+    testWidgets('sideways at $size and ${scale}x, a refusal and Save show over the keyboard', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final backend = FakeBackend()..captureFails = 'The disk is full.';
+      await pumpShell(tester, backend: backend, size: size);
+      await tester.tap(_captureItem);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+      await tester.pumpAndSettle();
+      await _type(tester, 'Call the plumber');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final reason = tester.getRect(find.textContaining('The disk is full.'));
+      expect(reason.top, greaterThanOrEqualTo(0));
+      expect(reason.bottom, lessThanOrEqualTo(size.height - 180));
+
+      // Beside the reason at once at the normal size, a scroll away at larger ones.
+      if (scale == 1) expect(find.text('Save').hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_save).bottom, lessThanOrEqualTo(size.height - 180));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(backend.captures, ['Call the plumber']);
+    });
+  }
 
   testWidgets('Cancel closes it with nothing saved', (tester) async {
     final backend = await _openSheet(tester);

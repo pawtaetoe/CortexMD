@@ -242,10 +242,12 @@ class _IssueDetailPaneState extends State<IssueDetailPane> {
         children: [
           IssueStateIcon(state: summary.state),
           const SizedBox(width: Space.xs),
-          Text(
-            '${issueNumber(summary.issue)}, ${summary.state == 'open' ? 'open' : 'closed'}'
-            '${detail.author == null ? '' : ', opened by ${detail.author}'}',
-            style: meta,
+          Flexible(
+            child: Text(
+              '${issueNumber(summary.issue)}, ${summary.state == 'open' ? 'open' : 'closed'}'
+              '${detail.author == null ? '' : ', opened by ${detail.author}'}',
+              style: meta,
+            ),
           ),
         ],
       ),

@@ -1,13 +1,14 @@
 // Settings → Advanced → Agent access (docs/02 §6; React's AgentAccessSettings): the local
 // MCP endpoint agents on this device, such as Claude Code, use to read and edit notes: its
-// switch, port and status, the client config to copy, and a new token. Desktop only, as a
-// phone runs no endpoint.
+// switch, port and status, the client config to copy, and replacing its token. Desktop only,
+// as a phone runs no endpoint.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/agents.dart';
 import '../../state/workspace.dart';
+import '../confirm.dart';
 import '../kit/buttons.dart';
 import '../kit/app_switch.dart';
 import '../kit/tokens.dart';
@@ -83,15 +84,30 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     return port != null && port >= _minPort && port <= _maxPort ? port : null;
   }
 
-  void _applyPort() {
+  Future<void> _applyPort() async {
     final port = _typedPort;
     if (port == null || port == loaded?.port) return;
-    _run(() => _backend.setAgentPort(port));
+    await _run(() => _backend.setAgentPort(port));
   }
 
   Future<AgentAccess?> _copyConfig() async {
     await Clipboard.setData(ClipboardData(text: await _backend.agentMcpConfig()));
     return null;
+  }
+
+  // Asks first, as the old token stops working at once.
+  Future<void> _replaceToken() async {
+    final sure = await confirm(
+      context,
+      title: 'Replace the token?',
+      body: 'Agents set up with the old one stop working until you give them the new setup text.',
+      action: 'Replace token',
+    );
+    if (!sure || !mounted) return;
+    await _run(
+      _backend.newAgentToken,
+      'New token made. Copy the setup text again for your agents.',
+    );
   }
 
   @override
@@ -153,15 +169,7 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
                 'Copy the setup text',
                 onPressed: _busy ? null : () => _run(_copyConfig, 'Copied the setup text.'),
               ),
-              LabelButton(
-                'New token',
-                onPressed: _busy
-                    ? null
-                    : () => _run(
-                        _backend.newAgentToken,
-                        'New token made. Copy the setup text again for your agents.',
-                      ),
-              ),
+              LabelButton('Replace token…', onPressed: _busy ? null : _replaceToken),
             ],
           ),
           if (!access.tokenSaved) ...[
@@ -177,14 +185,12 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
             padding: const EdgeInsets.only(top: Space.sm),
             child: Semantics(
               liveRegion: true,
-              child: SizedBox(
-                height: 20,
-                child: Text(
-                  _note ?? '',
-                  style: TextStyle(
-                    fontSize: Font.small,
-                    color: _noteFailed ? palette.error : palette.muted,
-                  ),
+              // Empty, it keeps the height of one line.
+              child: Text(
+                _note ?? '',
+                style: TextStyle(
+                  fontSize: Font.small,
+                  color: _noteFailed ? palette.error : palette.muted,
                 ),
               ),
             ),

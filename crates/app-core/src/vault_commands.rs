@@ -481,7 +481,7 @@ impl App {
         let root = listed(self, &root)?.ok_or_else(|| {
             CommandError::new(
                 ErrorCode::NotFound,
-                "That vault isn’t in the list anymore. Open its folder instead.",
+                "That notes folder isn’t in the list anymore. Choose it again to open it.",
             )
         })?;
         switch_to(self, root, true).await

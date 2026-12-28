@@ -8,6 +8,7 @@ import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../settings/settings_parts.dart';
@@ -33,8 +34,30 @@ class IssueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final numberWidth = MediaQuery.textScalerOf(context).scale(Font.ui) * _numberEms;
+    final numberWidth = ems(context, _numberEms);
     final more = issue.labels.length - _rowLabels;
+    final facts = [
+      if (issue.labels.isNotEmpty)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: Space.xs,
+          runSpacing: Space.xs,
+          children: [
+            for (final label in issue.labels.take(_rowLabels)) LabelPill(label),
+            if (more > 0)
+              Text(
+                '+$more',
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
+              ),
+          ],
+        ),
+      if (issue.assignees.isNotEmpty)
+        Text(
+          issue.assignees.join(', '),
+          style: TextStyle(fontSize: Font.small, color: palette.muted),
+        ),
+      if (issue.pending) const PendingMark(),
+    ];
     return ValueSelector<String?, bool>(
       listenable: issues.selected,
       select: (selected) => selected == issue.issue,
@@ -58,35 +81,25 @@ class IssueRow extends StatelessWidget {
                 ),
               ),
             ),
+            // The labels and people go under the title where they don't fit beside it.
             Expanded(
-              child: ExcludeSemantics(
-                child: Text(
-                  issue.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: Font.ui + 1, color: palette.text),
-                ),
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: Space.sm,
+                runSpacing: Space.xs,
+                children: [
+                  ExcludeSemantics(child: RowTitle(issue.title)),
+                  if (facts.isNotEmpty)
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: Space.sm,
+                      runSpacing: Space.xs,
+                      children: facts,
+                    ),
+                ],
               ),
             ),
-            for (final label in issue.labels.take(_rowLabels)) ...[
-              const SizedBox(width: Space.xs),
-              LabelPill(label),
-            ],
-            if (more > 0) ...[
-              const SizedBox(width: Space.xs),
-              Text(
-                '+$more',
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
-            ],
-            if (issue.assignees.isNotEmpty) ...[
-              const SizedBox(width: Space.sm),
-              Text(
-                issue.assignees.join(', '),
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
-              ),
-            ],
-            if (issue.pending) ...[const SizedBox(width: Space.sm), const PendingMark()],
           ],
         ),
       ),
@@ -184,6 +197,27 @@ class IssueStateIcon extends StatelessWidget {
       ),
     );
   }
+}
+
+// A row's title on one line, or on two where one would show only a few letters.
+class RowTitle extends StatelessWidget {
+  const RowTitle(this.words, {super.key, this.weight = FontWeight.w400});
+
+  final String words;
+  final FontWeight weight;
+
+  // The narrowest line, in ems of its text, that shows enough of a title by itself.
+  static const _leastEms = 12.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => Text(
+      words,
+      maxLines: box.maxWidth < ems(context, _leastEms) ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: Font.ui + 1, fontWeight: weight, color: Palette.of(context).text),
+    ),
+  );
 }
 
 // A label as a soft pill with dark text.

@@ -1,6 +1,8 @@
 // The sidebar (docs/03 §4 item 0): New page, the full-text search, the page trees (Server,
 // Shared with me and Spaces above Local while a server is open, each folding on its own),
 // and Settings at the foot, with the Bin there too when only Local shows.
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderSliver;
@@ -11,6 +13,8 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../layout.dart';
+import '../kit/focus_area.dart';
 import '../kit/motion.dart';
 import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
@@ -36,7 +40,7 @@ class Sidebar extends StatelessWidget {
   final Workspace workspace;
   // Opens a page, its title morphing from the row, or in a new tab as the click asked.
   final PageOpener onOpen;
-  // On a phone the bottom bar has the Calendar, Tasks and Settings, and rows are taller.
+  // On a phone the bottom bar has the Calendar, Tasks and Settings.
   final bool phone;
 
   @override
@@ -52,74 +56,98 @@ class Sidebar extends StatelessWidget {
         color: palette.sidebar,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, Space.md, Space.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _Header(
-                vault: workspace.vaultName,
-                // A phone's vault is the app's own folder; there is no other to open.
-                onVault: phone ? null : () => showVaultPanel(context, workspace),
-                onNewPage: () => workspace.newPage(),
-                templates: NewPageMenuButton(workspace: workspace),
-              ),
-              const SizedBox(height: Space.md),
-              _SearchField(onChanged: sidebar.search, phone: phone),
-              const SizedBox(height: Space.md),
-              // The search's results take the trees' place while the box holds words.
-              Expanded(
-                child: ValueSelector<String, bool>(
-                  listenable: sidebar.filter,
-                  select: (query) => query.trim().isNotEmpty,
-                  builder: (context, searching, _) => searching
-                      ? SearchResultsList(
-                          workspace: workspace,
-                          onOpen: onOpen,
-                          touch: phone,
-                          skeleton: const _TreeSkeleton(),
-                        )
-                      : _Trees(workspace: workspace, onOpen: onOpen, touch: phone),
+          child: _KeepsRoom(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Header(
+                  vault: workspace.vaultName,
+                  // A phone's vault is the app's own folder; there is no other to open.
+                  onVault: phone ? null : () => showVaultPanel(context, workspace),
+                  onNewPage: () => workspace.newPage(),
+                  templates: NewPageMenuButton(workspace: workspace),
                 ),
-              ),
-              Divider(height: Space.lg, thickness: 1, color: palette.border),
-              _Foot(
-                children: [
-                  if (!phone) ...[
-                    FootButton(
-                      icon: Icons.calendar_month_outlined,
-                      label: 'Calendar',
-                      onPressed: workspace.openCalendar,
-                      current: current,
-                      shows: (target) => target is CalendarTarget && target.only == null,
-                    ),
-                    FootButton(
-                      icon: Icons.check_circle_outline,
-                      label: 'Tasks',
-                      onPressed: workspace.openTasks,
-                      current: current,
-                      shows: (target) => target is TasksTarget,
-                    ),
-                  ],
-                  // One Bin for every side; its view switches between them.
-                  FootButton(
-                    icon: Icons.delete_outline,
-                    label: 'Bin',
-                    onPressed: () => workspace.openBin(),
-                    current: current,
-                    shows: (target) => target is BinTarget,
+                const SizedBox(height: Space.md),
+                _SearchField(onChanged: sidebar.search, phone: phone),
+                const SizedBox(height: Space.md),
+                // The search's results take the trees' place while the box holds words.
+                Expanded(
+                  child: ValueSelector<String, bool>(
+                    listenable: sidebar.filter,
+                    select: (query) => query.trim().isNotEmpty,
+                    builder: (context, searching, _) => searching
+                        ? SearchResultsList(
+                            workspace: workspace,
+                            onOpen: onOpen,
+                            touch: isTouch(context),
+                            skeleton: const _TreeSkeleton(),
+                          )
+                        : _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
                   ),
-                  if (!phone)
+                ),
+                Divider(height: Space.lg, thickness: 1, color: palette.border),
+                _Foot(
+                  children: [
+                    if (!phone) ...[
+                      FootButton(
+                        icon: Icons.calendar_month_outlined,
+                        label: 'Calendar',
+                        onPressed: workspace.openCalendar,
+                        current: current,
+                        shows: (target) => target is CalendarTarget && target.only == null,
+                      ),
+                      FootButton(
+                        icon: Icons.check_circle_outline,
+                        label: 'Tasks',
+                        onPressed: workspace.openTasks,
+                        current: current,
+                        shows: (target) => target is TasksTarget,
+                      ),
+                    ],
+                    // One Bin for every side; its view switches between them.
                     FootButton(
-                      icon: Icons.settings_outlined,
-                      label: 'Settings',
-                      onPressed: workspace.openSettings,
+                      icon: Icons.delete_outline,
+                      label: 'Bin',
+                      onPressed: () => workspace.openBin(),
                       current: current,
-                      shows: (target) => target is SettingsTarget,
+                      shows: (target) => target is BinTarget,
                     ),
-                ],
-              ),
-            ],
+                    if (!phone)
+                      FootButton(
+                        icon: Icons.settings_outlined,
+                        label: 'Settings',
+                        onPressed: workspace.openSettings,
+                        current: current,
+                        shows: (target) => target is SettingsTarget,
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// Keeps the height the header, the search, a row of the tree and the foot need, scrolling when
+// a keyboard over a short window leaves less.
+class _KeepsRoom extends StatelessWidget {
+  const _KeepsRoom({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const rows = 4;
+    // The gaps between them, and the line over the foot.
+    const gaps = 2 * Space.md + Space.lg + Space.xxl;
+    final least = rows * math.max(minHit(context), ems(context, 2)) + gaps;
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        primary: false,
+        child: SizedBox(height: math.max(box.maxHeight, least), child: child),
       ),
     );
   }
@@ -137,8 +165,10 @@ class _Foot extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _footShare),
-    child: SingleChildScrollView(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    child: FocusArea(
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      ),
     ),
   );
 }
@@ -251,7 +281,6 @@ class _SearchField extends StatelessWidget {
     );
     // The hint is no name for a screen reader once words are typed, so the box has its own.
     return Semantics(
-      textField: true,
       label: 'Search pages',
       child: TextField(
         onChanged: onChanged,

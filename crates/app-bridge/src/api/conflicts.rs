@@ -10,7 +10,7 @@ use app_core::commands::NoteParts;
 use crate::api::app::{BridgeError, CortexApp};
 use crate::api::page::{PageDoc, page_doc};
 use crate::api::spaces::DiffLine;
-use crate::core_calls::{NoteBody, on_runtime, typed};
+use crate::core_calls::{NoteBody, diff_lines, on_runtime, typed};
 
 // The note at `path` as it is, refused with `STALE_REV` unless still at `rev`; app-core's
 // keep then checks these parts against the file again inside its write lock.
@@ -35,26 +35,8 @@ impl CortexApp {
         copy: String,
     ) -> Result<Vec<Vec<DiffLine>>, BridgeError> {
         let app = Arc::clone(&self.app);
-        on_runtime(async move {
-            #[derive(serde::Deserialize)]
-            struct Line {
-                kind: String,
-                text: String,
-            }
-            let hunks: Vec<Vec<Line>> = typed(app.compare_notes(path, copy).await?)?;
-            Ok(hunks
-                .into_iter()
-                .map(|hunk| {
-                    hunk.into_iter()
-                        .map(|line| DiffLine {
-                            kind: line.kind,
-                            text: line.text,
-                        })
-                        .collect()
-                })
-                .collect())
-        })
-        .await
+        on_runtime(async move { Ok(diff_lines(typed(app.compare_notes(path, copy).await?)?)) })
+            .await
     }
 
     // Keep mine: writes the copy, still at `copy_rev`, over the note, still at `rev`, and moves

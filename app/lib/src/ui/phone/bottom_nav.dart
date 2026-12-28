@@ -1,6 +1,8 @@
 // The phone's bottom bar (docs/03 §5): five places, each an icon over its name, at least 56 px
 // tall above the gesture bar, and the Capture button floating above it. Each item listens to
 // whether it is the current one, so a switch rebuilds the two items whose mark moved.
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -47,12 +49,34 @@ class BottomNav extends StatelessWidget {
   // A tap on the place already shown (Pages opens its list).
   final ValueChanged<Destination> onReselect;
 
-  Widget _place(Destination place) => Expanded(
+  // The size at which every name fits whole in a place `width` wide, no larger than usual: one
+  // for all, so they stay alike.
+  static double _nameSize(BuildContext context, double width) {
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final style = DefaultTextStyle.of(context).style
+        .copyWith(fontSize: Font.small, fontWeight: FontWeight.w600);
+    var widest = 0.0;
+    for (final place in Destination.values) {
+      painter
+        ..text = TextSpan(text: place.label, style: style)
+        ..layout();
+      widest = math.max(widest, painter.width);
+    }
+    painter.dispose();
+    return Font.small * math.min(1, (width - 2 * Space.xxs) / widest);
+  }
+
+  Widget _place(Destination place, double nameSize) => Expanded(
     child: ValueSelector<Destination, bool>(
       listenable: nav.current,
       select: (current) => current == place,
       builder: (context, current, _) => NavItem(
         place: place,
+        nameSize: nameSize,
         current: current,
         onTap: () => current ? onReselect(place) : nav.go(place),
       ),
@@ -75,7 +99,12 @@ class BottomNav extends StatelessWidget {
           top: false,
           child: SizedBox(
             height: _barHeight(context),
-            child: Row(children: [for (final place in Destination.values) _place(place)]),
+            child: LayoutBuilder(
+              builder: (context, room) {
+                final size = _nameSize(context, room.maxWidth / Destination.values.length);
+                return Row(children: [for (final place in Destination.values) _place(place, size)]);
+              },
+            ),
           ),
         ),
       ),
@@ -85,9 +114,16 @@ class BottomNav extends StatelessWidget {
 
 // One place; public so render-scope tests can count its builds.
 class NavItem extends StatelessWidget {
-  const NavItem({super.key, required this.place, required this.current, required this.onTap});
+  const NavItem({
+    super.key,
+    required this.place,
+    required this.nameSize,
+    required this.current,
+    required this.onTap,
+  });
 
   final Destination place;
+  final double nameSize;
   final bool current;
   final VoidCallback onTap;
 
@@ -100,26 +136,35 @@ class NavItem extends StatelessWidget {
       label: place.label,
       padding: EdgeInsets.zero,
       child: ExcludeSemantics(
-        child: _Face(icon: _icon(place, current), label: place.label, current: current),
+        child: _Face(
+          icon: _icon(place, current),
+          label: place.label,
+          labelSize: nameSize,
+          current: current,
+        ),
       ),
     ),
   );
 }
 
 // Capture: an action, not a place, so it floats above the bar rather than sitting among the
-// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go.
+// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go,
+// but not over an open History, whose rows it would cover.
 const _capturePlaces = {Destination.pages, Destination.calendar, Destination.tasks};
 
 class CaptureButton extends StatelessWidget {
   const CaptureButton({
     super.key,
     required this.nav,
+    required this.history,
     required this.onCapture,
     required this.onReadOnly,
     required this.readOnly,
   });
 
   final PhoneNav nav;
+  // The page whose History is open, or null.
+  final ValueListenable<String?> history;
   // Opens the quick capture sheet.
   final VoidCallback onCapture;
   // Says why Capture is off, when pressed in a read-only vault.
@@ -127,21 +172,25 @@ class CaptureButton extends StatelessWidget {
   final ValueListenable<bool> readOnly;
 
   @override
-  Widget build(BuildContext context) => ValueSelector<Destination, bool>(
-    listenable: nav.current,
-    select: _capturePlaces.contains,
-    builder: (context, shown, _) => AnimatedSwitcher(
-      duration: Motion.switchFor(context),
-      switchInCurve: Motion.curve,
-      switchOutCurve: Motion.curve,
-      child: shown
-          ? ValueListenableBuilder<bool>(
-              key: const ValueKey('capture'),
-              valueListenable: readOnly,
-              builder: (context, readOnly, _) =>
-                  _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
-            )
-          : const SizedBox.shrink(),
+  Widget build(BuildContext context) => ValueSelector<String?, bool>(
+    listenable: history,
+    select: (page) => page != null,
+    builder: (context, covered, _) => ValueSelector<Destination, bool>(
+      listenable: nav.current,
+      select: _capturePlaces.contains,
+      builder: (context, offered, _) => AnimatedSwitcher(
+        duration: Motion.switchFor(context),
+        switchInCurve: Motion.curve,
+        switchOutCurve: Motion.curve,
+        child: offered && !covered
+            ? ValueListenableBuilder<bool>(
+                key: const ValueKey('capture'),
+                valueListenable: readOnly,
+                builder: (context, readOnly, _) =>
+                    _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
+              )
+            : const SizedBox.shrink(),
+      ),
     ),
   );
 }
@@ -180,16 +229,22 @@ class _CaptureFace extends StatelessWidget {
 }
 
 class _Face extends StatelessWidget {
-  const _Face({required this.icon, required this.label, required this.current});
+  const _Face({
+    required this.icon,
+    required this.label,
+    required this.labelSize,
+    required this.current,
+  });
 
   final IconData icon;
   final String label;
+  final double labelSize;
   final bool current;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final colour = current ? palette.accent : palette.muted;
+    final colour = current ? palette.accentText : palette.muted;
     final scaler = MediaQuery.textScalerOf(context);
     final pillHeight = scaler.scale(_pillHeight);
     return Column(
@@ -213,7 +268,7 @@ class _Face extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: Font.small,
+            fontSize: labelSize,
             fontWeight: current ? FontWeight.w600 : FontWeight.w500,
             color: colour,
           ),

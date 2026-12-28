@@ -83,6 +83,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<List<List<DiffLine>>> compareNotes({required String path, required String copy});
 
+  Future<List<List<DiffLine>>> compareVersion({required String path, required String hash});
+
   Future<String> copyLink({required String id});
 
   Future<NewAgentToken> createAgentToken({required String name});

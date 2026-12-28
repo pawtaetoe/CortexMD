@@ -55,7 +55,7 @@ SyncView? syncView(SyncStatus? status) {
     ),
     (SyncState.failed, _) => SyncView(
       SyncLook.attention,
-      problem: 'Couldn’t sync. CortexMD tries again on the next change.',
+      problem: 'Couldn’t sync. CortexMD tries again when you change something or come back to it.',
       fix: SettingsPart.server,
       lastSynced: last,
     ),

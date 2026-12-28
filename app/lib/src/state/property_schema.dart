@@ -29,6 +29,10 @@ abstract interface class PropertyChanges {
   Future<DeletedFolderProperty?> deleteProperty(String name);
 
   Future<bool> restoreProperty(DeletedFolderProperty deleted);
+
+  // Why the last change was refused, for the panel that asked: the page behind it no longer
+  // says so.
+  String? takeFailure();
 }
 
 class PropertySchema implements PropertyChanges {
@@ -82,14 +86,13 @@ class PropertySchema implements PropertyChanges {
       _backend.propertyNameProblem(name, others.toList());
 
   @override
-  Future<bool> defineProperty(PropertyDefinition property) => _changing(
-    'add ${property.name}',
-    () async {
-      final at = definitions.value.indexWhere((each) => each.name == property.name);
+  Future<bool> defineProperty(PropertyDefinition property) {
+    final at = definitions.value.indexWhere((each) => each.name == property.name);
+    return _changing('${at < 0 ? 'add' : 'change'} ${property.name}', () async {
       _show(at < 0 ? [...definitions.value, property] : ([...definitions.value]..[at] = property));
       await _backend.defineProperty(page, property);
-    },
-  );
+    });
+  }
 
   @override
   Future<bool> renameProperty(String from, String to) => _changing('rename $from', () async {
@@ -117,22 +120,33 @@ class PropertySchema implements PropertyChanges {
   Future<bool> restoreProperty(DeletedFolderProperty deleted) =>
       _changing('put ${deleted.property.name} back', () => _backend.restoreProperty(page, deleted));
 
+  @override
+  String? takeFailure() {
+    if (_disposed) return null;
+    final why = failure.value;
+    failure.value = null;
+    return why;
+  }
+
   void _show(List<PropertyDefinition> shown) {
     if (!_disposed) definitions.value = shown;
   }
 
-  // Runs a change shown at once, then reads the definitions as written.
+  // Runs a change shown at once, then reads the definitions as written. A refusal is said
+  // last, so a panel can take it before the page shows it.
   Future<bool> _changing(String what, Future<void> Function() change) async {
     failure.value = null;
-    var done = true;
+    final before = definitions.value;
+    String? refused;
     try {
       await change();
     } on Object catch (error) {
-      done = false;
-      if (!_disposed) failure.value = 'Couldn’t $what. ${failureWords(error)}';
+      refused = 'Couldn’t $what. ${failureWords(error)}';
+      _show(before);
     }
     await load();
-    return done;
+    if (!_disposed) failure.value = refused;
+    return refused == null;
   }
 }
 

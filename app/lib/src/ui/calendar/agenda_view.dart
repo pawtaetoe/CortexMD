@@ -63,9 +63,13 @@ class AgendaView extends StatelessWidget {
             day: day,
             calendar: calendar,
             onNewEvent: onNewEvent,
-            child: AgendaHeading(
-              '${dayTitle(context, day)}${day == today ? ', today' : ''}',
-              colour: day == today ? palette.accent : palette.text,
+            // Clear of the +.
+            child: Padding(
+              padding: EdgeInsets.only(right: DayNumber.sizeOf(MediaQuery.textScalerOf(context))),
+              child: AgendaHeading(
+                '${dayTitle(context, day)}${day == today ? ', today' : ''}',
+                colour: day == today ? palette.accentText : palette.text,
+              ),
             ),
           ),
           for (final event in eventsOn(events, day))

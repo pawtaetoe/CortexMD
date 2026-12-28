@@ -10,6 +10,7 @@ import '../../state/palette_state.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
 import '../kit/app_icon_button.dart';
+import '../kit/chosen_row.dart';
 import '../layout.dart';
 import '../kit/key_cap.dart';
 import '../kit/motion.dart';
@@ -158,13 +159,20 @@ class _CommandPaletteState extends State<CommandPalette> {
     }
   }
 
+  void _move(int by) {
+    _palette.move(by);
+    final item = _palette.chosen;
+    if (item == null) return;
+    sayChosen(context, item.name, _palette.selected.value, _palette.results.value.items.length);
+  }
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowDown:
-        _palette.move(1);
+        _move(1);
       case LogicalKeyboardKey.arrowUp:
-        _palette.move(-1);
+        _move(-1);
       case LogicalKeyboardKey.enter:
         _palette.choose(_choose);
       case LogicalKeyboardKey.escape:
@@ -177,6 +185,7 @@ class _CommandPaletteState extends State<CommandPalette> {
 
   Widget _field(Palette colours, {Widget? leading}) => Focus(
     onKeyEvent: _key,
+    skipTraversal: true,
     child: TextField(
       controller: _query,
       focusNode: _focus,
@@ -243,29 +252,32 @@ class _CommandPaletteState extends State<CommandPalette> {
               namesRoute: true,
               explicitChildNodes: true,
               label: 'Command palette',
-              child: Container(
-                width: _panelWidth,
-                margin: const EdgeInsets.all(Space.lg),
-                decoration: BoxDecoration(
-                  color: colours.raised,
-                  borderRadius: BorderRadius.circular(Space.radiusLg),
-                  border: Border.all(color: colours.border),
-                  boxShadow: Elevation.overlay(colours),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _field(colours),
-                      Divider(height: 1, thickness: 1, color: colours.border),
-                      // Shrinks to the window, so large text scrolls the list.
-                      Flexible(
-                        child: _Results(palette: _palette, onChoose: _choose),
-                      ),
-                    ],
+              // Keeps Tab off the page behind.
+              child: FocusScope(
+                child: Container(
+                  width: _panelWidth,
+                  margin: const EdgeInsets.all(Space.lg),
+                  decoration: BoxDecoration(
+                    color: colours.raised,
+                    borderRadius: BorderRadius.circular(Space.radiusLg),
+                    border: Border.all(color: colours.border),
+                    boxShadow: Elevation.overlay(colours),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _field(colours),
+                        Divider(height: 1, thickness: 1, color: colours.border),
+                        // Shrinks to the window, so large text scrolls the list.
+                        Flexible(
+                          child: _Results(palette: _palette, onChoose: _choose),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -529,16 +541,15 @@ class ResultRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colours = Palette.of(context);
     // Its group's heading says whether it is recent or a command.
-    final (IconData icon, String title, String detail) = switch (item) {
-      PageItem(:final title, :final snippet, :final recent) => (
+    final (IconData icon, String detail) = switch (item) {
+      PageItem(:final snippet, :final recent) => (
         recent ? Icons.history : Icons.description_outlined,
-        title.isEmpty ? 'Untitled' : title,
         snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
       ),
-      CommandItem(:final command) => (_commandIcon(command.id), command.label, command.hint),
+      CommandItem(:final command) => (_commandIcon(command.id), command.hint),
     };
     final titleText = Text(
-      title,
+      item.name,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: colours.text),
@@ -557,63 +568,72 @@ class ResultRow extends StatelessWidget {
           onTertiaryTapUp: item is PageItem ? (_) => onMiddleClick() : null,
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: Space.tight),
-            padding: const EdgeInsets.symmetric(horizontal: Space.snug),
             decoration: BoxDecoration(
-              color: selected ? colours.codeFill : null,
+              color: selected ? colours.selected : null,
               borderRadius: BorderRadius.circular(Space.radius),
             ),
-            child: Row(
-              children: [
-                Icon(icon, size: 16, color: colours.muted),
-                const SizedBox(width: Space.md),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      switch (item) {
-                        PageItem(:final path, :final place) => Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Flexible(
-                              child: MorphSource(path: path, fontSize: Font.ui, child: titleText),
-                            ),
-                            if (place.isNotEmpty) ...[
-                              const SizedBox(width: Space.sm),
-                              // Capped, so a deep place never squeezes the title out.
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 220),
-                                child: Text(
-                                  place,
-                                  semanticsLabel: ', in $place',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: Font.small, color: colours.muted),
+            child: ChosenBar(
+              chosen: selected,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Space.snug),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 16, color: colours.muted),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          switch (item) {
+                            PageItem(:final path, :final place) => Row(
+                              crossAxisAlignment: CrossAxisAlignment.baseline,
+                              textBaseline: TextBaseline.alphabetic,
+                              children: [
+                                Flexible(
+                                  child: MorphSource(
+                                    path: path,
+                                    fontSize: Font.ui,
+                                    child: titleText,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        CommandItem() => titleText,
-                      },
-                      if (detail.isNotEmpty)
-                        Text(
-                          detail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: Font.small, color: colours.muted),
-                        ),
+                                if (place.isNotEmpty) ...[
+                                  const SizedBox(width: Space.sm),
+                                  // Capped, so a deep place never squeezes the title out.
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 220),
+                                    child: Text(
+                                      place,
+                                      semanticsLabel: ', in $place',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: Font.small, color: colours.muted),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            CommandItem() => titleText,
+                          },
+                          if (detail.isNotEmpty)
+                            Text(
+                              detail,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: Font.small, color: colours.muted),
+                            ),
+                        ],
+                      ),
+                    ),
+                    // A phone has no keyboard to press them on.
+                    if (item case CommandItem(command: PaletteCommand(:final keys?))
+                        when !isPhone(context)) ...[
+                      const SizedBox(width: Space.md),
+                      KeyCap(keys),
                     ],
-                  ),
+                  ],
                 ),
-                // A phone has no keyboard to press them on.
-                if (item case CommandItem(command: PaletteCommand(:final keys?))
-                    when !isPhone(context)) ...[
-                  const SizedBox(width: Space.md),
-                  KeyCap(keys),
-                ],
-              ],
+              ),
             ),
           ),
         ),

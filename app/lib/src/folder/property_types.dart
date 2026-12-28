@@ -75,3 +75,14 @@ num? numberOf(String text) {
   final number = num.tryParse(text.trim());
   return number != null && number.isFinite ? number : null;
 }
+
+// What the text typed in a field stands for, null to empty it, or why it can't be kept.
+typedef Typed = ({Object? value, String? problem});
+
+// `text` typed for a number.
+Typed typedNumber(String text) {
+  final trimmed = text.trim();
+  final number = numberOf(trimmed);
+  final reads = number != null || trimmed.isEmpty;
+  return (value: number, problem: reads ? null : '“$trimmed” isn’t a number.');
+}

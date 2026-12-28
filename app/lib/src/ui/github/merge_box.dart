@@ -38,6 +38,7 @@ class MergeBox extends StatefulWidget {
     required this.workspace,
     required this.pull,
     required this.live,
+    required this.liveFailure,
     required this.offline,
     required this.onMerged,
     required this.onRefresh,
@@ -45,13 +46,15 @@ class MergeBox extends StatefulWidget {
 
   final Workspace workspace;
   final PullSummary pull;
-  // What GitHub says about merging it now; null while that is being read.
+  // What GitHub says about merging it now; null while that is being read, or when it couldn't
+  // be, which `liveFailure` or `offline` then says.
   final PullLive? live;
+  final String? liveFailure;
   final bool offline;
   // Hears the pull request as it is after a merge.
   final ValueChanged<PullDetail> onMerged;
   // Reads the pull request and what GitHub says about it again.
-  final VoidCallback onRefresh;
+  final Future<void> Function() onRefresh;
 
   @override
   State<MergeBox> createState() => _MergeBoxState();
@@ -60,6 +63,9 @@ class MergeBox extends StatefulWidget {
 class _MergeBoxState extends State<MergeBox> {
   final _title = TextEditingController();
   final _message = TextEditingController();
+  // What the app last put in the two fields, to tell it from what the user wrote.
+  var _filledTitle = '';
+  var _filledMessage = '';
   String? _method;
   var _delete = false;
   var _busy = false;
@@ -77,7 +83,7 @@ class _MergeBoxState extends State<MergeBox> {
   void didUpdateWidget(MergeBox old) {
     super.didUpdateWidget(old);
     final (was, now) = (old.live, widget.live);
-    // A new head, or the first read, starts the method and the words again.
+    // A new head, or the first read, starts the method and the app's own words again.
     if (now != null && (was == null || was.headSha != now.headSha)) _settle();
   }
 
@@ -97,7 +103,8 @@ class _MergeBoxState extends State<MergeBox> {
     _fill();
   }
 
-  // The title and message GitHub would prefill for the method; rebase takes neither.
+  // The title and message GitHub would prefill for the method; rebase takes neither. A field
+  // the user changed is left alone.
   void _fill() {
     final live = widget.live;
     if (live == null) return;
@@ -106,8 +113,8 @@ class _MergeBoxState extends State<MergeBox> {
       'rebase' => ('', ''),
       _ => (live.mergeTitle, live.mergeMessage),
     };
-    _title.text = title;
-    _message.text = message;
+    if (_title.text == _filledTitle) _title.text = _filledTitle = title;
+    if (_message.text == _filledMessage) _message.text = _filledMessage = message;
   }
 
   void _choose(String method) {
@@ -192,6 +199,7 @@ class _MergeBoxState extends State<MergeBox> {
         deletable: live?.canDeleteBranch == true && !_branchGone,
         offline: widget.offline,
         onDelete: _deleteBranch,
+        onRefresh: widget.onRefresh,
       );
     } else if (state == 'closed') {
       content = Text(
@@ -200,7 +208,12 @@ class _MergeBoxState extends State<MergeBox> {
       );
     } else if (live == null) {
       content = widget.offline
-          ? const NeedsConnectionNote()
+          ? NeedsConnectionNote(onRetry: widget.onRefresh)
+          : widget.liveFailure != null
+          ? BesideRetry(
+              FailureLine('Couldn’t read whether it can merge. ${widget.liveFailure}'),
+              onRetry: widget.onRefresh,
+            )
           : Text(
               'Reading whether it can merge…',
               style: TextStyle(fontSize: Font.ui, color: palette.muted),
@@ -308,7 +321,7 @@ class _MergeBoxState extends State<MergeBox> {
               ),
               if (blocked != null && !widget.offline)
                 LabelButton('Check again', onPressed: widget.onRefresh),
-              if (widget.offline) const NeedsConnectionNote(),
+              if (widget.offline) NeedsConnectionNote(onRetry: widget.onRefresh),
             ],
           ),
         ),
@@ -325,6 +338,7 @@ class _Merged extends StatelessWidget {
     required this.deletable,
     required this.offline,
     required this.onDelete,
+    required this.onRefresh,
   });
 
   final Workspace workspace;
@@ -332,6 +346,7 @@ class _Merged extends StatelessWidget {
   final bool deletable;
   final bool offline;
   final VoidCallback onDelete;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -357,7 +372,7 @@ class _Merged extends StatelessWidget {
               onPressed: onDelete,
             ),
           ),
-        if (deletable && offline) const NeedsConnectionNote(),
+        if (deletable && offline) NeedsConnectionNote(onRetry: onRefresh),
       ],
     );
   }

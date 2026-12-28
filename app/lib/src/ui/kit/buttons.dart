@@ -21,9 +21,14 @@ class LabelButton extends StatelessWidget {
     this.focusNode,
     this.expanded,
     this.spoken,
+    this.doneLabel,
+    this.done = false,
   });
 
   final String label;
+  // Shown in the label's place while `done`; the button keeps the width of the longer one.
+  final String? doneLabel;
+  final bool done;
   // What screen readers say in place of the label, such as "Role: Write".
   final String? spoken;
   final VoidCallback? onPressed;
@@ -52,11 +57,18 @@ class LabelButton extends StatelessWidget {
       ),
       ButtonTone.quiet => (palette.raised, palette.hover, palette.text, palette.border),
     };
-    final name = Text(
-      label,
+    Widget said(String words) => Text(
+      words,
       textAlign: TextAlign.center,
       style: TextStyle(fontSize: Font.uiFor(context), fontWeight: FontWeight.w500, color: text),
     );
+    final name = doneLabel == null
+        ? said(label)
+        : IndexedStack(
+            index: done ? 1 : 0,
+            alignment: Alignment.center,
+            children: [said(label), said(doneLabel!)],
+          );
     final words = expanded == null
         ? name
         : Row(

@@ -54,16 +54,24 @@ class BranchPicker extends StatelessWidget {
   );
 }
 
-// Asks for a name and where to start from; the branch made, or null when cancelled.
-Future<BranchInfo?> showNewBranch(
+// Asks for a name and where to start from. `onMade` hears of the branch once it is made, even
+// when the dialog was closed meanwhile.
+Future<void> showNewBranch(
   BuildContext context,
   Workspace workspace, {
   required String repo,
   required List<String> branches,
   required String start,
-}) => showPanel<BranchInfo>(
+  required VoidCallback onMade,
+}) => showPanel<void>(
   context,
-  (context) => _NewBranchPanel(workspace: workspace, repo: repo, branches: branches, start: start),
+  (context) => _NewBranchPanel(
+    workspace: workspace,
+    repo: repo,
+    branches: branches,
+    start: start,
+    onMade: onMade,
+  ),
 );
 
 class _NewBranchPanel extends StatefulWidget {
@@ -72,22 +80,22 @@ class _NewBranchPanel extends StatefulWidget {
     required this.repo,
     required this.branches,
     required this.start,
+    required this.onMade,
   });
 
   final Workspace workspace;
   final String repo;
   final List<String> branches;
   final String start;
+  final VoidCallback onMade;
 
   @override
   State<_NewBranchPanel> createState() => _NewBranchPanelState();
 }
 
-class _NewBranchPanelState extends State<_NewBranchPanel> {
+class _NewBranchPanelState extends State<_NewBranchPanel> with RunsBusy<_NewBranchPanel> {
   final _name = TextEditingController();
   late var _from = widget.start;
-  String? _failure;
-  var _busy = false;
 
   @override
   void dispose() {
@@ -99,22 +107,20 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
     final name = _name.text.trim();
     if (!widget.workspace.repoLocks.editable(widget.repo)) return;
     if (name.isEmpty) {
-      setState(() => _failure = 'Give the branch a name.');
+      setState(() => failure = 'Give the branch a name.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final made = await widget.workspace.backend.github.createBranch(widget.repo, name, _from);
-      widget.workspace.notices.say('Created $name from $_from.');
-      if (mounted) Navigator.of(context).pop(made);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    final (workspace, from) = (widget.workspace, _from);
+    await runInPanel(
+      workspace.notices,
+      () async {
+        await workspace.backend.github.createBranch(widget.repo, name, from);
+        workspace.notices.say('Created $name from $from.');
+        widget.onMade();
+      },
+      doing: 'create the branch $name',
+      bare: true,
+    );
   }
 
   @override
@@ -143,7 +149,7 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
             branches: widget.branches,
             onChosen: (branch) => setState(() => _from = branch),
           ),
-          if (_failure != null) FailureLine(_failure!),
+          if (failure != null) FailureLine(failure!),
           ReadOnlyNote(workspace: widget.workspace, repo: widget.repo),
           const SizedBox(height: Space.xl),
           PanelFooter.custom(
@@ -152,7 +158,7 @@ class _NewBranchPanelState extends State<_NewBranchPanel> {
               workspace: widget.workspace,
               repo: widget.repo,
               tone: ButtonTone.primary,
-              busy: _busy,
+              busy: busy,
               onPressed: _create,
             ),
           ),

@@ -24,49 +24,31 @@ IconData propertyTypeIcon(PropertyType type) => switch (type) {
   PropertyType.url => Icons.link,
 };
 
-// The panel for a new property (`editing` null) or for changing one of `owner`'s; it can't
-// take another property's name. `folder` names the page they belong to.
-Future<PropertyDefinition?> showPropertyEditor(
-  BuildContext context, {
-  required String folder,
-  required PropertyChanges owner,
-  PropertyDefinition? editing,
-}) => showPanel<PropertyDefinition>(
-  context,
-  (context) => _PropertyEditor(folder: folder, owner: owner, editing: editing),
-);
-
-// A new property for `owner`'s sub-pages from the panel; its definition once written, null
-// when closed or refused.
+// The panel for a new property of `owner`'s sub-pages, which are inside `folder`; its
+// definition once written, null when closed.
 Future<PropertyDefinition?> addProperty(
   BuildContext context, {
   required PropertyChanges owner,
   required String folder,
-}) async {
-  final added = await showPropertyEditor(context, folder: folder, owner: owner);
-  if (added == null) return null;
-  return await owner.defineProperty(added) ? added : null;
-}
+}) => showPanel<PropertyDefinition>(
+  context,
+  (context) => _PropertyEditor(folder: folder, owner: owner),
+);
 
-// The panel for `property`: a new name renames it everywhere first, then a new type or new
-// choices are written.
+// The panel for changing `property`.
 Future<void> editProperty(
   BuildContext context, {
   required PropertyChanges owner,
   required PropertyDefinition property,
   required String folder,
-}) async {
-  final edited = await showPropertyEditor(context, folder: folder, owner: owner, editing: property);
-  if (edited == null) return;
-  if (edited.name != property.name && !await owner.renameProperty(property.name, edited.name)) {
-    return;
-  }
-  final changed = edited.kind != property.kind || !listEquals(edited.choices, property.choices);
-  if (changed) await owner.defineProperty(edited);
-}
+}) => showPanel<PropertyDefinition>(
+  context,
+  (context) => _PropertyEditor(folder: folder, owner: owner, editing: property),
+);
 
 // A property's menu, after `before`: Edit property… changes its name, type or choices on
 // every page inside `folder`; Delete property takes it from them all, said with Undo.
+// `fromStart` hangs it from the anchor's left edge.
 Future<void> showPropertyMenu(
   BuildContext anchor, {
   required PropertyChanges owner,
@@ -74,43 +56,55 @@ Future<void> showPropertyMenu(
   required String folder,
   Notices? notices,
   List<MenuItem?> before = const [],
-}) => showMenuFrom(anchor, [
+  bool fromStart = false,
+}) => showMenuFrom(anchor, fromStart: fromStart, [
   ...before,
   if (before.isNotEmpty) null,
   MenuEntry('Edit property…', icon: Icons.edit_outlined, () {
     if (anchor.mounted) editProperty(anchor, owner: owner, property: property, folder: folder);
   }),
-  MenuEntry('Delete property', icon: Icons.delete_outline, destructive: true, () async {
-    final deleted = await owner.deleteProperty(property.name);
-    if (deleted == null) return;
-    notices?.say(
-      'Deleted ${property.name} from the pages inside $folder.',
-      actionLabel: 'Undo',
-      action: () async {
-        await owner.restoreProperty(deleted);
-      },
-    );
-  }),
+  MenuEntry(
+    'Delete property',
+    icon: Icons.delete_outline,
+    destructive: true,
+    hint: 'From every sub-page of $folder',
+    () async {
+      final deleted = await owner.deleteProperty(property.name);
+      if (deleted == null) return;
+      notices?.say(
+        'Deleted ${property.name} from every sub-page of $folder.',
+        actionLabel: 'Undo',
+        action: () async {
+          await owner.restoreProperty(deleted);
+        },
+      );
+    },
+  ),
 ]);
 
+// Writes the property itself and closes once it is kept, so a refusal loses nothing typed.
 class _PropertyEditor extends StatefulWidget {
   const _PropertyEditor({required this.folder, required this.owner, this.editing});
 
   final String folder;
   final PropertyChanges owner;
+  // Null for a new property.
   final PropertyDefinition? editing;
 
   @override
   State<_PropertyEditor> createState() => _PropertyEditorState();
 }
 
-class _PropertyEditorState extends State<_PropertyEditor> {
+class _PropertyEditorState extends State<_PropertyEditor> with RunsBusy<_PropertyEditor> {
+  // The property as last written: a new name stays even when the rest is then refused.
+  late var _written = widget.editing;
   late final _name = TextEditingController(text: widget.editing?.name ?? '');
   late var _type = widget.editing?.type ?? PropertyType.text;
   late final _choices = [
     for (final choice in widget.editing?.choices ?? const <String>[])
       TextEditingController(text: choice),
   ];
+  // Why the name can't be used, under it; `failure` is why the save was refused.
   String? _problem;
 
   @override
@@ -126,26 +120,52 @@ class _PropertyEditorState extends State<_PropertyEditor> {
 
   void _removeChoice(int at) => setState(() => _choices.removeAt(at).dispose());
 
-  void _keep() {
+  Future<void> _keep() async {
+    if (busy) return;
     final name = _name.text.trim();
     final others = [
       for (final each in widget.owner.definitions.value)
-        if (each.name != widget.editing?.name) each.name,
+        if (each.name != _written?.name) each.name,
     ];
     final problem = widget.owner.propertyNameProblem(name, others);
     if (problem != null) {
       setState(() => _problem = problem);
       return;
     }
-    Navigator.of(context)
-        .pop(definition(name, _type, cleanChoices([for (final choice in _choices) choice.text])));
+    final typed = definition(
+      name,
+      _type,
+      cleanChoices([for (final choice in _choices) choice.text]),
+    );
+    await runBusy(() async {
+      final kept = await _write(typed);
+      // Closed meanwhile: the page says why it was refused.
+      if (!mounted || !panelOpen(context)) return;
+      if (kept) return Navigator.of(context).pop(typed);
+      failure = widget.owner.takeFailure();
+    });
+  }
+
+  // A new name renames it everywhere first, then a new type or new choices are written.
+  Future<bool> _write(PropertyDefinition typed) async {
+    final owner = widget.owner;
+    var written = _written;
+    if (written != null && written.name != typed.name) {
+      if (!await owner.renameProperty(written.name, typed.name)) return false;
+      written = PropertyDefinition(name: typed.name, kind: written.kind, choices: written.choices);
+      _written = written;
+    }
+    final same =
+        written != null && written.kind == typed.kind && listEquals(written.choices, typed.choices);
+    return same || await owner.defineProperty(typed);
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final adding = widget.editing == null;
-    final title = adding ? 'New property' : 'Edit ${widget.editing!.name}';
+    final written = _written;
+    final adding = written == null;
+    final title = adding ? 'New property' : 'Edit ${written.name}';
     return PanelCard(
       label: title,
       child: Padding(
@@ -218,8 +238,9 @@ class _PropertyEditorState extends State<_PropertyEditor> {
                 child: LabelButton('Add a choice', onPressed: _addChoice),
               ),
             ],
+            if (failure case final failure?) FailureLine(failure),
             const SizedBox(height: Space.xl),
-            PanelFooter(action: adding ? 'Add property' : 'Save', onAction: _keep),
+            PanelFooter(action: adding ? 'Add property' : 'Save', busy: busy, onAction: _keep),
           ],
         ),
       ),

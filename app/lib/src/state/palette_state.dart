@@ -35,6 +35,9 @@ class PaletteCommand {
 @immutable
 sealed class PaletteItem {
   const PaletteItem();
+
+  // As its row names it.
+  String get name;
 }
 
 class PageItem extends PaletteItem {
@@ -46,12 +49,18 @@ class PageItem extends PaletteItem {
   final String place;
   final String snippet;
   final bool recent;
+
+  @override
+  String get name => title.isEmpty ? 'Untitled' : title;
 }
 
 class CommandItem extends PaletteItem {
   const CommandItem(this.command);
 
   final PaletteCommand command;
+
+  @override
+  String get name => command.label;
 }
 
 @immutable

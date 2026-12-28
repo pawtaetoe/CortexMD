@@ -24,6 +24,7 @@ import 'support/shell_harness.dart';
 
 const _everything = [
   'Open in new tab',
+  'Share…',
   'Pin to sidebar',
   'Duplicate',
   'Save as template',
@@ -154,7 +155,6 @@ void main() {
         ...agent,
         'More…',
       ]);
-      expect(find.text('Share…'), findsNothing);
       expect(find.text('Make into a space…'), findsNothing);
     });
 
@@ -164,7 +164,15 @@ void main() {
       expect(_entries(tester), _everything);
     });
 
-    testWidgets('a Server page adds Share… and Make into a space…', (tester) async {
+    testWidgets('a read-only vault’s page has no Share…, as it can’t move', (tester) async {
+      await pumpShell(tester, backend: FakeBackend()..readOnly = true);
+      await _open(tester, 'Journal');
+      await _pageMenu(tester);
+      expect(find.text('Layout'), findsOneWidget);
+      expect(find.text('Share…'), findsNothing);
+    });
+
+    testWidgets('a Server page adds Make into a space…', (tester) async {
       await pumpShell(tester, backend: FakeBackend(paired: true));
       await _rowMenu(tester, 'Roadmap');
       final entries = _entries(tester);
@@ -232,7 +240,7 @@ void main() {
       await _rowMenu(tester, 'Journal');
       final entries = _entries(tester);
       expect(entries, isNot(contains('Open in new tab')));
-      expect(entries.first, 'Pin to sidebar');
+      expect(entries.take(2), ['Share…', 'Pin to sidebar']);
       expect(tester.takeException(), isNull);
     });
   });
@@ -293,7 +301,7 @@ void main() {
       expect(backend.pages['local']!.containsKey('Journal.md'), isTrue);
     });
 
-    testWidgets('a row\'s ⋯ shows only while the pointer is over the row', (tester) async {
+    testDesktop('a row\'s ⋯ shows only while the pointer is over the row', (tester) async {
       await pumpShell(tester);
       Opacity actions() => tester.widget<Opacity>(
         find
@@ -394,7 +402,7 @@ void main() {
       expect(_savedProperties(backend)['review_mode'], 'suggest');
     });
 
-    testWidgets('on a Local page while the Server side shows, names it under @local/', (
+    testDesktop('on a Local page while the Server side shows, names it under @local/', (
       tester,
     ) async {
       String? copied;
@@ -526,7 +534,7 @@ void main() {
       expect(_row('Untitled'), findsOneWidget);
     });
 
-    testWidgets('a row\'s "+" adds a page inside it', (tester) async {
+    testDesktop('a row\'s "+" adds a page inside it', (tester) async {
       final backend = await pumpShell(tester);
       await tester.tap(find.bySemanticsLabel('Add a page inside Reading list'));
       await tester.pumpAndSettle();

@@ -125,7 +125,7 @@ class _MoreLine extends StatelessWidget {
 
 Color _groupColour(Palette palette, TaskGroup group) => switch (group) {
   TaskGroup.overdue => palette.error,
-  TaskGroup.today => palette.accent,
+  TaskGroup.today => palette.accentText,
   _ => palette.muted,
 };
 
@@ -160,7 +160,7 @@ class _GroupHeading extends StatelessWidget {
               const SizedBox(width: Space.sm),
               Text(
                 '$count',
-                style: TextStyle(fontSize: Font.small, color: palette.faint),
+                style: TextStyle(fontSize: Font.small, color: palette.muted),
               ),
             ],
           ),
@@ -249,22 +249,24 @@ class _Empty extends StatelessWidget {
     final palette = Palette.of(context);
     return Align(
       alignment: const Alignment(0, -0.5),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.check_circle_outline, size: 28, color: palette.faint),
-          const SizedBox(height: Space.md),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Text(
-              words,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.check_circle_outline, size: 28, color: palette.faint),
+            const SizedBox(height: Space.md),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                words,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
+              ),
             ),
-          ),
-          const SizedBox(height: Space.lg),
-          LabelButton(action, onPressed: onAction),
-        ],
+            const SizedBox(height: Space.lg),
+            LabelButton(action, onPressed: onAction),
+          ],
+        ),
       ),
     );
   }

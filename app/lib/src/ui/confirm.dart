@@ -12,10 +12,17 @@ Future<bool> confirm(
   required String title,
   required String body,
   required String action,
+  // Off for an action that loses nothing, whose button isn't red then.
+  bool destructive = true,
 }) async {
   final sure = await showPanel<bool>(
     context,
-    (context) => _ConfirmPanel(title: title, body: body, action: action),
+    (context) => _ConfirmPanel(
+      title: title,
+      body: body,
+      action: action,
+      tone: destructive ? ButtonTone.destructive : ButtonTone.primary,
+    ),
   );
   return sure ?? false;
 }
@@ -125,17 +132,12 @@ class _TypedPanelState extends State<_TypedPanel> {
               ),
             ),
             const SizedBox(height: Space.xl),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                LabelButton('Cancel', onPressed: () => Navigator.of(context).pop(false)),
-                const SizedBox(width: Space.sm),
-                LabelButton(
-                  widget.action,
-                  tone: ButtonTone.destructive,
-                  onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
-                ),
-              ],
+            PanelFooter.custom(
+              primary: LabelButton(
+                widget.action,
+                tone: ButtonTone.destructive,
+                onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
+              ),
             ),
           ],
         ),
@@ -145,11 +147,18 @@ class _TypedPanelState extends State<_TypedPanel> {
 }
 
 class _ConfirmPanel extends StatelessWidget {
-  const _ConfirmPanel({required this.title, required this.body, required this.action, this.keep});
+  const _ConfirmPanel({
+    required this.title,
+    required this.body,
+    required this.action,
+    this.tone = ButtonTone.destructive,
+    this.keep,
+  });
 
   final String title;
   final String body;
   final String action;
+  final ButtonTone tone;
   final String? keep;
 
   @override
@@ -193,11 +202,7 @@ class _ConfirmPanel extends StatelessWidget {
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ),
-                  LabelButton(
-                    action,
-                    tone: ButtonTone.destructive,
-                    onPressed: () => Navigator.of(context).pop(true),
-                  ),
+                  LabelButton(action, tone: tone, onPressed: () => Navigator.of(context).pop(true)),
                   if (keep case final keep?)
                     LabelButton(
                       keep,

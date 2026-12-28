@@ -110,6 +110,23 @@ void main() {
     expect(tester.getTopLeft(find.text('Create page')).dy, greaterThanOrEqualTo(create.dy));
   });
 
+  testWidgets('on a phone sideways a refusal and Create show over the keyboard', (tester) async {
+    await pumpShell(tester, backend: _withTemplates(), size: const Size(740, 360));
+    shellWorkspace(tester).nameFromTemplate!('templates/Daily.md', 'Daily');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 180);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'fail');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final reason = tester.getRect(find.text('The server is unreachable.'));
+    expect(reason.top, greaterThanOrEqualTo(0));
+    expect(reason.bottom, lessThanOrEqualTo(180));
+    await tester.ensureVisible(find.text('Create page'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create page').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('on a phone it rises as a sheet from the bottom', (tester) async {
     await pumpShell(tester, backend: _withTemplates(), size: const Size(390, 844));
     final workspace = shellWorkspace(tester);

@@ -1,7 +1,6 @@
 // Shared calendars in the Calendar (Phase E2): the list that shows and hides them per device,
 // their colours, the calendar picker in New event, one calendar on its own, and Share on a
 // calendar page.
-import 'dart:math' as math;
 import 'dart:ui' show CheckedState, SemanticsAction;
 
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
@@ -23,6 +22,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/contrast.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
@@ -90,22 +90,16 @@ Finder _into(String calendar) => find.widgetWithText(LabelButton, calendar);
 
 CalendarList _list(WidgetTester tester) => shellWorkspace(tester).calendar.list;
 
-// WCAG's contrast ratio of two opaque colours.
-double _contrast(Color a, Color b) {
-  final (x, y) = (a.computeLuminance(), b.computeLuminance());
-  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
-}
-
 void main() {
   group('the swatches', () {
     for (final (name, palette) in [('light', Palette.light), ('dark', Palette.dark)]) {
       test('every $name bar reads at 3:1 on the page, and the text at 4.5:1 on its tint', () {
         for (final colour in [...CalendarColours.names, CalendarColours.stone]) {
           final tone = palette.calendarTone(colour);
-          expect(_contrast(tone.bar, palette.page), greaterThanOrEqualTo(3), reason: colour);
+          expect(contrast(tone.bar, palette.page), greaterThanOrEqualTo(3), reason: colour);
           final tint = Color.alphaBlend(tone.tint, palette.page);
-          expect(_contrast(palette.text, tint), greaterThanOrEqualTo(4.5), reason: colour);
-          expect(_contrast(palette.muted, tint), greaterThanOrEqualTo(4.5), reason: colour);
+          expect(contrast(palette.text, tint), greaterThanOrEqualTo(4.5), reason: colour);
+          expect(contrast(palette.muted, tint), greaterThanOrEqualTo(4.5), reason: colour);
         }
       });
     }

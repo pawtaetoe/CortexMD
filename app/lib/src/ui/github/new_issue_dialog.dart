@@ -3,12 +3,11 @@
 // GitHub on the next refresh; it opens beside the listing.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_select.dart';
 import '../kit/buttons.dart';
-import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -38,14 +37,12 @@ class _NewIssuePanel extends StatefulWidget {
   State<_NewIssuePanel> createState() => _NewIssuePanelState();
 }
 
-class _NewIssuePanelState extends State<_NewIssuePanel> {
+class _NewIssuePanelState extends State<_NewIssuePanel> with RunsBusy<_NewIssuePanel> {
   late final _title = TextEditingController(text: widget.title);
   final _body = TextEditingController();
   late final _repos = widget.issues.repos.value;
   // The listing's repository filter to begin with, else the first repository that takes writes.
   late String? _repo = startRepo(widget.workspace, _repos, widget.issues.repo.value);
-  String? _failure;
-  var _busy = false;
 
   @override
   void dispose() {
@@ -59,27 +56,25 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
     final title = _title.text.trim();
     if (repo == null || !widget.workspace.repoLocks.editable(repo)) return;
     if (title.isEmpty) {
-      setState(() => _failure = 'Give the issue a title.');
+      setState(() => failure = 'Give the issue a title.');
       return;
     }
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
-    try {
-      final queued = await widget.workspace.backend.github.createIssue(repo, title, _body.text);
-      final issues = widget.issues;
-      if (issues.repo.value == null || issues.repo.value == repo) {
-        issues.selected.value = queued.target;
-        issues.mirrorChanged();
-      }
-      widget.workspace.notices.say('Queued “$title”. It reaches GitHub the next time it syncs.');
-      if (mounted) Navigator.of(context).pop(queued);
-    } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    final (workspace, issues) = (widget.workspace, widget.issues);
+    await runInPanel(
+      workspace.notices,
+      () async {
+        final queued = await workspace.backend.github.createIssue(repo, title, _body.text);
+        if (issues.repo.value == null || issues.repo.value == repo) {
+          // Closed meanwhile, the user has moved on: it is only listed.
+          if (mounted && panelOpen(context)) issues.selected.value = queued.target;
+          issues.mirrorChanged();
+        }
+        workspace.notices.say('Queued “$title”. It reaches GitHub the next time it syncs.');
+        return queued;
+      },
+      doing: 'create the issue “$title”',
+      bare: true,
+    );
   }
 
   @override
@@ -96,12 +91,11 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
             PanelHeading('New issue', onClose: () => Navigator.of(context).pop()),
             const SizedBox(height: Space.md),
             if (_repos.length > 1 && _repo != null) ...[
-              ChoiceStrip<String>(
+              AppSelect<String>(
                 label: 'Repository',
-                values: _repos,
-                nameOf: (repo) => repo,
-                chosen: _repo!,
-                onChosen: (repo) => setState(() => _repo = repo),
+                value: _repo,
+                options: [for (final repo in _repos) AppSelectOption(repo, repo)],
+                onChanged: (repo) => setState(() => _repo = repo),
               ),
               const SizedBox(height: Space.md),
             ],
@@ -113,7 +107,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
             ),
             const SizedBox(height: Space.md),
             SettingsField(controller: _body, label: 'Description', hint: 'Optional'),
-            if (_failure != null) FailureLine(_failure!),
+            if (failure != null) FailureLine(failure!),
             ReadOnlyNote(workspace: widget.workspace, repo: _repo),
             const SizedBox(height: Space.xl),
             PanelFooter.custom(
@@ -122,7 +116,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> {
                 workspace: widget.workspace,
                 repo: _repo,
                 tone: ButtonTone.primary,
-                busy: _busy,
+                busy: busy,
                 onPressed: _repo == null ? null : _create,
               ),
             ),

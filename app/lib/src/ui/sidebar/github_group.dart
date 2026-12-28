@@ -1,9 +1,9 @@
 // A section's GitHub group (docs/04; space-repos plan): under Local or a space that links
-// repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage for
-// those repositories, over the section's notes, with a lock beside its heading for the
-// read-only ones. Sections that link none show nothing. The rows aren't folders and never
-// join the note tree. Only the group rebuilds when links, the token or the admin key change,
-// and a space's list firing again with the same links changes nothing.
+// repositories, a fold holding Issues, Board, Pull requests, Code, CI runs and Manage
+// repository for those repositories, over the section's notes, with a lock beside its heading
+// for the read-only ones. Sections that link none show nothing. The rows aren't folders and
+// never join the note tree. Only the group rebuilds when links, the token or the admin token
+// change, and a space's list firing again with the same links changes nothing.
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -195,7 +195,7 @@ class _Group extends StatelessWidget {
                         select: (target) => target is AdminTarget && repos.contains(target.repo),
                         builder: (context, open, _) => FootRow(
                           icon: Icons.admin_panel_settings_outlined,
-                          label: 'Manage',
+                          label: 'Manage repository',
                           open: open,
                           onPressed: () => manageRepo(button, workspace, repos),
                         ),
@@ -238,6 +238,8 @@ class _Group extends StatelessWidget {
     );
   }
 
+  static const _caret = 14.0;
+
   Widget _heading(BuildContext context, bool folded) {
     final palette = Palette.of(context);
     return Semantics(
@@ -245,33 +247,43 @@ class _Group extends StatelessWidget {
       child: Pressable(
         onPressed: () => workspace.sidebar.toggleGitHub(section),
         padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
-        child: Row(
-          children: [
-            AnimatedRotation(
-              turns: folded ? 0 : 0.25,
-              duration: Motion.colourFor(context),
-              curve: Motion.curve,
-              child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
-            ),
-            const SizedBox(width: Space.xs),
-            Text(
-              'GitHub',
-              style: TextStyle(
-                fontSize: Font.small,
-                fontWeight: FontWeight.w600,
-                color: palette.muted,
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              AnimatedRotation(
+                turns: folded ? 0 : 0.25,
+                duration: Motion.colourFor(context),
+                curve: Motion.curve,
+                child: Icon(Icons.chevron_right, size: _caret, color: palette.faint),
               ),
-            ),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: Text(
-                repos.join(', '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.faint),
+              const SizedBox(width: Space.xs),
+              // The room beside the caret at most, so large text shortens it.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: math.max(0, constraints.maxWidth - _caret - Space.xs - Space.sm),
+                ),
+                child: Text(
+                  'GitHub',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.small,
+                    fontWeight: FontWeight.w600,
+                    color: palette.muted,
+                  ),
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text(
+                  repos.join(', '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

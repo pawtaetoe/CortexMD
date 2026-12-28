@@ -69,6 +69,8 @@ class MenuChoices<T> extends MenuItem {
   final T chosen;
   final ValueChanged<T> onChosen;
 
+  Iterable<String> get _names => values.map(nameOf);
+
   Widget _row() => _ChoicesRow<T>(choices: this);
 }
 
@@ -118,10 +120,16 @@ class MenuNoteRows extends StatelessWidget {
   }
 }
 
-// A menu under (or over, near the bottom) the widget at `context`, or from the window point
-// `at` (a right-click's); its entry's action runs after it closes. A null entry draws a
-// divider. A menu taller than the room it has scrolls. On a phone it rises as a sheet.
-Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset? at}) async {
+// A menu under (or over, near the bottom) the widget at `context`, at its right edge or, with
+// `fromStart`, its left; or from the window point `at` (a right-click's). Its entry's action
+// runs after it closes. A null entry draws a divider. A menu taller than the room it has
+// scrolls. On a phone it rises as a sheet.
+Future<void> showMenuFrom(
+  BuildContext context,
+  List<MenuItem?> entries, {
+  Offset? at,
+  bool fromStart = false,
+}) async {
   final MenuEntry? chosen;
   if (isPhone(context)) {
     chosen = await showSheet<MenuEntry>(context, (_) => _MenuSheet(entries: entries));
@@ -134,45 +142,52 @@ Future<void> showMenuFrom(BuildContext context, List<MenuItem?> entries, {Offset
       backdrop: Palette.clear,
       // The menu pops itself, as only it knows which way it opens.
       transition: (_, _, _, child) => child,
-      builder: (_) => _Menu(anchor: anchor, fromPoint: at != null, entries: entries),
+      builder: (_) => _Menu(anchor: anchor, fromStart: fromStart || at != null, entries: entries),
     );
   }
   chosen?.action();
 }
 
-// A menu's width: 220, or its widest entry's label at the reader's text size, within the
-// window. Labels only, so a long hint or note wraps rather than widening it.
+// A menu's width: 220, or its widest entry's label or strip of choices at the reader's text size,
+// within the window. A long hint or note wraps rather than widening it, and a strip goes under
+// its label.
 double _menuWidth(BuildContext context, List<MenuItem?> entries) {
-  final scaler = MediaQuery.textScalerOf(context);
   // As the rows' Material sets their text.
   final style = Theme.of(context).textTheme.bodyMedium!.copyWith(fontSize: Font.uiFor(context));
+  final painter = TextPainter(
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  );
+  double widthOf(String text, TextStyle style) {
+    painter
+      ..text = TextSpan(text: text, style: style)
+      ..layout();
+    return painter.width;
+  }
+
   var widest = 0.0;
   for (final entry in entries) {
+    if (entry is MenuChoices) {
+      // The chosen one's weight, the widest, for all.
+      final chosen = style.copyWith(fontWeight: FontWeight.w600);
+      widest = math.max(
+        widest,
+        ChoiceStrip.compactWidth(entry._names.map((n) => widthOf(n, chosen))),
+      );
+    }
     if (entry is! MenuEntry) continue;
-    final painter = TextPainter(
-      text: TextSpan(text: entry.label, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: scaler,
-      maxLines: 1,
-    )..layout();
-    final labelWidth = painter.width;
     final icon = entry.icon == null ? 0.0 : _menuIcon + Space.sm;
     final tick = entry.checked ? _menuIcon : 0.0;
-    var keys = 0.0;
-    if (entry.keys case final shortcut?) {
-      painter
-        ..text = TextSpan(
-          text: shortcut,
-          style: style.copyWith(fontSize: Font.small),
-        )
-        ..layout();
-      // The cap's padding and border, and the gap before it.
-      keys = painter.width + 12 + Space.md;
-    }
+    // The cap's padding and border, and the gap before it.
+    final keys = switch (entry.keys) {
+      null => 0.0,
+      final shortcut => widthOf(shortcut, style.copyWith(fontSize: Font.small)) + 12 + Space.md,
+    };
     final indent = entry.indent * _menuIndent;
-    widest = math.max(widest, indent + labelWidth + icon + tick + keys);
-    painter.dispose();
+    widest = math.max(widest, indent + widthOf(entry.label, style) + icon + tick + keys);
   }
+  painter.dispose();
   // The row's padding either side, then the card's and its border.
   final width = (widest + 2 * Space.sm + 2 * Space.xs + 2).ceilToDouble();
   final room = MediaQuery.sizeOf(context).width - 2 * Space.lg;
@@ -183,11 +198,11 @@ const _menuMinWidth = 220.0;
 const _menuIcon = 15.0;
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.anchor, required this.fromPoint, required this.entries});
+  const _Menu({required this.anchor, required this.fromStart, required this.entries});
 
   final Rect anchor;
-  // Opened at a point, so it hangs right of it rather than under a button's right edge.
-  final bool fromPoint;
+  // Hangs right of a point or a name's start, rather than under a button's right edge.
+  final bool fromStart;
   final List<MenuItem?> entries;
 
   @override
@@ -198,12 +213,12 @@ class _Menu extends StatelessWidget {
       context,
       anchor: anchor,
       width: width,
-      left: fromPoint ? anchor.left : anchor.right - width,
+      left: fromStart ? anchor.left : anchor.right - width,
     );
     return place.place(
       context,
-      // From the corner at the button's edge or the clicked point.
-      originX: fromPoint ? -1 : 1,
+      // From the corner at the button's edge, the name's start or the clicked point.
+      originX: fromStart ? -1 : 1,
       child: FocusScope(
         autofocus: true,
         child: Semantics(
@@ -410,10 +425,9 @@ class _MenuRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Whole, as names can differ only at their ends.
                     Text(
                       entry.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: Font.uiFor(context), color: colour),
                     ),
                     if (entry.hint case final hint?)

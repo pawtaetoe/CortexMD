@@ -2,10 +2,8 @@
 // to today's inbox page, which then opens. A failure shows in a fixed slot, the text kept.
 import 'package:flutter/material.dart';
 
-import '../../core/backend.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
-import '../layout.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -22,11 +20,8 @@ class CaptureSheet extends StatefulWidget {
   State<CaptureSheet> createState() => _CaptureSheetState();
 }
 
-class _CaptureSheetState extends State<CaptureSheet> {
+class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet> {
   final _text = TextEditingController();
-  var _saving = false;
-  // Why the last try failed; the text typed stays.
-  var _failure = '';
 
   @override
   void dispose() {
@@ -35,27 +30,17 @@ class _CaptureSheetState extends State<CaptureSheet> {
   }
 
   Future<void> _save() async {
-    if (_saving || _text.text.trim().isEmpty) return;
-    setState(() {
-      _saving = true;
-      _failure = '';
-    });
-    try {
-      await widget.workspace.capture(_text.text);
-      if (mounted) Navigator.of(context).pop();
-    } on Object catch (error) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _failure = failureWords(error);
-        });
-      }
-    }
+    if (busy || _text.text.trim().isEmpty) return;
+    await runInPanel(
+      widget.workspace.notices,
+      () => widget.workspace.capture(_text.text),
+      doing: 'save your capture',
+      bare: true,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
     const heading = 'Quick capture';
     return Semantics(
       scopesRoute: true,
@@ -65,7 +50,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
       child: SafeArea(
         child: Padding(
           padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(Space.xl),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -84,29 +69,14 @@ class _CaptureSheetState extends State<CaptureSheet> {
                   autofocus: true,
                   onSubmitted: (_) => _save(),
                 ),
-                // A fixed slot, so the buttons never move when a failure shows.
-                SizedBox(
-                  height: touchTarget,
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: Space.sm),
-                      child: Text(
-                        _failure,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: Font.small, color: palette.error),
-                      ),
-                    ),
-                  ),
-                ),
+                FailureSlot(failure),
                 const SizedBox(height: Space.sm),
                 PanelFooter.custom(
                   // Off until something is typed; only it listens to the typing.
                   primary: ValueListenableBuilder<TextEditingValue>(
                     valueListenable: _text,
                     builder: (context, value, _) => SaveCaptureButton(
-                      saving: _saving,
+                      saving: busy,
                       onPressed: value.text.trim().isEmpty ? null : _save,
                     ),
                   ),

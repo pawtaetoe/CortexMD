@@ -714,7 +714,7 @@ void main() {
     });
   });
 
-  testWidgets('an event dragged to another day moves there', (tester) async {
+  testDesktop('an event dragged to another day moves there', (tester) async {
     final backend = await pumpShell(tester, backend: _dated());
     await _openCalendar(tester);
     await tester.tap(find.text('Week'));

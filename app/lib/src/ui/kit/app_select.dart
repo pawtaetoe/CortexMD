@@ -98,10 +98,11 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
     final quiet = widget.quiet;
     final colour = quiet ? palette.faint : (chosen == null ? palette.muted : palette.text);
     final size = quiet ? Font.small : Font.uiFor(context);
+    // A field wraps, as names can differ only at their ends.
     final words = Text(
       shown,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      maxLines: quiet ? 1 : null,
+      overflow: quiet ? TextOverflow.ellipsis : null,
       style: TextStyle(fontSize: size, color: colour),
     );
     final chevron = RotationTransition(
@@ -144,6 +145,8 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
         child: quiet
             ? trigger
             : DecoratedBox(
+                // Over the fill, which would hide it.
+                position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
                   border: Border.all(color: palette.fieldLine),
                   borderRadius: BorderRadius.circular(Space.radiusSm),

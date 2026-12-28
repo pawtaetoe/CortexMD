@@ -2,4 +2,4 @@
 import 'package:file_picker/file_picker.dart';
 
 Future<String?> pickVaultFolder() =>
-    FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose a folder for your vault');
+    FilePicker.platform.getDirectoryPath(dialogTitle: 'Choose a folder for your notes');

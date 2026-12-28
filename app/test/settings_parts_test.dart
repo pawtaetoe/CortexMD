@@ -59,6 +59,58 @@ void main() {
     );
   });
 
+  testWidgets('a row too narrow for both, or with large text, stacks on a computer too', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    try {
+      for (final (width, scale, stacked) in const [
+        (536.0, 1.0, false),
+        (530.0, 1.0, true),
+        (900.0, 2.0, true),
+        (1040.0, 2.0, false),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await _pump(
+          tester,
+          const SettingsRow(label: 'Theme', detail: 'Light or dark.', child: Text('Control')),
+          size: Size(width, 600),
+        );
+
+        final left = tester.getTopLeft(find.text('Theme')).dx;
+        expect(
+          tester.getTopLeft(find.text('Control')).dx,
+          stacked ? left : greaterThan(tester.getTopRight(find.text('Light or dark.')).dx),
+          reason: '$width at ${scale}x',
+        );
+      }
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('a lone switch stays beside its words in a narrow row on a computer', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await _pump(
+        tester,
+        SettingsRow(
+          label: 'Delete branch',
+          child: AppSwitch(value: false, label: 'Delete branch', onChanged: (_) {}),
+        ),
+        size: const Size(400, 600),
+      );
+
+      expect(
+        tester.getTopLeft(find.byType(AppSwitch)).dx,
+        greaterThan(tester.getTopRight(find.text('Delete branch')).dx),
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('a field asks for the keyboard and autofill it is given', (tester) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);

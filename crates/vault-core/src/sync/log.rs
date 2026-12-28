@@ -57,6 +57,20 @@ pub(crate) fn max_seq(conn: &Connection) -> Result<i64> {
     Ok(seq.max(pruned_through(conn)?))
 }
 
+// The newest `seq` after `since` logged by `at`, in unix seconds; 0 if none was.
+pub(crate) fn newest_by(conn: &Connection, since: i64, at: i64) -> Result<i64> {
+    let seq = conn
+        .query_row(
+            "SELECT seq FROM changes
+             WHERE seq > ?1 AND committed_at <= ?2
+             ORDER BY seq DESC LIMIT 1",
+            [since, at],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(seq.unwrap_or(0))
+}
+
 // Drops the rows after `seq`, of a commit undone before any client could read them.
 pub(crate) fn drop_after(tx: &Transaction, seq: i64) -> Result<()> {
     tx.execute("DELETE FROM changes WHERE seq > ?1", [seq])?;
@@ -544,6 +558,75 @@ mod tests {
         let mut departures = vault.departures().unwrap();
         departures.retain(|_, of| of.iter().any(|departure| departure.deleted));
         assert_eq!(Vec::from_iter(departures.keys()), ["gone.md"]);
+    }
+
+    // `sync_manifest_joined` rests on it: were a move the newest row, a late member of a quiet
+    // vault would be refused every round.
+    #[test]
+    fn each_move_is_followed_by_the_deletion_of_its_old_name_in_the_same_second() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, cache) = (home.path().join("vault"), home.path().join("cache"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&cache).unwrap();
+        let actor = Actor::new("alice", ActorKind::Sync);
+        let mut vault = Vault::open(&root, &cache).unwrap();
+        vault.serve_sync().unwrap();
+        let path = |text: &str| VaultPath::parse(text).unwrap();
+        for name in ["one.md", "plan.md", "plan/sub.md", "trip.md", "trip/day.md"] {
+            vault.save(&path(name), b"text\n", None, &actor).unwrap();
+        }
+        let link = b"[[plan]]\n";
+        vault.save(&path("links.md"), link, None, &actor).unwrap();
+
+        vault
+            .sync_move(&path("one.md"), &path("two.md"), &actor)
+            .unwrap();
+        let rev = vault.read(&path("plan.md")).unwrap().1;
+        vault
+            .move_note(&path("plan.md"), &path("work.md"), &rev, &actor)
+            .unwrap();
+        vault
+            .sync_move(&path("trip.md"), &path("Trip.md"), &actor)
+            .unwrap();
+
+        // Each move's old name, with the path deleted right after it.
+        let conn = vault.writer().unwrap().state().conn();
+        let mut statement = conn
+            .prepare(
+                "SELECT m.renamed_from, d.path FROM changes m
+                 LEFT JOIN changes d ON d.seq = m.seq + 1 AND d.deleted = 1
+                                    AND d.committed_at = m.committed_at
+                 WHERE m.renamed_from IS NOT NULL
+                 ORDER BY m.seq",
+            )
+            .unwrap();
+        let moves = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        let moves: Vec<(String, Option<String>)> = moves.map(rusqlite::Result::unwrap).collect();
+        let old = ["one.md", "plan.md", "plan/sub.md", "trip.md", "trip/day.md"];
+        assert_eq!(
+            moves,
+            old.map(|name| (name.to_owned(), Some(name.to_owned()))),
+        );
+    }
+
+    // Pruning drops the old name's deletion but keeps the move, now the log's newest row.
+    #[test]
+    fn a_late_member_isnt_refused_over_a_move_left_newest_by_pruning() {
+        let [from, to] = ["a.md", "b.md"].map(|at| VaultPath::parse(at).unwrap());
+        let (_home, mut vault) = reopened_aged(|vault, actor| {
+            vault.save(&from, b"one\n", None, actor).unwrap();
+            vault.sync_move(&from, &to, actor).unwrap();
+        });
+        vault.serve_sync().unwrap();
+        assert_eq!(seqs(vault.writer().unwrap().state().conn()), [2]);
+
+        let asked = |since, epoch| vault.sync_manifest_joined(since, epoch, &[], RECENT);
+        let full = asked(0, None).unwrap();
+        assert_eq!((full.seq, full.entries.len()), (3, 1));
+        let next = asked(full.seq, Some(&full.epoch)).unwrap();
+        assert!(next.entries.is_empty() && next.moves.is_empty());
     }
 
     // Reopens a served vault after `work`, with every change logged long ago.

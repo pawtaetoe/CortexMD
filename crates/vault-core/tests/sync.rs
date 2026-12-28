@@ -879,6 +879,21 @@ fn a_stale_cursor_or_another_epoch_is_resync_required() {
 }
 
 #[test]
+fn deleting_a_missing_file_doesnt_tell_whether_there_ever_was_one() {
+    let cluster = Cluster::new(0);
+    let mut server = cluster.server.lock().unwrap();
+    let actor = human();
+    put(&mut server, "gone.md", "text\n"); // Row 1.
+    let base = RevHash::of(b"text\n");
+    let mut delete = |at: &str| server.sync_delete(&path(at), &base, &actor).unwrap();
+
+    let accepted = |seq| Pushed::Accepted { hash: None, seq };
+    assert_eq!(delete("gone.md"), accepted(2));
+    assert_eq!(delete("gone.md"), accepted(0));
+    assert_eq!(delete("never.md"), accepted(0));
+}
+
+#[test]
 fn pushes_on_a_stale_base_merge_or_conflict_on_the_server() {
     let cluster = Cluster::new(0);
     let mut server = cluster.server.lock().unwrap();

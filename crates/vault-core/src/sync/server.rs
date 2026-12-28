@@ -15,7 +15,9 @@ use crate::store::hash::RevHash;
 use crate::store::writer::{Change, Locked, VaultWriter, normalize_text};
 use crate::sync::effects::{Base, SyncEffects};
 use crate::sync::log::{self, Departure};
-use crate::sync::protocol::{MIN_CLIENT_VERSION, Manifest, Pushed, RemoteFile, SYNC_VERSION};
+use crate::sync::protocol::{
+    MIN_CLIENT_VERSION, Manifest, ManifestEntry, Pushed, RemoteFile, SYNC_VERSION,
+};
 use crate::vault::{Vault, conflict_copy_bytes, slug_of};
 
 // Hex digits of a new epoch.
@@ -82,6 +84,32 @@ impl Vault {
         let conn = self.serving()?.state().conn();
         for base in newest {
             manifest.base_lost |= log::lost(conn, base)?;
+        }
+        Ok(manifest)
+    }
+
+    // `sync_manifest_after` for a member who joined at `joined`, in unix seconds, never naming a
+    // path deleted or moved away by then:
+    // - A full manifest leaves it out, so the app takes it as gone.
+    // - Changes naming one are RESYNC_REQUIRED, as the app takes a path left out as unchanged.
+    // - Older changes naming none are sent: apps ask for the row at their cursor again, so
+    //   refusing them all would resync a quiet vault every round.
+    pub fn sync_manifest_joined(
+        &self,
+        since: i64,
+        epoch: Option<&str>,
+        newest: &[Base],
+        joined: i64,
+    ) -> Result<Manifest> {
+        let mut manifest = self.sync_manifest_after(since, epoch, newest)?;
+        let before = log::newest_by(self.serving()?.state().conn(), since, joined)?;
+        let is_hidden = |entry: &ManifestEntry| entry.deleted && entry.seq <= before;
+        if manifest.full {
+            manifest.entries.retain(|entry| !is_hidden(entry));
+        } else if manifest.entries.iter().any(is_hidden)
+            || manifest.moves.iter().any(|moved| moved.seq <= before)
+        {
+            return Err(VaultError::ResyncRequired);
         }
         Ok(manifest)
     }
@@ -215,7 +243,8 @@ impl Vault {
     }
 
     // A client's delete of `path`, made on `base`: done while the server still has `base`,
-    // CONFLICT once it has another version (edit wins), nothing if it is already gone.
+    // CONFLICT once it has another version (edit wins), nothing if it is already gone. The reply
+    // to that has no `seq`, which would tell whether there ever was such a page.
     pub fn sync_delete(
         &mut self,
         path: &VaultPath,
@@ -223,9 +252,9 @@ impl Vault {
         actor: &Actor,
     ) -> Result<Pushed> {
         self.serving()?;
-        self.writer_mut()?.locked(|locked| {
+        let deleted = self.writer_mut()?.locked(|locked| {
             let Some(current) = locked.read_exact(path)? else {
-                return Ok(());
+                return Ok(false);
             };
             let current = RevHash::of(&current);
             if &current != base {
@@ -239,13 +268,15 @@ impl Vault {
                 expected: current,
                 op: None,
             };
-            locked.commit(vec![delete], actor).map(drop)
+            locked.commit(vec![delete], actor)?;
+            Ok(true)
         })?;
         self.refresh_index(vec![path.clone()])?;
-        Ok(Pushed::Accepted {
-            hash: None,
-            seq: self.logged_seq(path, None)?,
-        })
+        let seq = match deleted {
+            true => self.logged_seq(path, None)?,
+            false => 0,
+        };
+        Ok(Pushed::Accepted { hash: None, seq })
     }
 
     // A client's move of one note, logged as a rename (docs/02 §4, Renames). It moves the

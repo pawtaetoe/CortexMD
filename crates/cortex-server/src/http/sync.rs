@@ -19,9 +19,10 @@ use vault_core::{
     sync_upload_dir,
 };
 
-use crate::domain::directory::DeviceSession;
+use crate::domain::directory::{DeviceSession, Role};
 use crate::domain::shares::is_share_root;
 use crate::http::share_root;
+use crate::http::spaces::joined;
 use crate::http::vaults::{accessible, change, writable};
 use crate::http::{ApiError, AppState, blocking};
 
@@ -85,10 +86,22 @@ pub async fn manifest(
             share_root::manifest(&state, &session.user, &vault_id).await?,
         ));
     }
-    let (vault, _) = accessible(&state, &session, &vault_id).await?;
+    let (vault, access) = accessible(&state, &session, &vault_id).await?;
     let newest = query.newest()?;
+    // Only the owner is told the names of pages gone before they joined.
+    let joined_at = match access.role {
+        Role::Owner => None,
+        Role::Editor | Role::Viewer => {
+            let joined_at = joined(&state, &session, &vault_id).await?;
+            Some(joined_at.ok_or_else(|| ApiError::not_found("vault"))?)
+        }
+    };
     let mut manifest = on_vault(&vault.service, move |vault| {
-        vault.sync_manifest_after(query.since, query.epoch.as_deref(), &newest)
+        let (since, epoch) = (query.since, query.epoch.as_deref());
+        match joined_at {
+            Some(at) => vault.sync_manifest_joined(since, epoch, &newest, at),
+            None => vault.sync_manifest_after(since, epoch, &newest),
+        }
     })
     .await?;
     if query.case_moves != 1 {

@@ -44,6 +44,8 @@ class ReviewKeeper {
   var _writing = const <String, ReviewNote?>{};
   // The notes the device has or is about to have; any other needs no deleting.
   final _known = <String>{};
+  // The deleted ones: a read asked for before still answers with them.
+  final _dropped = <String>{};
   // Why the last write failed; null once all is kept.
   final failure = ValueNotifier<String?>(null);
   Timer? _soon;
@@ -64,14 +66,18 @@ class ReviewKeeper {
   bool lacks(String id) => _signIn == null || (_account != null && _waiting.containsKey(id));
 
   // The kept notes not here yet, oldest first. `same` unless the words here are another
-  // account's, which are then forgotten; `lost` when the device didn't have all of those.
-  Future<({List<ReviewNote> notes, bool same, bool lost})> read() async {
+  // account's, which are then forgotten; `lost` when the device didn't have all of those. With
+  // `adopt`, words written before any read worked belong to the token this one names.
+  Future<({List<ReviewNote> notes, bool same, bool lost})> read({bool adopt = false}) async {
     final kept = await _github.reviewNotes(_pull);
+    if (adopt) _signIn ??= kept.signIn;
     final same = _account == null ? kept.signIn == _signIn : kept.account == _account;
     final lost = !same && forget();
     _account = kept.account;
     _signIn = kept.signIn;
-    final notes = [...kept.notes.where((note) => _known.add(note.id))];
+    final notes = [
+      ...kept.notes.where((note) => !_dropped.contains(note.id) && _known.add(note.id)),
+    ];
     return (notes: notes, same: same, lost: lost);
   }
 
@@ -83,17 +89,21 @@ class ReviewKeeper {
     _signIn = null;
     _waiting.clear();
     _known.clear();
+    _dropped.clear();
     failure.value = null;
     return lost;
   }
 
   void put(ReviewNote note) {
     _known.add(note.id);
+    _dropped.remove(note.id);
     _wait(note.id, note);
   }
 
   void drop(String id) {
-    if (_known.remove(id)) _wait(id, null);
+    if (!_known.remove(id)) return;
+    _dropped.add(id);
+    _wait(id, null);
   }
 
   void _wait(String id, ReviewNote? note) {

@@ -992,15 +992,21 @@ class FakeGitHub implements GitHubCalls {
 
   // Set to refuse reading notes.
   var notesFail = false;
+  // Set to hold the next answer, as it was when asked for, until it completes.
+  Completer<void>? notesGate;
 
   @override
   Future<KeptReview> reviewNotes(String pull) async {
     if (notesFail) throw const BridgeError(code: 'INTERNAL', message: 'The disk can’t be read.');
-    return KeptReview(
+    final answer = KeptReview(
       account: account,
       signIn: signIn,
       notes: [...?kept[(account ?? '', pull)]?.values],
     );
+    final gate = notesGate;
+    notesGate = null;
+    await gate?.future;
+    return answer;
   }
 
   @override

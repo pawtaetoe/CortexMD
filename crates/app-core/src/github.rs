@@ -311,23 +311,29 @@ impl GitHubWork {
             let _round = self.round.lock().await;
             // None for a removed account, which must not come back.
             let login = self.account();
+            // A removed account's too, which still says whose repositories are the user's own.
+            let last_login = lock(&self.settings).login.clone();
             // Before the removal's marker goes and the store has the new token, so no start ever
             // finds either with the old login.
             self.change_settings(|settings| settings.login = None)
                 .map_err(|error| format!("Couldn’t save the GitHub settings: {error}"))?;
             let notes = Arc::clone(&self.review_notes);
-            self.runtime
+            let reopened = self
+                .runtime
                 .spawn_blocking(move || notes.reopen())
                 .await
-                .map_err(|error| error.to_string())??;
+                .map_err(|error| error.to_string())
+                .and_then(|reopened| reopened);
+            if let Err(why) = reopened {
+                self.put_login_back(last_login);
+                return Err(why);
+            }
             let had_saved = lock(&self.token).saved;
             let kept = replace_kept(&self.runtime, &self.store, &token, had_saved, "GitHub").await;
             let saved = match kept {
                 Ok(saved) => saved,
                 Err(why) => {
-                    if let Err(error) = self.change_settings(|settings| settings.login = login) {
-                        eprintln!("Couldn't save the GitHub login: {error}");
-                    }
+                    self.put_login_back(login);
                     return Err(why);
                 }
             };
@@ -338,6 +344,13 @@ impl GitHubWork {
         let work = Arc::clone(self);
         self.runtime.spawn(async move { work.run_round().await });
         Ok(self.info())
+    }
+
+    // After a new token was refused.
+    fn put_login_back(&self, login: Option<String>) {
+        if let Err(error) = self.change_settings(|settings| settings.login = login) {
+            eprintln!("Couldn't save the GitHub login: {error}");
+        }
     }
 
     // Puts `value` in use, its login unknown in the same step.
@@ -1393,6 +1406,9 @@ mod tests {
         assert_eq!(setup.work.info().token, TokenState::None);
         assert_eq!(*setup.store.kept.lock().unwrap(), None);
         assert_eq!(setup.work.account(), None);
+        // Kept, or ada's own repositories would turn read-only.
+        let login = lock(&setup.work.settings).login.clone();
+        assert_eq!(login.as_deref(), Some("ada"));
 
         allow(0o700);
         push_login(&setup.api, 200, serde_json::json!({ "login": "grace" }));

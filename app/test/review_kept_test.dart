@@ -694,8 +694,41 @@ void main() {
     expect(fake.github.kept[_key], hasLength(2));
   });
 
+  testWidgets('words typed during the read after a failed one are kept', (tester) async {
+    final (fake, workspace) = await _open(tester, prepare: (fake) => fake.github.notesFail = true);
+    await _press(tester, _number(3, '12'));
+    fake.github.notesFail = false;
+    final gate = fake.github.notesGate = Completer<void>();
+    final loading = _review(workspace).load();
+    await tester.enterText(find.byType(TextField).last, 'Half a tho');
+    gate.complete();
+    await loading;
+    await tester.pump(const Duration(seconds: 1));
+    expect(fake.github.kept[_key]!.values.single.body, 'Half a tho');
+  });
+
+  testWidgets('a comment removed during a read stays removed', (tester) async {
+    final (fake, workspace) = await _open(tester, prepare: (fake) => fake.github.notesFail = true);
+    fake.github.notesFail = false;
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Pending words.');
+    await _press(tester, _button('Add to review'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(fake.github.kept[_key], hasLength(1));
+
+    final gate = fake.github.notesGate = Completer<void>();
+    final loading = _review(workspace).load();
+    await tester.pump();
+    _review(workspace).removePending(_review(workspace).pending.value.single.id);
+    gate.complete();
+    await loading;
+    await tester.pump(const Duration(seconds: 1));
+    expect(_review(workspace).holdsWords, isFalse);
+    expect(fake.github.kept[_key], isEmpty);
+  });
+
   for (final readable in [true, false]) {
-    testWidgets('a token that can’t be removed ${readable ? 'keeps' : 'says it lost'} words the '
+    testWidgets('a token that can’t be removed${readable ? 'keeps' : 'says it lost'} words the '
         'device lacks', (tester) async {
       final (fake, workspace) = await _open(tester, account: null);
       await _press(tester, _number(2, '11'));

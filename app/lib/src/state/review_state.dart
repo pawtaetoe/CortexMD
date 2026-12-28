@@ -251,11 +251,10 @@ class ReviewState {
       _restoring = null;
       return;
     }
-    final known = keeper.signIn != null;
     try {
-      final now = await keeper.read();
+      final now = await keeper.read(adopt: true);
       // Another account's by now.
-      if (known && !now.same) _clear();
+      if (!now.same) _clear();
       _take(now.notes);
     } on Object catch (error) {
       keeper.failure.value = failureWords(error);

@@ -107,7 +107,7 @@ void main() {
     counts = BuildCounts()..start();
     await workspace.refreshTrees();
     await tester.pumpAndSettle();
-    expect(find.textContaining('You’re a viewer in “Team”'), findsOneWidget);
+    expect(find.textContaining('You can only view “Team”'), findsOneWidget);
     expect(_title(tester, 'Plans').readOnly, isTrue);
     expect(counts.of(PageBody), 1);
 
@@ -129,7 +129,7 @@ void main() {
   testWidgets('a viewer’s space page says why it can’t change', (tester) async {
     await pumpShell(tester, backend: _withSpace(role: 'viewer'));
     await _open(tester, 'Plans');
-    final words = 'You’re a viewer in “Team”, so you can read its pages but not change them.';
+    final words = 'You can only view “Team”, so you can read its pages but not change them.';
     expect(find.text('Read-only. $words', findRichText: true), findsOneWidget);
     await _pageMenu(tester);
     expect(_note(words), findsOneWidget);

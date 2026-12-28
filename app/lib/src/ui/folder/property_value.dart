@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/property_types.dart';
 import '../../rust/api/saved_views.dart';
-import '../page/property_fields.dart' show DateKind, dateWords;
+import '../page/property_fields.dart' show DateKind, StatusChip, dateWords;
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'folder_table.dart';
@@ -35,16 +35,20 @@ class PropertyValue extends StatelessWidget {
     final label = columnLabel(name);
     return switch (kindOf(row, name, defined)) {
       CellKind.relation => RelationChips(pages: row.relations[name]!, onOpen: onOpen),
-      CellKind.status => StatusChip(statusLabel(cellText(value)), spoken: '$label: '),
+      CellKind.status => Semantics(
+        label: '$label: ${statusLabel(cellText(value))}',
+        excludeSemantics: true,
+        child: StatusChip(status: cellText(value), label: statusLabel(cellText(value))),
+      ),
       CellKind.select || CellKind.multi => Wrap(
         spacing: 4,
         runSpacing: 4,
-        children: [for (final choice in pickedOf(value)) StatusChip(choice, spoken: '$label: ')],
+        children: [for (final choice in pickedOf(value)) ValueChip(choice, spoken: '$label: ')],
       ),
       CellKind.tags => Wrap(
         spacing: 4,
         runSpacing: 4,
-        children: [for (final tag in tagsOf(row.properties)) StatusChip(tag, spoken: '$label: ')],
+        children: [for (final tag in tagsOf(row.properties)) ValueChip(tag, spoken: '$label: ')],
       ),
       CellKind.check => Icon(
         value == true ? Icons.check_box_outlined : Icons.check_box_outline_blank,

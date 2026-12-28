@@ -1,6 +1,8 @@
 // Settings → Server → Devices → Add a device (docs/06 §3): a one-time link, and the server and
 // code to type where a link can't be opened, that sign another of the user's devices in
 // without a password. Made when the sheet opens, shown only here and never logged.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -21,8 +23,43 @@ class AddDeviceSheet extends StatefulWidget {
 }
 
 class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceSheet, NewDeviceCode> {
+  Timer? _watch;
+  var _expired = false;
+
   @override
-  Future<NewDeviceCode> load() => widget.backend.addDevice();
+  Future<NewDeviceCode> load() async {
+    final made = await widget.backend.addDevice();
+    if (mounted) _watchExpiry(made.expiresAt);
+    return made;
+  }
+
+  @override
+  void dispose() {
+    _watch?.cancel();
+    super.dispose();
+  }
+
+  // Checks the time each second, as one long timer stands still while the computer sleeps. A
+  // code that looks expired on arrival means this device's clock is wrong, so it stays.
+  void _watchExpiry(int seconds) {
+    final end = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    bool over() => !DateTime.now().isBefore(end);
+    _watch?.cancel();
+    if (over()) return;
+    _watch = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!over()) return;
+      timer.cancel();
+      setState(() => _expired = true);
+    });
+  }
+
+  void _renew() {
+    setState(() {
+      loaded = null;
+      _expired = false;
+    });
+    reload();
+  }
 
   String _until(int seconds) =>
       TimeOfDay.fromDateTime(DateTime.fromMillisecondsSinceEpoch(seconds * 1000)).format(context);
@@ -44,14 +81,21 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceShe
           children: [
             PanelIntro(
               'Add a device',
-              words: made == null
+              words: made == null || _expired
                   ? 'Sign your new device in without typing a password.'
                   : 'Sign your new device in without typing a password. The link and code '
                         'work once, until ${_until(made.expiresAt)}.',
             ),
             const SizedBox(height: Space.lg),
             ...loadState(context),
-            if (made != null) ...[
+            if (_expired) ...[
+              Semantics(liveRegion: true, child: Text('This code has expired', style: step)),
+              const SizedBox(height: Space.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: LabelButton('Make a new code', tone: ButtonTone.primary, onPressed: _renew),
+              ),
+            ] else if (made != null) ...[
               Text('On the new device, open this link', style: step),
               const SizedBox(height: Space.sm),
               Container(

@@ -1,11 +1,11 @@
 part of 'space_dialogs.dart';
 
-const _roles = [('editor', 'Editor'), ('viewer', 'Viewer')];
+const _roles = [('editor', 'Can edit'), ('viewer', 'Can view')];
 
 String roleName(String role) => switch (role) {
   'owner' => 'Owner',
-  'editor' => 'Editor',
-  'viewer' => 'Viewer',
+  'editor' => 'Can edit',
+  'viewer' => 'Can view',
   _ => role,
 };
 
@@ -111,7 +111,9 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
           children: [
             PanelIntro(
               'Members of ${space.name}',
-              words: 'Editors change pages; viewers read them. Everyone sees the whole space.',
+              words:
+                  'Everyone here sees the whole space. Only its owner and people who can edit '
+                  'change its pages.${_owner ? '' : ' $leaveSpaceHint'}',
             ),
             if (failure != null) FailureLine(failure!),
             if (_owner) ...[

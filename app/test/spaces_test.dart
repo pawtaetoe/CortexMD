@@ -149,12 +149,12 @@ void main() {
     expect(find.text('Owner'), findsWidgets);
     // Each role menu says what it picks, then the role.
     final semantics = tester.ensureSemantics();
-    expect(find.bySemanticsLabel('Role: Editor'), findsOneWidget);
-    expect(find.bySemanticsLabel(RegExp(r'’s role: Editor$')), findsOneWidget);
+    expect(find.bySemanticsLabel('Role: Can edit'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'’s role: Can edit$')), findsOneWidget);
     semantics.dispose();
-    await tester.tap(find.text('Editor').last);
+    await tester.tap(find.text('Can edit').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Viewer'));
+    await tester.tap(find.text('Can view'));
     await tester.pumpAndSettle();
     expect(backend.members['team']![1].role, 'viewer');
 
@@ -538,6 +538,7 @@ void main() {
     await _spaceMenu(tester);
     expect(find.text('Members…'), findsOneWidget);
     expect(find.text('Only its owner can change this space.'), findsOneWidget);
+    expect(find.text('To leave it, ask its owner to remove you.'), findsOneWidget);
     expect(find.text('Rename…'), findsNothing);
     expect(find.text('Delete space…'), findsNothing);
   });
@@ -606,7 +607,7 @@ void main() {
     await tester.tap(find.text('Transfer'));
     await tester.pumpAndSettle();
     expect(backend.spaceEdits.single, ('transfer', 'team', 'grace'));
-    expect(find.text('Grace now owns Team. You’re an editor.'), findsOneWidget);
+    expect(find.text('Grace now owns Team. You can still edit its pages.'), findsOneWidget);
   });
 
   testWidgets('Transfer ownership… lists the members again on Try again', (tester) async {

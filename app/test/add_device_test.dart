@@ -85,6 +85,29 @@ void main() {
       await _tapShown(tester, find.text('Done'));
       expect(find.byType(AddDeviceSheet), findsNothing);
     });
+
+    testWidgets('an expired code gives way to a button for a new one', (tester) async {
+      int inSeconds(int seconds) => DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds;
+      final fake = FakeBackend(paired: true)..deviceCodeEnds = inSeconds(3);
+      await pumpShell(tester, backend: fake);
+      await _openSettings(tester);
+      await _scrollTo(tester, find.text('Add a device…'));
+      await _tapShown(tester, find.text('Add a device…'));
+      expect(find.text('K7QDM-2XPWB'), findsOneWidget);
+
+      await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 3)));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('This code has expired'), findsOneWidget);
+      expect(find.text('K7QDM-2XPWB'), findsNothing);
+      expect(find.text('Copy link'), findsNothing);
+
+      fake.deviceCodeEnds = inSeconds(600);
+      await _tapShown(tester, find.text('Make a new code'));
+      expect(fake.deviceCodes, 2);
+      expect(find.text('This code has expired'), findsNothing);
+      expect(find.text('K7QDM-2XPWB'), findsOneWidget);
+      await _tapShown(tester, find.text('Done'));
+    });
   });
 
   group('Join sheet for a new device', () {

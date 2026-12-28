@@ -389,7 +389,7 @@ abstract class _WorkspaceCore {
         return '“${space.name}” is archived, so its pages can be read but not changed.';
       }
       if (space.role == 'viewer') {
-        return 'You’re a viewer in “${space.name}”, so you can read its pages but not change them.';
+        return 'You can only view “${space.name}”, so you can read its pages but not change them.';
       }
       return null;
     }

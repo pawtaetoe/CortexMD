@@ -161,6 +161,9 @@ class _NameSpaceState extends State<_NameSpace> {
   }
 }
 
+// Only an owner can take a member out so far.
+const leaveSpaceHint = 'To leave it, ask its owner to remove you.';
+
 // A space's ⋯ menu (React's SpaceMenu): Members… and Recent changes for everyone; its owner
 // renames it, links repositories, sets what agents may do, hands it on, moves it back to
 // personal or deletes it.
@@ -222,6 +225,7 @@ List<MenuItem?> spaceMenu(BuildContext context, Workspace workspace, SpaceInfo s
         MenuNote(
           lines: [
             space.archived ? 'This space is archived.' : 'Only its owner can change this space.',
+            leaveSpaceHint,
           ],
         ),
       ],

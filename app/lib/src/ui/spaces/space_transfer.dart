@@ -50,7 +50,7 @@ class _TransferState extends State<_Transfer> {
               'Transfer ${space.name}',
               words:
                   'The member you choose becomes its owner, who manages its members and '
-                  'settings. You stay on as an editor.',
+                  'settings. You can still edit its pages.',
             ),
             const SizedBox(height: Space.lg),
             FutureBuilder<List<SpaceMember>>(

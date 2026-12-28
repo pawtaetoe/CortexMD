@@ -144,6 +144,8 @@ List<MenuItem?> pageMenu(BuildContext context, Workspace workspace, String path)
     [
       if (workspace.offersShare(path))
         MenuEntry('Share…', () => sharePage(context, workspace, path)),
+      if (isSharedRoot(path))
+        const MenuNote(lines: ['To leave this share, ask its owner to remove you.']),
     ],
     [
       // A personal shortcut, so read-only pages take it too.

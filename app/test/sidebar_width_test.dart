@@ -44,7 +44,7 @@ void main() {
 
     testWidgets('a space’s heading shows its name, badge and buttons at ${scale}x', (tester) async {
       await _open(tester, 768, scale);
-      for (final (name, badge) in const [('Research', 'Owner'), ('Garden', 'Viewer')]) {
+      for (final (name, badge) in const [('Research', 'Owner'), ('Garden', 'Can view')]) {
         final heading = find.widgetWithText(SectionHeading, name);
         final drawn = tester.renderObject<RenderParagraph>(
           find.descendant(of: heading, matching: find.text(name)),

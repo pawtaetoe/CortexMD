@@ -9,6 +9,7 @@ import '../../state/folder_state.dart';
 import '../kit/list_motion.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../page/property_fields.dart' show StatusChip;
 import 'folder_table.dart';
 import 'property_value.dart';
 import 'relation_picker.dart';
@@ -82,7 +83,11 @@ class _FolderListState extends State<FolderList> {
       return ListView.builder(
         itemCount: items.length,
         itemBuilder: (context, index) => switch (items[index]) {
-          final RowGroup heading => _Heading(group: heading, height: _heights.heading),
+          final RowGroup heading => _Heading(
+            group: heading,
+            byStatus: group == 'status',
+            height: _heights.heading,
+          ),
           final FolderRow row => MotionItem(
             key: ValueKey(row.path),
             motion: _motion,
@@ -104,14 +109,20 @@ class _FolderListState extends State<FolderList> {
 }
 
 class _Heading extends StatelessWidget {
-  const _Heading({required this.group, required this.height});
+  const _Heading({required this.group, required this.byStatus, required this.height});
 
   final RowGroup group;
+  // Whether the groups are statuses, shown in their colours.
+  final bool byStatus;
   final double height;
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
+    final words = TextStyle(
+      fontSize: Font.small,
+      fontWeight: FontWeight.w600,
+      color: Palette.of(context).muted,
+    );
     return SizedBox(
       height: height,
       child: Semantics(
@@ -120,14 +131,17 @@ class _Heading extends StatelessWidget {
           alignment: Alignment.bottomLeft,
           child: Padding(
             padding: const EdgeInsets.only(bottom: Space.tight),
-            child: Text(
-              '${group.label}  ${group.rows.length}',
-              style: TextStyle(
-                fontSize: Font.small,
-                fontWeight: FontWeight.w600,
-                color: palette.muted,
-              ),
-            ),
+            child: byStatus
+                ? Row(
+                    children: [
+                      Flexible(
+                        child: StatusChip(status: group.value, label: group.label),
+                      ),
+                      const SizedBox(width: Space.sm),
+                      Text('${group.rows.length}', style: words),
+                    ],
+                  )
+                : Text('${group.label}  ${group.rows.length}', style: words),
           ),
         ),
       ),

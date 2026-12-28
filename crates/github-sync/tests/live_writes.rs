@@ -335,7 +335,10 @@ fn an_approval_without_words_sends_no_body() {
         .review_pull(&repo(), 12, "abc", ReviewEvent::Approve, " ", &[])
         .unwrap();
 
-    assert_eq!(sent_body(&api, 0), json!({ "event": "APPROVE" }));
+    assert_eq!(
+        sent_body(&api, 0),
+        json!({ "event": "APPROVE", "commit_id": "abc" }),
+    );
 }
 
 fn posted(id: i64, reply_to: Option<i64>) -> Value {

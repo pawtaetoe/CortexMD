@@ -46,13 +46,22 @@ class ReviewKeeper {
 
   String? get account => _account;
 
-  // The kept notes, oldest first. What waited for another account is dropped.
+  // The kept notes, oldest first. What waited for another account is dropped; what waited for
+  // the account to be known is kept under it.
   Future<List<ReviewNote>> read() async {
     final kept = await _github.reviewNotes(_pull);
-    if (_account != null && kept.account != _account) _waiting.clear();
+    if (kept.account != _account) forgetAccount();
     _account = kept.account;
     _known.addAll([for (final note in kept.notes) note.id]);
     return kept.notes;
+  }
+
+  // Whoever it was isn't signed in any more, so nothing that waits is written for the next one.
+  void forgetAccount() {
+    if (_account == null) return;
+    _account = null;
+    _waiting.clear();
+    failure.value = null;
   }
 
   void put(ReviewNote note) {
@@ -79,22 +88,29 @@ class ReviewKeeper {
 
   Future<void> _write() async {
     if (_waiting.isEmpty) return;
+    final String? account;
+    try {
+      account = _account ??= (await _github.reviewNotes(_pull)).account;
+      if (account == null) throw const BridgeError(code: 'POLICY_DENIED', message: _noAccount);
+    } on Object catch (error) {
+      failure.value = failureWords(error);
+      return;
+    }
     String? failed;
     final writing = Map.of(_waiting);
     _waiting.clear();
     for (final MapEntry(key: id, value: note) in writing.entries) {
       try {
-        final account = _account ??= (await _github.reviewNotes(_pull)).account;
-        if (account == null) throw const BridgeError(code: 'POLICY_DENIED', message: _noAccount);
         await (note == null
             ? _github.dropReviewNote(account, _pull, id)
             : _github.keepReviewNote(account, _pull, note));
       } on Object catch (error) {
         failed = failureWords(error);
         // Tried again with the next change, unless a newer one waits already.
-        if (!_waiting.containsKey(id)) _waiting[id] = note;
+        if (_account == account && !_waiting.containsKey(id)) _waiting[id] = note;
       }
     }
-    failure.value = failed;
+    // Another account's by now: its words aren't on screen any more.
+    if (_account == account) failure.value = failed;
   }
 }

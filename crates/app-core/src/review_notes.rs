@@ -8,7 +8,7 @@ use std::fs::{self, DirBuilder, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use github_sync::IssueRef;
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use crate::lock;
 
 const FOLDER: &str = "review-notes";
 const ENDING: &str = ".v1.json";
-const MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+const HALF_WRITTEN: &str = ".tmp";
 // GitHub takes 65,536 characters in a comment, of up to 4 bytes each.
 const MAX_WORDS: usize = 65_536;
 const MAX_TOTAL: u64 = 20 * 1024 * 1024;
@@ -34,7 +34,8 @@ const TOO_LONG: &str = "It is longer than GitHub takes.";
 const FULL: &str = "Too much is waiting on this device. Send or discard some of it.";
 
 // - `kind`: the window's name for it, such as a pending comment or the summary.
-// - `code`: the lines it was written on, to tell whether they are still there.
+// - `code`: the lines it was written on.
+// - `around`: those and the lines next to them, to tell whether they are still there.
 // - `reply_to`: the comment a reply answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewNote {
@@ -45,6 +46,8 @@ pub struct ReviewNote {
     pub from_line: i64,
     pub to_line: i64,
     pub code: String,
+    #[serde(default)]
+    pub around: String,
     pub reply_to: Option<i64>,
     pub body: String,
 }
@@ -124,8 +127,8 @@ impl ReviewNotes {
         self.root.join(named(account)).join(named(pull))
     }
 
-    // The notes of one pull request, oldest first; a file that can't be read is left out and
-    // left alone.
+    // The notes of one pull request, oldest first. A file that can't be read, or holds a note of
+    // another name and so could never be dropped, is left out and left alone.
     fn read(&self, account: &str, pull: &str) -> io::Result<Vec<ReviewNote>> {
         let mut files = Vec::new();
         files_under(&self.folder(account, pull), &mut files)?;
@@ -136,7 +139,8 @@ impl ReviewNotes {
         let read = kept.filter_map(|(file, ..)| {
             let note = fs::read(file)
                 .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                .and_then(|bytes| serde_json::from_slice::<ReviewNote>(&bytes).ok())
+                .filter(|note| file.ends_with(format!("{}{ENDING}", note.id)));
             if note.is_none() {
                 // Without the reason, which may quote the words.
                 eprintln!("Left out an unsent review comment that can't be read.");
@@ -173,7 +177,7 @@ impl ReviewNotes {
         }
         private_folder(&folder)
             .and_then(|()| {
-                let next = folder.join(format!("{}.tmp", note.id));
+                let next = folder.join(format!("{}{HALF_WRITTEN}", note.id));
                 let mut open = private_file(&next)?;
                 open.write_all(&text)?;
                 open.sync_all()?;
@@ -187,15 +191,32 @@ impl ReviewNotes {
             return Err(invalid("That isn’t a review comment."));
         }
         let _removed = lock(&self.removed);
-        let file = self.folder(account, pull).join(format!("{id}{ENDING}"));
-        gone_is_fine(fs::remove_file(file)).map_err(CommandError::internal)
+        let folder = self.folder(account, pull);
+        for ending in [ENDING, HALF_WRITTEN] {
+            gone_is_fine(fs::remove_file(folder.join(format!("{id}{ending}"))))
+                .map_err(CommandError::internal)?;
+        }
+        Ok(())
     }
 
-    // The GitHub account was removed from this device: its notes go, and none come after.
+    // The GitHub account was removed from this device: its notes go, and none come after. The
+    // folder itself stays, as iOS marks it to be left out of backups.
     pub fn forget(&self) -> io::Result<()> {
         let mut removed = lock(&self.removed);
         *removed = true;
-        gone_is_fine(fs::remove_dir_all(&self.root))
+        let entries = match fs::read_dir(&self.root) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            gone_is_fine(if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            })?;
+        }
+        Ok(())
     }
 
     pub fn is_removed(&self) -> bool {
@@ -207,13 +228,13 @@ impl ReviewNotes {
         *lock(&self.removed) = false;
     }
 
-    // Drops what wasn't touched for `MAX_AGE`, damaged and half-written files too.
-    pub fn sweep(&self, now: SystemTime) -> io::Result<()> {
+    // Drops what a crash left half-written; notes themselves never go by age.
+    pub fn clear_half_written(&self) -> io::Result<()> {
         let _removed = lock(&self.removed);
         let mut files = Vec::new();
         files_under(&self.root, &mut files)?;
-        for (file, _, changed) in files {
-            if now.duration_since(changed).is_ok_and(|age| age > MAX_AGE) {
+        for (file, ..) in files {
+            if file.to_string_lossy().ends_with(HALF_WRITTEN) {
                 gone_is_fine(fs::remove_file(file))?;
             }
         }
@@ -301,6 +322,7 @@ mod tests {
             from_line: 11,
             to_line: 11,
             code: "final day = 1;".to_owned(),
+            around: "0 final day = 1;".to_owned(),
             reply_to: None,
             body: body.to_owned(),
         }
@@ -364,9 +386,10 @@ mod tests {
         let notes = kept(data.path());
         notes.write("ada", PULL, &note("a1", "Mine.")).unwrap();
         notes.forget().unwrap();
-        assert!(!notes.root.exists());
+        let left = || fs::read_dir(&notes.root).unwrap().count();
+        assert_eq!(left(), 0);
         assert!(notes.write("ada", PULL, &note("a1", "Late.")).is_err());
-        assert!(!notes.root.exists());
+        assert_eq!(left(), 0);
 
         notes.reopen();
         notes.write("ada", PULL, &note("a1", "Again.")).unwrap();
@@ -374,15 +397,44 @@ mod tests {
     }
 
     #[test]
-    fn a_note_goes_after_180_days_and_not_before() {
+    fn only_half_written_files_are_cleared_however_old_the_notes() {
         let data = tempfile::tempdir().unwrap();
         let notes = kept(data.path());
         notes.write("ada", PULL, &note("a1", "Old.")).unwrap();
-        let day = Duration::from_secs(24 * 60 * 60);
-        notes.sweep(SystemTime::now() + day * 179).unwrap();
-        assert_eq!(files(&notes).len(), 1);
-        notes.sweep(SystemTime::now() + day * 181).unwrap();
-        assert_eq!(files(&notes).len(), 0);
+        let folder = notes.folder("ada", PULL);
+        fs::write(folder.join("a3.v2.json"), "{\"later\":true}").unwrap();
+        for file in files(&notes) {
+            let open = File::options().write(true).open(file).unwrap();
+            open.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        }
+        fs::write(folder.join("a4.tmp"), "half").unwrap();
+        notes.clear_half_written().unwrap();
+        let mut left = files(&notes);
+        left.sort();
+        assert_eq!(
+            left,
+            ["a1.v1.json", "a3.v2.json"].map(|name| folder.join(name))
+        );
+    }
+
+    #[test]
+    fn a_dropped_note_leaves_no_half_written_words() {
+        let data = tempfile::tempdir().unwrap();
+        let notes = kept(data.path());
+        notes.write("ada", PULL, &note("a1", "Sent.")).unwrap();
+        fs::write(notes.folder("ada", PULL).join("a1.tmp"), "Sent").unwrap();
+        notes.drop_note("ada", PULL, "a1").unwrap();
+        assert!(files(&notes).is_empty());
+    }
+
+    #[test]
+    fn a_note_under_another_files_name_is_left_out() {
+        let data = tempfile::tempdir().unwrap();
+        let notes = kept(data.path());
+        notes.write("ada", PULL, &note("a1", "Mine.")).unwrap();
+        let folder = notes.folder("ada", PULL);
+        fs::copy(folder.join("a1.v1.json"), folder.join("a2.v1.json")).unwrap();
+        assert_eq!(notes.read("ada", PULL).unwrap(), [note("a1", "Mine.")]);
     }
 
     #[test]

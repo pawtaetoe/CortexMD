@@ -325,6 +325,7 @@ class ReviewNote {
   final PlatformInt64 fromLine;
   final PlatformInt64 toLine;
   final String code;
+  final String around;
   final PlatformInt64? replyTo;
   final String body;
 
@@ -336,6 +337,7 @@ class ReviewNote {
     required this.fromLine,
     required this.toLine,
     required this.code,
+    required this.around,
     this.replyTo,
     required this.body,
   });
@@ -349,6 +351,7 @@ class ReviewNote {
       fromLine.hashCode ^
       toLine.hashCode ^
       code.hashCode ^
+      around.hashCode ^
       replyTo.hashCode ^
       body.hashCode;
 
@@ -364,6 +367,7 @@ class ReviewNote {
           fromLine == other.fromLine &&
           toLine == other.toLine &&
           code == other.code &&
+          around == other.around &&
           replyTo == other.replyTo &&
           body == other.body;
 }

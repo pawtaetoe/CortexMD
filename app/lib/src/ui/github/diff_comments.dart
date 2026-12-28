@@ -9,6 +9,7 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/diff_rows.dart';
 import '../../state/review_state.dart';
+import '../confirm.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
@@ -276,7 +277,9 @@ class _ComposerCardState extends State<ComposerCard> {
                         ),
                         LabelButton(
                           'Add to review',
-                          onPressed: send == null ? null : review.addToReview,
+                          onPressed: send == null || _draft.sending.value
+                              ? null
+                              : review.addToReview,
                         ),
                         LockedButton(
                           'Add single comment',
@@ -297,6 +300,17 @@ class _ComposerCardState extends State<ComposerCard> {
       ),
     );
   }
+}
+
+// Deletes one comment that isn't sent, once the user is sure.
+Future<void> _discard(BuildContext context, ReviewState review, PendingComment comment) async {
+  final sure = await confirm(
+    context,
+    title: 'Discard this comment?',
+    body: 'It isn’t on GitHub, and is deleted from this device.',
+    action: 'Discard',
+  );
+  if (sure) review.removePending(comment.id);
 }
 
 // A comment waiting for Finish review, which can still be taken back.
@@ -335,7 +349,7 @@ class PendingCard extends StatelessWidget {
           ),
           Pressable(
             label: 'Remove pending comment',
-            onPressed: () => review.removePending(pending.id),
+            onPressed: () => _discard(context, review, pending),
             padding: const EdgeInsets.all(Space.xs),
             child: Icon(Icons.close, size: 16, color: palette.muted),
           ),
@@ -408,7 +422,7 @@ class UnplacedCard extends StatelessWidget {
             runSpacing: Space.sm,
             children: [
               LabelButton('Copy', onPressed: _copy),
-              LabelButton('Discard', onPressed: () => review.removePending(comment.id)),
+              LabelButton('Discard', onPressed: () => _discard(context, review, comment)),
             ],
           ),
         ],

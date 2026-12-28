@@ -1413,7 +1413,7 @@ void main() {
       expect(find.textContaining('give it Pull requests: Read and write.'), findsOneWidget);
     });
 
-    testWidgets('stays on the diff it was written on when the head moves', (tester) async {
+    testWidgets('is set apart when the head moves and its line goes', (tester) async {
       final fake = await openFiles(tester);
       await _writeOnLine(tester, 'Use a const.');
       await _tapPane(tester, 'Add to review');
@@ -1421,12 +1421,12 @@ void main() {
       fake.github.pullFileList = const [];
       await leaveAndReturn(tester);
       expect(_inPane('Use a const.'), findsOneWidget);
-      expect(_inPane('lib/week.dart'), findsOneWidget);
+      expect(_inPane('Not sent: its line changed'), findsOneWidget);
+      expect(_inPane('New commits were pushed. This is the new diff.'), findsOneWidget);
 
-      // With nothing left to lose, the next visit reads the new head.
-      await tester.tap(find.bySemanticsLabel('Remove pending comment'));
+      await _tapPane(tester, 'Discard');
+      await tester.tap(find.widgetWithText(LabelButton, 'Discard').last);
       await tester.pumpAndSettle();
-      await leaveAndReturn(tester);
       expect(_inPane('No files changed.'), findsOneWidget);
     });
 

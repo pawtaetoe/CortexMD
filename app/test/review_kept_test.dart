@@ -1,9 +1,12 @@
 // Unsent review words kept on the device: they come back after the app ends, for their account
 // and pull request only, stay on their own line or are shown apart, go once GitHub has them or
 // they are discarded, and are never sent twice or on their own.
+import 'dart:async';
+
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/diff_rows.dart';
+import 'package:cortexmd/src/state/review_keeper.dart';
 import 'package:cortexmd/src/state/review_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/close_guard.dart';
@@ -11,10 +14,12 @@ import 'package:cortexmd/src/ui/github/diff_comments.dart';
 import 'package:cortexmd/src/ui/github/diff_view.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/settings/github_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fake_github.dart';
 import 'support/shell_harness.dart';
 
 const _pull = 'octo/notes#12';
@@ -29,21 +34,58 @@ Future<(FakeBackend, Workspace)> _open(
   Map<(String, String), Map<String, ReviewNote>>? kept,
   String? account = 'ada',
   String pull = _pull,
+  String head = 'abc123',
+  void Function(FakeBackend fake)? prepare,
 }) async {
   final fake = FakeBackend();
-  fake.github.account = account;
+  fake.github
+    ..account = account
+    ..moveHead(head);
   if (kept != null) fake.github.kept = kept;
+  prepare?.call(fake);
   await pumpShell(tester, backend: fake, size: const Size(1200, 900));
   final workspace = shellWorkspace(tester);
+  await _show(tester, workspace, pull: pull);
+  return (fake, workspace);
+}
+
+// The tab as the page builds it once it read `head`.
+Future<void> _show(
+  WidgetTester tester,
+  Workspace workspace, {
+  String pull = _pull,
+  String head = 'abc123',
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: PullFilesTab(workspace: workspace, pull: pull, headSha: 'abc123'),
+        body: PullFilesTab(workspace: workspace, pull: pull, headSha: head),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return (fake, workspace);
+}
+
+// A push that changes new line 11 of the file.
+void _push(FakeBackend fake, [String sha = 'def456']) {
+  fake.github
+    ..moveHead(sha)
+    ..pullFileList = [
+      diffFileOf(_path, [
+        (kind: 'context', old: 10, new_: 10, text: 'final days = 7;'),
+        (kind: 'del', old: 11, new_: null, text: 'final all = false;'),
+        (kind: 'add', old: null, new_: 11, text: 'final all = maybe;'),
+        (kind: 'add', old: null, new_: 12, text: 'final grid = days * 24;'),
+        (kind: 'context', old: 12, new_: 13, text: 'return days;'),
+      ]),
+    ];
+}
+
+// Presses while something spins, which never settles.
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder, warnIfMissed: false);
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
 }
 
 // The app gone without a word, as in a crash; what was written by then is all there is.
@@ -63,9 +105,12 @@ ReviewNote _note(
   String id, {
   String kind = 'pending',
   String code = 'final all = true;',
+  String around =
+      '-1 final days = 7;\n0 final all = true;\n1 final grid = days * 24;\n2 return days;',
   int line = 11,
   int? to,
 }) => ReviewNote(
+  around: around,
   id: id,
   kind: kind,
   path: _path,
@@ -155,6 +200,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Words of a1.'), findsNothing);
     expect(find.textContaining('came back'), findsNothing);
+    // The notice goes.
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('an accepted review deletes its notes, even when reading after it fails', (
@@ -208,7 +255,7 @@ void main() {
       tester,
       kept: _device([
         _note('a1'),
-        _note('b1', code: 'final all = maybe;'),
+        _note('b1', code: 'final all = maybe;', around: '0 final all = maybe;'),
         _note('c1', kind: 'typing', line: 40),
         _note('d1', kind: 'reply', to: 77),
       ]),
@@ -221,6 +268,10 @@ void main() {
     expect(fake.github.kept[_key]!.keys, ['b1', 'c1', 'd1']);
 
     await _press(tester, _button('Discard').at(1));
+    await _press(tester, _button('Cancel').last);
+    expect(find.byType(UnplacedCard), findsNWidgets(3));
+    await _press(tester, _button('Discard').at(1));
+    await _press(tester, _button('Discard').last);
     expect(find.byType(UnplacedCard), findsNWidgets(2));
     await tester.pump(const Duration(milliseconds: 500));
     expect(fake.github.kept[_key], hasLength(2));
@@ -297,6 +348,249 @@ void main() {
     await tester.pumpAndSettle();
     expect(await closes, isTrue);
     expect(fake.github.kept[_key], hasLength(1));
+  });
+
+  testWidgets('a review on its way can’t be sent again, and says it is being sent', (tester) async {
+    final (fake, _) = await _open(tester, kept: _device([_note('a1')]));
+    final gate = fake.github.changeGate = Completer<void>();
+    await _press(tester, _button('Finish review'));
+    await _tap(tester, _button('Submit review'));
+    await _tap(tester, _button('Cancel'));
+    expect(find.text('Sending your review'), findsOneWidget);
+    await _tap(tester, _button('Finish review'));
+    if (_button('Submit review').evaluate().isNotEmpty) {
+      await _tap(tester, _button('Submit review'));
+    }
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(fake.github.reviews, hasLength(1));
+    expect(find.text('Sending your review'), findsNothing);
+  });
+
+  testWidgets('an approval on its way outlives the closed tab', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    final gate = fake.github.changeGate = Completer<void>();
+    await _press(tester, _button('Finish review'));
+    await _press(tester, find.text('Approve'));
+    await _tap(tester, _button('Submit review'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PullFilesTab(workspace: workspace, pull: _pull, headSha: 'abc123'),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Sending your review'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(fake.github.reviews, hasLength(1));
+  });
+
+  testWidgets('a review names the commit whose diff was read', (tester) async {
+    var pushes = 0;
+    final (fake, _) = await _open(
+      tester,
+      kept: _device([_note('a1')]),
+      prepare: (fake) => fake.github.duringFileRead = () {
+        if (pushes++ == 0) _push(fake);
+      },
+    );
+    expect(find.text('final all = maybe;'), findsOneWidget);
+    expect(find.byType(UnplacedCard), findsOneWidget);
+    await _press(tester, _button('Finish review'));
+    await _type(tester, 'My summary.');
+    await _press(tester, _button('Submit review'));
+    expect(fake.github.reviewShas, ['def456']);
+    expect(fake.github.reviews.single.$4, isEmpty);
+  });
+
+  testWidgets('words typed before the account is known are kept under it', (tester) async {
+    final (fake, workspace) = await _open(tester, account: null);
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Pending words.');
+    await _press(tester, _button('Add to review'));
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'Half a tho');
+    expect(find.textContaining('Couldn’t keep your unsent review'), findsOneWidget);
+    fake.github.account = 'ada';
+    fake.github.kept[_key] = {'k1': _note('k1')};
+    await workspace.githubSettingsChanged();
+    await tester.pumpAndSettle();
+    for (final words in ['Pending words.', 'Half a tho', 'Words of k1.']) {
+      expect(find.text(words), findsOneWidget, reason: words);
+    }
+    expect(fake.github.kept[_key], hasLength(3));
+    expect(find.textContaining('Couldn’t keep your unsent review'), findsNothing);
+  });
+
+  test('what couldn’t be written is never kept under the next account', () async {
+    final github = FakeBackend().github;
+    final keeper = ReviewKeeper(github, _pull);
+    await keeper.read();
+    final gate = github.keepGate = Completer<void>();
+    keeper
+      ..put(_note('a1'))
+      ..put(_note('a2'));
+    final writing = keeper.flush();
+    await pumpEventQueue();
+    github.account = 'grace';
+    await keeper.read();
+    gate.complete();
+    await writing;
+    await keeper.flush();
+    expect(github.kept[('grace', _pull)] ?? {}, isEmpty);
+  });
+
+  testWidgets('another send leaves "may already be on GitHub" of the review', (tester) async {
+    final (fake, workspace) = await _open(tester, kept: _device([_note('a1')]));
+    fake.github.writeFailures['reviewPull'] = _offline;
+    await _submit(tester);
+    await _press(tester, _button('Cancel'));
+    await _review(workspace).check();
+    await tester.pumpAndSettle();
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'Single.');
+    await _press(tester, _button('Add single comment'));
+    expect(fake.github.singleComments, hasLength(1));
+    expect(find.textContaining('may already be on GitHub'), findsOneWidget);
+    expect(fake.github.kept[_key], hasLength(2));
+
+    await _submit(tester);
+    expect(find.textContaining('may already be on GitHub'), findsNothing);
+    expect(fake.github.kept[_key], isEmpty);
+  });
+
+  testWidgets('discarding a comment that may have been sent takes its warning along', (
+    tester,
+  ) async {
+    final (fake, _) = await _open(tester);
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Single.');
+    fake.github.writeFailures['lineComment'] = _offline;
+    await _press(tester, _button('Add single comment'));
+    expect(find.textContaining('may already be on GitHub'), findsOneWidget);
+    await _press(tester, _button('Cancel'));
+    await _press(tester, _button('Discard').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('may already be on GitHub'), findsNothing);
+    expect(fake.github.kept[_key], isEmpty);
+  });
+
+  testWidgets('a token saved is taken up even when reading after it fails', (tester) async {
+    final (fake, workspace) = await _open(tester, kept: _device([_note('a1')]));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Expanded(
+                child: PullFilesTab(workspace: workspace, pull: _pull, headSha: 'abc123'),
+              ),
+              Expanded(
+                child: SingleChildScrollView(child: GitHubSettingsSection(workspace: workspace)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    fake.github
+      ..account = 'grace'
+      ..settingsFailure = _refused;
+    await tester.enterText(find.byType(TextField).first, 'ghp_new');
+    await _press(tester, find.textContaining(RegExp('^(Save|Replace) token')).first);
+    expect(find.text('Words of a1.'), findsNothing);
+    expect([
+      for (final notice in workspace.notices.shown.value) notice.words,
+    ], contains('Your unsent review comments are kept on this device for ada.'));
+    expect(fake.github.kept[_key], hasLength(1));
+    // The notices go.
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('changing the token asks when words couldn’t be kept', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    fake.github.keepFails = true;
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Words.');
+    expect(await workspace.reviewsLostOnSwitch(), [_pull]);
+    fake.github.keepFails = false;
+    expect(await workspace.reviewsLostOnSwitch(), isEmpty);
+  });
+
+  testWidgets('closing asks when keeping the words doesn’t answer', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    fake.github.keepGate = Completer<void>();
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Words.');
+    final closes = mayClose(tester.element(find.byType(PullFilesTab)), workspace);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your unsent review of $_pull'), findsOneWidget);
+    await _press(tester, _button('Cancel').last);
+    expect(await closes, isFalse);
+  });
+
+  testWidgets('a push shows the new diff and says so', (tester) async {
+    final (fake, workspace) = await _open(
+      tester,
+      kept: _device([_note('a1'), _note('b1', line: 12, code: 'final grid = days * 24;')]),
+    );
+    _push(fake);
+    await _show(tester, workspace, head: 'def456');
+    expect(find.text('New commits were pushed. This is the new diff.'), findsOneWidget);
+    expect(find.text('final all = maybe;'), findsOneWidget);
+    expect(find.byType(UnplacedCard), findsWidgets);
+    expect(find.text('Words of a1.'), findsOneWidget);
+    expect(find.text('Words of b1.'), findsOneWidget);
+    await _press(tester, _button('Finish review'));
+    await _type(tester, 'My summary.');
+    await _press(tester, _button('Submit review'));
+    expect(fake.github.reviewShas, ['def456']);
+  });
+
+  testWidgets('a push leaves the diff to who is typing until they ask', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Half a tho');
+    _push(fake);
+    await _show(tester, workspace, head: 'def456');
+    expect(find.text('final all = true;'), findsOneWidget);
+    expect(find.text('Half a tho'), findsOneWidget);
+    expect(find.byType(ComposerCard), findsOneWidget);
+    await _press(tester, _button('Show new diff'));
+    expect(find.text('final all = maybe;'), findsOneWidget);
+    expect(find.byType(ComposerCard), findsNothing);
+    expect(find.byType(UnplacedCard), findsOneWidget);
+    expect(find.text('Half a tho'), findsOneWidget);
+    expect(fake.github.kept[_key]!.values.single.body, 'Half a tho');
+  });
+
+  testWidgets('an approval names the diff on screen when a push comes meanwhile', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    await _press(tester, _button('Finish review'));
+    await _press(tester, find.text('Approve'));
+    _push(fake);
+    await _show(tester, workspace, head: 'def456');
+    await _press(tester, _button('Submit review'));
+    expect(fake.github.reviewShas, ['abc123']);
+    expect(_button('Show new diff'), findsOneWidget);
+  });
+
+  testWidgets('a comment on a repeated line stays only among the same lines', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'On the grid.');
+    await _press(tester, _button('Add to review'));
+    expect(find.byType(PendingCard), findsOneWidget);
+    // Line 12 reads as before; line 11 over it doesn't.
+    _push(fake);
+    await _show(tester, workspace, head: 'def456');
+    expect(find.byType(PendingCard), findsNothing);
+    expect(find.byType(UnplacedCard), findsOneWidget);
   });
 
   test('a comment stands only on lines that read as they did', () {

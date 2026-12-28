@@ -20,7 +20,7 @@ Future<bool> mayClose(BuildContext context, Workspace workspace) async {
   await null;
   if (answers) await _saves(workspace);
   final pages = workspace.pages.unsaved.now;
-  final reviews = await workspace.keepReviews().timeout(_saveTime, onTimeout: () => const []);
+  final reviews = await workspace.keepReviews(_saveTime);
   if (pages.isEmpty && reviews.isEmpty) return true;
   if (!context.mounted) return false;
   final unsaved = [

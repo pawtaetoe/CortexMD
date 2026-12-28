@@ -126,7 +126,8 @@ pub struct PullCommit {
 }
 
 // Written for a review and not sent: `kind` is the window's own name for it, `code` the lines
-// it was written on, `reply_to` the comment a reply answers.
+// it was written on, `around` those with the lines next to them, `reply_to` the comment a reply
+// answers.
 #[derive(Clone, Deserialize)]
 pub struct ReviewNote {
     pub id: String,
@@ -136,6 +137,7 @@ pub struct ReviewNote {
     pub from_line: i64,
     pub to_line: i64,
     pub code: String,
+    pub around: String,
     pub reply_to: Option<i64>,
     pub body: String,
 }
@@ -156,6 +158,7 @@ fn kept_note(note: ReviewNote) -> app_core::review_notes::ReviewNote {
         from_line: note.from_line,
         to_line: note.to_line,
         code: note.code,
+        around: note.around,
         reply_to: note.reply_to,
         body: note.body,
     }

@@ -67,7 +67,13 @@ class FakeGitHub implements GitHubCalls {
       GitHubSettings(token: token, repos: _mirrored, localRepos: repos, agentRepos: agentRepos);
 
   @override
-  Future<GitHubSettings> settings() async => _settings;
+  Future<GitHubSettings> settings() async {
+    if (settingsFailure case final failure?) throw failure;
+    return _settings;
+  }
+
+  // Set to refuse reading the settings.
+  BridgeError? settingsFailure;
 
   @override
   Future<GitHubSettings> setToken(String token) async {
@@ -605,6 +611,23 @@ class FakeGitHub implements GitHubCalls {
   );
   final liveReads = <String>[];
 
+  // A push: the newest commit is `sha` now.
+  void moveHead(String sha) {
+    final was = defaultLive;
+    defaultLive = PullLive(
+      headSha: sha,
+      headRepo: was.headRepo,
+      mergeable: was.mergeable,
+      mergeableState: was.mergeableState,
+      mergeMethods: was.mergeMethods,
+      canDeleteBranch: was.canDeleteBranch,
+      mergeTitle: was.mergeTitle,
+      mergeMessage: was.mergeMessage,
+      squashTitle: was.squashTitle,
+      squashMessage: was.squashMessage,
+    );
+  }
+
   @override
   Future<PullLive> pullLive(String pull) async {
     _live();
@@ -900,8 +923,13 @@ class FakeGitHub implements GitHubCalls {
   Future<List<DiffFile>> pullFiles(String pull) async {
     _live();
     pullFileReads.add(pull);
-    return pullFileList;
+    final read = pullFileList;
+    duringFileRead?.call();
+    return read;
   }
+
+  // Runs as the files are read, such as a push.
+  void Function()? duringFileRead;
 
   @override
   Future<List<LineComment>> lineComments(String pull) async {
@@ -935,6 +963,8 @@ class FakeGitHub implements GitHubCalls {
   String? account = 'ada';
   // Set to refuse keeping notes, as on a full disk.
   var keepFails = false;
+  // Set to hold keeping notes back until it completes.
+  Completer<void>? keepGate;
 
   @override
   Future<KeptReview> reviewNotes(String pull) async =>
@@ -942,6 +972,7 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<void> keepReviewNote(String account, String pull, ReviewNote note) async {
+    await keepGate?.future;
     if (keepFails || account != this.account) {
       throw const BridgeError(code: 'INTERNAL', message: 'The disk is full.');
     }

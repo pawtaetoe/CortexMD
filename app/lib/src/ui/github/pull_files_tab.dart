@@ -25,14 +25,9 @@ class PullFilesTab extends StatelessWidget {
   // The head the diff is read at, which a single comment is made on.
   final String headSha;
 
-  // A new head is a new diff, unless words wait on the old one: the workspace gives that back.
   @override
-  Widget build(BuildContext context) => _FilesBody(
-    key: ValueKey('$pull@$headSha'),
-    workspace: workspace,
-    pull: pull,
-    headSha: headSha,
-  );
+  Widget build(BuildContext context) =>
+      _FilesBody(key: ValueKey(pull), workspace: workspace, pull: pull, headSha: headSha);
 }
 
 class _FilesBody extends StatefulWidget {
@@ -53,7 +48,13 @@ class _FilesBodyState extends State<_FilesBody> {
   void initState() {
     super.initState();
     _review = widget.workspace.reviewOf(widget.pull, widget.headSha);
-    if (_review.files.value == null) _review.load();
+    _review.headIs(widget.headSha);
+  }
+
+  @override
+  void didUpdateWidget(_FilesBody old) {
+    super.didUpdateWidget(old);
+    if (old.headSha != widget.headSha) _review.headIs(widget.headSha);
   }
 
   @override

@@ -12102,7 +12102,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ReviewNote dco_decode_review_note(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9) throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10) throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ReviewNote(
       id: dco_decode_String(arr[0]),
       kind: dco_decode_String(arr[1]),
@@ -12111,8 +12111,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fromLine: dco_decode_i_64(arr[4]),
       toLine: dco_decode_i_64(arr[5]),
       code: dco_decode_String(arr[6]),
-      replyTo: dco_decode_opt_box_autoadd_i_64(arr[7]),
-      body: dco_decode_String(arr[8]),
+      around: dco_decode_String(arr[7]),
+      replyTo: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      body: dco_decode_String(arr[9]),
     );
   }
 
@@ -16041,6 +16042,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fromLine = sse_decode_i_64(deserializer);
     var var_toLine = sse_decode_i_64(deserializer);
     var var_code = sse_decode_String(deserializer);
+    var var_around = sse_decode_String(deserializer);
     var var_replyTo = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_body = sse_decode_String(deserializer);
     return ReviewNote(
@@ -16051,6 +16053,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fromLine: var_fromLine,
       toLine: var_toLine,
       code: var_code,
+      around: var_around,
       replyTo: var_replyTo,
       body: var_body,
     );
@@ -19212,6 +19215,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.fromLine, serializer);
     sse_encode_i_64(self.toLine, serializer);
     sse_encode_String(self.code, serializer);
+    sse_encode_String(self.around, serializer);
     sse_encode_opt_box_autoadd_i_64(self.replyTo, serializer);
     sse_encode_String(self.body, serializer);
   }

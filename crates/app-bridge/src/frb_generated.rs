@@ -18904,6 +18904,7 @@ impl SseDecode for crate::api::github_pulls::ReviewNote {
         let mut var_fromLine = <i64>::sse_decode(deserializer);
         let mut var_toLine = <i64>::sse_decode(deserializer);
         let mut var_code = <String>::sse_decode(deserializer);
+        let mut var_around = <String>::sse_decode(deserializer);
         let mut var_replyTo = <Option<i64>>::sse_decode(deserializer);
         let mut var_body = <String>::sse_decode(deserializer);
         return crate::api::github_pulls::ReviewNote {
@@ -18914,6 +18915,7 @@ impl SseDecode for crate::api::github_pulls::ReviewNote {
             from_line: var_fromLine,
             to_line: var_toLine,
             code: var_code,
+            around: var_around,
             reply_to: var_replyTo,
             body: var_body,
         };
@@ -23553,6 +23555,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::github_pulls::ReviewNote {
             self.from_line.into_into_dart().into_dart(),
             self.to_line.into_into_dart().into_dart(),
             self.code.into_into_dart().into_dart(),
+            self.around.into_into_dart().into_dart(),
             self.reply_to.into_into_dart().into_dart(),
             self.body.into_into_dart().into_dart(),
         ]
@@ -27120,6 +27123,7 @@ impl SseEncode for crate::api::github_pulls::ReviewNote {
         <i64>::sse_encode(self.from_line, serializer);
         <i64>::sse_encode(self.to_line, serializer);
         <String>::sse_encode(self.code, serializer);
+        <String>::sse_encode(self.around, serializer);
         <Option<i64>>::sse_encode(self.reply_to, serializer);
         <String>::sse_encode(self.body, serializer);
     }

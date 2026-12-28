@@ -29,7 +29,12 @@ class ReviewBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([review.files, review.pending, review.offline]),
+      listenable: Listenable.merge([
+        review.files,
+        review.pending,
+        review.offline,
+        review.finishing,
+      ]),
       builder: (context, _) {
         final files = review.files.value ?? const <DiffFile>[];
         final waiting = review.pending.value.length;
@@ -42,6 +47,7 @@ class ReviewBar extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _KeptLine(review: review),
+            _NewCommitsLine(workspace: workspace, review: review),
             Text(
               '${files.length} ${files.length == 1 ? 'file' : 'files'} changed, '
               '+$added −$removed',
@@ -58,8 +64,17 @@ class ReviewBar extends StatelessWidget {
               workspace: workspace,
               repo: issueRepo(review.pull),
               tone: ButtonTone.primary,
+              busy: review.finishing.value,
               onPressed: offline ? null : () => _finish(context),
             ),
+            if (review.finishing.value)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  'Sending your review',
+                  style: TextStyle(fontSize: Font.ui, color: palette.muted),
+                ),
+              ),
             if (offline) ReviewOffline(review: review),
           ],
         );
@@ -67,8 +82,59 @@ class ReviewBar extends StatelessWidget {
     );
   }
 
-  void _finish(BuildContext context) =>
-      showPanel<void>(context, (context) => _FinishPanel(workspace: workspace, review: review));
+  Future<void> _finish(BuildContext context) async {
+    review.finishOpen = true;
+    try {
+      await showPanel<void>(
+        context,
+        (context) => _FinishPanel(workspace: workspace, review: review),
+      );
+    } finally {
+      review.finishOpen = false;
+    }
+  }
+}
+
+// Says that the diff is older than the pull request, with a way to the new one, or that it is
+// the new one; nothing otherwise.
+class _NewCommitsLine extends StatelessWidget {
+  const _NewCommitsLine({required this.workspace, required this.review});
+
+  final Workspace workspace;
+  final ReviewState review;
+
+  Future<void> _show() async {
+    final failure = await review.load();
+    if (failure != null) workspace.notices.error('Couldn’t read the new diff. $failure');
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: review.newCommits,
+    builder: (context, now, _) {
+      if (now == NewCommits.none) return const SizedBox.shrink();
+      final waiting = now == NewCommits.waiting;
+      return SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          spacing: Space.md,
+          runSpacing: Space.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'New commits were pushed. '
+                '${waiting ? 'This is still the old diff.' : 'This is the new diff.'}',
+                style: TextStyle(fontSize: Font.ui, color: Palette.of(context).text),
+              ),
+            ),
+            if (waiting) LabelButton('Show new diff', onPressed: _show),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 const _maybeSent = 'This may already be on GitHub. Check there before you send it again.';
@@ -163,7 +229,6 @@ class _FinishPanelState extends State<_FinishPanel> {
   late final _body = TextEditingController(text: widget.review.summary.words);
   var _event = _events.first;
   String? _failure;
-  var _busy = false;
 
   @override
   void initState() {
@@ -178,10 +243,8 @@ class _FinishPanelState extends State<_FinishPanel> {
   }
 
   Future<void> _send() async {
-    setState(() {
-      _busy = true;
-      _failure = null;
-    });
+    if (widget.review.finishing.value) return;
+    setState(() => _failure = null);
     final failure = await widget.review.finish(_event);
     if (!mounted || !panelOpen(context)) {
       if (failure != null) {
@@ -192,10 +255,7 @@ class _FinishPanelState extends State<_FinishPanel> {
     if (failure == null) {
       closePanel<void>(context);
     } else {
-      setState(() {
-        _busy = false;
-        _failure = failure;
-      });
+      setState(() => _failure = failure);
     }
   }
 
@@ -231,7 +291,13 @@ class _FinishPanelState extends State<_FinishPanel> {
             ),
             const SizedBox(height: Space.sm),
             ListenableBuilder(
-              listenable: Listenable.merge([review.pending, review.offline, review.unsure, _body]),
+              listenable: Listenable.merge([
+                review.pending,
+                review.offline,
+                review.unsure,
+                review.finishing,
+                _body,
+              ]),
               builder: (context, _) {
                 final waiting = review.pending.value.length;
                 // GitHub wants words with a comment or a request for changes, unless line
@@ -265,7 +331,7 @@ class _FinishPanelState extends State<_FinishPanel> {
                         workspace: widget.workspace,
                         repo: issueRepo(review.pull),
                         tone: ButtonTone.primary,
-                        busy: _busy,
+                        busy: review.finishing.value,
                         onPressed: needsWords || offline ? null : _send,
                       ),
                     ),

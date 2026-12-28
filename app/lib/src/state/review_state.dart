@@ -19,12 +19,18 @@ const needsConnection = 'Needs a connection';
 
 const _noSpan = LineSpan('', '', 0, 0);
 
+// How often a diff is read while pushes keep coming in between.
+const _headTries = 3;
+
 // A comment, reply or summary being written, kept while its box is out of sight.
 class CommentDraft {
-  CommentDraft([this._onWords, String? id, this._words = '']) : id = id ?? newNoteId();
+  CommentDraft([this._onWords, String? id, this._words = '', this.span = _noSpan])
+    : id = id ?? newNoteId();
 
   // The note it is kept as.
   final String id;
+  // For a reply, the line its thread is on.
+  final LineSpan span;
   final void Function(CommentDraft draft)? _onWords;
   String _words;
   // Whether it is on its way to GitHub, and why it last didn't get there.
@@ -42,6 +48,18 @@ class CommentDraft {
   bool get hasWords => words.trim().isNotEmpty;
 }
 
+// What a push after the diff was read means for it.
+enum NewCommits {
+  none,
+  // The diff on screen is the one before the push, left to who is writing on it.
+  waiting,
+  // The diff on screen took the place of an older one.
+  shown,
+}
+
+// The review itself, among what a `noteSending` note says was on its way; else a draft's id.
+const _wholeReview = 'review';
+
 class ReviewState {
   ReviewState({
     required this.github,
@@ -56,10 +74,15 @@ class ReviewState {
   // Sync's reach: offline there is offline here.
   final ValueListenable<SyncView?> sync;
   final String pull;
-  // The head the diff is read at, which comments are made on.
+  // The head the diff on screen was read at, which everything sent names.
   String headSha;
+  final newCommits = ValueNotifier(NewCommits.none);
   // How many views show it.
   var views = 0;
+  // Whether Finish review is open, so the diff under it stays.
+  var finishOpen = false;
+  // Whether the review is on its way to GitHub.
+  final finishing = ValueNotifier(false);
 
   // Null while it reads.
   final files = ValueNotifier<List<DiffFile>?>(null);
@@ -92,8 +115,12 @@ class ReviewState {
   final unsure = ValueNotifier(false);
   // Notes read from the device that have no place on screen yet.
   var _held = <ReviewNote>[];
-  var _sendings = <String>[];
+  // The sends GitHub hasn't answered, by their note's id, with what was sent.
+  final _sendings = <String, String>{};
+  // Those of them that ended.
+  final _unanswered = <String>{};
   Future<void>? _restoring;
+  Future<String?>? _loading;
 
   // What changes the rows among the lines; the line numbers' selection doesn't.
   late final Listenable notes = Listenable.merge([comments, pending, unplaced, composer]);
@@ -113,6 +140,17 @@ class ReviewState {
       summary.hasWords ||
       replies.values.any((each) => each.hasWords);
 
+  // Whether it must outlive its views.
+  bool get inUse => holdsWords || finishing.value;
+
+  // Whether the diff has to stay as it is: someone is writing on it or about to send.
+  bool get _writing =>
+      finishOpen ||
+      finishing.value ||
+      views > 1 ||
+      draft.hasWords ||
+      replies.values.any((each) => each.hasWords);
+
   // A write still on its way may finish after this, so the notifiers are left to be collected.
   void dispose() {
     sync.removeListener(_reach);
@@ -126,23 +164,70 @@ class ReviewState {
     _reach();
   }
 
-  // Reads the diff and the comments on it; again for Refresh and Try again.
-  Future<void> load() async {
-    final again = failure.value != null;
+  // The page read the pull request's head as `sha`: a newer diff takes this one's place at once,
+  // or when asked for while someone is writing.
+  Future<void> headIs(String sha) async {
+    await _loading;
+    if (files.value == null) {
+      await load();
+    } else if (sha == headSha) {
+      if (newCommits.value == NewCommits.waiting) newCommits.value = NewCommits.none;
+    } else if (_writing) {
+      newCommits.value = NewCommits.waiting;
+    } else {
+      await load(asked: false);
+    }
+  }
+
+  // Reads the diff and the comments on it, and again for a newer one; the failure in words, or
+  // null. Unless `asked` for, it leaves the diff to who began writing meanwhile.
+  Future<String?> load({bool asked = true}) =>
+      _loading ??= _load(asked).whenComplete(() => _loading = null);
+
+  Future<String?> _load(bool asked) async {
     failure.value = null;
     await (_restoring ??= _restore());
+    final shown = files.value != null;
     try {
-      // The head may have moved since the tab opened.
-      if (again) headSha = (await github.pullLive(pull)).headSha;
-      final read = await Future.wait([github.pullFiles(pull), github.lineComments(pull)]);
-      files.value = read[0] as List<DiffFile>;
-      comments.value = read[1] as List<LineComment>;
+      final (sha, changed, made) = await _readDiff();
+      if (shown && !asked && _writing) {
+        newCommits.value = NewCommits.waiting;
+        return null;
+      }
+      if (shown) newCommits.value = sha == headSha ? NewCommits.none : NewCommits.shown;
+      headSha = sha;
+      files.value = changed;
+      comments.value = made;
       _place();
       _reached(null);
+      return null;
     } on Object catch (error) {
-      failure.value = failureWords(error);
+      final words = failureWords(error);
+      // The diff on screen stays, with the way to the newer one.
+      if (shown) {
+        newCommits.value = NewCommits.waiting;
+      } else {
+        failure.value = words;
+      }
       _reached(error);
+      return words;
     }
+  }
+
+  // The diff with its head, read again when a push came in between, as GitHub answers with the
+  // newest diff whichever head was read before.
+  Future<(String, List<DiffFile>, List<LineComment>)> _readDiff() async {
+    var head = headSha;
+    for (var tries = 0; tries < _headTries; tries++) {
+      final read = await Future.wait([github.pullFiles(pull), github.lineComments(pull)]);
+      final now = (await github.pullLive(pull)).headSha;
+      if (now == head) return (head, read[0] as List<DiffFile>, read[1] as List<LineComment>);
+      head = now;
+    }
+    throw const BridgeError(
+      code: 'CONFLICT',
+      message: 'New commits keep coming in. Try again in a moment.',
+    );
   }
 
   // Reads what was kept on this device; without it the review works as a new one.
@@ -156,36 +241,54 @@ class ReviewState {
 
   void _take(List<ReviewNote> kept) {
     _held = [...kept.where((note) => note.kind != noteSending)];
-    _sendings = [
-      for (final note in kept)
-        if (note.kind == noteSending) note.id,
-    ];
     returned.value = {for (final note in _held) note.id: note.kind};
-    // With nothing left to send again, how the send ended no longer matters.
-    if (_held.isEmpty) {
-      _sendings
-        ..forEach(keeper.drop)
-        ..clear();
+    for (final note in kept.where((note) => note.kind == noteSending)) {
+      _sendings[note.id] = note.body;
+      _unanswered.add(note.id);
     }
-    unsure.value = _sendings.isNotEmpty;
+    // With nothing left to send again, how the send ended no longer matters.
+    if (_held.isEmpty && !holdsWords) _settle((_) => true);
+    unsure.value = _unanswered.isNotEmpty;
   }
 
-  // The GitHub token changed: another account's words, or none, take the place of these.
-  Future<void> accountChanged() async {
+  // The sends of what `settled` names no longer matter.
+  void _settle(bool Function(String what) settled) {
+    final ids = [
+      for (final MapEntry(key: id, value: what) in _sendings.entries)
+        if (settled(what)) id,
+    ];
+    for (final id in ids) {
+      _sendings.remove(id);
+      _unanswered.remove(id);
+      keeper.drop(id);
+    }
+    unsure.value = _unanswered.isNotEmpty;
+  }
+
+  // The GitHub token changed: another account's words, or none, take the place of these. Words
+  // written before the account was known stay, and are kept under it. The account whose words
+  // left the screen, if any.
+  Future<String?> accountChanged() async {
     final before = keeper.account;
-    final List<ReviewNote> kept;
+    var kept = const <ReviewNote>[];
     try {
       kept = await keeper.read();
     } on Object {
-      return;
+      // Whose words these are now can't be told, so they aren't left to be sent.
+      keeper.forgetAccount();
     }
-    if (keeper.account == before) return;
-    _clear();
+    if (keeper.account == before) return null;
+    final left = before != null && holdsWords ? before : null;
+    if (before != null) _clear();
     _take(kept);
     if (files.value != null) _place();
+    if (before == null) await keeper.flush();
+    return left;
   }
 
   void _clear() {
+    _sendings.clear();
+    _unanswered.clear();
     pending.value = const [];
     unplaced.value = const [];
     replies.clear();
@@ -200,24 +303,31 @@ class ReviewState {
   }
 
   // Sets each note where it belongs in the diff now shown. A comment stays on its line only
-  // while that line still reads as it did.
+  // while that line and those next to it still read as they did.
   void _place({LineSpan? closed}) {
     final now = files.value;
     if (now == null) return;
-    bool stands(PendingComment each) => codeAt(now, each.span) == each.code;
+    bool stands(PendingComment each) => aroundAt(now, each.span) == each.around;
     final all = [...pending.value];
     final lost = [...unplaced.value];
     final roots = {for (final comment in comments.value) comment.id};
 
-    if (composer.value case final span? when codeAt(now, span) != _composerCode) {
-      if (draft.hasWords) lost.add(PendingComment(draft.id, span, draft.words, _composerCode));
+    if (composer.value case final span? when aroundAt(now, span) != _composerAround) {
+      if (draft.hasWords) {
+        lost.add(PendingComment(draft.id, span, draft.words, _composerCode, _composerAround));
+      }
       draft = CommentDraft(_keepTyping);
       composer.value = null;
+    }
+    // The comment a reply answers was deleted.
+    for (final to in [...replies.keys.where((to) => !roots.contains(to))]) {
+      final open = replies.remove(to)!;
+      if (open.hasWords) lost.add(PendingComment(open.id, open.span, open.words));
     }
     final later = <ReviewNote>[];
     for (final note in _held) {
       final span = LineSpan(note.path, note.side, note.fromLine, note.toLine);
-      final comment = PendingComment(note.id, span, note.body, note.code);
+      final comment = PendingComment(note.id, span, note.body, note.code, note.around);
       switch (note.kind) {
         case notePending:
           all.add(comment);
@@ -226,6 +336,7 @@ class ReviewState {
         case noteTyping when composer.value == null && !draft.hasWords && span != closed:
           draft = CommentDraft(_keepTyping, note.id, note.body);
           _composerCode = note.code;
+          _composerAround = note.around;
           composer.value = span;
         case noteReply when !roots.contains(note.replyTo):
           lost.add(comment);
@@ -248,11 +359,20 @@ class ReviewState {
   // calls back on.
   Future<void> check() => _write(() async => comments.value = await github.lineComments(pull));
 
-  // The lines `composer` covers, as they read when it opened.
+  // The lines `composer` covers, and those with the ones next to them, as they read when it
+  // opened.
   var _composerCode = '';
+  var _composerAround = '';
 
-  void _keep(String id, String kind, LineSpan span, String body, {String code = '', int? to}) =>
-      body.trim().isEmpty
+  void _keep(
+    String id,
+    String kind,
+    LineSpan span,
+    String body, {
+    String code = '',
+    String around = '',
+    int? to,
+  }) => body.trim().isEmpty
       ? _drop(id)
       : keeper.put(
           ReviewNote(
@@ -263,31 +383,40 @@ class ReviewState {
             fromLine: span.from,
             toLine: span.to,
             code: code,
+            around: around,
             replyTo: to,
             body: body,
           ),
         );
 
+  // Sent or discarded: so are the sends of it that weren't answered.
   void _drop(String id) {
     keeper.drop(id);
     returned.value = {...returned.value}..remove(id);
+    _settle((what) => what == id);
   }
 
-  void _keepTyping(CommentDraft each) =>
-      _keep(each.id, noteTyping, composer.value ?? _noSpan, each.words, code: _composerCode);
+  void _keepTyping(CommentDraft each) => _keep(
+    each.id,
+    noteTyping,
+    composer.value ?? _noSpan,
+    each.words,
+    code: _composerCode,
+    around: _composerAround,
+  );
 
   void _keepSummary(CommentDraft each) => _keep(each.id, noteSummary, _noSpan, each.words);
 
-  CommentDraft _replyDraft(int to, [String? id, String words = '']) => CommentDraft(
-    (each) {
-      final root = comments.value.where((comment) => comment.id == to).firstOrNull;
-      final line = root?.line ?? 0;
-      final span = root == null ? _noSpan : LineSpan(root.path, root.side, line, line);
-      _keep(each.id, noteReply, span, each.words, to: to);
-    },
-    id,
-    words,
-  );
+  CommentDraft _replyDraft(int to, [String? id, String words = '']) {
+    final root = comments.value.where((comment) => comment.id == to).firstOrNull;
+    final line = root?.line ?? 0;
+    return CommentDraft(
+      (each) => _keep(each.id, noteReply, each.span, each.words, to: to),
+      id,
+      words,
+      root == null ? _noSpan : LineSpan(root.path, root.side, line, line),
+    );
+  }
 
   void beginReply(int to) => replies[to] = _replyDraft(to);
 
@@ -300,7 +429,9 @@ class ReviewState {
     if (span != composer.value) {
       _drop(draft.id);
       draft = CommentDraft(_keepTyping);
-      _composerCode = codeAt(files.value ?? const [], span) ?? '';
+      final shown = files.value ?? const <DiffFile>[];
+      _composerCode = codeAt(shown, span) ?? '';
+      _composerAround = aroundAt(shown, span) ?? '';
     }
     composer.value = span;
   }
@@ -320,14 +451,29 @@ class ReviewState {
   // The open box's words wait for the review, kept as the same note.
   void addToReview() {
     final span = composer.value;
-    if (span == null || !draft.hasWords) return;
-    final added = PendingComment(draft.id, span, draft.words.trim(), _composerCode);
+    // On its way already, it would go out a second time with the review.
+    if (span == null || !draft.hasWords || draft.sending.value) return;
+    final added = PendingComment(
+      draft.id,
+      span,
+      draft.words.trim(),
+      _composerCode,
+      _composerAround,
+    );
     pending.value = [...pending.value, added];
-    _keep(added.id, notePending, span, added.body, code: added.code);
+    _keep(added.id, notePending, span, added.body, code: added.code, around: added.around);
     _closeComposer();
   }
 
   void removePending(String id) {
+    _takeOff(id);
+    if (pending.value.isEmpty && unplaced.value.isEmpty && !summary.hasWords) {
+      _settle((what) => what == _wholeReview);
+    }
+  }
+
+  // Takes a comment off the screen and the device.
+  void _takeOff(String id) {
     _drop(id);
     pending.value = [...pending.value.where((each) => each.id != id)];
     unplaced.value = [...unplaced.value.where((each) => each.id != id)];
@@ -339,10 +485,9 @@ class ReviewState {
       for (final each in [...pending.value, ...unplaced.value]) each.id,
       for (final each in [draft, summary, ...replies.values]) each.id,
       for (final note in _held) note.id,
-      ..._sendings,
+      ..._sendings.keys,
     ];
     ids.forEach(keeper.drop);
-    _sendings = [];
     _clear();
     keeper.flush();
   }
@@ -362,19 +507,26 @@ class ReviewState {
     }
   }
 
-  // Sends to GitHub, with a note of it on the device until GitHub answers. `accepted` runs as
-  // soon as it has, and what it drops is gone from the device before anything else is asked.
-  Future<String?> _send<T>(Future<T> Function() send, void Function(T made) accepted) async {
+  // Sends `what` to GitHub, with a note of it on the device until GitHub answers. `accepted` runs
+  // as soon as it has, and what it drops is gone from the device before anything else is asked.
+  Future<String?> _send<T>(
+    String what,
+    Future<T> Function() send,
+    void Function(T made) accepted,
+  ) async {
     final id = newNoteId();
-    _sendings.add(id);
-    _keep(id, noteSending, _noSpan, noteSending);
+    _sendings[id] = what;
+    _keep(id, noteSending, _noSpan, what);
     await keeper.flush();
     return _write(() async {
       final T made;
       try {
         made = await send();
       } on Object catch (error) {
+        // Gone when it was discarded, or the account changed, meanwhile.
+        if (!_sendings.containsKey(id)) rethrow;
         if (_mayHaveArrived(error)) {
+          _unanswered.add(id);
           unsure.value = true;
         } else {
           _sendings.remove(id);
@@ -384,10 +536,7 @@ class ReviewState {
         rethrow;
       }
       accepted(made);
-      _sendings
-        ..forEach(keeper.drop)
-        ..clear();
-      unsure.value = false;
+      _settle((each) => each == what);
       await keeper.flush();
     });
   }
@@ -405,9 +554,11 @@ class ReviewState {
     if (!draft.hasWords || draft.sending.value) return;
     draft.failure.value = null;
     draft.sending.value = true;
-    draft.failure.value = await _send(() => post(draft.words.trim()), (made) {
-      _drop(draft.id);
+    final body = draft.words.trim();
+    draft.failure.value = await _send(draft.id, () => post(body), (made) {
       close();
+      // Set apart by a newer diff meanwhile.
+      _takeOff(draft.id);
       comments.value = [...comments.value, made];
     });
     draft.sending.value = false;
@@ -415,9 +566,9 @@ class ReviewState {
 
   // "Add single comment": the open box's words, posted now.
   Future<void> addSingle() async {
-    final (span, sent) = (composer.value, draft);
+    final (span, sent, sha) = (composer.value, draft, headSha);
     if (span == null) return;
-    await _post(sent, (body) => github.lineComment(pull, headSha, span.commentOf(body)), () {
+    await _post(sent, (body) => github.lineComment(pull, sha, span.commentOf(body)), () {
       if (draft == sent) _closeComposer();
     });
   }
@@ -432,26 +583,33 @@ class ReviewState {
   }
 
   // Finish review: one review with the summary and every pending comment. `event` is COMMENT,
-  // APPROVE or REQUEST_CHANGES.
+  // APPROVE or REQUEST_CHANGES. While one is on its way no other goes out.
   Future<String?> finish(String event) async {
-    final (sent, words, body) = (pending.value, summary, summary.words);
-    final failed = await _send(
-      () => github.reviewPull(pull, headSha, event, body.trim(), [
-        for (final each in sent) each.span.commentOf(each.body),
-      ]),
-      (_) {
-        for (final each in sent) {
-          _drop(each.id);
-        }
-        pending.value = [...pending.value.where((each) => !sent.contains(each))];
-        if (words.words == body) {
-          _drop(words.id);
-          summary = CommentDraft(_keepSummary);
-        }
-        _place();
-      },
-    );
-    if (failed == null) await check();
-    return failed;
+    if (finishing.value) return 'Your review is still being sent.';
+    finishing.value = true;
+    final (sent, words, body, sha) = (pending.value, summary, summary.words, headSha);
+    try {
+      final failed = await _send(
+        _wholeReview,
+        () => github.reviewPull(pull, sha, event, body.trim(), [
+          for (final each in sent) each.span.commentOf(each.body),
+        ]),
+        (_) {
+          for (final each in sent) {
+            _takeOff(each.id);
+          }
+          if (summary == words && words.words == body) {
+            _drop(words.id);
+            summary = CommentDraft(_keepSummary);
+          }
+          if (newCommits.value == NewCommits.shown) newCommits.value = NewCommits.none;
+          _place();
+        },
+      );
+      if (failed == null) await check();
+      return failed;
+    } finally {
+      finishing.value = false;
+    }
   }
 }

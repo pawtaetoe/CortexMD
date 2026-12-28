@@ -71,14 +71,22 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
   }
 
   // Runs a change of `part` and says what it answers was done.
-  Future<void> _run(_Part part, Future<String> Function() change) async {
+  Future<void> _run(
+    _Part part,
+    Future<String> Function() change, {
+    bool removesAccount = false,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
     _tell(part, null);
     try {
-      widget.workspace.notices.say(await change());
-      await reload();
-      await widget.workspace.githubSettingsChanged();
+      try {
+        widget.workspace.notices.say(await change());
+        await reload();
+      } finally {
+        // Whatever failed, the account may be another one now.
+        await widget.workspace.githubSettingsChanged(removed: removesAccount);
+      }
     } on Object catch (error) {
       _tell(part, failureWords(error));
     } finally {
@@ -102,12 +110,27 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     });
   }
 
-  Future<void> _saveToken() => _save(_Part.token, _token, (token) async {
-    final settings = await _backend.github.setToken(token);
-    return settings.repos.isEmpty
-        ? 'GitHub token saved. Link a repository next.'
-        : 'GitHub token saved. Bringing in issues.';
-  });
+  Future<void> _saveToken() async {
+    final lost = await widget.workspace.reviewsLostOnSwitch();
+    if (!mounted) return;
+    if (lost.isNotEmpty) {
+      final sure = await confirm(
+        context,
+        title: 'Save this token?',
+        body:
+            'Your unsent review of ${lost.join(', ')} couldn’t be kept on this device. If the '
+            'token is another account’s, what you typed there is lost.',
+        action: 'Save token',
+      );
+      if (!sure || !mounted) return;
+    }
+    await _save(_Part.token, _token, (token) async {
+      final settings = await _backend.github.setToken(token);
+      return settings.repos.isEmpty
+          ? 'GitHub token saved. Link a repository next.'
+          : 'GitHub token saved. Bringing in issues.';
+    });
+  }
 
   Future<void> _removeToken() async {
     final sure = await confirm(
@@ -115,14 +138,15 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
       title: 'Remove the GitHub token?',
       body:
           'Issues stop refreshing and edits wait until a token is added again. The issues '
-          'already brought in stay.',
+          'already brought in stay. Review comments you haven’t sent are deleted from this '
+          'device.',
       action: 'Remove token',
     );
     if (!sure || !mounted) return;
     await _run(_Part.token, () async {
       await _backend.github.removeToken();
       return 'GitHub token removed.';
-    });
+    }, removesAccount: true);
   }
 
   Future<void> _saveAdminToken() => _save(_Part.admin, _adminToken, (token) async {

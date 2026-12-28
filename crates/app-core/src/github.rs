@@ -184,8 +184,8 @@ impl GitHubWork {
     pub fn launch(self: &Arc<Self>) {
         let notes = Arc::clone(&self.review_notes);
         self.runtime.spawn_blocking(move || {
-            if let Err(error) = notes.sweep(std::time::SystemTime::now()) {
-                eprintln!("Couldn't clear out old review comments: {error}");
+            if let Err(error) = notes.clear_half_written() {
+                eprintln!("Couldn't clear out half-written review comments: {error}");
             }
         });
         let work = Arc::clone(self);
@@ -1156,7 +1156,7 @@ mod tests {
         assert!(folder.join("ada/a1.v1.json").exists());
 
         setup.work.remove_token().await.unwrap();
-        assert!(!folder.exists());
+        assert!(!folder.join("ada").exists());
         assert_eq!(setup.work.account(), None);
     }
 

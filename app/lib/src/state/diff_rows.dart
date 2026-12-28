@@ -49,26 +49,43 @@ class LineSpan {
 
 // The lines `span` covers, or null when the diff doesn't show them all.
 String? codeAt(List<DiffFile> files, LineSpan span) {
-  final lines = [
-    for (final file in files)
-      if (file.path == span.path)
-        for (final hunk in file.hunks)
-          for (final line in hunk.lines)
-            if ((span.side == sideLeft ? line.old : line.new_) case final number?
-                when number >= span.from && number <= span.to)
-              line.text,
-  ];
+  final lines = [for (final (_, text) in _linesAt(files, span)) text];
   return lines.length == span.to - span.from + 1 ? lines.join('\n') : null;
 }
 
-// A line comment written for the review that isn't sent yet; `code` the lines it was written on.
+// How many lines on each side tell a repeated line, such as `}`, from its twins.
+const _aroundLines = 3;
+
+// The lines `span` covers and those next to them, each with its place from the first; null when
+// the diff doesn't show all it covers.
+String? aroundAt(List<DiffFile> files, LineSpan span) => codeAt(files, span) == null
+    ? null
+    : [
+        for (final (number, text) in _linesAt(files, span, _aroundLines))
+          '${number - span.from} $text',
+      ].join('\n');
+
+// The numbers and words of `span`'s lines, with up to `more` on each side.
+List<(int, String)> _linesAt(List<DiffFile> files, LineSpan span, [int more = 0]) => [
+  for (final file in files)
+    if (file.path == span.path)
+      for (final hunk in file.hunks)
+        for (final line in hunk.lines)
+          if ((span.side == sideLeft ? line.old : line.new_) case final number?
+              when number >= span.from - more && number <= span.to + more)
+            (number, line.text),
+];
+
+// A line comment written for the review that isn't sent yet; `code` the lines it was written on,
+// `around` those with the ones next to them.
 class PendingComment {
-  const PendingComment(this.id, this.span, this.body, [this.code = '']);
+  const PendingComment(this.id, this.span, this.body, [this.code = '', this.around = '']);
 
   final String id;
   final LineSpan span;
   final String body;
   final String code;
+  final String around;
 }
 
 // What goes in among the lines: comments already on the pull request, those waiting for the

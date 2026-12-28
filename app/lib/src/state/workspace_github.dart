@@ -61,15 +61,12 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     openPulls(section);
   }
 
-  // The Files changed of `pull` at `headSha`; the one left with words not sent, even when the
-  // head has moved since, as those words belong to the diff they were written on.
+  // The Files changed of `pull`, new ones read at `headSha`. Two views share it, so neither
+  // misses the other's words, and one left with words or on its way to GitHub comes back.
   ReviewState reviewOf(String pull, String headSha) {
     final left = _reviews[pull];
-    // Two views of one diff share it, so neither misses the other's words.
-    if (left != null && (left.holdsWords || (left.views > 0 && left.headSha == headSha))) {
-      return left..views += 1;
-    }
-    if (left?.views == 0) left!.dispose();
+    if (left != null && (left.inUse || left.views > 0)) return left..views += 1;
+    left?.dispose();
     return _reviews[pull] = ReviewState(
       github: backend.github,
       pull: pull,
@@ -78,11 +75,11 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     )..views = 1;
   }
 
-  // A view over `review` closed: it is kept only for the words it holds.
+  // A view over `review` closed: it is kept only for the words it holds or is sending.
   void reviewLeft(ReviewState review) {
     review.views -= 1;
     if (review.views > 0) return;
-    if (review.holdsWords) {
+    if (review.inUse) {
       unawaited(review.keep());
       return;
     }
@@ -90,15 +87,25 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     if (_reviews[review.pull] == review) _reviews.remove(review.pull);
   }
 
-  // Writes unsent review words to the device now; the pull requests whose words it couldn't.
-  Future<List<String>> keepReviews() async {
+  // Writes unsent review words to the device now; the pull requests whose words it couldn't
+  // within `limit`.
+  Future<List<String>> keepReviews([Duration limit = const Duration(seconds: 3)]) async {
     final reviews = [..._reviews.values];
-    final kept = await Future.wait([for (final review in reviews) review.keep()]);
+    final kept = await Future.wait([
+      for (final review in reviews) review.keep().timeout(limit, onTimeout: () => false),
+    ]);
     return [
       for (final (at, review) in reviews.indexed)
         if (!kept[at]) review.pull,
     ];
   }
+
+  // The pull requests with words that would be lost under another account: they couldn't be
+  // kept under the one they were written as. Those of no known account go along instead.
+  Future<List<String>> reviewsLostOnSwitch() async => [
+    for (final pull in await keepReviews())
+      if (_reviews[pull]?.keeper.account != null) pull,
+  ];
 
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
   Future<void> openOnGitHub(String url) async {
@@ -115,8 +122,12 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
   }
 
   // The token or the link set Settings changed: the sidebar and any open views read again.
-  Future<void> githubSettingsChanged() async {
-    await Future.wait([for (final review in _reviews.values) review.accountChanged()]);
+  // `removed` when the account is gone from this device, and its unsent reviews with it.
+  Future<void> githubSettingsChanged({bool removed = false}) async {
+    final left = await Future.wait([for (final review in _reviews.values) review.accountChanged()]);
+    if (left.nonNulls.firstOrNull case final account? when !removed) {
+      notices.say('Your unsent review comments are kept on this device for $account.');
+    }
     await links.read();
     unawaited(repoLocks.read());
     for (final issues in _issues.values) {

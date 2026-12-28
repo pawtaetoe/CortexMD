@@ -48,7 +48,6 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceShe
                   ? 'Sign your new device in without typing a password.'
                   : 'Sign your new device in without typing a password. The link and code '
                         'work once, until ${_until(made.expiresAt)}.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             ...loadState(context),

@@ -92,7 +92,7 @@ class _NewTaskState extends State<_NewTask> with RunsBusy<_NewTask> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('New task', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('New task'),
             const SizedBox(height: Space.lg),
             SettingsField(
               controller: _text,

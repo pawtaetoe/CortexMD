@@ -494,6 +494,9 @@ void main() {
       expect(fake.propertyDefs['Projects.md']!.single.name, 'Stage');
 
       await _tap(tester, _inPanel(find.text('Cancel')));
+      await discardTyped(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(PanelCard), findsNothing);
       expect(find.textContaining('Couldn’t rename'), findsNothing);
     });
 
@@ -547,6 +550,7 @@ void main() {
       await tester.tap(find.text('Add property'));
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await discardTyped(tester);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
       held.complete();
@@ -742,10 +746,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(_inPanel(find.text(button)));
         await tester.pump();
-        // Escape starts the fade; the save ends before it is over.
+        // Discard starts the fade; the save ends before it is over.
+        final panel = tester.element(find.byType(PanelCard));
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await discardTyped(tester);
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 20));
-        expect(find.byType(PanelCard), findsOneWidget);
+        expect(panel.mounted, isTrue);
+        expect(panelOpen(panel), isFalse);
         gate.complete();
         await tester.pumpAndSettle();
         expect(find.byType(PanelCard), findsNothing);
@@ -949,6 +957,7 @@ void main() {
       expect(focused.findAncestorWidgetOfExactType<SettingsField>()?.label, 'Description');
       // Escape still reaches the form.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await discardTyped(tester);
       await tester.pumpAndSettle();
       expect(find.byType(PanelCard), findsNothing);
       await shellWorkspace(tester).repoLocks.lock(_repo);

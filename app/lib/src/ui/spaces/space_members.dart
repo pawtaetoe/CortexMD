@@ -112,7 +112,6 @@ class _MembersState extends State<_Members> with RunsBusy<_Members> {
             PanelIntro(
               'Members of ${space.name}',
               words: 'Editors change pages; viewers read them. Everyone sees the whole space.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             if (failure != null) FailureLine(failure!),
             if (_owner) ...[

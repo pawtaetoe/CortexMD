@@ -1842,10 +1842,10 @@ class FakeBackend implements Backend {
   Future<ChangeDiff> spaceChangeDiff(String path, String commit) async {
     await changeDiffGate?.future;
     if (changeDiffFailures.isNotEmpty) throw changeDiffFailures.removeAt(0);
-    return _diff;
+    return changeDiff;
   }
 
-  static const _diff = ChangeDiff(
+  var changeDiff = const ChangeDiff(
     made: false,
     deleted: false,
     hunks: [

@@ -261,7 +261,7 @@ class _NewPullPanelState extends State<_NewPullPanel> with RunsBusy<_NewPullPane
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('New pull request', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('New pull request'),
             const SizedBox(height: Space.md),
             if (widget.repos.length > 1) ...[
               AppSelect<String>(

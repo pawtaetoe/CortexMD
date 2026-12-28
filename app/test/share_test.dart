@@ -776,6 +776,24 @@ void main() {
       expect(field(name), findsNothing);
     });
 
+    testWidgets('a name typed is asked about as the dialog closes, until it is saved', (
+      tester,
+    ) async {
+      await open(tester, link(scope: 'invited', name: 'old-plan'));
+      await press(tester, 'Settings');
+      await type(tester, name, 'q4-plan');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+
+      await press(tester, 'Save name');
+      expect(typed(tester, name), 'q4-plan');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareDialog), findsNothing);
+    });
+
     testWidgets('takes a name away when its field was emptied', (tester) async {
       final backend = await open(tester, link(scope: 'invited', name: 'old-plan'));
       await press(tester, 'Settings');

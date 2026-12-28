@@ -410,6 +410,7 @@ class _LinkSettings extends StatelessWidget {
               Expanded(
                 child: SettingsField(
                   controller: name,
+                  saved: link.name,
                   label: 'Custom name (optional)',
                   hint: 'q4-plan',
                 ),

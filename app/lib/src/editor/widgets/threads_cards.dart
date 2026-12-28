@@ -279,21 +279,25 @@ class ReplyField extends StatelessWidget {
       borderRadius: BorderRadius.circular(Space.radiusSm),
       borderSide: BorderSide(color: palette.fieldLine),
     );
-    return TextField(
+    return TypedText(
       controller: controller,
-      minLines: 1,
-      maxLines: 4,
-      style: body,
-      cursorColor: palette.text,
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: hint,
-        hintStyle: body.copyWith(color: palette.faint),
-        contentPadding: const EdgeInsets.all(Space.sm),
-        border: edge,
-        enabledBorder: edge,
+      builder: (onTyped) => TextField(
+        controller: controller,
+        onChanged: (_) => onTyped(),
+        minLines: 1,
+        maxLines: 4,
+        style: body,
+        cursorColor: palette.text,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintStyle: body.copyWith(color: palette.faint),
+          contentPadding: const EdgeInsets.all(Space.sm),
+          border: edge,
+          enabledBorder: edge,
+        ),
+        onSubmitted: (_) => onSubmitted(),
       ),
-      onSubmitted: (_) => onSubmitted(),
     );
   }
 }

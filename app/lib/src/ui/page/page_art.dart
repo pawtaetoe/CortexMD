@@ -396,7 +396,7 @@ class _IconPickerState extends State<IconPicker> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Choose an icon', onClose: () => Navigator.pop(context)),
+            PanelHeading('Choose an icon'),
             const SizedBox(height: Space.md),
             Wrap(
               spacing: 2,

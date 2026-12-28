@@ -11,6 +11,7 @@ import '../../state/review_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
+import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'github_words.dart';
@@ -59,24 +60,28 @@ class CommentField extends StatelessWidget {
     );
     return Semantics(
       label: label,
-      child: TextField(
+      child: TypedText(
         controller: controller,
-        autofocus: autofocus,
-        expands: fills,
-        minLines: fills ? null : 2,
-        maxLines: fills ? null : 6,
-        textAlignVertical: TextAlignVertical.top,
-        keyboardType: TextInputType.multiline,
-        style: TextStyle(fontSize: Font.ui, color: palette.text),
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: 'Leave a comment',
-          hintStyle: TextStyle(color: palette.faint),
-          filled: true,
-          fillColor: palette.page,
-          contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
-          enabledBorder: border(palette.fieldLine),
-          focusedBorder: border(palette.focus),
+        builder: (onTyped) => TextField(
+          controller: controller,
+          onChanged: (_) => onTyped(),
+          autofocus: autofocus,
+          expands: fills,
+          minLines: fills ? null : 2,
+          maxLines: fills ? null : 6,
+          textAlignVertical: TextAlignVertical.top,
+          keyboardType: TextInputType.multiline,
+          style: TextStyle(fontSize: Font.ui, color: palette.text),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: 'Leave a comment',
+            hintStyle: TextStyle(color: palette.faint),
+            filled: true,
+            fillColor: palette.page,
+            contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
+            enabledBorder: border(palette.fieldLine),
+            focusedBorder: border(palette.focus),
+          ),
         ),
       ),
     );

@@ -111,7 +111,7 @@ class _FinishPanelState extends State<_FinishPanel> {
       return;
     }
     if (failure == null) {
-      Navigator.of(context).pop();
+      closePanel<void>(context);
     } else {
       setState(() {
         _busy = false;
@@ -133,7 +133,7 @@ class _FinishPanelState extends State<_FinishPanel> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Finish your review', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('Finish your review'),
             const SizedBox(height: Space.md),
             CommentField(controller: _body, label: 'Review summary'),
             const SizedBox(height: Space.md),

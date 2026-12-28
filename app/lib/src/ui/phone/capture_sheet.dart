@@ -56,11 +56,7 @@ class _CaptureSheetState extends State<CaptureSheet> with RunsBusy<CaptureSheet>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                PanelIntro(
-                  heading,
-                  words: 'Adds a line to today’s page.',
-                  onClose: () => Navigator.of(context).pop(),
-                ),
+                PanelIntro(heading, words: 'Adds a line to today’s page.'),
                 const SizedBox(height: Space.lg),
                 SettingsField(
                   controller: _text,

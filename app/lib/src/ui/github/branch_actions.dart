@@ -133,7 +133,7 @@ class _NewBranchPanelState extends State<_NewBranchPanel> with RunsBusy<_NewBran
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PanelHeading('New branch', onClose: () => Navigator.of(context).pop()),
+          PanelHeading('New branch'),
           const SizedBox(height: Space.md),
           SettingsField(
             controller: _name,

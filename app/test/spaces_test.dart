@@ -431,6 +431,7 @@ void main() {
       await type(tester, 'new@example.org');
       await enter(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await discardTyped(tester);
       await tester.pumpAndSettle();
       expect(find.text('Members of Team'), findsNothing);
 
@@ -675,6 +676,26 @@ void main() {
     );
     expect(find.text('Open page'), findsOneWidget);
   });
+
+  // A member gets a deleted page's diff as one with no text before it: made and deleted at once.
+  for (final (made, deleted, says, not) in [
+    (true, true, 'Deleted this page.', 'Made this page.'),
+    (false, true, 'Deleted this page.', 'Made this page.'),
+    (true, false, 'Made this page.', 'Deleted this page.'),
+  ]) {
+    testWidgets('a change with made $made and deleted $deleted says "$says"', (tester) async {
+      final backend = _withTeam()
+        ..changeDiff = ChangeDiff(made: made, deleted: deleted, hunks: const []);
+      await pumpShell(tester, backend: backend);
+      await _spaceMenu(tester);
+      await tester.tap(find.text('Recent changes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Plans'));
+      await tester.pumpAndSettle();
+      expect(find.text(says), findsOneWidget);
+      expect(find.text(not), findsNothing);
+    });
+  }
 
   testWidgets('a short page still offers older changes', (tester) async {
     final backend = _withTeam()

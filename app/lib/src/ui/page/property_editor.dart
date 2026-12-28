@@ -141,7 +141,7 @@ class _PropertyEditorState extends State<_PropertyEditor> with RunsBusy<_Propert
       final kept = await _write(typed);
       // Closed meanwhile: the page says why it was refused.
       if (!mounted || !panelOpen(context)) return;
-      if (kept) return Navigator.of(context).pop(typed);
+      if (kept) return closePanel(context, typed);
       failure = widget.owner.takeFailure();
     });
   }
@@ -180,7 +180,6 @@ class _PropertyEditorState extends State<_PropertyEditor> with RunsBusy<_Propert
                   ? 'Every page inside ${widget.folder} can have it.'
                   : 'Renaming it renames it on every page inside ${widget.folder}. '
                         'A new type, or a renamed choice, keeps each page’s value as it is.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             SettingsField(

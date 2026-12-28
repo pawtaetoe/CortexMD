@@ -12,6 +12,7 @@ Future<bool> confirm(
   required String title,
   required String body,
   required String action,
+  String cancel = 'Cancel',
   // Off for an action that loses nothing, whose button isn't red then.
   bool destructive = true,
 }) async {
@@ -21,6 +22,7 @@ Future<bool> confirm(
       title: title,
       body: body,
       action: action,
+      cancel: cancel,
       tone: destructive ? ButtonTone.destructive : ButtonTone.primary,
     ),
   );
@@ -38,7 +40,8 @@ Future<bool?> choose(
   required String action,
 }) => showPanel<bool>(
   context,
-  (context) => _ConfirmPanel(title: title, body: body, action: action, keep: keep),
+  (context) =>
+      _ConfirmPanel(title: title, body: body, action: action, cancel: 'Not now', keep: keep),
 );
 
 // As `confirm`, for what can't be taken back at all (making a repository public, removing
@@ -151,6 +154,7 @@ class _ConfirmPanel extends StatelessWidget {
     required this.title,
     required this.body,
     required this.action,
+    required this.cancel,
     this.tone = ButtonTone.destructive,
     this.keep,
   });
@@ -158,6 +162,7 @@ class _ConfirmPanel extends StatelessWidget {
   final String title;
   final String body;
   final String action;
+  final String cancel;
   final ButtonTone tone;
   final String? keep;
 
@@ -197,7 +202,7 @@ class _ConfirmPanel extends StatelessWidget {
                 children: [
                   _Autofocused(
                     builder: (node) => LabelButton(
-                      keep == null ? 'Cancel' : 'Not now',
+                      cancel,
                       focusNode: node,
                       onPressed: () => Navigator.of(context).pop(),
                     ),

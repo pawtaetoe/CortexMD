@@ -28,7 +28,7 @@ class _TransferState extends State<_Transfer> {
     final done = await widget.workspace.transferSpace(widget.space, picked);
     if (!mounted || !panelOpen(context)) return;
     if (done) {
-      Navigator.of(context).pop();
+      closePanel<void>(context);
     } else {
       setState(() => _busy = false);
     }
@@ -51,7 +51,6 @@ class _TransferState extends State<_Transfer> {
               words:
                   'The member you choose becomes its owner, who manages its members and '
                   'settings. You stay on as an editor.',
-              onClose: () => Navigator.of(context).pop(),
             ),
             const SizedBox(height: Space.lg),
             FutureBuilder<List<SpaceMember>>(

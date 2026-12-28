@@ -302,7 +302,7 @@ class _JoinSheetState extends State<JoinSheet> with RunsBusy<JoinSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading(heading, onClose: () => Navigator.of(context).pop()),
+            PanelHeading(heading),
             const SizedBox(height: Space.sm),
             Text(
               about,

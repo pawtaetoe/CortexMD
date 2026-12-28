@@ -70,9 +70,7 @@ class _ShareDialogState extends State<ShareDialog> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => askToClose(context)},
       child: PanelCard(
         label: 'Share $_title',
         width: 600,
@@ -89,7 +87,6 @@ class _ShareDialogState extends State<ShareDialog> {
                   words:
                       'People you invite and link holders see this page and the pages under it, '
                       'never the pages above.',
-                  onClose: () => Navigator.of(context).pop(),
                 ),
                 ValueListenableBuilder<String?>(
                   valueListenable: _share.failure,

@@ -61,7 +61,7 @@ Future<void> showCalendarColour(BuildContext context, Workspace workspace, Calen
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PanelHeading('Colour', onClose: () => Navigator.of(context).pop()),
+              PanelHeading('Colour'),
               const SizedBox(height: Space.xs),
               Text(
                 calendar.title,
@@ -142,7 +142,7 @@ class _NewCalendarState extends State<_NewCalendar> with RunsBusy<_NewCalendar> 
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('New calendar', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('New calendar'),
             const SizedBox(height: Space.lg),
             SettingsField(
               controller: _name,

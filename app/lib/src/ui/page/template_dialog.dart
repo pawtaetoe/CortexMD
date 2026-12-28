@@ -70,7 +70,6 @@ class _TemplateDialogState extends State<TemplateDialog> with RunsBusy<TemplateD
           PanelIntro(
             heading,
             words: 'The page’s title, today’s date and the time fill in where the template asks.',
-            onClose: () => Navigator.of(context).pop(),
           ),
           const SizedBox(height: Space.lg),
           SettingsField(

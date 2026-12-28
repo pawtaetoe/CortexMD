@@ -96,7 +96,7 @@ class _NameSpaceState extends State<_NameSpace> {
     final done = await widget.onName(name);
     if (!mounted || !panelOpen(context)) return;
     if (done) {
-      Navigator.of(context).pop();
+      closePanel<void>(context);
     } else {
       setState(() => _busy = false);
     }
@@ -114,11 +114,7 @@ class _NameSpaceState extends State<_NameSpace> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelIntro(
-              widget.title,
-              words: widget.words,
-              onClose: () => Navigator.of(context).pop(),
-            ),
+            PanelIntro(widget.title, words: widget.words),
             const SizedBox(height: Space.lg),
             SettingsField(
               controller: _name,

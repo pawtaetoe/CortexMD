@@ -88,7 +88,7 @@ class _NewIssuePanelState extends State<_NewIssuePanel> with RunsBusy<_NewIssueP
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('New issue', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('New issue'),
             const SizedBox(height: Space.md),
             if (_repos.length > 1 && _repo != null) ...[
               AppSelect<String>(

@@ -289,7 +289,7 @@ class _PagePickerState extends State<PagePicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        PanelHeading(widget.heading, onClose: () => Navigator.of(context).pop()),
+        PanelHeading(widget.heading),
         const SizedBox(height: Space.sm),
         Focus(
           onKeyEvent: _key,

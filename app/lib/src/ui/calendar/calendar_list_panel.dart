@@ -70,7 +70,7 @@ class _CalendarSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            PanelHeading('Calendars', onClose: () => Navigator.of(context).pop()),
+            PanelHeading('Calendars'),
             const SizedBox(height: Space.sm),
             Flexible(
               child: SingleChildScrollView(

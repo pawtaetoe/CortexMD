@@ -111,15 +111,15 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
   }
 
   Future<void> _saveToken() async {
-    final lost = await widget.workspace.reviewsLostOnSwitch();
+    final lost = await widget.workspace.keepReviews();
     if (!mounted) return;
     if (lost.isNotEmpty) {
       final sure = await confirm(
         context,
         title: 'Save this token?',
         body:
-            'Your unsent review of ${lost.join(', ')} couldn’t be kept on this device. If the '
-            'token is another account’s, what you typed there is lost.',
+            'Your unsent review of ${lost.join(', ')} couldn’t be kept on this device. What you '
+            'typed there may be lost, so copy it first.',
         action: 'Save token',
       );
       if (!sure || !mounted) return;

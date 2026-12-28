@@ -14,12 +14,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 class KeptReview {
   final String? account;
+  final int signIn;
   final List<ReviewNote> notes;
 
-  const KeptReview({this.account, required this.notes});
+  const KeptReview({this.account, required this.signIn, required this.notes});
 
   @override
-  int get hashCode => account.hashCode ^ notes.hashCode;
+  int get hashCode => account.hashCode ^ signIn.hashCode ^ notes.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -27,6 +28,7 @@ class KeptReview {
       other is KeptReview &&
           runtimeType == other.runtimeType &&
           account == other.account &&
+          signIn == other.signIn &&
           notes == other.notes;
 }
 

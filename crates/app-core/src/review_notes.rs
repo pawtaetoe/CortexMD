@@ -25,6 +25,8 @@ use crate::lock;
 const FOLDER: &str = "review-notes";
 const ENDING: &str = ".v1.json";
 const HALF_WRITTEN: &str = ".tmp";
+// Beside the folder from the account's removal until another token is given.
+const REMOVED: &str = "review-notes-removed";
 // GitHub takes 65,536 characters in a comment, of up to 4 bytes each.
 const MAX_WORDS: usize = 65_536;
 const MAX_TOTAL: u64 = 20 * 1024 * 1024;
@@ -52,15 +54,18 @@ pub struct ReviewNote {
     pub body: String,
 }
 
-// `account` None while the token's user is unknown; nothing is kept then.
+// - `account`: None while the token's user is unknown; nothing is kept then.
+// - `sign_in`: which token this run is in use, that words written now go out with.
 #[derive(Debug, Serialize)]
 pub struct KeptReview {
     pub account: Option<String>,
+    pub sign_in: u32,
     pub notes: Vec<ReviewNote>,
 }
 
 pub struct ReviewNotes {
     root: PathBuf,
+    marker: PathBuf,
     // Whether the account was removed. Held through each write, so none lands after a removal.
     removed: Mutex<bool>,
 }
@@ -115,11 +120,34 @@ fn files_under(folder: &Path, found: &mut Vec<(PathBuf, u64, SystemTime)>) -> io
     Ok(())
 }
 
+// Deletes all that can be under `folder`, itself left; the first failure.
+fn empty(folder: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    let mut done = Ok(());
+    for entry in entries {
+        let gone = entry.and_then(|entry| {
+            let path = entry.path();
+            gone_is_fine(if entry.file_type()?.is_dir() {
+                empty(&path).and_then(|()| fs::remove_dir(&path))
+            } else {
+                fs::remove_file(&path)
+            })
+        });
+        done = done.and(gone);
+    }
+    done
+}
+
 impl ReviewNotes {
     pub fn new(data_dir: &Path) -> Self {
+        let marker = data_dir.join(REMOVED);
         Self {
             root: data_dir.join(FOLDER),
-            removed: Mutex::new(false),
+            removed: Mutex::new(marker.exists()),
+            marker,
         }
     }
 
@@ -204,33 +232,35 @@ impl ReviewNotes {
     pub fn forget(&self) -> io::Result<()> {
         let mut removed = lock(&self.removed);
         *removed = true;
-        let entries = match fs::read_dir(&self.root) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            entries => entries?,
-        };
-        for entry in entries {
-            let entry = entry?;
-            gone_is_fine(if entry.file_type()?.is_dir() {
-                fs::remove_dir_all(entry.path())
-            } else {
-                fs::remove_file(entry.path())
-            })?;
+        // What can't be deleted now is tried again at the next start or token.
+        if let Err(error) = File::create(&self.marker) {
+            eprintln!("Couldn't note that the GitHub account was removed: {error}");
         }
-        Ok(())
+        empty(&self.root)
     }
 
     pub fn is_removed(&self) -> bool {
         *lock(&self.removed)
     }
 
-    // A token was given, so notes are kept again.
-    pub fn reopen(&self) {
-        *lock(&self.removed) = false;
+    // A token is given, so notes are kept again, once none of the removed account's are left.
+    pub fn reopen(&self) -> io::Result<()> {
+        let mut removed = lock(&self.removed);
+        if *removed {
+            empty(&self.root)?;
+            gone_is_fine(fs::remove_file(&self.marker))?;
+            *removed = false;
+        }
+        Ok(())
     }
 
-    // Drops what a crash left half-written; notes themselves never go by age.
-    pub fn clear_half_written(&self) -> io::Result<()> {
-        let _removed = lock(&self.removed);
+    // At launch: drops what a crash left half-written, and all that a removed account left.
+    // Notes themselves never go by age.
+    pub fn tidy(&self) -> io::Result<()> {
+        let removed = lock(&self.removed);
+        if *removed {
+            return empty(&self.root);
+        }
         let mut files = Vec::new();
         files_under(&self.root, &mut files)?;
         for (file, ..) in files {
@@ -263,9 +293,11 @@ impl App {
     }
 
     pub async fn github_review_notes(&self, pull: String) -> CommandResult<KeptReview> {
-        let Some(account) = self.github.account() else {
+        let (account, sign_in) = self.github.signed_in();
+        let Some(account) = account else {
             return Ok(KeptReview {
                 account: None,
+                sign_in,
                 notes: Vec::new(),
             });
         };
@@ -278,6 +310,7 @@ impl App {
             .await?;
         Ok(KeptReview {
             account: Some(account),
+            sign_in,
             notes,
         })
     }
@@ -391,9 +424,40 @@ mod tests {
         assert!(notes.write("ada", PULL, &note("a1", "Late.")).is_err());
         assert_eq!(left(), 0);
 
-        notes.reopen();
+        notes.reopen().unwrap();
         notes.write("ada", PULL, &note("a1", "Again.")).unwrap();
         assert_eq!(notes.read("ada", PULL).unwrap().len(), 1);
+        kept(data.path()).tidy().unwrap();
+        assert_eq!(notes.read("ada", PULL).unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_cant_be_deleted_spares_no_other_and_goes_at_the_next_start_or_token() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = tempfile::tempdir().unwrap();
+        let notes = kept(data.path());
+        let pulls = ["octo/notes#1", "octo/notes#2", "octo/notes#3"];
+        for pull in pulls {
+            notes.write("ada", pull, &note("a1", "Mine.")).unwrap();
+        }
+        let stuck = notes.folder("ada", pulls[1]);
+        let allow = |mode| fs::set_permissions(&stuck, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        assert!(notes.forget().is_err());
+        assert_eq!(files(&notes), [stuck.join("a1.v1.json")]);
+        // Nobody signs in over them.
+        assert!(notes.reopen().is_err());
+        assert!(notes.is_removed());
+
+        allow(0o700);
+        let again = kept(data.path());
+        assert!(again.is_removed());
+        again.tidy().unwrap();
+        assert!(files(&again).is_empty());
+        again.reopen().unwrap();
+        assert!(!kept(data.path()).is_removed());
     }
 
     #[test]
@@ -408,7 +472,7 @@ mod tests {
             open.set_modified(SystemTime::UNIX_EPOCH).unwrap();
         }
         fs::write(folder.join("a4.tmp"), "half").unwrap();
-        notes.clear_half_written().unwrap();
+        notes.tidy().unwrap();
         let mut left = files(&notes);
         left.sort();
         assert_eq!(

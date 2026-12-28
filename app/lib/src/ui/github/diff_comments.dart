@@ -347,11 +347,18 @@ class PendingCard extends StatelessWidget {
               ],
             ),
           ),
-          Pressable(
-            label: 'Remove pending comment',
-            onPressed: () => _discard(context, review, pending),
-            padding: const EdgeInsets.all(Space.xs),
-            child: Icon(Icons.close, size: 16, color: palette.muted),
+          ValueListenableBuilder(
+            valueListenable: review.finishing,
+            builder: (context, onItsWay, _) => Pressable(
+              label: 'Remove pending comment',
+              onPressed: onItsWay ? null : () => _discard(context, review, pending),
+              padding: const EdgeInsets.all(Space.xs),
+              child: Icon(
+                Icons.close,
+                size: 16,
+                color: palette.muted.withValues(alpha: onItsWay ? Palette.disabledOpacity : 1),
+              ),
+            ),
           ),
         ],
       ),
@@ -422,7 +429,13 @@ class UnplacedCard extends StatelessWidget {
             runSpacing: Space.sm,
             children: [
               LabelButton('Copy', onPressed: _copy),
-              LabelButton('Discard', onPressed: () => _discard(context, review, comment)),
+              ValueListenableBuilder(
+                valueListenable: review.finishing,
+                builder: (context, onItsWay, _) => LabelButton(
+                  'Discard',
+                  onPressed: onItsWay ? null : () => _discard(context, review, comment),
+                ),
+              ),
             ],
           ),
         ],

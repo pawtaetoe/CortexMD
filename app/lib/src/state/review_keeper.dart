@@ -35,8 +35,13 @@ class ReviewKeeper {
   final GitHubCalls _github;
   final String _pull;
   String? _account;
+  // The token the words here were written under, by Rust's number; null until it is read. It
+  // tells them apart while GitHub hasn't said whose the token is.
+  int? _signIn;
   // What isn't written yet, by note id; null deletes the note.
   final _waiting = <String, ReviewNote?>{};
+  // What is being written now.
+  var _writing = const <String, ReviewNote?>{};
   // The notes the device has or is about to have; any other needs no deleting.
   final _known = <String>{};
   // Why the last write failed; null once all is kept.
@@ -46,22 +51,40 @@ class ReviewKeeper {
 
   String? get account => _account;
 
-  // The kept notes, oldest first. What waited for another account is dropped; what waited for
-  // the account to be known is kept under it.
-  Future<List<ReviewNote>> read() async {
+  int? get signIn => _signIn;
+
+  // Whether words here aren't on the device.
+  bool get _unkept => [
+    ..._waiting.values,
+    ..._writing.values,
+  ].any((note) => note != null && note.kind != noteSending);
+
+  // Whether a send must wait for the note `id`. While the account isn't known nothing is kept,
+  // so nothing can come back to be sent again.
+  bool lacks(String id) => _signIn == null || (_account != null && _waiting.containsKey(id));
+
+  // The kept notes not here yet, oldest first. `same` unless the words here are another
+  // account's, which are then forgotten; `lost` when the device didn't have all of those.
+  Future<({List<ReviewNote> notes, bool same, bool lost})> read() async {
     final kept = await _github.reviewNotes(_pull);
-    if (kept.account != _account) forgetAccount();
+    final same = _account == null ? kept.signIn == _signIn : kept.account == _account;
+    final lost = !same && forget();
     _account = kept.account;
-    _known.addAll([for (final note in kept.notes) note.id]);
-    return kept.notes;
+    _signIn = kept.signIn;
+    final notes = [...kept.notes.where((note) => _known.add(note.id))];
+    return (notes: notes, same: same, lost: lost);
   }
 
   // Whoever it was isn't signed in any more, so nothing that waits is written for the next one.
-  void forgetAccount() {
-    if (_account == null) return;
+  // Whether words were lost by it.
+  bool forget() {
+    final lost = _unkept;
     _account = null;
+    _signIn = null;
     _waiting.clear();
+    _known.clear();
     failure.value = null;
+    return lost;
   }
 
   void put(ReviewNote note) {
@@ -90,14 +113,19 @@ class ReviewKeeper {
     if (_waiting.isEmpty) return;
     final String? account;
     try {
-      account = _account ??= (await _github.reviewNotes(_pull)).account;
+      if (_account == null) {
+        final now = await _github.reviewNotes(_pull);
+        // Another token's account isn't the one that wrote these.
+        if (now.signIn == _signIn) _account = now.account;
+      }
+      account = _account;
       if (account == null) throw const BridgeError(code: 'POLICY_DENIED', message: _noAccount);
     } on Object catch (error) {
       failure.value = failureWords(error);
       return;
     }
     String? failed;
-    final writing = Map.of(_waiting);
+    final writing = _writing = Map.of(_waiting);
     _waiting.clear();
     for (final MapEntry(key: id, value: note) in writing.entries) {
       try {
@@ -110,6 +138,7 @@ class ReviewKeeper {
         if (_account == account && !_waiting.containsKey(id)) _waiting[id] = note;
       }
     }
+    _writing = const {};
     // Another account's by now: its words aren't on screen any more.
     if (_account == account) failure.value = failed;
   }

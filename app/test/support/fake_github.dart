@@ -922,12 +922,15 @@ class FakeGitHub implements GitHubCalls {
   @override
   Future<List<DiffFile>> pullFiles(String pull) async {
     _live();
+    await filesGate?.future;
     pullFileReads.add(pull);
     final read = pullFileList;
     duringFileRead?.call();
     return read;
   }
 
+  // Set to hold reading files back until it completes.
+  Completer<void>? filesGate;
   // Runs as the files are read, such as a push.
   void Function()? duringFileRead;
 
@@ -940,12 +943,14 @@ class FakeGitHub implements GitHubCalls {
 
   @override
   Future<void> reviewPull(
+    int signIn,
     String pull,
     String sha,
     String event,
     String body,
     List<NewLineComment> comments,
   ) async {
+    _written(signIn);
     await changeGate?.future;
     _write('reviewPull');
     reviews.add((pull, event, body, comments));
@@ -961,14 +966,32 @@ class FakeGitHub implements GitHubCalls {
   // fakes for two windows, or for the app started again.
   var kept = <(String, String), Map<String, ReviewNote>>{};
   String? account = 'ada';
+  // The token in use, by number.
+  var signIn = 1;
+
+  // Another token took the place of the last; GitHub says it is `login`'s, or nothing.
+  void changeToken(String? login) {
+    signIn += 1;
+    account = login;
+  }
+
+  // Refuses what was written under another token, as Rust does.
+  void _written(int under) {
+    if (under == signIn) return;
+    throw const BridgeError(code: 'POLICY_DENIED', message: 'The GitHub token was just changed.');
+  }
+
   // Set to refuse keeping notes, as on a full disk.
   var keepFails = false;
   // Set to hold keeping notes back until it completes.
   Completer<void>? keepGate;
 
   @override
-  Future<KeptReview> reviewNotes(String pull) async =>
-      KeptReview(account: account, notes: [...?kept[(account ?? '', pull)]?.values]);
+  Future<KeptReview> reviewNotes(String pull) async => KeptReview(
+    account: account,
+    signIn: signIn,
+    notes: [...?kept[(account ?? '', pull)]?.values],
+  );
 
   @override
   Future<void> keepReviewNote(String account, String pull, ReviewNote note) async {
@@ -984,7 +1007,13 @@ class FakeGitHub implements GitHubCalls {
       kept[(account, pull)]?.remove(id);
 
   @override
-  Future<LineComment> lineComment(String pull, String sha, NewLineComment comment) async {
+  Future<LineComment> lineComment(
+    int signIn,
+    String pull,
+    String sha,
+    NewLineComment comment,
+  ) async {
+    _written(signIn);
     _write('lineComment');
     singleComments.add((pull, sha, comment));
     final made = _made(comment);
@@ -993,7 +1022,8 @@ class FakeGitHub implements GitHubCalls {
   }
 
   @override
-  Future<LineComment> replyLineComment(String pull, int id, String body) async {
+  Future<LineComment> replyLineComment(int signIn, String pull, int id, String body) async {
+    _written(signIn);
     _write('replyLineComment');
     replies.add((pull, id, body));
     final root = lineCommentList.firstWhere((each) => each.id == id);

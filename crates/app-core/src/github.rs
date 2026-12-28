@@ -114,10 +114,27 @@ pub struct GitHubInfo {
 pub struct NoMirror;
 
 // The token in memory only; no `Debug`, so it can't be printed by accident.
+// `sign_in` counts this run's changes of it, so what was written under one never goes out with
+// another, also while GitHub hasn't said whose they are.
 #[derive(Default)]
 struct Token {
     value: Option<String>,
     saved: bool,
+    sign_in: u32,
+}
+
+// A token with the maker of clients it reaches GitHub with; no `Debug`, as above.
+pub(crate) struct Access {
+    pub token: String,
+    pub connect: ApiFactory,
+    sign_in: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoAccess {
+    NoToken,
+    // The token was changed since.
+    OtherToken,
 }
 
 pub struct GitHubWork {
@@ -184,8 +201,8 @@ impl GitHubWork {
     pub fn launch(self: &Arc<Self>) {
         let notes = Arc::clone(&self.review_notes);
         self.runtime.spawn_blocking(move || {
-            if let Err(error) = notes.clear_half_written() {
-                eprintln!("Couldn't clear out half-written review comments: {error}");
+            if let Err(error) = notes.tidy() {
+                eprintln!("Couldn't clear out old review comments: {error}");
             }
         });
         let work = Arc::clone(self);
@@ -260,8 +277,15 @@ impl GitHubWork {
 
     // The work token's GitHub login; None until GitHub has said, and once it is removed.
     pub(crate) fn account(&self) -> Option<String> {
+        self.signed_in().0
+    }
+
+    // The same with the token's `sign_in`, both of one moment.
+    pub(crate) fn signed_in(&self) -> (Option<String>, u32) {
+        let token = lock(&self.token);
         let login = lock(&self.settings).login.clone();
-        login.filter(|_| !self.review_notes.is_removed())
+        let login = login.filter(|_| !self.review_notes.is_removed());
+        (login, token.sign_in)
     }
 
     // Whether `token` is the work token, so it is never also kept as the admin token.
@@ -283,28 +307,65 @@ impl GitHubWork {
         if !looks_like_token(&token) {
             return Err(NOT_A_TOKEN.to_owned());
         }
-        let had_saved = lock(&self.token).saved;
-        let saved = replace_kept(&self.runtime, &self.store, &token, had_saved, "GitHub").await?;
         {
             let _round = self.round.lock().await;
-            *lock(&self.token) = Token {
-                value: Some(token),
-                saved,
+            let notes = Arc::clone(&self.review_notes);
+            self.runtime
+                .spawn_blocking(move || notes.reopen())
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| {
+                    format!("Couldn’t delete the removed account’s unsent review comments: {error}")
+                })?;
+            // Before the store has the new token, so no start ever finds it with the old login.
+            let login = lock(&self.settings).login.clone();
+            self.change_settings(|settings| settings.login = None)
+                .map_err(|error| format!("Couldn’t save the GitHub settings: {error}"))?;
+            let had_saved = lock(&self.token).saved;
+            let kept = replace_kept(&self.runtime, &self.store, &token, had_saved, "GitHub").await;
+            let saved = match kept {
+                Ok(saved) => saved,
+                Err(why) => {
+                    if let Err(error) = self.change_settings(|settings| settings.login = login) {
+                        eprintln!("Couldn't save the GitHub login: {error}");
+                    }
+                    return Err(why);
+                }
             };
+            self.swap_token(token, saved);
             self.reconnect().await;
         }
         self.learn_login().await;
-        self.review_notes.reopen();
         let work = Arc::clone(self);
         self.runtime.spawn(async move { work.run_round().await });
         Ok(self.info())
+    }
+
+    // Puts `value` in use, its login unknown in the same step.
+    fn swap_token(&self, value: String, saved: bool) {
+        let mut token = lock(&self.token);
+        // GitHub may have named the old token's user since it was cleared.
+        if let Err(error) = self.change_settings(|settings| settings.login = None) {
+            eprintln!("Couldn't clear the GitHub login: {error}");
+            lock(&self.settings).login = None;
+        }
+        *token = Token {
+            value: Some(value),
+            saved,
+            sign_in: token.sign_in + 1,
+        };
     }
 
     // Asks GitHub whose the token is, as that decides which repositories start editable.
     // Unknown when GitHub doesn't say, which keeps every repository read-only; the window
     // hears either way.
     async fn learn_login(&self) {
-        let Some((token, connect)) = self.live_access() else {
+        let Ok(Access {
+            token,
+            connect,
+            sign_in,
+        }) = self.live_access(None)
+        else {
             return;
         };
         let asked = self
@@ -319,8 +380,15 @@ impl GitHubWork {
         let login = asked
             .inspect_err(|error| eprintln!("Couldn't ask GitHub whose token this is: {error}"))
             .ok();
-        if let Err(error) = self.change_settings(|settings| settings.login = login) {
-            eprintln!("Couldn't save the GitHub login: {error}");
+        {
+            // Held, so the token can't change under its login.
+            let token = lock(&self.token);
+            if token.sign_in != sign_in {
+                return;
+            }
+            if let Err(error) = self.change_settings(|settings| settings.login = login) {
+                eprintln!("Couldn't save the GitHub login: {error}");
+            }
         }
         (self.notify)(GitHubEvent::Changed);
     }
@@ -378,7 +446,13 @@ impl GitHubWork {
             .and_then(|cleared| cleared)?;
         {
             let _round = self.round.lock().await;
-            *lock(&self.token) = Token::default();
+            {
+                let mut token = lock(&self.token);
+                *token = Token {
+                    sign_in: token.sign_in + 1,
+                    ..Token::default()
+                };
+            }
             self.reconnect().await;
         }
         self.update(|status| status.problem = Some(Problem::NoToken));
@@ -386,11 +460,18 @@ impl GitHubWork {
         Ok(self.info())
     }
 
-    // The work token and the maker of clients it reaches GitHub with, for live reads that
-    // keep nothing in the mirror; None without a token.
-    pub(crate) fn live_access(&self) -> Option<(String, ApiFactory)> {
-        let token = lock(&self.token).value.clone()?;
-        Some((token, Arc::clone(&self.connect)))
+    // The work token, for live calls that keep nothing in the mirror. With a `sign_in`, only the
+    // token of that one: checked as it is picked, so no other can take its place in between.
+    pub(crate) fn live_access(&self, sign_in: Option<u32>) -> Result<Access, NoAccess> {
+        let token = lock(&self.token);
+        if sign_in.is_some_and(|given| given != token.sign_in) {
+            return Err(NoAccess::OtherToken);
+        }
+        Ok(Access {
+            token: token.value.clone().ok_or(NoAccess::NoToken)?,
+            connect: Arc::clone(&self.connect),
+            sign_in: token.sign_in,
+        })
     }
 
     // The open vault's mirror file, which a live pull request write refreshes; None while no
@@ -489,10 +570,9 @@ impl GitHubWork {
         let loaded = self.runtime.spawn_blocking(move || store.load()).await;
         match loaded {
             Ok(Ok(value)) => {
-                *lock(&self.token) = Token {
-                    saved: value.is_some(),
-                    value,
-                }
+                let mut token = lock(&self.token);
+                token.saved = value.is_some();
+                token.value = value;
             }
             Ok(Err(error)) => eprintln!("Couldn't read the GitHub token: {error}"),
             Err(error) => eprintln!("Couldn't read the GitHub token: {error}"),
@@ -1161,6 +1241,69 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn words_go_out_only_with_the_token_they_were_written_under() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "ada" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+        let (account, ada) = setup.work.signed_in();
+        assert_eq!(account.as_deref(), Some("ada"));
+        let token_of = |sign_in| {
+            let access = setup.work.live_access(Some(sign_in));
+            access.map(|access| access.token)
+        };
+        assert_eq!(token_of(ada).unwrap(), TOKEN);
+
+        // GitHub doesn't say whose the new token is; it works all the same.
+        push_login(&setup.api, 500, serde_json::json!({}));
+        setup.work.set_token(OTHER_TOKEN).await.unwrap();
+        let (account, unknown) = setup.work.signed_in();
+        assert_eq!(account, None);
+        assert_eq!(token_of(ada), Err(NoAccess::OtherToken));
+        assert_eq!(token_of(unknown).unwrap(), OTHER_TOKEN);
+
+        setup.work.remove_token().await.unwrap();
+        assert_eq!(token_of(unknown), Err(NoAccess::OtherToken));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_token_never_has_the_old_ones_login_while_github_is_asked() {
+        let setup = setup();
+        push_login(&setup.api, 200, serde_json::json!({ "login": "ada" }));
+        setup.work.set_token(TOKEN).await.unwrap();
+
+        // What the app has, in memory and on disk, as GitHub is asked whose the token is.
+        let (asked, seen) = std::sync::mpsc::channel();
+        let slot: Arc<Mutex<Option<Arc<GitHubWork>>>> = Arc::default();
+        let (work, data_dir) = (Arc::clone(&slot), setup.data_dir.clone());
+        let api = setup.api.clone();
+        let connect: ApiFactory = Arc::new(move |token| {
+            if let Some(work) = &*lock(&work)
+                && token == OTHER_TOKEN
+            {
+                let saved = GitHubSettings::load(&data_dir).login;
+                asked.send((work.account(), saved)).unwrap();
+            }
+            Ok(Box::new(api.clone()) as Box<_>)
+        });
+        let work = GitHubWork::new(
+            setup.data_dir.clone(),
+            Arc::clone(&setup.store) as Arc<dyn SecretStore>,
+            connect,
+            Arc::new(|_| {}),
+            (setup.local.queue(), setup.local.queue()),
+            Handle::current(),
+        );
+        work.load_token().await;
+        assert_eq!(work.account().as_deref(), Some("ada"));
+        *lock(&slot) = Some(Arc::clone(&work));
+        push_login(&setup.api, 200, serde_json::json!({ "login": "grace" }));
+        work.set_token(OTHER_TOKEN).await.unwrap();
+        assert_eq!(seen.try_recv().unwrap(), (None, None));
+        assert_eq!(work.account().as_deref(), Some("grace"));
+        *lock(&slot) = None;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_token_the_store_refuses_lasts_the_session_and_junk_is_refused() {
         let setup = setup();
         let refusing = GitHubWork::new(
@@ -1201,6 +1344,7 @@ mod tests {
         let refused = setup.work.set_token(OTHER_TOKEN).await.unwrap_err();
         assert_eq!(refused, OLD_TOKEN_KEPT);
         assert!(setup.work.holds_token(TOKEN));
+        assert_eq!(setup.work.account().as_deref(), Some("o"));
         assert_eq!(setup.work.info().token, TokenState::Saved);
         assert_eq!(setup.store.kept.lock().unwrap().as_deref(), Some(TOKEN));
     }

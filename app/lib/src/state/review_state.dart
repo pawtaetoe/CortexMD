@@ -60,6 +60,11 @@ enum NewCommits {
 // The review itself, among what a `noteSending` note says was on its way; else a draft's id.
 const _wholeReview = 'review';
 
+const _leftScreen = 'Nothing was sent, as the words were discarded or the GitHub account changed.';
+const _notNoted =
+    'Nothing was sent, as this device couldn’t save that it is on its way. Your words are still '
+    'here.';
+
 class ReviewState {
   ReviewState({
     required this.github,
@@ -76,6 +81,8 @@ class ReviewState {
   final String pull;
   // The head the diff on screen was read at, which everything sent names.
   String headSha;
+  // The head the page gave last.
+  late String _pageHead = headSha;
   final newCommits = ValueNotifier(NewCommits.none);
   // How many views show it.
   var views = 0;
@@ -167,11 +174,16 @@ class ReviewState {
   // The page read the pull request's head as `sha`: a newer diff takes this one's place at once,
   // or when asked for while someone is writing.
   Future<void> headIs(String sha) async {
+    final news = sha != _pageHead;
+    _pageHead = sha;
     await _loading;
     if (files.value == null) {
       await load();
     } else if (sha == headSha) {
       if (newCommits.value == NewCommits.waiting) newCommits.value = NewCommits.none;
+    } else if (!news) {
+      // The page was read before the diff, which is the newer one.
+      return;
     } else if (_writing) {
       newCommits.value = NewCommits.waiting;
     } else {
@@ -180,7 +192,8 @@ class ReviewState {
   }
 
   // Reads the diff and the comments on it, and again for a newer one; the failure in words, or
-  // null. Unless `asked` for, it leaves the diff to who began writing meanwhile.
+  // null. It leaves the diff under an open Finish review, and, unless `asked` for, to who began
+  // writing meanwhile.
   Future<String?> load({bool asked = true}) =>
       _loading ??= _load(asked).whenComplete(() => _loading = null);
 
@@ -190,7 +203,7 @@ class ReviewState {
     final shown = files.value != null;
     try {
       final (sha, changed, made) = await _readDiff();
-      if (shown && !asked && _writing) {
+      if (shown && (finishOpen || !asked && _writing)) {
         newCommits.value = NewCommits.waiting;
         return null;
       }
@@ -233,7 +246,7 @@ class ReviewState {
   // Reads what was kept on this device; without it the review works as a new one.
   Future<void> _restore() async {
     try {
-      _take(await keeper.read());
+      _take((await keeper.read()).notes);
     } on Object catch (error) {
       keeper.failure.value = failureWords(error);
     }
@@ -266,23 +279,31 @@ class ReviewState {
   }
 
   // The GitHub token changed: another account's words, or none, take the place of these. Words
-  // written before the account was known stay, and are kept under it. The account whose words
-  // left the screen, if any.
-  Future<String?> accountChanged() async {
+  // written before GitHub said whose this token is stay, and are kept under its account. The
+  // account whose words left the screen, if any did, with whether the device has them all.
+  Future<({String? account, bool kept})?> accountChanged({bool removed = false}) async {
     final before = keeper.account;
-    var kept = const <ReviewNote>[];
+    // While it is known, what waits still goes under it where the device takes it.
+    if (before != null) await keeper.flush();
+    var gone = removed;
+    var lost = removed && keeper.forget();
+    var notes = const <ReviewNote>[];
     try {
-      kept = await keeper.read();
+      final now = await keeper.read();
+      notes = now.notes;
+      gone |= !now.same;
+      lost |= now.lost;
     } on Object {
       // Whose words these are now can't be told, so they aren't left to be sent.
-      keeper.forgetAccount();
+      gone = true;
+      lost |= keeper.forget();
     }
-    if (keeper.account == before) return null;
-    final left = before != null && holdsWords ? before : null;
-    if (before != null) _clear();
-    _take(kept);
+    if (!gone && keeper.account == before) return null;
+    final left = gone && holdsWords ? (account: before, kept: !lost) : null;
+    if (gone) _clear();
+    _take(notes);
     if (files.value != null) _place();
-    if (before == null) await keeper.flush();
+    if (!gone) await keeper.flush();
     return left;
   }
 
@@ -405,7 +426,17 @@ class ReviewState {
     around: _composerAround,
   );
 
-  void _keepSummary(CommentDraft each) => _keep(each.id, noteSummary, _noSpan, each.words);
+  void _keepSummary(CommentDraft each) {
+    _keep(each.id, noteSummary, _noSpan, each.words);
+    _settleEmptyReview();
+  }
+
+  // With nothing left of a review, how sending it ended no longer matters.
+  void _settleEmptyReview() {
+    if (pending.value.isEmpty && unplaced.value.isEmpty && !summary.hasWords && !finishing.value) {
+      _settle((what) => what == _wholeReview);
+    }
+  }
 
   CommentDraft _replyDraft(int to, [String? id, String words = '']) {
     final root = comments.value.where((comment) => comment.id == to).firstOrNull;
@@ -465,11 +496,11 @@ class ReviewState {
     _closeComposer();
   }
 
+  // Not while the review is on its way, as it would still arrive.
   void removePending(String id) {
+    if (finishing.value) return;
     _takeOff(id);
-    if (pending.value.isEmpty && unplaced.value.isEmpty && !summary.hasWords) {
-      _settle((what) => what == _wholeReview);
-    }
+    _settleEmptyReview();
   }
 
   // Takes a comment off the screen and the device.
@@ -479,8 +510,9 @@ class ReviewState {
     unplaced.value = [...unplaced.value.where((each) => each.id != id)];
   }
 
-  // Deletes every word here that isn't sent.
+  // Deletes every word here that isn't sent; none while the review is on its way.
   void discardAll() {
+    if (finishing.value) return;
     final ids = [
       for (final each in [...pending.value, ...unplaced.value]) each.id,
       for (final each in [draft, summary, ...replies.values]) each.id,
@@ -509,19 +541,29 @@ class ReviewState {
 
   // Sends `what` to GitHub, with a note of it on the device until GitHub answers. `accepted` runs
   // as soon as it has, and what it drops is gone from the device before anything else is asked.
+  // Rust refuses it once another token than the one it was written under is in use.
   Future<String?> _send<T>(
     String what,
-    Future<T> Function() send,
+    Future<T> Function(int signIn) send,
     void Function(T made) accepted,
   ) async {
-    final id = newNoteId();
+    final (id, signIn) = (newNoteId(), keeper.signIn);
     _sendings[id] = what;
     _keep(id, noteSending, _noSpan, what);
     await keeper.flush();
+    if (!_sendings.containsKey(id)) return _leftScreen;
+    // Without the note, a crash would leave nothing to say that it may have arrived.
+    if (signIn == null || keeper.lacks(id)) {
+      final why = keeper.failure.value ?? '';
+      _sendings.remove(id);
+      keeper.drop(id);
+      await keeper.flush();
+      return '$_notNoted $why'.trimRight();
+    }
     return _write(() async {
       final T made;
       try {
-        made = await send();
+        made = await send(signIn);
       } on Object catch (error) {
         // Gone when it was discarded, or the account changed, meanwhile.
         if (!_sendings.containsKey(id)) rethrow;
@@ -548,14 +590,14 @@ class ReviewState {
   // Posts a draft now; its words stay, with the reason, when GitHub doesn't take them.
   Future<void> _post(
     CommentDraft draft,
-    Future<LineComment> Function(String body) post,
+    Future<LineComment> Function(int signIn, String body) post,
     VoidCallback close,
   ) async {
     if (!draft.hasWords || draft.sending.value) return;
     draft.failure.value = null;
     draft.sending.value = true;
     final body = draft.words.trim();
-    draft.failure.value = await _send(draft.id, () => post(body), (made) {
+    draft.failure.value = await _send(draft.id, (signIn) => post(signIn, body), (made) {
       close();
       // Set apart by a newer diff meanwhile.
       _takeOff(draft.id);
@@ -568,7 +610,7 @@ class ReviewState {
   Future<void> addSingle() async {
     final (span, sent, sha) = (composer.value, draft, headSha);
     if (span == null) return;
-    await _post(sent, (body) => github.lineComment(pull, sha, span.commentOf(body)), () {
+    await _post(sent, (by, body) => github.lineComment(by, pull, sha, span.commentOf(body)), () {
       if (draft == sent) _closeComposer();
     });
   }
@@ -577,7 +619,7 @@ class ReviewState {
   Future<void> reply(int to) async {
     final sent = replies[to];
     if (sent == null) return;
-    await _post(sent, (body) => github.replyLineComment(pull, to, body), () {
+    await _post(sent, (by, body) => github.replyLineComment(by, pull, to, body), () {
       if (replies[to] == sent) replies.remove(to);
     });
   }
@@ -586,12 +628,13 @@ class ReviewState {
   // APPROVE or REQUEST_CHANGES. While one is on its way no other goes out.
   Future<String?> finish(String event) async {
     if (finishing.value) return 'Your review is still being sent.';
+    if (files.value == null) return 'Wait until the changes are shown.';
     finishing.value = true;
     final (sent, words, body, sha) = (pending.value, summary, summary.words, headSha);
     try {
       final failed = await _send(
         _wholeReview,
-        () => github.reviewPull(pull, sha, event, body.trim(), [
+        (signIn) => github.reviewPull(signIn, pull, sha, event, body.trim(), [
           for (final each in sent) each.span.commentOf(each.body),
         ]),
         (_) {

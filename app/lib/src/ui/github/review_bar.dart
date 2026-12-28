@@ -65,7 +65,8 @@ class ReviewBar extends StatelessWidget {
               repo: issueRepo(review.pull),
               tone: ButtonTone.primary,
               busy: review.finishing.value,
-              onPressed: offline ? null : () => _finish(context),
+              // Only over the diff it is about.
+              onPressed: offline || review.files.value == null ? null : () => _finish(context),
             ),
             if (review.finishing.value)
               Semantics(
@@ -170,7 +171,12 @@ class _KeptLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([review.returned, review.unsure, review.keeper.failure]),
+    listenable: Listenable.merge([
+      review.returned,
+      review.unsure,
+      review.keeper.failure,
+      review.finishing,
+    ]),
     builder: (context, _) {
       final (words, failed) = (_words, review.keeper.failure.value);
       if (words == null && failed == null) return const SizedBox.shrink();
@@ -194,7 +200,10 @@ class _KeptLine extends StatelessWidget {
                       style: TextStyle(fontSize: Font.ui, color: palette.text),
                     ),
                   ),
-                  LabelButton('Discard', onPressed: () => _discard(context)),
+                  LabelButton(
+                    'Discard',
+                    onPressed: review.finishing.value ? null : () => _discard(context),
+                  ),
                 ],
               ),
             if (failed != null)

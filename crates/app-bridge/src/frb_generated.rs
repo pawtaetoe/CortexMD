@@ -6684,6 +6684,7 @@ fn wire__crate__api__app__CortexApp_github_line_comment_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
             >>::sse_decode(&mut deserializer);
+            let api_sign_in = <u32>::sse_decode(&mut deserializer);
             let api_pull = <String>::sse_decode(&mut deserializer);
             let api_sha = <String>::sse_decode(&mut deserializer);
             let api_comment =
@@ -6711,6 +6712,7 @@ fn wire__crate__api__app__CortexApp_github_line_comment_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok = crate::api::app::CortexApp::github_line_comment(
                             &*api_that_guard,
+                            api_sign_in,
                             api_pull,
                             api_sha,
                             api_comment,
@@ -7707,6 +7709,7 @@ fn wire__crate__api__app__CortexApp_github_reply_line_comment_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
             >>::sse_decode(&mut deserializer);
+            let api_sign_in = <u32>::sse_decode(&mut deserializer);
             let api_pull = <String>::sse_decode(&mut deserializer);
             let api_id = <i64>::sse_decode(&mut deserializer);
             let api_body = <String>::sse_decode(&mut deserializer);
@@ -7733,6 +7736,7 @@ fn wire__crate__api__app__CortexApp_github_reply_line_comment_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok = crate::api::app::CortexApp::github_reply_line_comment(
                             &*api_that_guard,
+                            api_sign_in,
                             api_pull,
                             api_id,
                             api_body,
@@ -8017,6 +8021,7 @@ fn wire__crate__api__app__CortexApp_github_review_pull_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CortexApp>,
             >>::sse_decode(&mut deserializer);
+            let api_sign_in = <u32>::sse_decode(&mut deserializer);
             let api_pull = <String>::sse_decode(&mut deserializer);
             let api_sha = <String>::sse_decode(&mut deserializer);
             let api_event = <String>::sse_decode(&mut deserializer);
@@ -8046,6 +8051,7 @@ fn wire__crate__api__app__CortexApp_github_review_pull_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok = crate::api::app::CortexApp::github_review_pull(
                             &*api_that_guard,
+                            api_sign_in,
                             api_pull,
                             api_sha,
                             api_event,
@@ -16337,9 +16343,11 @@ impl SseDecode for crate::api::github_pulls::KeptReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_account = <Option<String>>::sse_decode(deserializer);
+        let mut var_signIn = <u32>::sse_decode(deserializer);
         let mut var_notes = <Vec<crate::api::github_pulls::ReviewNote>>::sse_decode(deserializer);
         return crate::api::github_pulls::KeptReview {
             account: var_account,
+            sign_in: var_signIn,
             notes: var_notes,
         };
     }
@@ -22062,6 +22070,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::github_pulls::KeptReview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.account.into_into_dart().into_dart(),
+            self.sign_in.into_into_dart().into_dart(),
             self.notes.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -25288,6 +25297,7 @@ impl SseEncode for crate::api::github_pulls::KeptReview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Option<String>>::sse_encode(self.account, serializer);
+        <u32>::sse_encode(self.sign_in, serializer);
         <Vec<crate::api::github_pulls::ReviewNote>>::sse_encode(self.notes, serializer);
     }
 }

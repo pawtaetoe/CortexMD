@@ -12,8 +12,11 @@ import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/close_guard.dart';
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
 import 'package:cortexmd/src/ui/github/diff_view.dart';
+import 'package:cortexmd/src/ui/github/lock_parts.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
+import 'package:cortexmd/src/ui/github/review_bar.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/settings/github_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -516,9 +519,219 @@ void main() {
     fake.github.keepFails = true;
     await _press(tester, _number(2, '11'));
     await _type(tester, 'Words.');
-    expect(await workspace.reviewsLostOnSwitch(), [_pull]);
+    expect(await workspace.keepReviews(), [_pull]);
+    // Gone, as the user was asked, and the notice doesn't claim otherwise.
+    fake.github.changeToken('grace');
+    await workspace.githubSettingsChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('Words.'), findsNothing);
+    final notices = [for (final notice in workspace.notices.shown.value) notice.words];
+    expect(notices, contains(contains('couldn’t be kept on this device, and are gone')));
+    expect(notices, isNot(contains(contains('are kept on this device'))));
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('words go out only with the token they were written under', (tester) async {
+    final (fake, workspace) = await _open(tester, kept: _device([_note('a1')]));
+    // Settings saved another token, and the window hasn't heard yet.
+    fake.github.changeToken(null);
+    await _submit(tester);
+    expect(fake.github.reviews, isEmpty);
+    expect(find.text('Words of a1.'), findsOneWidget);
+    await _press(tester, _button('Cancel'));
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'Single.');
+    await _press(tester, _button('Add single comment'));
+    expect(fake.github.singleComments, isEmpty);
+
+    fake.github.account = 'grace';
+    await workspace.githubSettingsChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('Words of a1.'), findsNothing);
+    expect(find.text('Single.'), findsNothing);
+    expect(fake.github.kept[_key]!.keys, ['a1']);
+    expect(fake.github.kept[('grace', _pull)] ?? {}, isEmpty);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  for (final login in ['ada', 'grace']) {
+    testWidgets('a token of $login while the send is being noted stops it', (tester) async {
+      final (fake, workspace) = await _open(tester, kept: _device([_note('a1')]));
+      final review = _review(workspace);
+      final gate = fake.github.keepGate = Completer<void>();
+      final failed = review.finish('COMMENT');
+      await tester.pump();
+      fake.github.changeToken(login);
+      final changed = workspace.githubSettingsChanged();
+      gate.complete();
+      await changed;
+      await tester.pumpAndSettle();
+      expect(await failed, isNotNull);
+      expect(fake.github.reviews, isEmpty);
+      expect(fake.github.kept[_key]!['a1'], isNotNull);
+
+      // The same person's words stay, and go out with the new token.
+      expect(review.holdsWords, login == 'ada');
+      if (login == 'ada') {
+        expect(await review.finish('COMMENT'), isNull);
+        expect(fake.github.reviews, hasLength(1));
+      }
+      await tester.pump(const Duration(seconds: 10));
+    });
+  }
+
+  testWidgets('words can be sent while GitHub doesn’t say whose the token is', (tester) async {
+    final (fake, _) = await _open(tester, account: null);
+    await _press(tester, _number(2, '11'));
+    await _type(tester, 'Pending words.');
+    await _press(tester, _button('Add to review'));
+    await _submit(tester);
+    expect(fake.github.reviews.single.$4.single.body, 'Pending words.');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final removed in [true, false]) {
+    testWidgets('words of an unknown account never pass to the next one, '
+        '${removed ? 'removed' : 'replaced'}', (tester) async {
+      final (fake, workspace) = await _open(tester, account: null);
+      await _press(tester, _number(2, '11'));
+      await _type(tester, 'Whose words?');
+      expect(await workspace.keepReviews(), [_pull]);
+      if (removed) {
+        await workspace.githubSettingsChanged(removed: true);
+        await tester.pumpAndSettle();
+        expect(find.text('Whose words?'), findsNothing);
+      }
+      fake.github.changeToken('grace');
+      await workspace.githubSettingsChanged();
+      await tester.pumpAndSettle();
+      expect(find.text('Whose words?'), findsNothing);
+      expect(_review(workspace).holdsWords, isFalse);
+      await tester.pump(const Duration(seconds: 10));
+      expect(fake.github.kept.values.where((notes) => notes.isNotEmpty), isEmpty);
+    });
+  }
+
+  testWidgets('nothing is sent when the device can’t note that it is on its way', (tester) async {
+    final (fake, _) = await _open(tester, kept: _device([_note('a1')]));
+    fake.github.keepFails = true;
+    await _submit(tester);
+    expect(fake.github.reviews, isEmpty);
+    expect(
+      find.textContaining(
+        'couldn’t save that it is on its way. Your words are still here. The disk',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('may already be on GitHub'), findsNothing);
     fake.github.keepFails = false;
-    expect(await workspace.reviewsLostOnSwitch(), isEmpty);
+    await _press(tester, _button('Submit review'));
+    expect(fake.github.reviews.single.$4.single.body, 'Words of a1.');
+    expect(fake.github.kept[_key], isEmpty);
+  });
+
+  testWidgets('Finish review waits for the diff it is about', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    final gate = fake.github.filesGate = Completer<void>();
+    final review = ReviewState(
+      github: fake.github,
+      pull: _pull,
+      headSha: 'abc123',
+      sync: workspace.sync.view,
+    );
+    addTearDown(review.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReviewBar(workspace: workspace, review: review),
+        ),
+      ),
+    );
+    final loaded = review.load();
+    await tester.pump();
+    expect(tester.widget<LockedButton>(find.byType(LockedButton)).onPressed, isNull);
+    expect(await review.finish('APPROVE'), isNotNull);
+    expect(fake.github.reviews, isEmpty);
+    gate.complete();
+    await loaded;
+    await tester.pumpAndSettle();
+    expect(tester.widget<LockedButton>(find.byType(LockedButton)).onPressed, isNotNull);
+  });
+
+  testWidgets('a newer diff asked for never comes in under Finish review', (tester) async {
+    final (fake, workspace) = await _open(tester);
+    final review = _review(workspace);
+    _push(fake);
+    final asked = review.load();
+    review.finishOpen = true;
+    await asked;
+    expect(review.headSha, 'abc123');
+    expect(review.newCommits.value, NewCommits.waiting);
+    review.finishOpen = false;
+  });
+
+  testWidgets('a comment on its way can’t be discarded', (tester) async {
+    final (fake, workspace) = await _open(
+      tester,
+      kept: _device([_note('a1'), _note('b1', kind: 'reply', to: 77)]),
+    );
+    final gate = fake.github.changeGate = Completer<void>();
+    await _press(tester, _button('Finish review'));
+    await _tap(tester, _button('Submit review'));
+    await _tap(tester, _button('Cancel'));
+    final cross = find.ancestor(of: find.byIcon(Icons.close), matching: find.byType(Pressable));
+    expect(
+      tester
+          .widgetList<Pressable>(cross)
+          .where((each) => each.label == 'Remove pending comment')
+          .single
+          .onPressed,
+      isNull,
+    );
+    for (final discard in tester.widgetList<LabelButton>(_button('Discard'))) {
+      expect(discard.onPressed, isNull);
+    }
+    final review = _review(workspace)
+      ..removePending('a1')
+      ..discardAll();
+    expect(review.pending.value, hasLength(1));
+    // The answer is lost: the warning is still there to give.
+    fake.github.writeFailures['reviewPull'] = _offline;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('may already be on GitHub'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a page read before the diff doesn’t call the diff old', (tester) async {
+    final (fake, workspace) = await _open(
+      tester,
+      prepare: (fake) => fake.github.duringFileRead = () => _push(fake),
+    );
+    await _press(tester, _number(3, '12'));
+    await _type(tester, 'Half a tho');
+    await tester.pumpWidget(const SizedBox());
+    await _show(tester, workspace);
+    expect(find.textContaining('This is still the old diff.'), findsNothing);
+    expect(find.text('Half a tho'), findsOneWidget);
+    // A push after it still counts.
+    fake.github.duringFileRead = null;
+    _push(fake, 'fed789');
+    await _show(tester, workspace, head: 'fed789');
+    expect(find.textContaining('This is still the old diff.'), findsOneWidget);
+  });
+
+  testWidgets('emptying the summary of a review without an answer ends its warning', (
+    tester,
+  ) async {
+    final (fake, _) = await _open(tester, kept: _device([_note('s1', kind: 'summary')]));
+    fake.github.writeFailures['reviewPull'] = _offline;
+    await _submit(tester);
+    expect(find.textContaining('may already be on GitHub'), findsWidgets);
+    await _type(tester, '');
+    await _press(tester, _button('Cancel'));
+    expect(find.textContaining('may already be on GitHub'), findsNothing);
+    expect(fake.github.kept[_key], isEmpty);
   });
 
   testWidgets('closing asks when keeping the words doesn’t answer', (tester) async {

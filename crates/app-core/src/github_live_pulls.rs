@@ -285,9 +285,11 @@ impl App {
     }
 
     // One review with every pending line comment, on the diff read at `sha`. It reads nothing
-    // after, so an error always means the review itself failed.
+    // after, so an error always means the review itself failed. This and the two below go out
+    // only with the token of `sign_in`, the one they were written under.
     pub async fn github_review_pull(
         &self,
+        sign_in: u32,
         pull: String,
         sha: String,
         event: String,
@@ -302,7 +304,7 @@ impl App {
             return Err(invalid("Write a comment, or add one to a line."));
         }
         comments.iter().try_for_each(check_line_comment)?;
-        self.on_github(move |github, _| {
+        self.on_github_as(Some(sign_in), move |github, _| {
             github
                 .review_pull(&repo, number, &sha, event, &body, &comments)
                 .map_err(LiveFailure::write(&repo, REVIEW_PULL))
@@ -313,6 +315,7 @@ impl App {
     // "Add single comment": posted at once on the diff read at `sha`.
     pub async fn github_line_comment(
         &self,
+        sign_in: u32,
         pull: String,
         sha: String,
         comment: NewLineComment,
@@ -323,7 +326,7 @@ impl App {
         if sha.trim().is_empty() {
             return Err(invalid("That isn’t a commit."));
         }
-        self.on_github(move |github, _| {
+        self.on_github_as(Some(sign_in), move |github, _| {
             github
                 .line_comment(&repo, number, &sha, &comment)
                 .map_err(LiveFailure::write(&repo, COMMENT_ON_LINES))
@@ -333,6 +336,7 @@ impl App {
 
     pub async fn github_reply_line_comment(
         &self,
+        sign_in: u32,
         pull: String,
         id: i64,
         body: String,
@@ -342,7 +346,7 @@ impl App {
         if body.trim().is_empty() {
             return Err(invalid("Write the reply first."));
         }
-        self.on_github(move |github, _| {
+        self.on_github_as(Some(sign_in), move |github, _| {
             github
                 .reply_line_comment(&repo, number, id, &body)
                 .map_err(LiveFailure::write(&repo, COMMENT_ON_LINES))

@@ -379,6 +379,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<List<IssueLabel>> githubLabels({required String repo});
 
   Future<LineComment> githubLineComment({
+    required int signIn,
     required String pull,
     required String sha,
     required NewLineComment comment,
@@ -424,6 +425,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<GitHubSettings> githubRemoveToken();
 
   Future<LineComment> githubReplyLineComment({
+    required int signIn,
     required String pull,
     required PlatformInt64 id,
     required String body,
@@ -438,6 +440,7 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<KeptReview> githubReviewNotes({required String pull});
 
   Future<void> githubReviewPull({
+    required int signIn,
     required String pull,
     required String sha,
     required String event,

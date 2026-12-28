@@ -687,6 +687,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<LineComment> crateApiAppCortexAppGithubLineComment({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required String sha,
     required NewLineComment comment,
@@ -772,6 +773,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<LineComment> crateApiAppCortexAppGithubReplyLineComment({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required PlatformInt64 id,
     required String body,
@@ -802,6 +804,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiAppCortexAppGithubReviewPull({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required String sha,
     required String event,
@@ -4932,6 +4935,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<LineComment> crateApiAppCortexAppGithubLineComment({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required String sha,
     required NewLineComment comment,
@@ -4944,6 +4948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_u_32(signIn, serializer);
           sse_encode_String(pull, serializer);
           sse_encode_String(sha, serializer);
           sse_encode_box_autoadd_new_line_comment(comment, serializer);
@@ -4954,7 +4959,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAppCortexAppGithubLineCommentConstMeta,
-        argValues: [that, pull, sha, comment],
+        argValues: [that, signIn, pull, sha, comment],
         apiImpl: this,
       ),
     );
@@ -4962,7 +4967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAppCortexAppGithubLineCommentConstMeta => const TaskConstMeta(
     debugName: "CortexApp_github_line_comment",
-    argNames: ["that", "pull", "sha", "comment"],
+    argNames: ["that", "signIn", "pull", "sha", "comment"],
   );
 
   @override
@@ -5456,6 +5461,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<LineComment> crateApiAppCortexAppGithubReplyLineComment({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required PlatformInt64 id,
     required String body,
@@ -5468,6 +5474,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_u_32(signIn, serializer);
           sse_encode_String(pull, serializer);
           sse_encode_i_64(id, serializer);
           sse_encode_String(body, serializer);
@@ -5478,7 +5485,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAppCortexAppGithubReplyLineCommentConstMeta,
-        argValues: [that, pull, id, body],
+        argValues: [that, signIn, pull, id, body],
         apiImpl: this,
       ),
     );
@@ -5486,7 +5493,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAppCortexAppGithubReplyLineCommentConstMeta => const TaskConstMeta(
     debugName: "CortexApp_github_reply_line_comment",
-    argNames: ["that", "pull", "id", "body"],
+    argNames: ["that", "signIn", "pull", "id", "body"],
   );
 
   @override
@@ -5624,6 +5631,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<void> crateApiAppCortexAppGithubReviewPull({
     required CortexApp that,
+    required int signIn,
     required String pull,
     required String sha,
     required String event,
@@ -5638,6 +5646,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
+          sse_encode_u_32(signIn, serializer);
           sse_encode_String(pull, serializer);
           sse_encode_String(sha, serializer);
           sse_encode_String(event, serializer);
@@ -5650,7 +5659,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiAppCortexAppGithubReviewPullConstMeta,
-        argValues: [that, pull, sha, event, body, comments],
+        argValues: [that, signIn, pull, sha, event, body, comments],
         apiImpl: this,
       ),
     );
@@ -5658,7 +5667,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAppCortexAppGithubReviewPullConstMeta => const TaskConstMeta(
     debugName: "CortexApp_github_review_pull",
-    argNames: ["that", "pull", "sha", "event", "body", "comments"],
+    argNames: ["that", "signIn", "pull", "sha", "event", "body", "comments"],
   );
 
   @override
@@ -10550,10 +10559,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   KeptReview dco_decode_kept_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2) throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3) throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return KeptReview(
       account: dco_decode_opt_String(arr[0]),
-      notes: dco_decode_list_review_note(arr[1]),
+      signIn: dco_decode_u_32(arr[1]),
+      notes: dco_decode_list_review_note(arr[2]),
     );
   }
 
@@ -13800,8 +13810,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   KeptReview sse_decode_kept_review(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_account = sse_decode_opt_String(deserializer);
+    var var_signIn = sse_decode_u_32(deserializer);
     var var_notes = sse_decode_list_review_note(deserializer);
-    return KeptReview(account: var_account, notes: var_notes);
+    return KeptReview(account: var_account, signIn: var_signIn, notes: var_notes);
   }
 
   @protected
@@ -17535,6 +17546,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_kept_review(KeptReview self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.account, serializer);
+    sse_encode_u_32(self.signIn, serializer);
     sse_encode_list_review_note(self.notes, serializer);
   }
 
@@ -20314,11 +20326,13 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
       RustLib.instance.api.crateApiAppCortexAppGithubLabels(that: this, repo: repo);
 
   Future<LineComment> githubLineComment({
+    required int signIn,
     required String pull,
     required String sha,
     required NewLineComment comment,
   }) => RustLib.instance.api.crateApiAppCortexAppGithubLineComment(
     that: this,
+    signIn: signIn,
     pull: pull,
     sha: sha,
     comment: comment,
@@ -20391,11 +20405,13 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
       RustLib.instance.api.crateApiAppCortexAppGithubRemoveToken(that: this);
 
   Future<LineComment> githubReplyLineComment({
+    required int signIn,
     required String pull,
     required PlatformInt64 id,
     required String body,
   }) => RustLib.instance.api.crateApiAppCortexAppGithubReplyLineComment(
     that: this,
+    signIn: signIn,
     pull: pull,
     id: id,
     body: body,
@@ -20416,6 +20432,7 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
       RustLib.instance.api.crateApiAppCortexAppGithubReviewNotes(that: this, pull: pull);
 
   Future<void> githubReviewPull({
+    required int signIn,
     required String pull,
     required String sha,
     required String event,
@@ -20423,6 +20440,7 @@ class CortexAppImpl extends RustOpaque implements CortexApp {
     required List<NewLineComment> comments,
   }) => RustLib.instance.api.crateApiAppCortexAppGithubReviewPull(
     that: this,
+    signIn: signIn,
     pull: pull,
     sha: sha,
     event: event,

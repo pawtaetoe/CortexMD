@@ -100,13 +100,6 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
     ];
   }
 
-  // The pull requests with words that would be lost under another account: they couldn't be
-  // kept under the one they were written as. Those of no known account go along instead.
-  Future<List<String>> reviewsLostOnSwitch() async => [
-    for (final pull in await keepReviews())
-      if (_reviews[pull]?.keeper.account != null) pull,
-  ];
-
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
   Future<void> openOnGitHub(String url) async {
     try {
@@ -124,8 +117,13 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
   // The token or the link set Settings changed: the sidebar and any open views read again.
   // `removed` when the account is gone from this device, and its unsent reviews with it.
   Future<void> githubSettingsChanged({bool removed = false}) async {
-    final left = await Future.wait([for (final review in _reviews.values) review.accountChanged()]);
-    if (left.nonNulls.firstOrNull case final account? when !removed) {
+    final changes = await Future.wait([
+      for (final review in _reviews.values) review.accountChanged(removed: removed),
+    ]);
+    final left = changes.nonNulls;
+    if (left.any((each) => !each.kept) && !removed) {
+      notices.error('Some unsent review comments couldn’t be kept on this device, and are gone.');
+    } else if (left.firstOrNull case (:final account?, kept: _) when !removed) {
       notices.say('Your unsent review comments are kept on this device for $account.');
     }
     await links.read();

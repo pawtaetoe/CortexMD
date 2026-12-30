@@ -35,6 +35,7 @@ Future<void> showConflictCompare(
   required Future<List<List<DiffLine>>> Function() compare,
   required Future<void> Function(KeptSide side) keep,
   Notices? notices,
+  Future<String?>? name,
 }) {
   final palette = Palette.of(context);
   return showGeneralDialog<void>(
@@ -56,7 +57,7 @@ Future<void> showConflictCompare(
       );
     },
     pageBuilder: (context, _, _) =>
-        ConflictCompare(title: title, compare: compare, keep: keep, notices: notices),
+        ConflictCompare(title: title, compare: compare, keep: keep, notices: notices, name: name),
   );
 }
 
@@ -67,8 +68,11 @@ class ConflictCompare extends StatefulWidget {
     required this.compare,
     required this.keep,
     this.notices,
+    this.name,
   });
 
+  // The signed-in account, for the copy's mark.
+  final Future<String?>? name;
   final String title;
   final Future<List<List<DiffLine>>> Function() compare;
   final Future<void> Function(KeptSide side) keep;
@@ -83,6 +87,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
   late Future<List<List<DiffLine>>> _hunks = widget.compare();
   KeptSide? _keeping;
   String? _failure;
+  String? _name;
   // Its button takes the focus as the sheet opens; the route gives it back as it closes.
   final _closeFocus = FocusNode(debugLabel: 'Close compare');
 
@@ -91,6 +96,9 @@ class _ConflictCompareState extends State<ConflictCompare> {
   @override
   void initState() {
     super.initState();
+    widget.name?.then((name) {
+      if (mounted) setState(() => _name = name);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _closeFocus.requestFocus();
     });
@@ -255,7 +263,10 @@ class _ConflictCompareState extends State<ConflictCompare> {
         ),
       );
     }
-    return ListView(padding: padding, children: comparedLines(palette, hunks, OtherText.copy));
+    return ListView(
+      padding: padding,
+      children: comparedLines(palette, hunks, OtherText.copy, name: _name),
+    );
   }
 
   Widget _footer(Palette palette) => FutureBuilder<List<List<DiffLine>>>(

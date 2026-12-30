@@ -17,6 +17,7 @@ import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
 import '../kit/key_areas.dart';
 import '../kit/tokens.dart';
+import '../page/hands_line.dart';
 import 'version_row.dart';
 
 const _sheetWidth = 360.0;
@@ -149,6 +150,15 @@ class HistorySheet extends StatefulWidget {
 class _HistorySheetState extends State<HistorySheet> {
   late Future<List<PageVersion>> _versions = _read();
   String? _restoring;
+  String? _name;
+
+  @override
+  void initState() {
+    super.initState();
+    signedInName(widget.workspace.backend).then((name) {
+      if (mounted) setState(() => _name = name);
+    });
+  }
 
   Future<List<PageVersion>> _read() => widget.workspace.backend.history(widget.path);
 
@@ -300,6 +310,7 @@ class _HistorySheetState extends State<HistorySheet> {
           path: widget.path,
           version: version,
           when: when,
+          name: _name,
           restoring: _restoring == version.hash,
           onRestore: _restoring == null ? () => _restore(version, when) : null,
         );

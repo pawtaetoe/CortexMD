@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../rust/api/spaces.dart';
 import 'diff_hunk.dart';
 import 'kit/buttons.dart';
+import 'kit/hands.dart';
 import 'kit/tokens.dart';
+import 'page/hands_line.dart';
 
 // The text a page is compared with. `place` ends the note; `spoken` is read before its lines, so
 // a side doesn't hang on its colour.
@@ -22,20 +24,40 @@ enum OtherText {
 TextStyle comparedWords(Palette palette) =>
     TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted);
 
-// `hunks` under their note: removed lines are on the page, added ones in `other`.
-List<Widget> comparedLines(Palette palette, List<List<DiffLine>> hunks, OtherText other) => [
-  Text(
-    'Lines marked − (red) are on the page now. Lines marked + (green) are ${other.place}.',
-    style: comparedWords(palette),
-  ),
-  const SizedBox(height: Space.sm),
-  // Each is read out on its own, not all as one.
-  for (final hunk in hunks)
-    Semantics(
-      container: true,
-      child: DiffHunk(lines: hunk, spoken: {'removed': 'On the page now:', 'added': other.spoken}),
-    ),
-];
+// `hunks` under their note: removed lines are on the page, added ones in `other`. A copy is
+// the person's own, so its words take their mark; `name` gives its initial.
+List<Widget> comparedLines(
+  Palette palette,
+  List<List<DiffLine>> hunks,
+  OtherText other, {
+  String? name,
+}) {
+  const page = 'Struck lines, marked −, are on the page now.';
+  final theirs = 'Underlined lines, marked +, are ${other.place}.';
+  final words = comparedWords(palette);
+  return [
+    if (other == OtherText.copy) ...[
+      Text(page, style: words),
+      const SizedBox(height: Space.xs),
+      HandWords(
+        mark: PersonMark(name: name ?? 'You', label: 'You'),
+        words: theirs,
+        style: words,
+      ),
+    ] else
+      Text('$page $theirs', style: words),
+    const SizedBox(height: Space.sm),
+    // Each is read out on its own, not all as one.
+    for (final hunk in hunks)
+      Semantics(
+        container: true,
+        child: DiffHunk(
+          lines: hunk,
+          spoken: {'removed': 'On the page now:', 'added': other.spoken},
+        ),
+      ),
+  ];
+}
 
 class CompareFailed extends StatelessWidget {
   const CompareFailed(this.words, {super.key, required this.onRetry});

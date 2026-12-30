@@ -7,7 +7,9 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
+import 'package:cortexmd/src/ui/spaces/changes_view.dart';
 import 'package:cortexmd/src/ui/spaces/space_dialogs.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -677,6 +679,44 @@ void main() {
     );
     expect(find.text('Open page'), findsOneWidget);
   });
+
+  // Sync and outside writes are nobody's hand, so they get no mark.
+  for (final (actor, who, mark) in [
+    ('human', 'Grace', PersonMark),
+    ('agent', 'Grace’s agent', AgentMark),
+    ('sync', 'A synced device', null),
+    ('outside', 'Another app', null),
+  ]) {
+    testWidgets('a change by “$actor” reads “$who”', (tester) async {
+      final backend = _withTeam()
+        ..changes['team'] = [
+          SpaceChange(
+            commit: 'c1',
+            at: 1765180800,
+            path: 'space:team:Plans.md',
+            user: 'grace',
+            name: 'Grace',
+            actor: actor,
+          ),
+        ];
+      await pumpShell(tester, backend: backend);
+      await _spaceMenu(tester);
+      await tester.tap(find.text('Recent changes'));
+      await tester.pumpAndSettle();
+
+      final row = find.byType(ChangeRow);
+      expect(
+        find.descendant(of: row, matching: find.textContaining(RegExp('^$who, '))),
+        findsOneWidget,
+      );
+      for (final type in [PersonMark, AgentMark]) {
+        expect(
+          find.descendant(of: row, matching: find.byType(type)),
+          type == mark ? findsOneWidget : findsNothing,
+        );
+      }
+    });
+  }
 
   // A member gets a deleted page's diff as one with no text before it: made and deleted at once.
   for (final (made, deleted, says, not) in [

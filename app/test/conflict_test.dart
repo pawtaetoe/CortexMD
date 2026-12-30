@@ -14,6 +14,7 @@ import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/page/conflict_compare.dart';
 import 'package:cortexmd/src/ui/page/conflict_notices.dart';
+import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/widgets.dart';
@@ -114,6 +115,11 @@ void main() {
     expect(find.text('Compare versions'), findsOneWidget);
     expect(_spoken('On the page now: Ship the calendar'), findsOneWidget);
     expect(_spoken('Your copy: Ship the calendar and the share dialog'), findsOneWidget);
+    // Only the copy is the person's for sure, so only it takes a mark.
+    final sheet = find.byType(ConflictCompare);
+    expect(find.descendant(of: sheet, matching: find.byType(PersonMark)), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.byType(AgentMark)), findsNothing);
+    expect(find.text('Underlined lines, marked +, are in your copy.'), findsOneWidget);
 
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Use my copy'));

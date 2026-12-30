@@ -1,12 +1,14 @@
 // Screenshots of the third parity round, in SHOT_DIR, light then dark, over the test fakes:
 // conflict-notice-<theme>.png (a conflict copy naming its page, marked in the sidebar),
-// conflict-compare-<theme>.png (Compare versions), vault-switcher-<theme>.png (the vault
-// panel), space-menu-<theme>.png (an owner's space menu) and vault-notices-<theme>.png (the
-// network, renamed and space-removed notices). Skips when SHOT_DIR is unset (README).
+// conflict-compare-<theme>.png (Compare versions), history-<theme>.png (History with a row by
+// each actor, one open), vault-switcher-<theme>.png (the vault panel), space-menu-<theme>.png
+// (an owner's space menu) and vault-notices-<theme>.png (the network, renamed and
+// space-removed notices). Skips when SHOT_DIR is unset (README).
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/rust/api/vaults.dart';
 import 'package:cortexmd/src/state/appearance.dart';
@@ -67,6 +69,11 @@ void main() {
       ..pages['space:team'] = {'space:team:Plans.md': 'Plans'};
     backend.pages['local']![_copy] = 'Journal (conflict copy)';
     backend.conflicts[_copy] = 'Journal.md';
+    // One version replaced by each kind of actor.
+    backend.versions['Journal.md'] = [
+      for (final (at, actor) in ['agent', 'human', 'sync', 'outside'].indexed)
+        PageVersion(hash: 'v$at', replacedAt: 1765180800 - at * 3600, actor: actor),
+    ];
     final boundary = GlobalKey();
     tester.view
       ..physicalSize = const Size(1440, 900)
@@ -95,6 +102,17 @@ void main() {
       await tester.pump(_settle);
       await _shoot(boundary, '$out/conflict-compare-$name.png');
       await _escape(tester);
+
+      await workspace.openPage('Journal.md', 'Journal');
+      await tester.pump(_settle);
+      workspace.history.value = 'Journal.md';
+      await tester.pump(_settle);
+      await tester.tap(find.text('Replaced by your agent'));
+      await tester.pump(_settle);
+      await tester.pump(_settle);
+      await _shoot(boundary, '$out/history-$name.png');
+      workspace.history.value = null;
+      await tester.pump(_settle);
 
       await _press(tester, RegExp('^Notes folder: '));
       await tester.pump(_settle);

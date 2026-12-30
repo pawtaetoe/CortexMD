@@ -354,6 +354,7 @@ class _PageBodyState extends State<PageBody> {
       context,
       title: _title.value,
       notices: widget.notices,
+      name: signedInName(backend),
       compare: () async {
         copyRev = (await backend.readPage(copy)).note.rev;
         return backend.compareNotes(path, copy);

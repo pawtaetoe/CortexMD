@@ -17,6 +17,22 @@ typedef LastHands = ({DateTime? person, DateTime? agent, String? name});
 
 const LastHands _unknown = (person: null, agent: null, name: null);
 
+// The signed-in account, for its mark's initial; null when signed out or unreadable.
+Future<String?> signedInName(Backend backend) async {
+  try {
+    return await backend.signedInUser();
+  } on Object {
+    return null;
+  }
+}
+
+// Plain words for a write by neither hand, which gets no mark; null for any other.
+String? otherHand(String actor) => switch (actor) {
+  'sync' => 'a synced device',
+  'outside' => 'another app',
+  _ => null,
+};
+
 // One page's hands, read as it opens and again each time it changes.
 class Hands extends ValueNotifier<LastHands> {
   Hands(this._backend, this._path) : super(_unknown) {
@@ -48,20 +64,13 @@ class Hands extends ValueNotifier<LastHands> {
       }
 
       final person = last('human');
-      hands = (person: person, agent: last('agent'), name: person == null ? null : await _name());
+      final name = person == null ? null : await signedInName(_backend);
+      hands = (person: person, agent: last('agent'), name: name);
     } on Object catch (error) {
       // No line, rather than a stale one.
       debugPrint('Couldn’t read who last wrote: ${failureWords(error)}');
     }
     if (!_disposed && asked == _asked) value = hands;
-  }
-
-  Future<String?> _name() async {
-    try {
-      return await _backend.signedInUser();
-    } on Object {
-      return null;
-    }
   }
 
   @override
@@ -92,13 +101,13 @@ class HandsLine extends StatelessWidget {
           runSpacing: Space.xs,
           children: [
             if (person != null)
-              _Entry(
+              HandWords(
                 mark: PersonMark(name: name ?? 'You', label: 'You'),
                 words: 'You, ${_when(context, person)}',
                 style: TextStyle(fontSize: Font.ui, color: palette.muted),
               ),
             if (agent != null)
-              _Entry(
+              HandWords(
                 mark: const AgentMark(),
                 words: 'Your agent, ${_when(context, agent)}',
                 style: palette.agentWords(Font.ui),
@@ -125,10 +134,11 @@ class HandsLine extends StatelessWidget {
   }
 }
 
-class _Entry extends StatelessWidget {
-  const _Entry({required this.mark, required this.words, required this.style});
+// Words about a hand behind its mark, sized to them; no mark where the hand isn't known.
+class HandWords extends StatelessWidget {
+  const HandWords({super.key, required this.mark, required this.words, required this.style});
 
-  final Widget mark;
+  final Widget? mark;
   final String words;
   final TextStyle style;
 
@@ -137,14 +147,16 @@ class _Entry extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // The words beside it say whose it is.
-        ExcludeSemantics(
-          child: DefaultTextStyle.merge(
-            style: const TextStyle(fontSize: Font.ui),
-            child: mark,
+        if (mark case final mark?) ...[
+          // The words beside it say whose it is.
+          ExcludeSemantics(
+            child: DefaultTextStyle.merge(
+              style: TextStyle(fontSize: style.fontSize),
+              child: mark,
+            ),
           ),
-        ),
-        const SizedBox(width: Space.sm),
+          const SizedBox(width: Space.sm),
+        ],
         Flexible(child: Text(words, style: style)),
       ],
     ),

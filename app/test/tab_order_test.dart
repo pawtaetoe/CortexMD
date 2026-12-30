@@ -345,7 +345,7 @@ void main() {
       final backend = FakeBackend()
         ..versions[editorPage] = [
           for (var at = 0; at < 30; at++)
-            PageVersion(hash: 'v$at', replacedAt: 1765180800 - at * 3600, actor: 'you'),
+            PageVersion(hash: 'v$at', replacedAt: 1765180800 - at * 3600, actor: 'human'),
         ];
       await openPage(tester, _lines(3), backend: backend);
       await _enterOn(tester, find.text(_history));

@@ -67,7 +67,7 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `parity_screenshot_test.dart` writes `properties-{status,date}-<theme>.png` (the status menu and the date picker), `page-art-<theme>.png` (an icon and a cover), `read-only-<theme>.png`, `search-<theme>.png` (results with snippets) and `template-<theme>.png` (the New from template dialog), over the test `FakeBackend`, into `SHOT_DIR`.
 
-`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
+`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `history-<theme>.png` (History), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
 
 `parity4_screenshot_test.dart` writes `palette-{groups,search}-<theme>.png` (the palette's headings), `table-menu-<theme>.png` (a cell's Row and Column menu), `presence-<theme>.png` (a space page others edit) and `capture-<theme>.png` (quick capture on a 390×844 phone), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`: the phone look needs a platform override that only a debug build takes.
 

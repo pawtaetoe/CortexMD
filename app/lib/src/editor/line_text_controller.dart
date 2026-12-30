@@ -51,6 +51,9 @@ class LineTextController extends TextEditingController {
   // The line as the model holds it.
   Inline get committed => _committed;
 
+  // The runs as drawn, composing text included.
+  Inline get shown => _display();
+
   // Underlines `ranges`, the misspelled words of `checked`; told again with the same, it
   // draws nothing new.
   void showMisspellings(String checked, List<TextRange> ranges) {

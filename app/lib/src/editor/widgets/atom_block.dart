@@ -112,6 +112,11 @@ class CodeBox extends StatelessWidget {
           color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
         ),
+        // Drawn over the box, so the edge takes no room and rows keep their heights.
+        foregroundDecoration: BoxDecoration(
+          border: Border.all(color: palette.border),
+          borderRadius: BorderRadius.circular(Space.radius),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -26,6 +26,7 @@ import '../model/selection.dart';
 import '../reveal_slide.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
+import 'inline_edges.dart';
 import 'line_hint.dart';
 import 'thread_margin.dart';
 import 'web_pictures.dart';
@@ -280,29 +281,34 @@ class LineBody extends StatelessWidget {
         cursor: SystemMouseCursors.text,
         onHover: editor.review == null ? null : (event) => editor.hoverAt(handle, event.position),
         onExit: editor.review == null ? null : (_) => editor.hoverAt(handle, null),
-        child: EditableText(
-          key: handle.editableKey,
-          controller: handle.controller!,
-          focusNode: handle.focusNode!,
-          readOnly: !editor.editable,
-          style: _style(context, palette),
-          cursorColor: palette.text,
-          backgroundCursorColor: palette.faint,
-          selectionColor: palette.selected,
-          maxLines: null,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          rendererIgnoresPointer: true,
-          showSelectionHandles: false,
-          autocorrect: false,
-          enableSuggestions: false,
-          contentInsertionConfiguration: editor.insertContent == null
-              ? null
-              : ContentInsertionConfiguration(
-                  onContentInserted: editor.insertContent!,
-                  allowedMimeTypes: insertableImages,
-                ),
-          onTapOutside: (_) {},
+        child: InlineEdges(
+          runs: () => handle.controller!.shown.runs,
+          review: editor.review,
+          repaint: handle.controller,
+          child: EditableText(
+            key: handle.editableKey,
+            controller: handle.controller!,
+            focusNode: handle.focusNode!,
+            readOnly: !editor.editable,
+            style: _style(context, palette),
+            cursorColor: palette.text,
+            backgroundCursorColor: palette.faint,
+            selectionColor: palette.selected,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            rendererIgnoresPointer: true,
+            showSelectionHandles: false,
+            autocorrect: false,
+            enableSuggestions: false,
+            contentInsertionConfiguration: editor.insertContent == null
+                ? null
+                : ContentInsertionConfiguration(
+                    onContentInserted: editor.insertContent!,
+                    allowedMimeTypes: insertableImages,
+                  ),
+            onTapOutside: (_) {},
+          ),
         ),
       ),
     );
@@ -596,18 +602,24 @@ class _CalloutTitle extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             Expanded(
-              child: Text.rich(
-                TextSpan(
-                  style: style,
-                  children: [
-                    for (final run in inline.runs)
-                      run.atom != null && run.text == atomChar
-                          ? look.atom(context, run, style)
-                          : TextSpan(
-                              text: run.text,
-                              style: run.marks.isEmpty ? null : look.markStyle(context, run.marks),
-                            ),
-                  ],
+              child: InlineEdges(
+                runs: () => inline.runs,
+                review: editor.review,
+                child: Text.rich(
+                  TextSpan(
+                    style: style,
+                    children: [
+                      for (final run in inline.runs)
+                        run.atom != null && run.text == atomChar
+                            ? look.atom(context, run, style)
+                            : TextSpan(
+                                text: run.text,
+                                style: run.marks.isEmpty
+                                    ? null
+                                    : look.markStyle(context, run.marks),
+                              ),
+                    ],
+                  ),
                 ),
               ),
             ),

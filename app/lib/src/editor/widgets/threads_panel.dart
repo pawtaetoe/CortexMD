@@ -16,7 +16,9 @@ import '../../ui/kit/motion.dart';
 import '../../ui/kit/popup.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
+import '../model/inline.dart';
 import '../review.dart';
+import 'inline_edges.dart';
 
 part 'threads_cards.dart';
 

@@ -27,6 +27,14 @@ extension HandStyles on Palette {
   );
 }
 
+// `agentUnderline` along `words`' bottom edge, for words whose style has its own line.
+void drawAgentDots(Canvas canvas, Rect words, Palette palette) {
+  final paint = Paint()..color = palette.agent;
+  for (var x = words.left; x + 2 <= words.right; x += 4) {
+    canvas.drawRect(Rect.fromLTWH(x, words.bottom - 1, 2, 2), paint);
+  }
+}
+
 // A dashed square on the wash.
 class AgentMark extends StatelessWidget {
   const AgentMark({super.key, this.label = 'Your agent'});

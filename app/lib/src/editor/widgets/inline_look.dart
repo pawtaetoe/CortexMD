@@ -12,6 +12,7 @@ import '../inline_menu.dart';
 import '../line_text_controller.dart';
 import '../model/inline.dart';
 import '../review.dart';
+import 'inline_edges.dart';
 import 'math_view.dart';
 
 // The editor a row belongs to, for chips inside its text to act on.
@@ -49,30 +50,34 @@ class NoteInlineLook implements InlineLook {
     final review = reviewed ? EditorScope.maybeOf(context)?.review : null;
     final thread = reviewed ? threadOf(marks) : null;
     final agent = thread != null && (review?.byAgent(thread) ?? false);
+    // A style holds one kind of line: beside a solid one, InlineEdges draws the agent's dots.
+    final ownLine = agent && hasOwnLine(marks);
     final decorations = [
       if (has('strike')) TextDecoration.lineThrough,
-      if (has('underline') || linked || reviewed) TextDecoration.underline,
+      if (has('underline') || linked || (reviewed && !ownLine)) TextDecoration.underline,
     ];
     final code = has('code');
     final style = TextStyle(
       fontWeight: has('bold') ? FontWeight.w600 : null,
       fontStyle: has('italic') ? FontStyle.italic : null,
       decoration: decorations.isEmpty ? null : TextDecoration.combine(decorations),
-      decorationColor: reviewed
+      decorationColor: reviewed && !ownLine
           ? palette.text
           : linked
           ? palette.linkLine
           : null,
-      color: linked ? palette.link : null,
+      // Code in an agent's range is still boxed, and its words are the agent's colour.
+      color: code && agent
+          ? palette.agent
+          : linked
+          ? palette.link
+          : null,
       fontFamily: code ? Font.mono : null,
       fontFamilyFallback: code ? Font.monoFallback : null,
-      backgroundColor: code
-          ? palette.codeFill
-          : reviewed
-          ? threadTint(palette, review, thread)
-          : null,
+      // Code has no fill here: InlineEdges draws its chip, under the text's selection.
+      backgroundColor: reviewed && !code ? threadTint(palette, review, thread) : null,
     );
-    return agent ? style.merge(palette.agentUnderline) : style;
+    return agent && !ownLine ? style.merge(palette.agentUnderline) : style;
   }
 
   // A wavy line in the error colour, as every desktop's spell checker draws it.
@@ -154,6 +159,9 @@ class _PageLinkChip extends StatelessWidget {
               style: style.copyWith(
                 color: palette.link,
                 decoration: TextDecoration.underline,
+                // Solid in an agent's range too, whose dots InlineEdges draws below.
+                decorationStyle: TextDecorationStyle.solid,
+                decorationThickness: 1,
                 decorationColor: palette.linkLine,
               ),
             ),
@@ -190,15 +198,23 @@ class _MathChip extends StatelessWidget {
         color: style.color ?? palette.text,
       ),
       // The line scales what it holds by the page's text size already.
-      _ => MediaQuery.withNoTextScaling(
-        child: Text(
-          latex,
-          style: style.copyWith(
-            fontFamily: Font.mono,
-            fontFamilyFallback: Font.monoFallback,
-            fontSize: size * 0.9,
-            color: result == null ? null : palette.error,
-            backgroundColor: palette.codeFill,
+      // TeX source is code: the same chip, its edge drawn over so nothing moves.
+      _ => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: palette.border),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
+        ),
+        child: MediaQuery.withNoTextScaling(
+          child: Text(
+            latex,
+            style: style.copyWith(
+              fontFamily: Font.mono,
+              fontFamilyFallback: Font.monoFallback,
+              fontSize: size * 0.9,
+              color: result == null ? null : palette.error,
+              backgroundColor: palette.codeFill,
+            ),
           ),
         ),
       ),

@@ -139,22 +139,7 @@ class _ThreadCardState extends State<ThreadCard> {
           const SizedBox(height: Space.sm),
           Text('Suggests', style: small),
           const SizedBox(height: 2),
-          Text.rich(
-            TextSpan(
-              style: body,
-              children: [
-                TextSpan(
-                  text: change.old,
-                  style: TextStyle(color: palette.muted, decoration: TextDecoration.lineThrough),
-                ),
-                const TextSpan(text: ' '),
-                TextSpan(
-                  text: change.new_,
-                  style: palette.agentWords().merge(palette.agentUnderline),
-                ),
-              ],
-            ),
-          ),
+          _ChangeWords(change: change, style: body),
         ],
         ThreadComments(review: _review, thread: thread, railed: agent),
         const SizedBox(height: Space.md),
@@ -224,6 +209,65 @@ class _ThreadCardState extends State<ThreadCard> {
                 ),
               ),
         child: agent ? _Railed(child: content) : content,
+      ),
+    );
+  }
+}
+
+// A card's words are plain text but for backticked code, which is boxed as on the page.
+List<InlineRun> _codeRuns(String text) {
+  final runs = <InlineRun>[];
+  var at = 0;
+  for (final match in RegExp(r'`([^`\n]+)`').allMatches(text)) {
+    if (match.start > at) runs.add(InlineRun(text.substring(at, match.start), const []));
+    runs.add(InlineRun(match[1]!, const [Mark.code]));
+    at = match.end;
+  }
+  if (at < text.length) runs.add(InlineRun(text.substring(at), const []));
+  return runs;
+}
+
+// `runs` as spans, in the text's own style; code is Mono, its chip drawn by InlineEdges.
+List<TextSpan> _codeSpans(List<InlineRun> runs, [TextStyle? style]) => [
+  for (final run in runs)
+    TextSpan(
+      text: run.text,
+      style: run.marks.isEmpty
+          ? style
+          : (style ?? const TextStyle()).copyWith(
+              fontFamily: Font.mono,
+              fontFamilyFallback: Font.monoFallback,
+            ),
+    ),
+];
+
+// A suggestion: the old words struck, the new in the agent's hand.
+class _ChangeWords extends StatelessWidget {
+  const _ChangeWords({required this.change, required this.style});
+
+  final ProposedChange change;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final old = _codeRuns(change.old);
+    final new_ = _codeRuns(change.new_);
+    const gap = InlineRun(' ', []);
+    return InlineEdges(
+      runs: () => [...old, gap, ...new_],
+      child: Text.rich(
+        TextSpan(
+          style: style,
+          children: [
+            ..._codeSpans(
+              old,
+              TextStyle(color: palette.muted, decoration: TextDecoration.lineThrough),
+            ),
+            TextSpan(text: gap.text),
+            ..._codeSpans(new_, palette.agentWords().merge(palette.agentUnderline)),
+          ],
+        ),
       ),
     );
   }
@@ -307,6 +351,7 @@ class ThreadComments extends StatelessWidget {
     final body = agent
         ? palette.agentWords(Font.ui).copyWith(height: 1.45)
         : TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final words = _codeRuns(comment.text);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -337,7 +382,10 @@ class ThreadComments extends StatelessWidget {
           ],
         ),
         const SizedBox(height: Space.xxs),
-        SelectableText(comment.text, style: body),
+        InlineEdges(
+          runs: () => words,
+          child: SelectableText.rich(TextSpan(children: _codeSpans(words)), style: body),
+        ),
       ],
     );
   }

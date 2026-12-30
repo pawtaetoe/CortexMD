@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/inline_edges.dart';
+import 'package:cortexmd/src/editor/widgets/keep_place.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/line_suggestions.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
@@ -542,8 +543,7 @@ void main() {
 
     // The first line wholly on screen.
     int firstShown(WidgetTester tester, EditorController editor) {
-      final list = find.ancestor(of: find.byType(LineRow).first, matching: find.byType(ListView));
-      final edge = tester.getTopLeft(list).dy;
+      final edge = tester.getTopLeft(find.byType(KeptPlaceList)).dy;
       for (final element in find.byType(LineRow).evaluate()) {
         final top = (element.renderObject! as RenderBox).localToGlobal(Offset.zero).dy;
         if (top >= edge) return editor.document.indexOf((element.widget as LineRow).lineId);

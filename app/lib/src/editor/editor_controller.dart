@@ -49,6 +49,9 @@ const _noSelection = TextSelection.collapsed(offset: -1);
 // A heading as the page's outline lists it: its line, level (1 for H1) and words.
 typedef OutlineHeading = ({int id, int level, String text});
 
+// A page and the indexes of its lines that show.
+typedef ShownLines = ({EditorDocument doc, List<int> lines});
+
 bool _collapsed(OrderedRange range) =>
     range.startLine == range.endLine && range.startOffset == range.endOffset;
 
@@ -232,6 +235,8 @@ class EditorController {
   Line lineAt(int index) => _doc[index];
 
   // The lines that show: not folded away or in a closed toggle.
+  ShownLines get shownLines => (doc: _doc, lines: _shown);
+
   int get shownCount => _shown.length;
 
   // The index of the line at `position` among those that show.
@@ -935,7 +940,8 @@ class EditorController {
   void replaceDocument(EditorDocument next) {
     final range = _range();
     final linking = panel.value is LinkPanel;
-    final linked = linking && range != null ? selectionIn(next, _doc, range) : null;
+    final moved = range == null ? null : MovedLines(_doc, next);
+    final linked = linking ? moved?.selectionOf(range!) : null;
     // Folds stay on their headings by key.
     final folds = _foldKeys();
     _doc = next;
@@ -953,7 +959,10 @@ class EditorController {
     generation++;
     _pendingMarks = null;
     if (range != null) {
-      final at = range.startLine.clamp(0, next.length - 1);
+      // Lines put in above it move the caret with its line, and don't scroll to another.
+      final at =
+          moved!.startOf(range.startLine, range.startLine) ??
+          range.startLine.clamp(0, next.length - 1);
       final line = next.textLineFrom(at, 1) >= 0
           ? next.textLineFrom(at, 1)
           : next.textLineFrom(at, -1);

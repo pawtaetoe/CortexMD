@@ -23,6 +23,7 @@ import '../model/selection.dart';
 import 'block_handle.dart';
 import 'editor_overlay.dart';
 import 'inline_look.dart';
+import 'keep_place.dart';
 import 'keyboard_bar.dart';
 import 'line_row.dart';
 import 'row_heights.dart';
@@ -62,6 +63,8 @@ class _EditorViewState extends State<EditorView> {
   final _rows = <int, Widget>{};
   final _heights = RowHeights();
   var _generation = 0;
+  // The lines the rows were last built from.
+  late ShownLines _built = _editor.shownLines;
   Timer? _edgeTimer;
   Offset? _pointer;
 
@@ -163,6 +166,19 @@ class _EditorViewState extends State<EditorView> {
     child: LineRow(editor: _editor, lineId: id),
   );
 
+  // Tells where an item built from `old` stands now, null when its line is gone or hidden.
+  int? Function(int item) _movedFrom(ShownLines old) {
+    late final lines = MovedLines(old.doc, _editor.document);
+    return (item) {
+      if (item == 0) return 0;
+      if (item > old.lines.length) return item - old.lines.length + _editor.shownCount;
+      final line = old.lines[item - 1];
+      final next = line < old.doc.length ? lines.startOf(line, line) : null;
+      final shown = next == null ? -1 : _editor.shownPosition(next);
+      return shown < 0 ? null : shown + 1;
+    };
+  }
+
   // The page's content height: items are the header, the lines that show, the space below
   // them and the footer.
   double _estimate(int lastIndex, double trailing) {
@@ -223,6 +239,8 @@ class _EditorViewState extends State<EditorView> {
           _rows.clear();
           _heights.clear();
         }
+        final moved = _movedFrom(_built);
+        _built = _editor.shownLines;
         final doc = _editor.document;
         _rows.removeWhere((id, _) => doc.indexOf(id) < 0);
         _heights.retain((id) => doc.indexOf(id) >= 0);
@@ -236,8 +254,10 @@ class _EditorViewState extends State<EditorView> {
                     gutter + Space.xs,
                     double.infinity,
                   );
-            return ListView.custom(
+            return KeptPlaceList.custom(
               controller: _scroll,
+              generation: _generation,
+              moved: moved,
               // Each row's block handle (and fold caret) stands in the left margin, its
               // thread icons in the right. On a phone the thread gutter is wider than a
               // finger's margin, so it is the margin.

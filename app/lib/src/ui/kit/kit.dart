@@ -1,6 +1,7 @@
 export 'app_checkbox.dart';
 export 'app_date_picker.dart';
 export 'app_icon_button.dart';
+export 'app_icons.dart';
 export 'app_progress.dart';
 export 'app_scroll.dart';
 export 'app_select.dart';

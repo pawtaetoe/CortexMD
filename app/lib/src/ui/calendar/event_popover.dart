@@ -15,6 +15,7 @@ import '../../rust/api/views.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../github/github_words.dart';
 import '../kit/popup.dart';
@@ -187,7 +188,7 @@ class _EventPopoverState extends State<EventPopover> {
         PanelHeading(_event.title),
         const SizedBox(height: Space.sm),
         _Detail(
-          lead: Icon(Icons.schedule, size: 16, color: palette.faint),
+          lead: Icon(AppIcons.time, size: 16, color: palette.faint),
           child: Text(_when(context), style: muted),
         ),
         const SizedBox(height: Space.xs),

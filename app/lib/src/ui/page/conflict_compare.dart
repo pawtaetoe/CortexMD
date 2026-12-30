@@ -10,6 +10,7 @@ import '../../rust/api/app.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/notices.dart';
 import '../compared_lines.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
@@ -230,7 +231,7 @@ class _ConflictCompareState extends State<ConflictCompare> {
           focusNode: _closeFocus,
           label: 'Close compare',
           padding: const EdgeInsets.all(Space.tight),
-          child: Icon(Icons.close, size: 18, color: palette.muted),
+          child: Icon(AppIcons.close, size: 18, color: palette.muted),
         ),
       ],
     ),

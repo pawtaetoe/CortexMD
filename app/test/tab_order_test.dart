@@ -15,6 +15,7 @@ import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/folder/folder_view.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/page/breadcrumbs.dart';
@@ -393,7 +394,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(
-      find.descendant(of: find.byType(PageTools), matching: find.byIcon(Icons.more_horiz)),
+      find.descendant(of: find.byType(PageTools), matching: find.byIcon(AppIcons.more)),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Compare with original…'));

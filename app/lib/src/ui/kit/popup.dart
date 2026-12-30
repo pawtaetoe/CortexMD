@@ -12,6 +12,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_icons.dart';
 import 'buttons.dart';
 import 'choice_strip.dart';
 import 'key_cap.dart';
@@ -298,7 +299,7 @@ class PanelHeading extends StatelessWidget {
           onPressed: onClose ?? () => askToClose(context),
           label: 'Close',
           padding: EdgeInsets.all(phone ? Space.snug : Space.xs),
-          child: Icon(Icons.close, size: phone ? 24 : 16, color: palette.muted),
+          child: Icon(AppIcons.close, size: phone ? 24 : 16, color: palette.muted),
         ),
       ],
     );

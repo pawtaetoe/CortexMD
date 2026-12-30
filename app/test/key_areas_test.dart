@@ -4,6 +4,7 @@ import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/notice_layer.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -257,7 +258,7 @@ void main() {
 
     testDesktop('a menu', (tester) async {
       await openPage(tester, _lines);
-      Focus.of(tester.element(find.byIcon(Icons.more_horiz).last)).requestFocus();
+      Focus.of(tester.element(find.byIcon(AppIcons.more).last)).requestFocus();
       await tester.pump();
       await press(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();

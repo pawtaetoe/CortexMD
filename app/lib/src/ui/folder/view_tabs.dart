@@ -10,18 +10,19 @@ import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/notices.dart';
 import '../../state/page_views.dart';
+import '../kit/app_icons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
 
 IconData layoutIcon(PageMode mode) => switch (mode) {
-  PageMode.document => Icons.article_outlined,
-  PageMode.table => Icons.table_chart_outlined,
-  PageMode.kanban => Icons.view_kanban_outlined,
-  PageMode.gallery => Icons.grid_view,
-  PageMode.list => Icons.view_list_outlined,
-  PageMode.calendar => Icons.calendar_month_outlined,
+  PageMode.document => AppIcons.documentView,
+  PageMode.table => AppIcons.tableView,
+  PageMode.kanban => AppIcons.boardView,
+  PageMode.gallery => AppIcons.galleryView,
+  PageMode.list => AppIcons.listView,
+  PageMode.calendar => AppIcons.calendar,
 };
 
 class ViewTabs extends StatefulWidget {
@@ -93,8 +94,8 @@ class _ViewTabsState extends State<ViewTabs> {
   void _menu(BuildContext anchor, int at, {Offset? point}) {
     final layout = modeOf(_folder.layoutAt(at));
     showMenuFrom(anchor, [
-      MenuEntry('Rename', () => _startRename(at), icon: Icons.edit_outlined),
-      MenuEntry('Duplicate', () => _folder.duplicate(at), icon: Icons.copy_outlined),
+      MenuEntry('Rename', () => _startRename(at), icon: AppIcons.rename),
+      MenuEntry('Duplicate', () => _folder.duplicate(at), icon: AppIcons.duplicateView),
       null,
       for (final mode in layoutNames.keys)
         MenuEntry(
@@ -104,7 +105,7 @@ class _ViewTabsState extends State<ViewTabs> {
           checked: mode == layout,
         ),
       null,
-      MenuEntry('Delete', () => _delete(at), icon: Icons.delete_outline, destructive: true),
+      MenuEntry('Delete', () => _delete(at), icon: AppIcons.delete, destructive: true),
     ], at: point);
   }
 
@@ -158,7 +159,7 @@ class _ViewTabsState extends State<ViewTabs> {
                       child: ExcludeSemantics(
                         child: Row(
                           children: [
-                            Icon(Icons.add, size: 15, color: palette.muted),
+                            Icon(AppIcons.add, size: 15, color: palette.muted),
                             const SizedBox(width: Space.xs),
                             Text(
                               'Add a view',
@@ -247,7 +248,7 @@ class _Tab extends StatelessWidget {
                 onPressed: () => onMenu(anchor, null),
                 label: 'More for the view $name',
                 padding: const EdgeInsets.symmetric(horizontal: Space.xxs, vertical: 7),
-                child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
+                child: Icon(AppIcons.more, size: 15, color: palette.faint),
               ),
               const SizedBox(width: Space.xs),
             ],

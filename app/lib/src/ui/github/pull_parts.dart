@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/pulls_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
@@ -84,38 +85,34 @@ class PullRow extends StatelessWidget {
 
 // Draft, review and checks as pills, each with an icon and words as well as its colour.
 List<Widget> pullChips(PullSummary pull) => [
-  if (pull.draft) const StatusChip(icon: Icons.edit_outlined, text: 'Draft'),
+  if (pull.draft) const StatusChip(icon: AppIcons.draft, text: 'Draft'),
   if (pull.review case final review?)
     switch (review) {
-      'approved' => const StatusChip(icon: Icons.check, text: 'Approved', tone: ChipTone.good),
+      'approved' => const StatusChip(
+        icon: AppIcons.approved,
+        text: 'Approved',
+        tone: ChipTone.good,
+      ),
       'changes_requested' => const StatusChip(
-        icon: Icons.error_outline,
+        icon: AppIcons.changesRequested,
         text: 'Changes requested',
         tone: ChipTone.bad,
       ),
-      _ => const StatusChip(
-        icon: Icons.hourglass_empty,
-        text: 'Review needed',
-        tone: ChipTone.waiting,
-      ),
+      _ => const StatusChip(icon: AppIcons.waiting, text: 'Review needed', tone: ChipTone.waiting),
     },
   if (pull.checks case final checks?)
     switch (checks) {
       'success' => const StatusChip(
-        icon: Icons.check_circle_outline,
+        icon: AppIcons.success,
         text: 'Checks passed',
         tone: ChipTone.good,
       ),
       'failure' => const StatusChip(
-        icon: Icons.cancel_outlined,
+        icon: AppIcons.failed,
         text: 'Checks failed',
         tone: ChipTone.bad,
       ),
-      _ => const StatusChip(
-        icon: Icons.hourglass_empty,
-        text: 'Checks running',
-        tone: ChipTone.waiting,
-      ),
+      _ => const StatusChip(icon: AppIcons.waiting, text: 'Checks running', tone: ChipTone.waiting),
     },
 ];
 
@@ -129,9 +126,9 @@ class PullStateIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final (icon, colour, words) = switch (state) {
-      'open' => (Icons.call_split, palette.ok, 'Open'),
-      'merged' => (Icons.merge, palette.accent, 'Merged'),
-      _ => (Icons.cancel_outlined, palette.muted, 'Closed'),
+      'open' => (AppIcons.pullRequest, palette.ok, 'Open'),
+      'merged' => (AppIcons.merge, palette.accent, 'Merged'),
+      _ => (AppIcons.pullClosed, palette.muted, 'Closed'),
     };
     return Semantics(
       label: words,

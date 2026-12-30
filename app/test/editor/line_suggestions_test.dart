@@ -9,6 +9,7 @@ import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/line_suggestions.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
@@ -209,11 +210,11 @@ void main() {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         await tester.pumpAndSettle();
         // The arrow fills the middle half of its icon, which is turned.
-        final caret = find.byIcon(Icons.arrow_right).first;
+        final caret = find.byIcon(AppIcons.foldCaret).first;
         final right = tester.getCenter(caret).dx + tester.getSize(caret).width / 4;
         expect(right, lessThan(tester.getRect(_rail).left));
       }
-      await tester.tapAt(tester.getCenter(find.byIcon(Icons.arrow_right).first));
+      await tester.tapAt(tester.getCenter(find.byIcon(AppIcons.foldCaret).first));
       await tester.pumpAndSettle();
       expect(find.text('Under it.').hitTestable(), findsNothing);
     });

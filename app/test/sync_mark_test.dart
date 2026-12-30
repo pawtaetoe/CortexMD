@@ -9,6 +9,7 @@ import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/state/sync_watch.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/editor/note_saver.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
@@ -108,7 +109,7 @@ void main() {
       tester,
       SyncStatus(reach: SyncReach.online, state: SyncState.idle, lastSynced: _lastSynced),
     );
-    expect(_icon(tester).icon, Icons.check);
+    expect(_icon(tester).icon, AppIcons.synced);
     expect(_icon(tester).color, Palette.light.muted);
     expect(find.bySemanticsLabel('Last synced $_when'), findsOneWidget);
     expect(find.byTooltip('Last synced $_when'), findsOneWidget);
@@ -125,12 +126,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
-    expect(_icon(tester).icon, Icons.sync);
+    expect(_icon(tester).icon, AppIcons.syncing);
     expect(find.bySemanticsLabel('Syncing…'), findsOneWidget);
 
     _send(backend, reach: 'offline', state: 'idle', lastSynced: _lastSynced);
     await tester.pumpAndSettle();
-    expect(_icon(tester).icon, Icons.cloud_off_outlined);
+    expect(_icon(tester).icon, AppIcons.offline);
     expect(
       find.bySemanticsLabel(
         'Offline. Synced pages stay editable and sync when you’re back online. '
@@ -141,7 +142,7 @@ void main() {
 
     _send(backend, reach: 'refused', state: 'idle', lastSynced: _lastSynced);
     await tester.pumpAndSettle();
-    expect(_icon(tester).icon, Icons.error_outline);
+    expect(_icon(tester).icon, AppIcons.error);
     expect(_icon(tester).color, Palette.light.attention);
   });
 
@@ -153,7 +154,7 @@ void main() {
     await _paired(tester, const SyncStatus(reach: SyncReach.online, state: SyncState.syncing));
     // Settles: nothing keeps turning.
     await tester.pumpAndSettle();
-    expect(_icon(tester).icon, Icons.sync);
+    expect(_icon(tester).icon, AppIcons.syncing);
   });
 
   testWidgets('a press opens Settings', (tester) async {

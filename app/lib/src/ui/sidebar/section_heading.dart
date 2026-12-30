@@ -10,6 +10,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../github/link_repos.dart';
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -93,7 +94,7 @@ class SectionHeading extends StatelessWidget {
           turns: folded ? 0 : 0.25,
           duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
           curve: Motion.curve,
-          child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
+          child: Icon(AppIcons.collapsed, size: 14, color: palette.faint),
         ),
       ),
     );
@@ -121,7 +122,7 @@ class SectionHeading extends StatelessWidget {
             onPressed: () => workspace.newPage(section.id),
             label: 'New page in $name',
             padding: const EdgeInsets.all(Space.xs),
-            child: Icon(Icons.add, size: 14, color: palette.muted),
+            child: Icon(AppIcons.newPage, size: 14, color: palette.muted),
           ),
         ),
       if (section.kind == SideKind.space) _SpaceMenuButton(workspace: workspace, section: section),
@@ -297,7 +298,7 @@ class CollapseAllButton extends StatelessWidget {
                     ? 'Collapse all pages'
                     : 'Collapse all pages in ${section.name}',
                 padding: const EdgeInsets.all(Space.xs),
-                child: Icon(Icons.unfold_less, size: 14, color: palette.muted),
+                child: Icon(AppIcons.collapse, size: 14, color: palette.muted),
               ),
             )
           : const SizedBox.shrink(),
@@ -324,7 +325,7 @@ class _SpaceMenuButton extends StatelessWidget {
           onPressed: () => showMenuFrom(context, spaceMenu(context, workspace, space)),
           label: '${section.name} menu',
           padding: const EdgeInsets.all(Space.xs),
-          child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
+          child: Icon(AppIcons.more, size: 14, color: palette.muted),
         );
       },
     );
@@ -345,7 +346,7 @@ class LocalMenuButton extends StatelessWidget {
       onPressed: () => showMenuFrom(context, linkMenuEntries(context, workspace, localSection)),
       label: '${section.name} menu',
       padding: const EdgeInsets.all(Space.xs),
-      child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
+      child: Icon(AppIcons.more, size: 14, color: palette.muted),
     );
   }
 }

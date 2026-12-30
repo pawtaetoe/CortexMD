@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/diff_rows.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart' show touchTarget;
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
@@ -342,7 +343,7 @@ void main() {
       await _openFiles(tester);
       await comment(tester, _number(2, '11'), 'Never mind.', 'Add to review');
       await tester.tap(
-        find.descendant(of: find.byType(PendingCard), matching: find.byIcon(Icons.close)),
+        find.descendant(of: find.byType(PendingCard), matching: find.byIcon(AppIcons.remove)),
       );
       await tester.pumpAndSettle();
       expect(find.text('Discard this comment?'), findsOneWidget);

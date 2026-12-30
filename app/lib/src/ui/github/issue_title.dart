@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
@@ -152,7 +153,7 @@ class _IssueTitleState extends State<IssueTitle> {
                 ),
               ),
               const SizedBox(width: Space.sm),
-              Icon(Icons.edit_outlined, size: 14, color: palette.faint),
+              Icon(AppIcons.edit, size: 14, color: palette.faint),
             ],
           ),
         ),

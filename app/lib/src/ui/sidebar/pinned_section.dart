@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../page/page_menu.dart';
 import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
@@ -220,7 +221,7 @@ class PinnedBody extends StatelessWidget {
             width: 20,
             child: icon != null
                 ? Text(icon!, style: const TextStyle(fontSize: 13))
-                : Icon(Icons.push_pin_outlined, size: 14, color: palette.faint),
+                : Icon(AppIcons.pinned, size: 14, color: palette.faint),
           ),
           const SizedBox(width: 4),
           Expanded(

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../layout.dart';
+import 'app_icons.dart';
 import 'app_progress.dart';
 import 'motion.dart';
 import 'pressable.dart';
@@ -76,7 +77,7 @@ class LabelButton extends StatelessWidget {
             children: [
               Flexible(child: name),
               const SizedBox(width: Space.xs),
-              Icon(Icons.expand_more, size: 16, color: text),
+              Icon(AppIcons.dropdown, size: 16, color: text),
             ],
           );
     final button = Opacity(

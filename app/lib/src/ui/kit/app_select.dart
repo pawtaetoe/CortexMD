@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_icons.dart';
 import 'motion.dart';
 import 'popup.dart';
 import 'pressable.dart';
@@ -107,7 +108,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
     );
     final chevron = RotationTransition(
       turns: Tween<double>(begin: 0, end: 0.5).animate(_turn),
-      child: Icon(Icons.expand_more, size: quiet ? 14 : 16, color: colour),
+      child: Icon(AppIcons.dropdown, size: quiet ? 14 : 16, color: colour),
     );
     final lead = widget.icon ?? chosen?.icon;
     final content = Row(

@@ -11,6 +11,7 @@ import 'package:cortexmd/src/editor/review.dart';
 import 'package:cortexmd/src/editor/model/inline.dart';
 import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
@@ -251,7 +252,7 @@ void main() {
 
     final close = find.descendant(
       of: find.byType(ThreadsPanel),
-      matching: find.byIcon(Icons.close),
+      matching: find.byIcon(AppIcons.close),
     );
     for (final leave in [find.text('Cancel'), close]) {
       await tester.tap(leave);
@@ -632,7 +633,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Couldn’t add the pasted image. The vault is read-only.'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.tap(find.byIcon(AppIcons.close).last);
       await tester.pumpAndSettle();
       expect(find.textContaining('Couldn’t add'), findsNothing);
     });

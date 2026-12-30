@@ -10,6 +10,7 @@ import '../../state/palette_state.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
 import '../kit/app_icon_button.dart';
+import '../kit/app_icons.dart';
 import '../kit/chosen_row.dart';
 import '../layout.dart';
 import '../kit/key_cap.dart';
@@ -215,7 +216,7 @@ class _CommandPaletteState extends State<CommandPalette> {
         children: [
           _field(
             colours,
-            leading: AppIconButton(label: 'Back', onPressed: _palette.hide, icon: Icons.arrow_back),
+            leading: AppIconButton(label: 'Back', onPressed: _palette.hide, icon: AppIcons.back),
           ),
           Divider(height: 1, thickness: 1, color: colours.border),
           Expanded(
@@ -496,27 +497,27 @@ class _Heading extends StatelessWidget {
 }
 
 IconData _commandIcon(String id) => switch (id) {
-  'view-document' => Icons.article_outlined,
-  'view-table' => Icons.table_chart_outlined,
-  'view-kanban' => Icons.view_kanban_outlined,
-  'view-gallery' => Icons.grid_view,
-  'view-list' => Icons.view_list_outlined,
-  'new-page' => Icons.add,
-  'new-task' => Icons.check_circle_outline,
-  'new-event' => Icons.event_outlined,
-  'share' => Icons.ios_share,
-  'rename' => Icons.edit_outlined,
-  'duplicate' => Icons.copy_all_outlined,
-  'move-to-bin' => Icons.delete_outline,
-  'theme-dark' => Icons.dark_mode_outlined,
-  'theme-light' => Icons.light_mode_outlined,
-  'today' => Icons.today_outlined,
-  'settings' => Icons.settings_outlined,
-  'bin' => Icons.delete_outline,
-  'history' => Icons.history,
-  'move' => Icons.drive_file_move_outline,
-  _ when id.startsWith('template:') => Icons.note_add_outlined,
-  _ => Icons.swap_vert,
+  'view-document' => AppIcons.documentView,
+  'view-table' => AppIcons.tableView,
+  'view-kanban' => AppIcons.boardView,
+  'view-gallery' => AppIcons.galleryView,
+  'view-list' => AppIcons.listView,
+  'new-page' => AppIcons.newPage,
+  'new-task' => AppIcons.newTask,
+  'new-event' => AppIcons.newEvent,
+  'share' => AppIcons.share,
+  'rename' => AppIcons.rename,
+  'duplicate' => AppIcons.duplicate,
+  'move-to-bin' => AppIcons.delete,
+  'theme-dark' => AppIcons.themeDark,
+  'theme-light' => AppIcons.themeLight,
+  'today' => AppIcons.today,
+  'settings' => AppIcons.settings,
+  'bin' => AppIcons.bin,
+  'history' => AppIcons.history,
+  'move' => AppIcons.move,
+  _ when id.startsWith('template:') => AppIcons.newFromTemplate,
+  _ => AppIcons.command,
 };
 
 // One page or command; public so render-scope tests can count its rebuilds.
@@ -543,7 +544,7 @@ class ResultRow extends StatelessWidget {
     // Its group's heading says whether it is recent or a command.
     final (IconData icon, String detail) = switch (item) {
       PageItem(:final snippet, :final recent) => (
-        recent ? Icons.history : Icons.description_outlined,
+        recent ? AppIcons.recent : AppIcons.page,
         snippet.replaceAll(RegExp(r'\s+'), ' ').trim(),
       ),
       CommandItem(:final command) => (_commandIcon(command.id), command.hint),

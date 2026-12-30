@@ -9,6 +9,7 @@ import 'package:cortexmd/src/ui/github/issue_parts.dart';
 import 'package:cortexmd/src/ui/github/issue_pickers.dart';
 import 'package:cortexmd/src/ui/github/issue_title.dart';
 import 'package:cortexmd/src/ui/github/pick_row.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:flutter/material.dart';
@@ -171,7 +172,7 @@ void main() {
         expect(find.descendant(of: rows, matching: find.widgetWithText(LabelPill, name)), findsOne);
         expect(_pick(name), findsOneWidget);
       }
-      expect(find.byIcon(Icons.check_box), findsOneWidget);
+      expect(find.byIcon(AppIcons.picked), findsOneWidget);
     });
 
     testWidgets('changing them sends only the labels, as chosen', (tester) async {

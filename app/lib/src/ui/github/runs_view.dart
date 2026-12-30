@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/runs_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'github_words.dart';
@@ -48,7 +49,7 @@ class _RunsViewState extends State<RunsView> {
       list: _runs,
       reading: 'Reading CI runs',
       empty: () => 'No CI runs yet in ${_runs.scope.covered}.',
-      emptyIcon: Icons.play_circle_outline,
+      emptyIcon: AppIcons.runs,
       row: (context, run) => RunRow(
         workspace: widget.workspace,
         section: widget.section,

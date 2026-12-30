@@ -8,6 +8,7 @@ import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/ui/folder/folder_board.dart';
 import 'package:cortexmd/src/ui/folder/folder_gallery.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/layout.dart';
@@ -149,7 +150,7 @@ void main() {
     expect(paragraphOf(tester, name).didExceedMaxLines, isFalse);
     final more = find.descendant(
       of: find.ancestor(of: name, matching: find.byType(Row)).first,
-      matching: find.byIcon(Icons.more_horiz),
+      matching: find.byIcon(AppIcons.more),
     );
     expect(tester.getRect(more).overlaps(tester.getRect(name)), isFalse);
   });

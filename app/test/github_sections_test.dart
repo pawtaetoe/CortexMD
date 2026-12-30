@@ -11,6 +11,7 @@ import 'package:cortexmd/src/ui/github/pull_detail.dart';
 import 'package:cortexmd/src/ui/github/pull_parts.dart';
 import 'package:cortexmd/src/ui/github/pulls_view.dart';
 import 'package:cortexmd/src/ui/github/runs_view.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/skeleton.dart';
 import 'package:flutter/material.dart';
@@ -231,7 +232,7 @@ void main() {
     testWidgets('close puts the list back', (tester) async {
       await open(tester);
       await tester.tap(
-        find.descendant(of: find.byType(PullDetailPane), matching: find.byIcon(Icons.close)),
+        find.descendant(of: find.byType(PullDetailPane), matching: find.byIcon(AppIcons.close)),
       );
       await tester.pumpAndSettle();
       expect(find.byType(PullDetailPane), findsNothing);

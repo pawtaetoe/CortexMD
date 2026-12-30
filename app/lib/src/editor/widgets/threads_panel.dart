@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 
 import '../../rust/api/review.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
@@ -177,7 +178,7 @@ class _OpenButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.mode_comment_outlined, size: 16, color: palette.muted),
+              Icon(AppIcons.comments, size: 16, color: palette.muted),
               const SizedBox(width: 6),
               Text(
                 label,
@@ -243,7 +244,7 @@ class ThreadsPanel extends StatelessWidget {
                     focusNode: closeFocus,
                     onPressed: onClose,
                     padding: const EdgeInsets.all(Space.xs),
-                    child: Icon(Icons.close, size: 18, color: palette.muted),
+                    child: Icon(AppIcons.close, size: 18, color: palette.muted),
                   ),
                 ],
               ),
@@ -282,7 +283,7 @@ class _Note extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  note.problem ? Icons.error_outline : Icons.check_circle_outline,
+                  note.problem ? AppIcons.error : AppIcons.success,
                   size: 16,
                   color: note.problem ? palette.error : palette.ok,
                 ),

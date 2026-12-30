@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
 import 'admin_view.dart';
@@ -272,8 +273,8 @@ class _HookDeliveriesState extends State<HookDeliveries>
                 children: [
                   Icon(
                     switch (delivery.statusCode) {
-                      final code? when code < 300 => Icons.check_circle_outline,
-                      _ => Icons.error_outline,
+                      final code? when code < 300 => AppIcons.success,
+                      _ => AppIcons.error,
                     },
                     size: 16,
                     color: switch (delivery.statusCode) {

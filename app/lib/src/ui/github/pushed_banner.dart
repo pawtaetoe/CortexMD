@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../rust/api/github_live.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
@@ -96,7 +97,7 @@ class _NoticeState extends State<_Notice> {
         ),
         child: Row(
           children: [
-            Icon(Icons.call_split, size: 16, color: tones.ink),
+            Icon(AppIcons.pullRequest, size: 16, color: tones.ink),
             const SizedBox(width: Space.sm),
             // The buttons drop under the words when the row is narrow.
             Expanded(
@@ -120,7 +121,7 @@ class _NoticeState extends State<_Notice> {
             Pressable(
               label: 'Dismiss',
               onPressed: widget.onDismiss,
-              child: Icon(Icons.close, size: 16, color: tones.ink),
+              child: Icon(AppIcons.close, size: 16, color: tones.ink),
             ),
           ],
         ),

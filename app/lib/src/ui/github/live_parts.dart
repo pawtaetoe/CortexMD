@@ -2,6 +2,7 @@
 // to GitHub, so offline their buttons are off and say why, while comments still queue.
 import 'package:flutter/material.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/tokens.dart';
 import '../settings/settings_parts.dart';
@@ -59,7 +60,7 @@ class NeedsConnectionNote extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off_outlined, size: 14, color: palette.muted),
+          Icon(AppIcons.offline, size: 14, color: palette.muted),
           const SizedBox(width: Space.xs),
           Flexible(
             child: Text(

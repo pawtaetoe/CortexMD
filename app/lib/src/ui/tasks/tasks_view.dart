@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../layout.dart';
@@ -152,7 +153,7 @@ class _MenuButton extends StatelessWidget {
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
             ),
-            Icon(Icons.expand_more, size: 16, color: palette.muted),
+            Icon(AppIcons.dropdown, size: 16, color: palette.muted),
           ],
         ),
       ),
@@ -202,7 +203,7 @@ class _Filters extends StatelessWidget {
               onChosen: (status) => tasks.narrow(chosen.copyWith(status: status)),
             ),
             _MenuButton(
-              icon: Icons.event_outlined,
+              icon: AppIcons.dueDate,
               words: _dueName(chosen.due),
               label: 'Due: ${_dueName(chosen.due)}',
               entries: () => [
@@ -215,7 +216,7 @@ class _Filters extends StatelessWidget {
               ],
             ),
             _MenuButton(
-              icon: Icons.description_outlined,
+              icon: AppIcons.page,
               words: page == null ? 'Any page' : pages[page] ?? page,
               label: page == null ? 'Filter by page' : 'Page: ${pages[page] ?? page}',
               entries: () => [
@@ -234,7 +235,7 @@ class _Filters extends StatelessWidget {
             ),
             if (tags.isNotEmpty || tag != null)
               _MenuButton(
-                icon: Icons.sell_outlined,
+                icon: AppIcons.tag,
                 words: tag == null ? 'Any tag' : '#$tag',
                 label: tag == null ? 'Filter by tag' : 'Tag: $tag',
                 entries: () => [

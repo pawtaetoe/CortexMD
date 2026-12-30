@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
+import 'kit/app_icons.dart';
 import 'kit/tokens.dart';
 
 const _plainSpoken = {'removed': 'Removed:', 'added': 'Added:'};
@@ -39,8 +40,8 @@ class DiffHunk extends StatelessWidget {
                     width: 20,
                     height: Font.ui * 1.5,
                     child: switch (line.kind) {
-                      'added' => Icon(Icons.add, size: 14, color: palette.text),
-                      'removed' => Icon(Icons.remove, size: 14, color: palette.muted),
+                      'added' => Icon(AppIcons.diffAdded, size: 14, color: palette.text),
+                      'removed' => Icon(AppIcons.diffRemoved, size: 14, color: palette.muted),
                       _ => null,
                     },
                   ),

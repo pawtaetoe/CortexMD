@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/flip.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
@@ -236,7 +237,7 @@ class LineBody extends StatelessWidget {
               duration: Motion.colourFor(context),
               curve: Motion.curve,
               child: Icon(
-                rtl ? Icons.arrow_left : Icons.arrow_right,
+                rtl ? AppIcons.foldCaretRtl : AppIcons.foldCaret,
                 size: 20,
                 color: palette.muted,
               ),
@@ -382,7 +383,7 @@ class LineBody extends StatelessWidget {
           child: Semantics(
             checked: shape.checked,
             child: Icon(
-              shape.checked ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+              shape.checked ? AppIcons.checkboxOn : AppIcons.checkboxOff,
               size: 18,
               color: shape.checked ? palette.accent : palette.faint,
             ),
@@ -519,7 +520,7 @@ class _FoldSlot extends StatelessWidget {
                 turns: shape.folded ? 0 : 0.25,
                 duration: duration,
                 curve: Motion.curve,
-                child: Icon(Icons.arrow_right, size: 18, color: palette.muted),
+                child: Icon(AppIcons.foldCaret, size: 18, color: palette.muted),
               ),
             ),
           ),
@@ -613,7 +614,7 @@ class _CalloutTitle extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              _icons[kind.toUpperCase()] ?? Icons.info_outline,
+              _icons[kind.toUpperCase()] ?? AppIcons.calloutNote,
               size: 17,
               color: palette.callout(kind),
             ),
@@ -647,8 +648,8 @@ class _CalloutTitle extends StatelessWidget {
   }
 
   static const _icons = {
-    'TIP': Icons.lightbulb_outline,
-    'WARNING': Icons.warning_amber_outlined,
-    'ERROR': Icons.error_outline,
+    'TIP': AppIcons.calloutTip,
+    'WARNING': AppIcons.calloutWarning,
+    'ERROR': AppIcons.calloutError,
   };
 }

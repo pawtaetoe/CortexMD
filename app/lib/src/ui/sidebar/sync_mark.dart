@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/sync_watch.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -70,10 +71,10 @@ class SyncFace extends StatelessWidget {
     final words = syncWords(context, view);
     final colour = view.look == SyncLook.attention ? palette.attention : palette.muted;
     final icon = switch (view.look) {
-      SyncLook.syncing => _Turning(child: Icon(Icons.sync, size: 14, color: colour)),
-      SyncLook.offline => Icon(Icons.cloud_off_outlined, size: 14, color: colour),
-      SyncLook.attention => Icon(Icons.error_outline, size: 14, color: colour),
-      SyncLook.synced => Icon(Icons.check, size: 14, color: colour),
+      SyncLook.syncing => _Turning(child: Icon(AppIcons.syncing, size: 14, color: colour)),
+      SyncLook.offline => Icon(AppIcons.offline, size: 14, color: colour),
+      SyncLook.attention => Icon(AppIcons.error, size: 14, color: colour),
+      SyncLook.synced => Icon(AppIcons.synced, size: 14, color: colour),
     };
     return Tooltip(
       message: words,

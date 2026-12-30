@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../layout.dart';
+import 'app_icons.dart';
 import 'buttons.dart';
 import 'motion.dart';
 import 'popup.dart';
@@ -323,7 +324,7 @@ class _TimeRowState extends State<_TimeRow> {
                     ),
                   ),
                 ),
-                if (widget.selected) Icon(Icons.check, size: 15, color: palette.accent),
+                if (widget.selected) Icon(AppIcons.chosen, size: 15, color: palette.accent),
               ],
             ),
           ),

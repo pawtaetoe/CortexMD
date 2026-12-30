@@ -8,6 +8,7 @@ import '../../core/backend.dart';
 import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/flip_column.dart';
@@ -24,14 +25,14 @@ import 'admin_settings.dart';
 import 'lock_parts.dart';
 
 enum AdminArea {
-  secrets('Secrets', Icons.key_outlined),
-  variables('Variables', Icons.data_object),
-  collaborators('Collaborators', Icons.group_outlined),
-  rulesets('Rulesets', Icons.rule),
-  actions('Actions', Icons.play_circle_outline),
-  webhooks('Webhooks', Icons.webhook),
-  deployKeys('Deploy keys', Icons.vpn_key_outlined),
-  settings('Settings', Icons.tune);
+  secrets('Secrets', AppIcons.repoSecrets),
+  variables('Variables', AppIcons.repoVariables),
+  collaborators('Collaborators', AppIcons.collaborators),
+  rulesets('Rulesets', AppIcons.repoRulesets),
+  actions('Actions', AppIcons.runs),
+  webhooks('Webhooks', AppIcons.repoWebhooks),
+  deployKeys('Deploy keys', AppIcons.repoDeployKeys),
+  settings('Settings', AppIcons.repoSettings);
 
   const AdminArea(this.label, this.icon);
 
@@ -306,7 +307,7 @@ class _Gate extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.lock_outline, size: 28, color: palette.faint),
+            Icon(AppIcons.noAccess, size: 28, color: palette.faint),
             const SizedBox(height: Space.md),
             Text(
               words,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/popup.dart';
 import '../settings/settings_parts.dart';
 import '../kit/tokens.dart';
@@ -163,7 +164,7 @@ class _RepoRow extends StatelessWidget {
               style: TextStyle(fontSize: Font.ui, color: palette.text),
             ),
           ),
-          if (repo.private) Icon(Icons.lock_outline, size: 14, color: palette.faint),
+          if (repo.private) Icon(AppIcons.privateRepo, size: 14, color: palette.faint),
         ],
       ),
     );

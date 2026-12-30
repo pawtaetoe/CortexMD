@@ -1,6 +1,7 @@
 // Notices at the bottom of the window: errors stay until closed, a notice being read keeps
 // its place, and its Dismiss button is big enough to hit.
 import 'package:cortexmd/src/state/notices.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/notice_layer.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -28,7 +29,8 @@ Future<Notices> _pump(WidgetTester tester, {Size size = const Size(1440, 900)}) 
   return notices;
 }
 
-Finder _dismiss() => find.ancestor(of: find.byIcon(Icons.close), matching: find.byType(Pressable));
+Finder _dismiss() =>
+    find.ancestor(of: find.byIcon(AppIcons.close), matching: find.byType(Pressable));
 
 // The app's arrangement: the host over the navigator, and a button that opens `open`.
 Future<Notices> _pumpHosted(
@@ -221,7 +223,7 @@ void main() {
       await tester.pump(const Duration(minutes: 10));
       expect(find.text('Couldn’t save.'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.close));
+      await tester.tap(find.byIcon(AppIcons.close));
       await tester.pumpAndSettle();
       expect(find.text('Couldn’t save.'), findsNothing);
     });

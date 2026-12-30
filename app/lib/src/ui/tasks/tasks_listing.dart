@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/list_motion.dart';
 import '../kit/motion.dart';
@@ -253,7 +254,7 @@ class _Empty extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.check_circle_outline, size: 28, color: palette.faint),
+            Icon(AppIcons.tasks, size: 28, color: palette.faint),
             const SizedBox(height: Space.md),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),

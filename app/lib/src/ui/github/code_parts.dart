@@ -8,6 +8,7 @@ import '../../rust/api/github_live.dart';
 import '../../state/code_state.dart';
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -71,19 +72,19 @@ class CodeGate extends StatelessWidget {
               ShownReading() => const Skeleton(label: 'Reading branches'),
               ShownSetup(:final words, :final inSettings) => EmptyNotice(
                 words: words,
-                icon: Icons.code,
+                icon: AppIcons.githubCode,
                 action: inSettings ? 'Open Settings' : null,
                 onAction: workspace.openSettings,
               ),
               ShownFailed(:final words) => EmptyNotice(
                 words: words,
-                icon: Icons.code,
+                icon: AppIcons.githubCode,
                 action: 'Try again',
                 onAction: branches.retry,
               ),
               ShownReady() when repo == null || branch == null => EmptyNotice(
                 words: 'No branches in ${branches.scope.covered}.',
-                icon: Icons.code,
+                icon: AppIcons.githubCode,
                 action: null,
                 onAction: () {},
               ),
@@ -125,7 +126,7 @@ class BranchPicker extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.account_tree_outlined, size: 16, color: palette.muted),
+                Icon(AppIcons.gitBranch, size: 16, color: palette.muted),
                 const SizedBox(width: Space.xs),
                 Flexible(
                   child: Text(
@@ -135,7 +136,7 @@ class BranchPicker extends StatelessWidget {
                     style: TextStyle(fontSize: Font.body, color: palette.text),
                   ),
                 ),
-                Icon(Icons.expand_more, size: 18, color: palette.muted),
+                Icon(AppIcons.dropdown, size: 18, color: palette.muted),
               ],
             ),
           ),

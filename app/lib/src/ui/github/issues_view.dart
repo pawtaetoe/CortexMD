@@ -8,6 +8,7 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/held_draggable.dart';
@@ -164,7 +165,7 @@ class _Filters extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.sell_outlined, size: 15, color: palette.muted),
+                      Icon(AppIcons.tag, size: 15, color: palette.muted),
                       const SizedBox(width: Space.xs),
                       Flexible(
                         child: Text(
@@ -215,7 +216,7 @@ class _ProjectPicker extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.view_kanban_outlined, size: 15, color: palette.muted),
+                Icon(AppIcons.boardView, size: 15, color: palette.muted),
                 const SizedBox(width: Space.xs),
                 Flexible(
                   child: Text(
@@ -225,7 +226,7 @@ class _ProjectPicker extends StatelessWidget {
                     style: TextStyle(fontSize: Font.ui, color: palette.text),
                   ),
                 ),
-                Icon(Icons.expand_more, size: 18, color: palette.muted),
+                Icon(AppIcons.dropdown, size: 18, color: palette.muted),
               ],
             ),
           ),
@@ -264,7 +265,7 @@ class _StatusLine extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  problem != null ? Icons.warning_amber_rounded : Icons.sync,
+                  problem != null ? AppIcons.warning : AppIcons.syncing,
                   size: 15,
                   color: problem != null ? palette.warn : palette.faint,
                 ),

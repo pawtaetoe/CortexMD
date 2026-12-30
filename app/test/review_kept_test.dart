@@ -15,6 +15,7 @@ import 'package:cortexmd/src/ui/github/diff_view.dart';
 import 'package:cortexmd/src/ui/github/lock_parts.dart';
 import 'package:cortexmd/src/ui/github/pull_files_tab.dart';
 import 'package:cortexmd/src/ui/github/review_bar.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/settings/github_settings.dart';
@@ -821,7 +822,7 @@ void main() {
     await _press(tester, _button('Finish review'));
     await _tap(tester, _button('Submit review'));
     await _tap(tester, _button('Cancel'));
-    final cross = find.ancestor(of: find.byIcon(Icons.close), matching: find.byType(Pressable));
+    final cross = find.ancestor(of: find.byIcon(AppIcons.close), matching: find.byType(Pressable));
     expect(
       tester
           .widgetList<Pressable>(cross)

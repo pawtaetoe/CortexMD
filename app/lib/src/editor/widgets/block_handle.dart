@@ -3,6 +3,7 @@
 // block would land. Hover and drop marks rebuild only the two rows they move between.
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/held_draggable.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
@@ -93,7 +94,7 @@ class BlockHandle extends StatelessWidget {
                     width: handleGutter,
                     // One body line at the page's text size, so the icon centres on it.
                     height: MediaQuery.textScalerOf(context).scale(Font.body) * Font.bodyHeight,
-                    child: Icon(Icons.drag_indicator, size: 18, color: palette.faint),
+                    child: Icon(AppIcons.dragHandle, size: 18, color: palette.faint),
                   ),
                 ),
               ),

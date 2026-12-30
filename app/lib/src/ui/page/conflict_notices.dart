@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../editor/note_saver.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/tokens.dart';
 
@@ -123,11 +124,7 @@ class NoticeBox extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: Space.xxs),
                     child: ExcludeSemantics(
-                      child: Icon(
-                        quiet ? Icons.info_outline : Icons.warning_amber_rounded,
-                        size: 16,
-                        color: tint,
-                      ),
+                      child: Icon(quiet ? AppIcons.info : AppIcons.warning, size: 16, color: tint),
                     ),
                   ),
                   const SizedBox(width: Space.sm),

@@ -9,6 +9,7 @@ import '../../rust/api/github.dart';
 import '../../rust/api/github_admin.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../github/link_repos.dart';
@@ -204,9 +205,9 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     if (section == null) {
       await showMenuFrom(button, [
         const MenuHeading('Link to'),
-        MenuEntry('This device', () => section = localSection, icon: Icons.computer_outlined),
+        MenuEntry('This device', () => section = localSection, icon: AppIcons.thisDevice),
         for (final space in spaces)
-          MenuEntry(space.name, () => section = 'space:${space.slug}', icon: Icons.group_outlined),
+          MenuEntry(space.name, () => section = 'space:${space.slug}', icon: AppIcons.space),
       ]);
     }
     final chosen = section;

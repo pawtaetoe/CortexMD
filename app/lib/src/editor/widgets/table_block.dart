@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
@@ -416,7 +417,7 @@ class _TableBlockState extends State<TableBlock> {
                     onPressed: () => _menu(context, row, column),
                     label: 'Rows and columns',
                     padding: const EdgeInsets.all(Space.xxs),
-                    child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
+                    child: Icon(AppIcons.more, size: 16, color: palette.muted),
                   ),
                 ),
               ),

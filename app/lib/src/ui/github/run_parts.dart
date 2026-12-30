@@ -1,6 +1,7 @@
 // How a CI run, job or step stands, as a pill with an icon and a word as well as its colour.
 import 'package:flutter/material.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/tokens.dart';
 import 'github_words.dart';
 import 'status_chip.dart';
@@ -16,11 +17,11 @@ class StepIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final (icon, colour) = switch ((status, conclusion)) {
-      (_, 'success') => (Icons.check_circle_outline, palette.ok),
-      (_, 'failure' || 'timed_out') => (Icons.cancel_outlined, palette.error),
-      (_, String _) => (Icons.block, palette.muted),
-      ('in_progress', _) => (Icons.timelapse, palette.attention),
-      _ => (Icons.hourglass_empty, palette.muted),
+      (_, 'success') => (AppIcons.success, palette.ok),
+      (_, 'failure' || 'timed_out') => (AppIcons.failed, palette.error),
+      (_, String _) => (AppIcons.runStopped, palette.muted),
+      ('in_progress', _) => (AppIcons.running, palette.attention),
+      _ => (AppIcons.waiting, palette.muted),
     };
     return Icon(icon, size: 15, color: colour, semanticLabel: runStateWords(status, conclusion));
   }
@@ -36,23 +37,19 @@ class RunStateChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final words = runStateWords(status, conclusion);
     return switch ((status, conclusion)) {
-      (_, 'success') => StatusChip(
-        icon: Icons.check_circle_outline,
-        text: words,
-        tone: ChipTone.good,
-      ),
+      (_, 'success') => StatusChip(icon: AppIcons.success, text: words, tone: ChipTone.good),
       (_, 'failure' || 'timed_out') => StatusChip(
-        icon: Icons.cancel_outlined,
+        icon: AppIcons.failed,
         text: words,
         tone: ChipTone.bad,
       ),
-      (_, String _) => StatusChip(icon: Icons.block, text: words),
+      (_, String _) => StatusChip(icon: AppIcons.runStopped, text: words),
       ('in_progress' || 'queued', _) => StatusChip(
-        icon: Icons.hourglass_empty,
+        icon: AppIcons.waiting,
         text: words,
         tone: ChipTone.waiting,
       ),
-      _ => StatusChip(icon: Icons.hourglass_empty, text: words),
+      _ => StatusChip(icon: AppIcons.waiting, text: words),
     };
   }
 }

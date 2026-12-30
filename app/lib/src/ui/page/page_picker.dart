@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/chosen_row.dart';
 import '../kit/popup.dart';
@@ -304,7 +305,7 @@ class _PagePickerState extends State<PagePicker> {
               isDense: true,
               hintText: 'Find a page by name',
               hintStyle: TextStyle(color: palette.faint),
-              prefixIcon: Icon(Icons.search, size: 18, color: palette.muted),
+              prefixIcon: Icon(AppIcons.search, size: 18, color: palette.muted),
             ),
           ),
         ),
@@ -346,7 +347,7 @@ class _PageRow extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              page.path == null ? Icons.vertical_align_top : Icons.description_outlined,
+              page.path == null ? AppIcons.topLevel : AppIcons.page,
               size: 16,
               color: palette.muted,
             ),

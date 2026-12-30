@@ -13,6 +13,7 @@ import '../../rust/api/sharing.dart';
 import '../../state/page_paths.dart';
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/cut_text.dart';
 import '../kit/flip.dart';
 import '../kit/focus_area.dart';
@@ -263,7 +264,7 @@ class _ConflictMark extends StatelessWidget {
       child: Tooltip(
         message: words,
         child: Icon(
-          Icons.call_split,
+          AppIcons.conflictCopy,
           size: 13,
           color: Palette.of(context).attention,
           semanticLabel: words,
@@ -294,7 +295,7 @@ class SharedMarkIcon extends StatelessWidget {
       child: Tooltip(
         message: words,
         child: Icon(
-          byLink ? Icons.public : Icons.people_outline,
+          byLink ? AppIcons.publicLink : AppIcons.shared,
           size: 13,
           color: Palette.of(context).faint,
           semanticLabel: words,
@@ -330,7 +331,7 @@ class _Caret extends StatelessWidget {
         turns: expanded ? 0.25 : 0,
         duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
         curve: Motion.curve,
-        child: Icon(Icons.chevron_right, size: touch ? 18 : 14, color: palette.faint),
+        child: Icon(AppIcons.collapsed, size: touch ? 18 : 14, color: palette.faint),
       ),
     );
   }

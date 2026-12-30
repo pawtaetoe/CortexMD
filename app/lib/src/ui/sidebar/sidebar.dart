@@ -13,6 +13,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/focus_area.dart';
 import '../kit/motion.dart';
@@ -90,14 +91,14 @@ class Sidebar extends StatelessWidget {
                   children: [
                     if (!phone) ...[
                       FootButton(
-                        icon: Icons.calendar_month_outlined,
+                        icon: AppIcons.calendar,
                         label: 'Calendar',
                         onPressed: workspace.openCalendar,
                         current: current,
                         shows: (target) => target is CalendarTarget && target.only == null,
                       ),
                       FootButton(
-                        icon: Icons.check_circle_outline,
+                        icon: AppIcons.tasks,
                         label: 'Tasks',
                         onPressed: workspace.openTasks,
                         current: current,
@@ -106,7 +107,7 @@ class Sidebar extends StatelessWidget {
                     ],
                     // One Bin for every side; its view switches between them.
                     FootButton(
-                      icon: Icons.delete_outline,
+                      icon: AppIcons.bin,
                       label: 'Bin',
                       onPressed: () => workspace.openBin(),
                       current: current,
@@ -114,7 +115,7 @@ class Sidebar extends StatelessWidget {
                     ),
                     if (!phone)
                       FootButton(
-                        icon: Icons.settings_outlined,
+                        icon: AppIcons.settings,
                         label: 'Settings',
                         onPressed: workspace.openSettings,
                         current: current,
@@ -208,7 +209,7 @@ class _Header extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.add, size: 16, color: palette.muted),
+          Icon(AppIcons.newPage, size: 16, color: palette.muted),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -241,7 +242,7 @@ class _Header extends StatelessWidget {
                           children: [
                             Flexible(child: name),
                             const SizedBox(width: 2),
-                            Icon(Icons.unfold_more, size: 14, color: palette.muted),
+                            Icon(AppIcons.switcher, size: 14, color: palette.muted),
                           ],
                         ),
                       ),
@@ -290,7 +291,7 @@ class _SearchField extends StatelessWidget {
           // Searches what pages say, not only their titles.
           hintText: phone ? 'Search pages' : 'Search pages · ${keyLabel('K')}',
           hintStyle: TextStyle(color: palette.faint),
-          prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+          prefixIcon: Icon(AppIcons.search, size: 16, color: palette.faint),
           prefixIconConstraints: const BoxConstraints(minWidth: 32),
           filled: true,
           fillColor: palette.raised,

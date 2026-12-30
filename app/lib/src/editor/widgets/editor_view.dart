@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/app_progress.dart';
 import '../../ui/kit/focus_area.dart';
@@ -363,7 +364,7 @@ class _ImportLine extends StatelessWidget {
             palette,
             key: const ValueKey('failed'),
             children: [
-              Icon(Icons.error_outline, size: 16, color: palette.error),
+              Icon(AppIcons.error, size: 16, color: palette.error),
               const SizedBox(width: Space.sm),
               Flexible(
                 child: Text(
@@ -376,7 +377,7 @@ class _ImportLine extends StatelessWidget {
                 label: 'Dismiss',
                 onPressed: files.dismiss,
                 padding: const EdgeInsets.all(Space.xxs),
-                child: Icon(Icons.close, size: 16, color: palette.muted),
+                child: Icon(AppIcons.close, size: 16, color: palette.muted),
               ),
             ],
           ),

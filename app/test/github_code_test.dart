@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:cortexmd/src/rust/api/github_code.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/github/branches_view.dart';
@@ -348,7 +349,7 @@ void main() {
       expect(find.text('first line'), findsOneWidget);
       expect(_inCode('README.md'), findsNothing);
 
-      await _tap(tester, find.byIcon(Icons.arrow_back));
+      await _tap(tester, find.byIcon(AppIcons.back));
       expect(_inCode('README.md'), findsOneWidget);
       expect(find.text('first line'), findsNothing);
     });
@@ -387,7 +388,7 @@ void main() {
         findsNothing,
       );
 
-      await _tap(tester, find.byIcon(Icons.arrow_back));
+      await _tap(tester, find.byIcon(AppIcons.back));
       expect(_inCode('Commit number 44'), findsOneWidget);
     });
 

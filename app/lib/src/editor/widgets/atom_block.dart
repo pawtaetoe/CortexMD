@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -136,7 +137,7 @@ class CodeBox extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(label.isEmpty ? 'Plain text' : label, style: labelStyle),
-                        Icon(Icons.expand_more, size: 14, color: palette.muted),
+                        Icon(AppIcons.dropdown, size: 14, color: palette.muted),
                       ],
                     ),
                   ),

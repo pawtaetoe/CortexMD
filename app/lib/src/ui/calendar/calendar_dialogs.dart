@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/views.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/menu_button.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -40,7 +41,7 @@ class SwatchRow extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               // The tick says which, so colour isn't the only cue.
-              child: name == chosen ? Icon(Icons.check, size: 16, color: palette.page) : null,
+              child: name == chosen ? Icon(AppIcons.chosen, size: 16, color: palette.page) : null,
             ),
           ),
       ],

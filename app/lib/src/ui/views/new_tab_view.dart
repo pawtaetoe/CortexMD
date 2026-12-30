@@ -8,6 +8,7 @@ import '../../state/recents.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../kit/key_cap.dart';
 import '../kit/pressable.dart';
 import '../page/new_page_menu.dart';
@@ -44,7 +45,7 @@ class NewTabView extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.add, size: 18, color: palette.muted),
+                      Icon(AppIcons.newPage, size: 18, color: palette.muted),
                       const SizedBox(width: Space.sm),
                       Flexible(
                         child: Text(
@@ -178,7 +179,7 @@ class RecentRow extends StatelessWidget {
             width: 22,
             child: icon != null
                 ? Text(icon!, style: const TextStyle(fontSize: 14))
-                : Icon(Icons.description_outlined, size: 15, color: palette.muted),
+                : Icon(AppIcons.page, size: 15, color: palette.muted),
           ),
           const SizedBox(width: Space.xs),
           Flexible(
@@ -240,7 +241,7 @@ class _SearchBox extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(Icons.search, size: 18, color: palette.faint),
+            Icon(AppIcons.search, size: 18, color: palette.faint),
             const SizedBox(width: Space.sm),
             // In a narrow window with large text the key goes under the words.
             Expanded(

@@ -12,6 +12,7 @@ import '../../rust/api/spaces.dart';
 import '../../state/page_store.dart';
 import '../../state/workspace.dart';
 import '../compared_lines.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/hands.dart';
 import '../kit/motion.dart';
@@ -138,7 +139,7 @@ class _VersionRowState extends State<VersionRow> with AutomaticKeepAliveClientMi
                     AnimatedRotation(
                       turns: open ? 0.25 : 0,
                       duration: Motion.colourFor(context),
-                      child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
+                      child: Icon(AppIcons.openRow, size: 16, color: palette.faint),
                     ),
                     const SizedBox(width: Space.xs),
                     Expanded(

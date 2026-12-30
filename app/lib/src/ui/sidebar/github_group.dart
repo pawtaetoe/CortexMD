@@ -19,6 +19,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../github/lock_parts.dart';
 import '../github/manage_repo.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
@@ -160,7 +161,7 @@ class _Group extends StatelessWidget {
                   height: extent,
                   child: _ViewRow(
                     current: current,
-                    icon: Icons.call_split,
+                    icon: AppIcons.pullRequest,
                     label: 'Pull requests',
                     here: (target) => target is PullsTarget && target.section == section,
                     onPressed: () => workspace.openPulls(section),
@@ -170,7 +171,7 @@ class _Group extends StatelessWidget {
                   height: extent,
                   child: _ViewRow(
                     current: current,
-                    icon: Icons.code,
+                    icon: AppIcons.githubCode,
                     label: 'Code',
                     here: (target) => target is CodeTarget && target.section == section,
                     onPressed: () => workspace.openCode(section),
@@ -180,7 +181,7 @@ class _Group extends StatelessWidget {
                   height: extent,
                   child: _ViewRow(
                     current: current,
-                    icon: Icons.play_circle_outline,
+                    icon: AppIcons.runs,
                     label: 'CI runs',
                     here: (target) => target is RunsTarget && target.section == section,
                     onPressed: () => workspace.openRuns(section),
@@ -194,7 +195,7 @@ class _Group extends StatelessWidget {
                         listenable: current,
                         select: (target) => target is AdminTarget && repos.contains(target.repo),
                         builder: (context, open, _) => FootRow(
-                          icon: Icons.admin_panel_settings_outlined,
+                          icon: AppIcons.repoAdmin,
                           label: 'Manage repository',
                           open: open,
                           onPressed: () => manageRepo(button, workspace, repos),
@@ -254,7 +255,7 @@ class _Group extends StatelessWidget {
                 turns: folded ? 0 : 0.25,
                 duration: Motion.colourFor(context),
                 curve: Motion.curve,
-                child: Icon(Icons.chevron_right, size: _caret, color: palette.faint),
+                child: Icon(AppIcons.collapsed, size: _caret, color: palette.faint),
               ),
               const SizedBox(width: Space.xs),
               // The room beside the caret at most, so large text shortens it.
@@ -390,7 +391,7 @@ class _LockButtonState extends State<_LockButton> {
                 switchInCurve: Motion.curve,
                 switchOutCurve: Motion.curve,
                 child: Icon(
-                  open ? Icons.lock_open_outlined : Icons.lock_outline,
+                  open ? AppIcons.unlocked : AppIcons.locked,
                   key: ValueKey(open),
                   size: 14,
                   color: open ? palette.accent : palette.muted,
@@ -448,7 +449,7 @@ class _IssuesRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final board = mode == IssuesMode.board;
     Widget row({required bool open}) => FootRow(
-      icon: board ? Icons.view_kanban_outlined : Icons.adjust,
+      icon: board ? AppIcons.boardView : AppIcons.issues,
       label: board ? 'Board' : 'Issues',
       open: open,
       onPressed: () => workspace.openIssues(issues.section, board),

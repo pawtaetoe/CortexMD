@@ -8,6 +8,7 @@ import '../../core/backend.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/motion.dart';
@@ -290,7 +291,7 @@ class _MergeBoxState extends State<MergeBox> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.info_outline, size: 16, color: palette.muted),
+              Icon(AppIcons.info, size: 16, color: palette.muted),
               const SizedBox(width: Space.xs),
               Expanded(
                 child: Text(
@@ -356,7 +357,7 @@ class _Merged extends StatelessWidget {
       runSpacing: Space.sm,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Icon(Icons.merge, size: 16, color: palette.accent),
+        Icon(AppIcons.merge, size: 16, color: palette.accent),
         Text(
           'Pull request merged.',
           style: TextStyle(fontSize: Font.ui, color: palette.text),

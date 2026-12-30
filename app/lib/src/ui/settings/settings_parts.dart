@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../state/notices.dart';
 import '../kit/app_checkbox.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_switch.dart';
 import '../kit/buttons.dart';
 import '../kit/popup.dart';
@@ -357,7 +358,7 @@ class _PasswordFieldState extends State<PasswordField> {
           onPressed: () => setState(() => _shown = !_shown),
           padding: const EdgeInsets.all(Space.xs),
           child: Icon(
-            _shown ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            _shown ? AppIcons.hideSecret : AppIcons.showSecret,
             size: 16,
             color: palette.muted,
           ),

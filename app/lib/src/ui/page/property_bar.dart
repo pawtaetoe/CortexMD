@@ -19,6 +19,7 @@ import '../../rust/api/views.dart' show PropertyEdit;
 import '../../state/notices.dart';
 import '../../state/property_schema.dart';
 import '../kit/app_checkbox.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_select.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -30,12 +31,12 @@ typedef _Offer = ({String label, IconData icon, String? requires});
 
 // In order, as React's OPTIONAL_PROPERTIES.
 const Map<String, _Offer> _offered = {
-  'status': (label: 'Status', icon: Icons.adjust, requires: null),
-  'tags': (label: 'Tags', icon: Icons.sell_outlined, requires: null),
-  'date': (label: 'Date', icon: Icons.calendar_today_outlined, requires: null),
-  'end': (label: 'End date', icon: Icons.calendar_today_outlined, requires: 'date'),
-  'time': (label: 'Time', icon: Icons.schedule, requires: 'date'),
-  'end_time': (label: 'End time', icon: Icons.schedule, requires: 'time'),
+  'status': (label: 'Status', icon: AppIcons.status, requires: null),
+  'tags': (label: 'Tags', icon: AppIcons.tag, requires: null),
+  'date': (label: 'Date', icon: AppIcons.date, requires: null),
+  'end': (label: 'End date', icon: AppIcons.date, requires: 'date'),
+  'time': (label: 'Time', icon: AppIcons.time, requires: 'date'),
+  'end_time': (label: 'End time', icon: AppIcons.time, requires: 'time'),
 };
 
 // What Add a property offers last, to make a property of the parent's own.
@@ -595,7 +596,7 @@ class _PropertyRow extends StatelessWidget {
                   onPressed: onRemove,
                   label: 'Remove $label',
                   padding: const EdgeInsets.all(Space.sm),
-                  child: Icon(Icons.close, size: 14, color: palette.faint),
+                  child: Icon(AppIcons.remove, size: 14, color: palette.faint),
                 ),
             ],
           ),
@@ -633,12 +634,12 @@ class _AddProperty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AppSelect<String>(
     label: 'Add a property',
-    icon: Icons.add,
+    icon: AppIcons.add,
     quiet: true,
     options: [
       for (final key in missing)
         AppSelectOption(key, propertyLabel(key), icon: _iconOf(key, defined)),
-      if (canMake) const AppSelectOption(newPropertyKey, 'New property…', icon: Icons.add),
+      if (canMake) const AppSelectOption(newPropertyKey, 'New property…', icon: AppIcons.add),
     ],
     onChanged: onAdd,
   );

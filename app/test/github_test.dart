@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cortexmd/src/core/presence.dart';
 import 'package:cortexmd/src/rust/api/github.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/github/admin_details.dart';
@@ -364,7 +365,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('You can see this project but not change it.'), findsOneWidget);
-      expect(find.byIcon(Icons.expand_more), findsNothing);
+      expect(find.byIcon(AppIcons.dropdown), findsNothing);
     });
 
     testWidgets('a status that can be changed shows no such line', (tester) async {
@@ -373,7 +374,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('You can see this project but not change it.'), findsNothing);
-      expect(find.byIcon(Icons.expand_more), findsOneWidget);
+      expect(find.byIcon(AppIcons.dropdown), findsOneWidget);
     });
 
     testWidgets('the pane holds grey bars while the issue reads', (tester) async {

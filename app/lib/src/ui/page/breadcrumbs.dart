@@ -14,6 +14,7 @@ import '../../state/page_paths.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -277,7 +278,7 @@ class _BesideButton extends StatelessWidget {
         onPressed: () => _showPages(button, crumb.beside, crumb.checked, onOpen),
         label: 'Show pages next to ${crumb.title}',
         padding: const EdgeInsets.all(3),
-        child: Icon(Icons.expand_more, size: 14, color: palette.faint),
+        child: Icon(AppIcons.dropdown, size: 14, color: palette.faint),
       ),
     );
   }

@@ -455,7 +455,7 @@ class _MenuRow extends StatelessWidget {
                 const SizedBox(width: Space.md),
                 KeyCap(keys),
               ],
-              if (entry.checked) Icon(Icons.check, size: _menuIcon, color: palette.accent),
+              if (entry.checked) Icon(AppIcons.chosen, size: _menuIcon, color: palette.accent),
             ],
           ),
         ),

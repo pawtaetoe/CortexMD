@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
@@ -229,7 +230,7 @@ class _HistorySheetState extends State<HistorySheet> {
                           focusNode: widget.closeFocus,
                           label: 'Close history',
                           padding: const EdgeInsets.all(Space.xs),
-                          child: Icon(Icons.close, size: 16, color: palette.muted),
+                          child: Icon(AppIcons.close, size: 16, color: palette.muted),
                         ),
                       ],
                     ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../state/calendar_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/pressable.dart';
@@ -76,14 +77,14 @@ class CalendarToolbar extends StatelessWidget {
               onPressed: () => calendar.step(-1),
               label: 'Previous $unit',
               padding: EdgeInsets.all(phone ? Space.md : Space.tight),
-              child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
+              child: Icon(AppIcons.previous, size: phone ? 22 : 18, color: palette.muted),
             ),
             LabelButton('Today', onPressed: calendar.showToday),
             Pressable(
               onPressed: () => calendar.step(1),
               label: 'Next $unit',
               padding: EdgeInsets.all(phone ? Space.md : Space.tight),
-              child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
+              child: Icon(AppIcons.next, size: phone ? 22 : 18, color: palette.muted),
             ),
           ];
           final modes = ChoiceStrip<CalendarMode>(

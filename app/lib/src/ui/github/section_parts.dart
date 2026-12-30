@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -149,7 +150,7 @@ class RepoFilter extends StatelessWidget {
                     style: words,
                   ),
                 ),
-                Icon(Icons.expand_more, size: 18, color: palette.muted),
+                Icon(AppIcons.dropdown, size: 18, color: palette.muted),
               ],
             ),
           ),
@@ -188,7 +189,7 @@ class EmptyNotice extends StatelessWidget {
     required this.words,
     required this.action,
     required this.onAction,
-    this.icon = Icons.adjust,
+    this.icon = AppIcons.emptyList,
   });
 
   final String words;

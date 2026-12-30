@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -39,11 +40,11 @@ double _barHeight(BuildContext context) {
 }
 
 IconData _icon(Destination place, bool current) => switch (place) {
-  Destination.pages => current ? Icons.description : Icons.description_outlined,
-  Destination.search => Icons.search,
-  Destination.calendar => current ? Icons.calendar_month : Icons.calendar_month_outlined,
-  Destination.tasks => current ? Icons.check_circle : Icons.check_circle_outline,
-  Destination.settings => current ? Icons.settings : Icons.settings_outlined,
+  Destination.pages => current ? AppIcons.pagesCurrent : AppIcons.pages,
+  Destination.search => AppIcons.search,
+  Destination.calendar => current ? AppIcons.calendarCurrent : AppIcons.calendar,
+  Destination.tasks => current ? AppIcons.tasksCurrent : AppIcons.tasks,
+  Destination.settings => current ? AppIcons.settingsCurrent : AppIcons.settings,
 };
 
 class BottomNav extends StatelessWidget {
@@ -229,7 +230,7 @@ class _CaptureFace extends StatelessWidget {
           borderRadius: BorderRadius.circular(Space.radiusLg),
           side: BorderSide(color: palette.border),
         ),
-        child: const Icon(Icons.edit_note, size: _captureIcon),
+        child: const Icon(AppIcons.capture, size: _captureIcon),
       ),
     );
   }

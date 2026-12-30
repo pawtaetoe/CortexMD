@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_activity.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
 import 'package:cortexmd/src/ui/calendar/event_popover.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/spaces/changes_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -150,7 +151,7 @@ void main() {
       'Delete': (tester) => tester.tap(find.text('Delete')),
       'Escape': (tester) => tester.sendKeyEvent(LogicalKeyboardKey.escape),
       'a click outside': (tester) => tester.tapAt(const Offset(4, 4)),
-      'the close button': (tester) => tester.tap(find.byIcon(Icons.close).last),
+      'the close button': (tester) => tester.tap(find.byIcon(AppIcons.close).last),
     };
     for (final MapEntry(key: how, value: leave) in leaves.entries) {
       testWidgets(how, (tester) async {

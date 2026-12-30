@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
@@ -288,7 +289,7 @@ class _CalloutEditorState extends State<CalloutEditor> {
               child: ExcludeSemantics(
                 child: Row(
                   children: [
-                    Icon(Icons.circle, size: 10, color: palette.callout(kind)),
+                    Icon(AppIcons.colourDot, size: 10, color: palette.callout(kind)),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(
@@ -296,7 +297,7 @@ class _CalloutEditorState extends State<CalloutEditor> {
                         style: TextStyle(fontSize: Font.ui, color: palette.text),
                       ),
                     ),
-                    if (kind == _kind) Icon(Icons.check, size: 15, color: palette.accent),
+                    if (kind == _kind) Icon(AppIcons.chosen, size: 15, color: palette.accent),
                   ],
                 ),
               ),

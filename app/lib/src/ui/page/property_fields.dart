@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../folder/property_types.dart';
 import '../kit/app_date_picker.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_time_picker.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -318,7 +319,7 @@ class TagChip extends StatelessWidget {
               label: 'Remove tag $tag',
               radius: 4,
               padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-              child: Icon(Icons.close, size: 12, color: palette.muted),
+              child: Icon(AppIcons.remove, size: 12, color: palette.muted),
             ),
         ],
       ),
@@ -666,7 +667,7 @@ class PickerField extends StatelessWidget {
                       ),
                     ),
                     Icon(
-                      kind == DateKind.date ? Icons.calendar_today_outlined : Icons.schedule,
+                      kind == DateKind.date ? AppIcons.date : AppIcons.time,
                       size: 15,
                       color: palette.muted,
                     ),
@@ -681,7 +682,7 @@ class PickerField extends StatelessWidget {
             onPressed: onCleared,
             label: 'Clear $label',
             padding: const EdgeInsets.all(Space.sm),
-            child: Icon(Icons.close, size: 15, color: palette.muted),
+            child: Icon(AppIcons.remove, size: 15, color: palette.muted),
           ),
       ],
     );

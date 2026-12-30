@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/notices.dart';
 import '../layout.dart';
+import 'app_icons.dart';
 import 'app_progress.dart';
 import 'key_areas.dart';
 import 'motion.dart';
@@ -306,7 +307,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                     if (error)
                       Padding(
                         padding: const EdgeInsets.only(left: Space.sm),
-                        child: Icon(Icons.error_outline, size: 16, color: palette.error),
+                        child: Icon(AppIcons.error, size: 16, color: palette.error),
                       ),
                     Flexible(
                       // The action goes under words too long to share a line with it, its label
@@ -355,7 +356,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                         padding: EdgeInsets.all(
                           ((isPhone(context) ? touchTarget : _closeSide) - _closeIcon) / 2,
                         ),
-                        child: Icon(Icons.close, size: _closeIcon, color: palette.muted),
+                        child: Icon(AppIcons.close, size: _closeIcon, color: palette.muted),
                       ),
                   ],
                 ),

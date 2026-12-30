@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/notices.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:flutter/material.dart';
@@ -74,7 +75,7 @@ final Map<String, Future<void> Function(WidgetTester tester)> _closes = {
   'Escape': (tester) => tester.sendKeyEvent(LogicalKeyboardKey.escape),
   'a click outside': (tester) => tester.tapAt(const Offset(4, 4)),
   'Back': (tester) => tester.binding.handlePopRoute(),
-  'the close button': (tester) => tester.tap(find.byIcon(Icons.close)),
+  'the close button': (tester) => tester.tap(find.byIcon(AppIcons.close)),
   'Cancel': (tester) => tester.tap(find.text('Cancel')),
 };
 

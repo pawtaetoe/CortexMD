@@ -4,6 +4,7 @@
 import 'dart:async';
 
 import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/chosen_row.dart';
 import 'package:cortexmd/src/ui/page/move_picker.dart';
 import 'package:cortexmd/src/ui/page/page_picker.dart';
@@ -241,7 +242,10 @@ void main() {
 
   testWidgets('Tab from Close goes straight to the search field', (tester) async {
     await _openPicker(tester);
-    final close = find.descendant(of: find.byType(PagePicker), matching: find.byIcon(Icons.close));
+    final close = find.descendant(
+      of: find.byType(PagePicker),
+      matching: find.byIcon(AppIcons.close),
+    );
     Focus.of(tester.element(close)).requestFocus();
     await tester.pump();
     await _press(tester, LogicalKeyboardKey.tab);

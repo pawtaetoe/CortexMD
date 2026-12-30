@@ -8,6 +8,7 @@ import '../../rust/api/github_live.dart';
 import '../../rust/api/github_pulls.dart';
 import '../../state/pulls_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import 'lock_parts.dart';
@@ -47,7 +48,7 @@ class _PullsViewState extends State<PullsView> {
       list: _pulls,
       reading: 'Reading pull requests',
       empty: _emptyWords,
-      emptyIcon: Icons.call_split,
+      emptyIcon: AppIcons.pullRequest,
       row: (context, pull) =>
           PullRow(pulls: _pulls, pull: pull, showRepo: _pulls.scope.repos.value.length >= 2),
     );

@@ -9,6 +9,7 @@ import '../../folder/saved_views.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../kit/app_checkbox.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../page/property_fields.dart' show DateKind, PickerField, textAtEnd;
 import '../kit/popup.dart';
@@ -105,7 +106,7 @@ class _Choice<T> extends StatelessWidget {
               ),
             ),
             const SizedBox(width: Space.xs),
-            Icon(Icons.expand_more, size: 15, color: palette.muted),
+            Icon(AppIcons.dropdown, size: 15, color: palette.muted),
           ],
         ),
       ),
@@ -146,7 +147,7 @@ class _Entry extends StatelessWidget {
             children: [
               // As tall as a choice's words, so the two line up at any text size.
               const Text('', style: TextStyle(fontSize: Font.ui)),
-              Icon(Icons.close, size: 15, color: Palette.of(context).muted),
+              Icon(AppIcons.remove, size: 15, color: Palette.of(context).muted),
             ],
           ),
         ),

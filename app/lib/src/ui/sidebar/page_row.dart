@@ -163,7 +163,7 @@ class _RowActionsState extends State<_RowActions> {
               onPressed: () => widget.onMenu(anchor),
               label: 'Options for ${widget.title}',
               padding: EdgeInsets.all(touch ? Space.md : 3),
-              child: Icon(Icons.more_horiz, size: touch ? 20 : 15, color: palette.muted),
+              child: Icon(AppIcons.more, size: touch ? 20 : 15, color: palette.muted),
             ),
           ),
           if (widget.onAddInside != null)
@@ -171,7 +171,7 @@ class _RowActionsState extends State<_RowActions> {
               onPressed: widget.onAddInside,
               label: 'Add a page inside ${widget.title}',
               padding: const EdgeInsets.all(3),
-              child: Icon(Icons.add, size: 15, color: palette.muted),
+              child: Icon(AppIcons.newPage, size: 15, color: palette.muted),
             ),
         ],
       ),

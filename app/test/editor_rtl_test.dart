@@ -3,6 +3,7 @@
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/line_direction.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -113,7 +114,7 @@ void main() {
         ]),
       );
 
-      final box = find.byIcon(Icons.check_box_outline_blank);
+      final box = find.byIcon(AppIcons.checkboxOff);
       expect(tester.getCenter(box).dx, greaterThan(_textBox(tester, 0).right));
     });
 

@@ -375,7 +375,7 @@ class ThreadComments extends StatelessWidget {
                       onPressed: () => _delete(context, comment),
                       padding: const EdgeInsets.all(Space.xxs),
                       radius: Space.xs,
-                      child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
+                      child: Icon(AppIcons.delete, size: 16, color: palette.muted),
                     )
                   : const SizedBox.shrink(),
             ),

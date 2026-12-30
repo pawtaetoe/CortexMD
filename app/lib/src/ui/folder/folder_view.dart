@@ -13,6 +13,7 @@ import '../../state/folder_calendar.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../layout.dart';
@@ -363,7 +364,7 @@ class _ToolbarState extends State<_Toolbar> {
                     isDense: true,
                     hintText: 'Search',
                     hintStyle: TextStyle(color: palette.faint),
-                    prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+                    prefixIcon: Icon(AppIcons.search, size: 16, color: palette.faint),
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
                     filled: true,
                     fillColor: palette.raised,

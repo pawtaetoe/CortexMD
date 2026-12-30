@@ -11,6 +11,7 @@ import '../../state/diff_rows.dart';
 import '../../state/review_state.dart';
 import '../confirm.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
@@ -334,11 +335,7 @@ class PendingCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const StatusChip(
-                  icon: Icons.hourglass_empty,
-                  text: 'Pending',
-                  tone: ChipTone.waiting,
-                ),
+                const StatusChip(icon: AppIcons.waiting, text: 'Pending', tone: ChipTone.waiting),
                 const SizedBox(height: Space.xs),
                 SelectableText(
                   pending.body,
@@ -354,7 +351,7 @@ class PendingCard extends StatelessWidget {
               onPressed: onItsWay ? null : () => _discard(context, review, pending),
               padding: const EdgeInsets.all(Space.xs),
               child: Icon(
-                Icons.close,
+                AppIcons.remove,
                 size: 16,
                 color: palette.muted.withValues(alpha: onItsWay ? Palette.disabledOpacity : 1),
               ),
@@ -397,7 +394,7 @@ class UnplacedCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const StatusChip(
-            icon: Icons.history,
+            icon: AppIcons.outdated,
             text: 'Not sent: its line changed',
             tone: ChipTone.waiting,
           ),
@@ -594,7 +591,7 @@ class _CommentLine extends StatelessWidget {
               agoWords(comment.createdAt, DateTime.now()),
               style: TextStyle(fontSize: Font.small, color: palette.faint),
             ),
-            if (comment.outdated) const StatusChip(icon: Icons.history, text: 'Outdated'),
+            if (comment.outdated) const StatusChip(icon: AppIcons.outdated, text: 'Outdated'),
           ],
         ),
         const SizedBox(height: Space.xs),

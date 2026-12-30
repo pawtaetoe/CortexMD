@@ -17,6 +17,7 @@ import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
 import '../../folder/saved_views.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -50,7 +51,7 @@ class PageTools extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.calendar_month_outlined, size: 15, color: palette.muted),
+                      Icon(AppIcons.calendar, size: 15, color: palette.muted),
                       const SizedBox(width: 4),
                       Text(
                         'Open as calendar',
@@ -65,7 +66,7 @@ class PageTools extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.history, size: 15, color: palette.muted),
+              Icon(AppIcons.history, size: 15, color: palette.muted),
               const SizedBox(width: 4),
               Text(
                 'History',
@@ -80,7 +81,7 @@ class PageTools extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.ios_share, size: 15, color: palette.muted),
+                Icon(AppIcons.share, size: 15, color: palette.muted),
                 const SizedBox(width: 4),
                 Text(
                   'Share',
@@ -95,7 +96,7 @@ class PageTools extends StatelessWidget {
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
             label: 'Page menu',
             padding: const EdgeInsets.all(Space.tight),
-            child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
+            child: Icon(AppIcons.more, size: 16, color: palette.muted),
           ),
         ),
       ],
@@ -320,7 +321,7 @@ List<List<MenuItem>> _properties(
               MenuEntry(
                 'New property…',
                 () => workspace.pages.editProperty(path, newPropertyKey),
-                icon: Icons.add,
+                icon: AppIcons.add,
               ),
           ]),
         ),

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/vaults.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
@@ -343,7 +344,7 @@ class _VaultList extends StatelessWidget {
           child: Row(
             children: [
               Expanded(child: detail),
-              Icon(Icons.check, size: 16, color: palette.accent),
+              Icon(AppIcons.chosen, size: 16, color: palette.accent),
             ],
           ),
         ),

@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
@@ -109,43 +110,43 @@ class ToolbarCard extends StatelessWidget {
             if (editor.editable) ...[
               button(
                 'Bold (${keyLabel('B')})',
-                Icons.format_bold,
+                AppIcons.bold,
                 'bold',
                 () => editor.toggleMark(Mark.bold),
               ),
               button(
                 'Italic (${keyLabel('I')})',
-                Icons.format_italic,
+                AppIcons.italic,
                 'italic',
                 () => editor.toggleMark(Mark.italic),
               ),
               button(
                 'Underline (${keyLabel('U')})',
-                Icons.format_underlined,
+                AppIcons.underline,
                 'underline',
                 () => editor.toggleMark(Mark.underline),
               ),
               button(
                 'Strikethrough (${keyLabel('S', shift: true)})',
-                Icons.format_strikethrough,
+                AppIcons.strikethrough,
                 'strike',
                 () => editor.toggleMark(Mark.strike),
               ),
               button(
                 'Inline code (${keyLabel('E')})',
-                Icons.code,
+                AppIcons.inlineCode,
                 'code',
                 () => editor.toggleMark(Mark.code),
               ),
               button(
                 'Link (${keyLabel('K')})',
-                Icons.link,
+                AppIcons.link,
                 'link',
                 () => editor.openPanel(LinkPanel(anchor)),
               ),
               button(
                 'Math (${keyLabel('M', shift: true)})',
-                Icons.functions,
+                AppIcons.math,
                 null,
                 editor.selectionToMath,
               ),
@@ -153,7 +154,7 @@ class ToolbarCard extends StatelessWidget {
             if (review != null && review.rights.startsThreads)
               button(
                 'Comment',
-                Icons.add_comment_outlined,
+                AppIcons.addComment,
                 null,
                 () => review.draft(editor.selectedPassage()),
               ),
@@ -190,7 +191,7 @@ class _TurnIntoButton extends StatelessWidget {
                 'Turn into',
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
-              Icon(Icons.expand_more, size: 16, color: palette.muted),
+              Icon(AppIcons.dropdown, size: 16, color: palette.muted),
             ],
           ),
         ),

@@ -20,6 +20,7 @@ import 'package:flutter/services.dart';
 
 import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/cut_text.dart';
 import '../kit/flip.dart';
 import '../kit/held_draggable.dart';
@@ -287,13 +288,13 @@ class _TabStripState extends State<TabStrip> {
                     onPressed: (_) => _tabs.open(const NewTabTarget()),
                     label: 'New tab',
                     tooltip: 'New tab (${keyLabel('T')})',
-                    icon: Icons.add,
+                    icon: AppIcons.add,
                   ),
                   if (overflows)
                     _EndButton(
                       onPressed: _showAll,
                       label: 'All open tabs',
-                      icon: Icons.expand_more,
+                      icon: AppIcons.dropdown,
                     ),
                 ],
               );
@@ -421,7 +422,7 @@ class _SidebarButton extends StatelessWidget {
         onPressed: (_) => sidebar.toggleShown(),
         label: label,
         tooltip: '$label (${keyLabel(r'\')})',
-        icon: shown ? Icons.menu_open : Icons.menu,
+        icon: shown ? AppIcons.sidebarHide : AppIcons.sidebarShow,
       );
     },
   );

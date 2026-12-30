@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/app.dart';
 import '../../rust/api/page_links.dart';
 import '../../rust/api/review.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/flip_column.dart';
 import '../../ui/keys.dart';
 import '../../ui/kit/motion.dart';
@@ -143,7 +144,7 @@ class _PageEmbedBlockState extends State<PageEmbedBlock> {
     final failure = _failure;
     if (failure != null) {
       return _Note(
-        icon: Icons.error_outline,
+        icon: AppIcons.error,
         words: 'Couldn’t show this page. $failure',
         problem: true,
         action: ('Try again', _read),
@@ -168,22 +169,22 @@ class _PageEmbedBlockState extends State<PageEmbedBlock> {
         ),
       ),
       EmbedState.noSection => _Note(
-        icon: Icons.short_text,
+        icon: AppIcons.missingSection,
         words: '“$name” has no heading “${embed.heading}”.',
         action: ('Open page', _open),
       ),
       EmbedState.missing => _Note(
-        icon: Icons.link_off,
+        icon: AppIcons.missingLink,
         words: 'Page not found: “$name”',
         problem: true,
         action: _creating ? null : ('Create page', _create),
       ),
       EmbedState.loop => _Note(
-        icon: Icons.loop,
+        icon: AppIcons.embedLoop,
         words: '“$name” is already shown above, so it isn’t shown again here.',
       ),
       EmbedState.tooDeep => const _Note(
-        icon: Icons.layers_outlined,
+        icon: AppIcons.embedTooDeep,
         words: 'This embed sits too deep inside other embeds to show here.',
       ),
     };
@@ -255,7 +256,7 @@ class _TitleLink extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.description_outlined, size: 14, color: palette.muted),
+            Icon(AppIcons.page, size: 14, color: palette.muted),
             const SizedBox(width: Space.xs),
             Flexible(
               child: Text(

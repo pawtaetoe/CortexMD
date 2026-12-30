@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../diff_hunk.dart';
 import '../kit/app_progress.dart';
@@ -212,10 +213,10 @@ class _ChangeRowState extends State<ChangeRow> {
                   AnimatedRotation(
                     turns: open ? 0.25 : 0,
                     duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-                    child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
+                    child: Icon(AppIcons.openRow, size: 16, color: palette.faint),
                   )
                 else
-                  Icon(Icons.description_outlined, size: 16, color: palette.faint),
+                  Icon(AppIcons.page, size: 16, color: palette.faint),
                 const SizedBox(width: Space.xs),
                 // Who and when go under the title where they don't fit beside it.
                 Expanded(

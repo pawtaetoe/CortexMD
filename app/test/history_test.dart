@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/ui/diff_hunk.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/kit/skeleton.dart';
@@ -26,7 +27,7 @@ const _notCompared = 'Your latest edits couldn’t be saved, so they aren’t in
 
 final _inSheet = find.byType(HistorySheet);
 final _restore = find.descendant(of: _inSheet, matching: find.text('Restore'));
-final _close = find.descendant(of: _inSheet, matching: find.byIcon(Icons.close));
+final _close = find.descendant(of: _inSheet, matching: find.byIcon(AppIcons.close));
 final _closeButton = find.ancestor(of: _close, matching: find.byType(Pressable));
 
 Finder _said(String words) =>

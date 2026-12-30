@@ -202,7 +202,7 @@ class CopyBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tint = palette.tones.blue;
+    final tint = palette.tones.neutral;
     return Container(
       margin: const EdgeInsets.only(top: Space.sm),
       padding: const EdgeInsets.all(Space.md),

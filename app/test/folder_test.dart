@@ -65,7 +65,7 @@ void main() {
         find.descendant(of: chip.first, matching: find.text('Active')),
       );
       final palette = Palette.of(tester.element(chip.first));
-      expect(words.style!.color, palette.tones.blue.ink);
+      expect(words.style!.color, palette.tones.neutral.ink);
     });
   }
 

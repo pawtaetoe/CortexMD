@@ -27,7 +27,6 @@ const statuses = {
 Tone statusTone(Palette palette, String status) {
   final tones = palette.tones;
   return switch (status) {
-    'active' => tones.blue,
     'review' => tones.amber,
     'done' => tones.green,
     _ => tones.neutral,
@@ -291,7 +290,7 @@ class TagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = Palette.of(context).tones.neutral;
+    final palette = Palette.of(context);
     return Container(
       padding: EdgeInsets.only(
         left: Space.tight,
@@ -300,7 +299,7 @@ class TagChip extends StatelessWidget {
         bottom: 1,
       ),
       decoration: BoxDecoration(
-        color: tone.fill,
+        border: Border.all(color: palette.outline),
         borderRadius: BorderRadius.circular(Space.radiusMark),
       ),
       child: Row(
@@ -310,7 +309,7 @@ class TagChip extends StatelessWidget {
           Flexible(
             child: Text(
               tag,
-              style: TextStyle(fontSize: Font.small, color: tone.ink),
+              style: TextStyle(fontSize: Font.small, color: palette.text),
             ),
           ),
           if (onRemove != null)
@@ -319,7 +318,7 @@ class TagChip extends StatelessWidget {
               label: 'Remove tag $tag',
               radius: 4,
               padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-              child: Icon(Icons.close, size: 12, color: tone.ink.withAlpha(180)),
+              child: Icon(Icons.close, size: 12, color: palette.muted),
             ),
         ],
       ),
@@ -327,7 +326,7 @@ class TagChip extends StatelessWidget {
   }
 }
 
-// A choice as a soft chip, as tags show.
+// Choices as outlined chips, as tags show.
 class ChoiceChips extends StatelessWidget {
   const ChoiceChips({super.key, required this.picked});
 

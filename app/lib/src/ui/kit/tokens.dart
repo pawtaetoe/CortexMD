@@ -3,7 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../layout.dart';
 
-// Tailwind's colours, for tag tones and calendar colours only.
+// Tailwind's colours, for status tones and calendar colours only.
 abstract final class Hue {
   static const stone100 = Color(0xFFF5F5F4);
   static const stone200 = Color(0xFFE7E5E4);
@@ -11,7 +11,6 @@ abstract final class Hue {
   static const stone500 = Color(0xFF78716C);
   static const stone700 = Color(0xFF44403C);
   static const stone800 = Color(0xFF292524);
-  static const indigo200 = Color(0xFFC7D2FE);
 }
 
 // The colours each surface takes, light or dark.
@@ -149,7 +148,7 @@ class Palette {
   static const disabledOpacity = 0.55;
   static const clear = Color(0x00000000);
 
-  // Tag and status fills with their ink, at 4.5:1 or more.
+  // Status fills with their ink, at 4.5:1 or more.
   Tones get tones => identical(this, dark) ? Tones.dark : Tones.light;
 
   // A callout's accent by its kind, as src/styles.css tints them.
@@ -216,23 +215,20 @@ typedef Tone = ({Color fill, Color ink});
 class Tones {
   const Tones._({
     required this.neutral,
-    required this.blue,
     required this.amber,
     required this.green,
     required this.red,
   });
 
   final Tone neutral;
-  final Tone blue;
   final Tone amber;
   final Tone green;
   final Tone red;
 
-  List<Tone> get all => [neutral, blue, amber, green, red];
+  List<Tone> get all => [neutral, amber, green, red];
 
   static const light = Tones._(
     neutral: (fill: Hue.stone100, ink: Hue.stone700),
-    blue: (fill: Color(0xFFE0E7FF), ink: Color(0xFF3730A3)),
     amber: (fill: Color(0xFFFEF3C7), ink: Color(0xFF92400E)),
     green: (fill: Color(0xFFD1FAE5), ink: Color(0xFF065F46)),
     red: (fill: Color(0xFFFEE2E2), ink: Color(0xFF991B1B)),
@@ -240,7 +236,6 @@ class Tones {
 
   static const dark = Tones._(
     neutral: (fill: Hue.stone800, ink: Hue.stone200),
-    blue: (fill: Color(0xFF1E1B4B), ink: Hue.indigo200),
     amber: (fill: Color(0xFF451A03), ink: Color(0xFFFDE68A)),
     green: (fill: Color(0xFF022C22), ink: Color(0xFFA7F3D0)),
     red: (fill: Color(0xFF450A0A), ink: Color(0xFFFECACA)),

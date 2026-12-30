@@ -295,7 +295,7 @@ class _HunkHeader extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
-      decoration: _boxed(palette, fill: palette.tones.blue.fill.withAlpha(90)),
+      decoration: _boxed(palette, fill: palette.codeFill),
       child: Text(header, style: diffMono(palette, colour: palette.muted)),
     );
   }

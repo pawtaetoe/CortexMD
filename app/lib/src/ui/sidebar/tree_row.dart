@@ -216,7 +216,7 @@ class RowBody extends StatelessWidget {
       style: TextStyle(
         fontSize: Font.ui,
         color: folder ? palette.muted : palette.text,
-        fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+        fontWeight: open ? FontWeight.w600 : FontWeight.w400,
       ),
     );
     return Pressable(

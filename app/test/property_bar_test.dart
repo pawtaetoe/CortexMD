@@ -102,8 +102,8 @@ void main() {
       expect(find.widgetWithText(StatusChip, 'draft'), findsOneWidget);
     });
 
-    // Each status's tone, in light and dark: active blue, review amber, done green, the rest
-    // (archived, backlog and a status of its own) neutral.
+    // Each status's tone, in light and dark: review amber, done green, the rest (active,
+    // archived, backlog and a status of its own) neutral.
     for (final dark in [false, true]) {
       testWidgets('statuses take their tones from the palette in ${dark ? 'dark' : 'light'}', (
         tester,
@@ -114,7 +114,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         final tones = (dark ? Palette.dark : Palette.light).tones;
         for (final (status, tone) in [
-          ('active', tones.blue),
+          ('active', tones.neutral),
           ('review', tones.amber),
           ('done', tones.green),
           ('archived', tones.neutral),

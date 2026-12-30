@@ -1,5 +1,5 @@
 // Shared primitives: a disabled or busy button says so to screen readers, a touch platform
-// takes a finger's hit area at any width, and the tag tones read at 4.5:1 or more.
+// takes a finger's hit area at any width, and the status tones read at 4.5:1 or more.
 import 'package:cortexmd/src/ui/kit/app_progress.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/layout.dart';
@@ -236,7 +236,7 @@ void main() {
     for (final (name, palette) in [('light', Palette.light), ('dark', Palette.dark)]) {
       test('every $name ink reads at 4.5:1 or more on its fill', () {
         final tones = palette.tones;
-        expect(tones.all, hasLength(5));
+        expect(tones.all, hasLength(4));
         for (final tone in tones.all) {
           expect(
             contrast(tone.ink, tone.fill),
@@ -248,7 +248,7 @@ void main() {
     }
 
     test('light and dark differ', () {
-      expect(Palette.light.tones.blue.fill, isNot(Palette.dark.tones.blue.fill));
+      expect(Palette.light.tones.neutral.fill, isNot(Palette.dark.tones.neutral.fill));
     });
   });
 

@@ -8,7 +8,11 @@ import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/review.dart';
+import 'package:cortexmd/src/editor/model/inline.dart';
+import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/ui/kit/hands.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
@@ -91,9 +95,88 @@ void main() {
 
     expect(find.byType(ThreadCard), findsOneWidget);
     expect(find.text('“this passage”'), findsOneWidget);
-    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('Your agent'), findsOneWidget);
     expect(find.text('Shorter, perhaps?'), findsOneWidget);
     expect(find.text('Agreed.'), findsOneWidget);
+  });
+
+  testWidgets('an agent’s thread and a person’s look and read differently', (tester) async {
+    const person = ReviewThread(
+      id: 'c2',
+      title: '“Last”',
+      comments: [ThreadComment(id: 'm3', writer: 'User', text: 'Why last?')],
+      onPage: true,
+    );
+    const suggestion = ReviewThread(
+      id: 'c1',
+      title: '“this passage”',
+      change: ProposedChange(old: 'this passage', new_: 'this part'),
+      comments: [ThreadComment(id: 'm1', writer: 'Agent', text: 'Shorter.')],
+      onPage: true,
+    );
+    final body = {
+      'type': 'doc',
+      'content': [
+        {
+          'type': 'paragraph',
+          'content': [_text('this passage', 'c1')],
+        },
+        {
+          'type': 'paragraph',
+          'content': [_text('Last', 'c2')],
+        },
+      ],
+    };
+    final backend = _reviewed()..threads['review'] = [suggestion, person];
+    final (editor, _) = await openPage(tester, body, backend: backend);
+
+    // In the page: the wash and dots for the agent, Selected and a solid line for a person.
+    final context = tester.element(find.byType(ThreadIcon).first);
+    final palette = Palette.of(context);
+    TextStyle range(String id) =>
+        const NoteInlineLook().markStyle(tester.element(find.byType(LineRow).first), [
+          Mark('reviewHighlight', {'commentId': id}),
+        ]);
+    expect(range('c1').decorationStyle, TextDecorationStyle.dotted);
+    expect(range('c1').backgroundColor, palette.agentWash);
+    expect(range('c2').decoration, TextDecoration.underline);
+    expect(range('c2').decorationStyle, isNull);
+    expect(range('c2').backgroundColor, palette.selected);
+
+    Finder inMargin(Type mark) =>
+        find.descendant(of: find.byType(ThreadIcon), matching: find.byType(mark));
+    expect(inMargin(AgentMark), findsOneWidget);
+    expect(inMargin(PersonMark), findsOneWidget);
+
+    editor.review!.show();
+    await tester.pumpAndSettle();
+    Finder inCard(String id, Finder matching) => find.descendant(
+      of: find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == id),
+      matching: matching,
+    );
+    expect(inCard('c1', find.text('Your agent')), findsOneWidget);
+    expect(inCard('c1', find.byType(AgentMark)), findsOneWidget);
+    expect(inCard('c1', find.text('Accept change')), findsOneWidget);
+    expect(inCard('c1', find.text('Dismiss')), findsOneWidget);
+    expect(inCard('c2', find.text('You')), findsOneWidget);
+    expect(inCard('c2', find.byType(PersonMark)), findsOneWidget);
+    expect(inCard('c2', find.byType(AgentMark)), findsNothing);
+    expect(inCard('c2', find.text('Resolve')), findsOneWidget);
+    Finder rail(String id) => inCard(
+      id,
+      find.byWidgetPredicate((each) => each is CustomPaint && each.painter is AgentRailPainter),
+    );
+    expect(rail('c1'), findsOneWidget);
+    expect(rail('c2'), findsNothing);
+    final words = tester.widget<SelectableText>(
+      inCard('c1', find.widgetWithText(SelectableText, 'Shorter.')),
+    );
+    expect(words.style!.fontFamily, Font.mono);
+    expect(words.style!.color, palette.agent);
+
+    await tester.tap(find.text('Accept change'));
+    await tester.pumpAndSettle();
+    expect(backend.threadOps, ['accept $editorPage c1']);
   });
 
   testWidgets('a reply and a resolve each go through app-core from the saved rev', (tester) async {
@@ -223,7 +306,8 @@ void main() {
   testWidgets('a line with a thread shows its icon in the margin, which opens it', (tester) async {
     await openPage(tester, _body, backend: _reviewed());
     expect(find.byType(ThreadIcon), findsOneWidget);
-    expect(find.bySemanticsLabel('Open comment on “this passage”'), findsOneWidget);
+    // The mark's hand is read out after the action.
+    expect(find.bySemanticsLabel('Open comment on “this passage”\nYour agent'), findsOneWidget);
 
     await tester.tap(find.byType(ThreadIcon));
     await tester.pumpAndSettle();

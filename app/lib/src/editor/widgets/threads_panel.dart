@@ -1,6 +1,6 @@
 // The page's review threads in a sheet along the editor's right edge: each thread's
 // passage, its proposed change, its comments by writer (the user's own with Delete), and a
-// reply with Resolve (and Accept for a change); or a new thread on the selected passage. Closed, a quiet button at
+// reply with Resolve (Accept change and Dismiss for a change); or a new thread on the selected passage. Closed, a quiet button at
 // the top right opens it. It listens to the review alone, so opening it or hovering a card
 // rebuilds neither the page nor its rows.
 // The thread list, a card, its comments and the reply box are a part, in threads_cards.dart.
@@ -10,6 +10,7 @@ import '../../rust/api/review.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
+import '../../ui/kit/hands.dart';
 import '../../ui/kit/key_areas.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/popup.dart';

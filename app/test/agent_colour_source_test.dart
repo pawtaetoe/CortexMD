@@ -8,7 +8,6 @@ final _agent = RegExp(r'[Pp]alette(\.light|\.dark|\.of\([^)]*\))?\s*\.agent(Wash
 
 const _allowed = {
   'lib/src/editor/widgets/inline_look.dart',
-  'lib/src/editor/widgets/thread_margin.dart',
   'lib/src/editor/widgets/threads_cards.dart',
   'lib/src/ui/kit/hands.dart',
 };

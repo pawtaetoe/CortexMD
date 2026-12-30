@@ -47,6 +47,25 @@ class ThreadDraft extends ThreadsView {
   int get hashCode => passage.hashCode;
 }
 
+// The writers app-core records for an agent and for the unnamed person at this device.
+const _agentWriter = 'Agent';
+const _ownWriter = 'User';
+
+extension CommentHand on ThreadComment {
+  bool get byAgent => writer == _agentWriter;
+
+  String get writerName => switch (writer) {
+    _agentWriter => 'Your agent',
+    _ownWriter => 'You',
+    _ => writer,
+  };
+}
+
+extension ThreadHand on ReviewThread {
+  // Whose thread it is: only an agent proposes a change, else whoever wrote first.
+  bool get byAgent => change != null || (comments.firstOrNull?.byAgent ?? false);
+}
+
 class PageReview {
   PageReview({
     required this.backend,
@@ -98,6 +117,9 @@ class PageReview {
     }
     return null;
   }
+
+  // Whether thread `id` is an agent's.
+  bool byAgent(String id) => threadOf(id)?.byAgent ?? false;
 
   // Whether thread `id` proposes a change (a suggestion) rather than only comments.
   bool suggests(String id) => threadOf(id)?.change != null;

@@ -147,7 +147,7 @@ Future<void> _editStage(WidgetTester tester) async {
 }
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   group('GitHub tokens', () {
     // What the fake refuses, as app-core refuses text that is no token.

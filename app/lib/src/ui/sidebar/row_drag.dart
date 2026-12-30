@@ -116,6 +116,7 @@ class DragFeedback extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontFamily: Font.family,
+            fontFamilyFallback: Font.familyFallback,
             fontSize: Font.ui,
             color: palette.text,
             decoration: TextDecoration.none,

@@ -55,7 +55,7 @@ int _drawnLines(WidgetTester tester) => tester
     .fold(0, (sum, hunk) => sum + hunk.lines.length);
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   // Journal with `versions`, one by default, and its History open.
   Future<FakeBackend> openHistory(

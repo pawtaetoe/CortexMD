@@ -292,9 +292,12 @@ abstract final class Space {
 }
 
 abstract final class Font {
-  static const family = 'Inter';
-  static const mono = 'monospace';
-  static const monoFallback = ['DejaVu Sans Mono', 'Menlo', 'Consolas'];
+  static const family = 'Atkinson Hyperlegible Next';
+  // For what Atkinson lacks: Cyrillic, Greek, arrows.
+  static const familyFallback = ['Inter'];
+  static const mono = 'Atkinson Hyperlegible Mono';
+  // A system mono first, so code keeps its columns.
+  static const monoFallback = ['monospace', 'DejaVu Sans Mono', 'Menlo', 'Consolas', 'Inter'];
   static const serif = 'serif';
   static const serifFallback = ['DejaVu Serif', 'Georgia', 'Times New Roman'];
   static const ui = 14.0;
@@ -309,7 +312,7 @@ abstract final class Font {
   // A note's title, as the page, a folder and its loading state show it.
   static TextStyle titleStyle(Color color) => TextStyle(
     fontSize: title,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w700,
     height: 1.2,
     letterSpacing: -0.6,
     color: color,

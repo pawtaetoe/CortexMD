@@ -27,7 +27,12 @@ import 'kit/app_scroll.dart';
 // on a touch screen.
 TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
   decoration: BoxDecoration(color: palette.text, borderRadius: BorderRadius.circular(Space.radius)),
-  textStyle: TextStyle(fontFamily: Font.family, fontSize: Font.small, color: palette.page),
+  textStyle: TextStyle(
+    fontFamily: Font.family,
+    fontFamilyFallback: Font.familyFallback,
+    fontSize: Font.small,
+    color: palette.page,
+  ),
   padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
   margin: const EdgeInsets.all(Space.sm),
   waitDuration: const Duration(milliseconds: 500),
@@ -58,6 +63,7 @@ InputDecorationTheme _field(Palette palette) {
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,
   fontFamily: Font.family,
+  fontFamilyFallback: Font.familyFallback,
   scaffoldBackgroundColor: palette.page,
   // Monochrome, so no derived role picks up a hue.
   colorScheme: ColorScheme.fromSeed(

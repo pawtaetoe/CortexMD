@@ -66,7 +66,7 @@ void _expectWholeNumbers(WidgetTester tester, String at) {
 }
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   testWidgets('a month shows whole numbers, an event and how many more', (tester) async {
     await sweep(

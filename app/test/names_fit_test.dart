@@ -98,7 +98,7 @@ Future<void> _compare(WidgetTester tester) async {
 }
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   final views = <String, Future<void> Function(WidgetTester tester)>{
     'the Bin': (tester) => _pump(tester, () => shellWorkspace(tester).openBin()),

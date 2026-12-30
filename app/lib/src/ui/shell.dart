@@ -572,7 +572,10 @@ class PageLook extends StatelessWidget {
             ).copyWith(textScaler: TextScaler.linear(system.scale(Font.body) / Font.body * scale)),
             child: DefaultTextStyle.merge(
               style: switch (fonts.fontOf(path)) {
-                NoteFont.sans => const TextStyle(fontFamily: Font.family),
+                NoteFont.sans => const TextStyle(
+                  fontFamily: Font.family,
+                  fontFamilyFallback: Font.familyFallback,
+                ),
                 NoteFont.serif => const TextStyle(
                   fontFamily: Font.serif,
                   fontFamilyFallback: Font.serifFallback,

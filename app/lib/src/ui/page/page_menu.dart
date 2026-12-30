@@ -357,7 +357,7 @@ List<MenuItem> _agent(
           ),
       ]),
       value: accessLevels.firstWhere((each) => each.$1 == level).$2,
-      hint: 'Let an AI assistant read or edit this page',
+      hint: 'Let your agent read or edit this page',
       enabled: writes,
     ),
     if (workspace.canRequestReview(path))

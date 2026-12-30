@@ -202,31 +202,28 @@ class _PanelFieldState extends State<_PanelField> {
       skipTraversal: true,
       child: Padding(
         padding: const EdgeInsets.all(Space.xs),
-        child: TextField(
-          controller: widget.controller,
-          focusNode: _focus,
-          onChanged: widget.onChanged,
-          // In place of the field's own handling, which would drop the focus.
-          onEditingComplete: widget.onSubmitted,
-          style: TextStyle(
-            fontSize: Font.ui,
-            color: palette.text,
-            fontFamily: mono ? Font.mono : null,
-            fontFamilyFallback: mono ? Font.monoFallback : null,
-          ),
-          cursorColor: palette.text,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: widget.hint,
-            labelText: null,
-            semanticCounterText: widget.label,
-            hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-            filled: true,
-            fillColor: palette.codeFill,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Space.radius),
-              borderSide: BorderSide.none,
+        // Named for screen readers, as the hint goes once there is text.
+        child: Semantics(
+          label: widget.label,
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            onChanged: widget.onChanged,
+            // In place of the field's own handling, which would drop the focus.
+            onEditingComplete: widget.onSubmitted,
+            style: TextStyle(
+              fontSize: Font.ui,
+              color: palette.text,
+              fontFamily: mono ? Font.mono : null,
+              fontFamilyFallback: mono ? Font.monoFallback : null,
+            ),
+            cursorColor: palette.text,
+            // The edge and focus ring are the theme's.
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: widget.hint,
+              hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
             ),
           ),
         ),

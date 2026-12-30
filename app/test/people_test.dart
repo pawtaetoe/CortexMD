@@ -397,7 +397,7 @@ void main() {
       await _tapShown(tester, find.text('Try again'));
       expect(find.textContaining('Couldn’t check whether'), findsNothing);
       expect(find.text('Agent tokens'), findsOneWidget);
-      expect(find.textContaining('Tokens let AI agents'), findsOneWidget);
+      expect(find.textContaining('Tokens let agents'), findsOneWidget);
     });
 
     testWidgets('when the server settings can’t be read, Try again reads them', (tester) async {

@@ -288,7 +288,7 @@ class _Sentence extends StatelessWidget {
               style: TextStyle(
                 color: palette.text,
                 fontWeight: FontWeight.w600,
-                backgroundColor: palette.accent.withAlpha(0x26),
+                backgroundColor: palette.selected,
               ),
             ),
             TextSpan(text: mention.after),

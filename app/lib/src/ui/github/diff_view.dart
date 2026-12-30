@@ -483,7 +483,7 @@ class _GutterState extends State<_Gutter> {
                 builder: (context, picked, child) => Container(
                   width: width,
                   padding: const EdgeInsets.only(right: Space.sm),
-                  color: picked ? palette.accent.withAlpha(60) : null,
+                  color: picked ? palette.selected : null,
                   child: child,
                 ),
                 child: label,

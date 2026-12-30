@@ -12,6 +12,7 @@ import 'package:cortexmd/src/ui/github/pick_row.dart';
 import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,6 +82,19 @@ void main() {
       ]);
       expect(find.text('Renaming #9. It reaches GitHub the next time it syncs.'), findsOneWidget);
       expect(_titleField(), findsNothing);
+    });
+
+    testWidgets('the text being renamed stands clear of the field\'s edge', (tester) async {
+      await _openIssue(tester);
+      await tester.tap(_titleButton());
+      await tester.pumpAndSettle();
+
+      final text = find.descendant(of: _titleField(), matching: find.byType(EditableText));
+      final field = tester.getRect(_titleField());
+      // The edge is drawn inside the field, under 5 px in.
+      expect(tester.getRect(text).left - field.left, greaterThanOrEqualTo(Space.sm));
+      expect(field.right - tester.getRect(text).right, greaterThanOrEqualTo(Space.sm));
+      expect(field.bottom - tester.getRect(text).bottom, greaterThanOrEqualTo(Space.sm));
     });
 
     testWidgets('clicking away saves it too', (tester) async {

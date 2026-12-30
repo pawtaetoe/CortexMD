@@ -4,6 +4,7 @@
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/state/breadcrumbs.dart';
 import 'package:cortexmd/src/ui/kit/app_icons.dart';
+import 'package:cortexmd/src/ui/layout.dart';
 import 'package:cortexmd/src/ui/page/breadcrumbs.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -239,7 +240,8 @@ void main() {
         tester
             .getSize(find.ancestor(of: parent, matching: find.byType(GestureDetector)).first)
             .height,
-        greaterThanOrEqualTo(44),
+        // Tests run as Android, whose target is the larger one.
+        greaterThanOrEqualTo(touchTarget),
       );
       await tester.tap(parent);
       await tester.pumpAndSettle();

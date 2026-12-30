@@ -19,6 +19,7 @@ import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 
 // Crumbs shown in full; a longer trail keeps the first and the last two.
 const _maxCrumbs = 4;
@@ -230,7 +231,7 @@ class _CrumbButton extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 0 : Space.xxs),
           // A minimum, not padding, so large text isn't cut off by the bar.
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: tall ? 44 : 0),
+            constraints: BoxConstraints(minHeight: tall ? touchTarget : 0),
             child: Align(
               widthFactor: 1,
               heightFactor: 1,

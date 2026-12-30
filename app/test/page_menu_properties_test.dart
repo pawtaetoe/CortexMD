@@ -204,7 +204,7 @@ void main() {
     testWidgets('the entry says in a line what Agent access is for', (tester) async {
       await _openJournal(tester, {});
       await _openMenu(tester);
-      expect(_inMenu('Let an AI assistant read or edit this page'), findsOneWidget);
+      expect(_inMenu('Let your agent read or edit this page'), findsOneWidget);
     });
 
     testWidgets('a set page shows its level, and an unknown value reads Read only', (tester) async {

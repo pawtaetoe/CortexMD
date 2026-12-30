@@ -253,7 +253,7 @@ class _SettingsViewState extends State<SettingsView> {
             const SizedBox(height: Space.xs),
             Text(
               'Your pages are plain text files${isPhone(context) ? '' : ' in your notes folder'}, '
-              'readable by any editor and by AI agents.',
+              'readable by any editor and by agents.',
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),
             if (workspace.updates case final updates?) ...[

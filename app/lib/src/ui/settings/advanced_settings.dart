@@ -69,7 +69,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
                   const ExcludeSemantics(child: SettingsHeading('Advanced')),
                   const SizedBox(height: Space.xs),
                   Text(
-                    'For developers: GitHub issues and repositories, and tokens for AI agents.',
+                    'For developers: GitHub issues and repositories, and tokens for agents.',
                     style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
                   ),
                 ],

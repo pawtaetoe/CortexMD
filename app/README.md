@@ -59,7 +59,7 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png`, `kanban-<theme>.png` and `views-{gallery,list,filter}-<theme>.png` (a reading list's saved views) over a generated vault, and `share-<theme>.png`, `tasks-{list,board,empty}-<theme>.png` and `settings-advanced-{closed,open}-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.
 
-`phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.
+`phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`, like `parity4_screenshot_test.dart`.
 
 `page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.
 

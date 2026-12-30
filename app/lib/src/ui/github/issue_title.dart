@@ -118,7 +118,8 @@ class _IssueTitleState extends State<IssueTitle> {
               isDense: true,
               errorText: _problem,
               errorMaxLines: 2,
-              contentPadding: const EdgeInsets.symmetric(vertical: Space.xs),
+              // Clear of the edge and ring, which are drawn inside the field.
+              contentPadding: const EdgeInsets.all(Space.sm),
             ),
           ),
         ),

@@ -444,7 +444,7 @@ class _RepoRowState extends State<_RepoRow> {
       padding: const EdgeInsets.only(top: Space.sm),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
         child: Padding(

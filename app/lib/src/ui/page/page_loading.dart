@@ -68,7 +68,7 @@ class _PageSkeleton extends StatelessWidget {
                     height: Font.ui,
                     decoration: BoxDecoration(
                       color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                     ),
                   ),
                 ),
@@ -102,10 +102,7 @@ class _PageFailed extends StatelessWidget {
                 const SizedBox(height: Space.sm),
                 Pressable(
                   onPressed: onRetry,
-                  child: Text(
-                    'Try again',
-                    style: TextStyle(fontSize: Font.ui, color: palette.link),
-                  ),
+                  child: Text('Try again', style: palette.linkWords(Font.ui)),
                 ),
               ],
             ),

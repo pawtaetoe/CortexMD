@@ -196,7 +196,7 @@ class _TrayChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: lifted ? palette.focus : palette.border),
       ),
       child: Text(

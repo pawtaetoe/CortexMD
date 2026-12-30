@@ -113,7 +113,7 @@ class EventChip extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tone.tint,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(Space.radiusMark),
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
       child: Stack(

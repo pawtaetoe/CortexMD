@@ -240,7 +240,7 @@ class _Card extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(inset, math.max(Space.xxs, inset - level), Space.xxs, inset),
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: lifted ? palette.focus : palette.border),
         boxShadow: lifted ? Elevation.raised(palette) : null,
       ),

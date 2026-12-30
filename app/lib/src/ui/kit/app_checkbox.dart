@@ -25,7 +25,7 @@ class AppCheckbox extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   // What screen readers say, as "Done: Call Mum".
   final String label;
-  // The box's outline while unchecked; the muted ink by default.
+  // The box's outline while unchecked; the outline token by default.
   final Color? edge;
   final FocusNode? focusNode;
 
@@ -127,7 +127,7 @@ class _Box extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final unchecked = edge ?? palette.faint;
+    final unchecked = edge ?? palette.outline;
     return SpringToggle(
       on: value,
       builder: (context, t) => Container(
@@ -135,7 +135,7 @@ class _Box extends StatelessWidget {
         height: _side,
         decoration: BoxDecoration(
           color: Color.lerp(palette.accentFill.withAlpha(0), palette.accentFill, t),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
           border: Border.all(color: Color.lerp(unchecked, palette.accentFill, t)!, width: 1.5),
         ),
         child: CustomPaint(

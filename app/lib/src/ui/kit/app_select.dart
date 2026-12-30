@@ -149,7 +149,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
                   border: Border.all(color: palette.fieldLine),
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  borderRadius: BorderRadius.circular(Space.radius),
                 ),
                 child: trigger,
               ),

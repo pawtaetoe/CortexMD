@@ -134,7 +134,7 @@ class SectionHeading extends StatelessWidget {
         margin: const EdgeInsets.only(top: Space.sm, bottom: Space.xs),
         decoration: BoxDecoration(
           color: over ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
         child: LayoutBuilder(
@@ -245,7 +245,7 @@ class PagesHeading extends StatelessWidget {
         padding: const EdgeInsets.only(left: Space.sm),
         decoration: BoxDecoration(
           color: over ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
         child: Row(
@@ -362,7 +362,7 @@ class _Badge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(
         color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: palette.border),
       ),
       child: Text(

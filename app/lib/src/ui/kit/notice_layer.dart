@@ -183,7 +183,7 @@ class ImportProgressCard extends StatelessWidget {
         padding: const EdgeInsets.all(Space.md),
         decoration: BoxDecoration(
           color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radius + 2),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
           boxShadow: Elevation.overlay(palette),
         ),
@@ -294,7 +294,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
               padding: const EdgeInsets.all(Space.sm),
               decoration: BoxDecoration(
                 color: palette.raised,
-                borderRadius: BorderRadius.circular(Space.radius + 2),
+                borderRadius: BorderRadius.circular(Space.radius),
                 border: Border.all(color: error ? palette.error : palette.border),
                 boxShadow: Elevation.overlay(palette),
               ),
@@ -331,11 +331,9 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                               onPressed: widget.onAct,
                               child: Text(
                                 action,
-                                style: TextStyle(
-                                  fontSize: Font.ui,
-                                  fontWeight: FontWeight.w600,
-                                  color: palette.link,
-                                ),
+                                style: palette
+                                    .linkWords(Font.ui)
+                                    .copyWith(fontWeight: FontWeight.w600),
                               ),
                             ),
                         ],

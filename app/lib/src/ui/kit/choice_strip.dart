@@ -1,5 +1,5 @@
 // A row of choices, one chosen (Appearance's theme and font, the Bin's side, the page menu's
-// width and text size): the chosen one raised on a sunken strip.
+// width and text size): the chosen one filled on a sunken strip.
 import 'package:flutter/widgets.dart';
 
 import 'motion.dart';
@@ -66,8 +66,8 @@ class ChoiceStrip<T> extends StatelessWidget {
                   child: Pressable(
                     onPressed: () => onChosen(value),
                     label: spokenOf?.call(value),
-                    fill: value == chosen ? palette.raised : null,
-                    hoverFill: value == chosen ? palette.raised : null,
+                    fill: value == chosen ? palette.selected : null,
+                    hoverFill: value == chosen ? palette.selected : null,
                     padding: EdgeInsets.symmetric(
                       horizontal: compact ? _compactSide : Space.md,
                       vertical: compact ? 3 : 5,

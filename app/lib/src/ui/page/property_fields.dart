@@ -104,7 +104,10 @@ class StatusChip extends StatelessWidget {
     final tone = statusTone(Palette.of(context), status);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
-      decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
+      decoration: BoxDecoration(
+        color: tone.fill,
+        borderRadius: BorderRadius.circular(Space.radiusMark),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -296,7 +299,10 @@ class TagChip extends StatelessWidget {
         top: 1,
         bottom: 1,
       ),
-      decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
+      decoration: BoxDecoration(
+        color: tone.fill,
+        borderRadius: BorderRadius.circular(Space.radiusMark),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -629,7 +635,7 @@ class PickerField extends StatelessWidget {
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
               border: Border.all(color: palette.border),
-              borderRadius: BorderRadius.circular(Space.radiusSm),
+              borderRadius: BorderRadius.circular(Space.radius),
             ),
             child: Pressable(
               onPressed: () async {

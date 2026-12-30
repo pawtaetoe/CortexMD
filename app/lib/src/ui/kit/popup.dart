@@ -248,7 +248,7 @@ class _PanelCardState extends State<PanelCard> {
             child: Container(
               decoration: BoxDecoration(
                 color: palette.raised,
-                borderRadius: BorderRadius.circular(Space.radius + 4),
+                borderRadius: BorderRadius.circular(Space.radiusLg),
                 border: Border.all(color: palette.border),
                 boxShadow: Elevation.overlay(palette),
               ),

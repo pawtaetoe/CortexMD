@@ -129,19 +129,21 @@ class PageChip extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: Font.small,
-              color: path == null ? palette.faint : palette.link,
-              decoration: path == null ? TextDecoration.lineThrough : null,
-              decorationColor: palette.faint,
-            ),
+            style: path == null
+                ? TextStyle(
+                    fontSize: Font.small,
+                    color: palette.faint,
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: palette.faint,
+                  )
+                : palette.linkWords(Font.small),
           ),
         ),
       ],
     );
     final shape = BoxDecoration(
       color: palette.codeFill,
-      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderRadius: BorderRadius.circular(Space.radius),
     );
     if (path == null) {
       return Semantics(

@@ -77,7 +77,7 @@ class _Trees extends StatelessWidget {
                             minHeight: rowExtentOf(context, touch: touch),
                           ),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(Space.radiusSm),
+                            borderRadius: BorderRadius.circular(Space.radius),
                             border: Border.all(
                               color: over
                                   ? Palette.of(context).focus
@@ -134,7 +134,7 @@ class _TreeSkeleton extends StatelessWidget {
                   height: 14,
                   decoration: BoxDecoration(
                     color: palette.border,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(Space.radiusMark),
                   ),
                 ),
               ),
@@ -166,10 +166,7 @@ class _TreeFailed extends StatelessWidget {
           const SizedBox(height: Space.sm),
           Pressable(
             onPressed: onRetry,
-            child: Text(
-              'Try again',
-              style: TextStyle(fontSize: Font.ui, color: palette.link),
-            ),
+            child: Text('Try again', style: palette.linkWords(Font.ui)),
           ),
         ],
       ),

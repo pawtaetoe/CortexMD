@@ -42,7 +42,7 @@ void main() {
         expect(side({}).color, palette.fieldLine);
         expect(side({}).width, 1);
         expect(side({WidgetState.focused}).color, palette.focus);
-        expect(side({WidgetState.focused}).width, 1.5);
+        expect(side({WidgetState.focused}).width, 2);
         expect(side({WidgetState.error}).color, palette.error);
         expect(field.hintStyle!.color, palette.faint);
         expect(field.isDense, isTrue);

@@ -1,5 +1,5 @@
 // Labelled buttons over Pressable: a primary one in the accent, a destructive one in red, and
-// a quiet one with a hairline border. While `busy`, a button is off, spins beside its words
+// a quiet one outlined, with no fill. While `busy`, a button is off, spins beside its words
 // and says it is working. LabelButton's text centres vertically in its minimum height.
 import 'package:flutter/material.dart';
 
@@ -42,7 +42,7 @@ class LabelButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final enabled = onPressed != null && !busy;
-    final (Color fill, Color hover, Color text, Color edge) = switch (tone) {
+    final (Color? fill, Color hover, Color text, Color edge) = switch (tone) {
       ButtonTone.primary => (
         palette.accentFill,
         palette.accentHover,
@@ -55,7 +55,7 @@ class LabelButton extends StatelessWidget {
         palette.onAccent,
         palette.errorFill,
       ),
-      ButtonTone.quiet => (palette.raised, palette.hover, palette.text, palette.border),
+      ButtonTone.quiet => (null, palette.hover, palette.text, palette.outline),
     };
     Widget said(String words) => Text(
       words,
@@ -93,7 +93,7 @@ class LabelButton extends StatelessWidget {
           constraints: BoxConstraints(minHeight: isPhone(context) ? touchTarget : 32),
           padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.tight),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(Space.radiusSm),
+            borderRadius: BorderRadius.circular(Space.radius),
             border: Border.all(color: edge),
           ),
           child: Center(

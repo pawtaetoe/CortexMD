@@ -151,10 +151,7 @@ class _BinViewState extends State<BinView> {
           alignment: Alignment.centerLeft,
           child: Pressable(
             onPressed: _reload,
-            child: Text(
-              'Try again',
-              style: TextStyle(fontSize: Font.ui, color: palette.link),
-            ),
+            child: Text('Try again', style: palette.linkWords(Font.ui)),
           ),
         ),
       ];

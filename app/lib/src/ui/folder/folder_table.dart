@@ -697,7 +697,7 @@ class ValueChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
         decoration: BoxDecoration(
           color: palette.codeFill,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
         child: Text(

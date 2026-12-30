@@ -239,7 +239,7 @@ class LabelPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
         decoration: BoxDecoration(
           color: palette.codeFill,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
           border: Border.all(color: palette.border),
         ),
         child: Text(

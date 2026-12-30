@@ -90,7 +90,7 @@ class _PageRowState extends State<PageRow> {
       builder: (context, open, child) => DecoratedBox(
         decoration: BoxDecoration(
           color: open ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,
       ),

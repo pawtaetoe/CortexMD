@@ -312,7 +312,7 @@ class _Check extends StatelessWidget {
       height: 18,
       decoration: BoxDecoration(
         color: shown ? tone.bar : tone.bar.withAlpha(0),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(Space.radiusMark),
         border: Border.all(color: tone.bar, width: 1.5),
       ),
       // The tick says it is shown, so colour isn't the only cue.

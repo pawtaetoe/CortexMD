@@ -129,7 +129,7 @@ class _TaskBody extends StatelessWidget {
       children: [
         AppCheckbox(
           value: task.done,
-          edge: overdue ? palette.error : palette.faint,
+          edge: overdue ? palette.error : null,
           label: task.done ? 'Done: ${task.text}' : 'To do: ${task.text}',
           onChanged: onTick,
         ),

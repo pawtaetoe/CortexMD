@@ -169,7 +169,7 @@ class _AppTimePickerState extends State<AppTimePicker> {
     final height = _rowHeight(context);
     final rows = _rows;
     OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderRadius: BorderRadius.circular(Space.radius),
       borderSide: BorderSide(color: colour, width: width),
     );
     final touch = isTouch(context);
@@ -304,7 +304,7 @@ class _TimeRowState extends State<_TimeRow> {
             padding: const EdgeInsets.symmetric(horizontal: Space.sm),
             alignment: Alignment.centerLeft,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(Space.radiusSm),
+              borderRadius: BorderRadius.circular(Space.radius),
               color: widget.cursor
                   ? palette.selected
                   : _hovered

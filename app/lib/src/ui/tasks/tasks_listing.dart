@@ -207,7 +207,7 @@ class _BoardState extends State<_Board> {
             padding: const EdgeInsets.all(Space.sm),
             decoration: BoxDecoration(
               color: palette.codeFill,
-              borderRadius: BorderRadius.circular(Space.radius + 2),
+              borderRadius: BorderRadius.circular(Space.radiusLg),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

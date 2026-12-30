@@ -307,7 +307,7 @@ class _PageCoverState extends State<PageCover> {
                   child: Container(
                     decoration: BoxDecoration(
                       color: palette.raised.withAlpha(230),
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                       border: Border.all(color: palette.border),
                     ),
                     child: Row(

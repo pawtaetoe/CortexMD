@@ -325,9 +325,9 @@ class _ToolbarState extends State<_Toolbar> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final folder = widget.folder;
-    OutlineInputBorder border(Color colour) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: colour),
+    OutlineInputBorder border(Color colour, [double width = 1]) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(Space.radius),
+      borderSide: BorderSide(color: colour, width: width),
     );
     return ValueSelector<int?, bool>(
       listenable: folder.open,
@@ -372,7 +372,7 @@ class _ToolbarState extends State<_Toolbar> {
                       vertical: Space.sm,
                     ),
                     enabledBorder: border(palette.fieldLine),
-                    focusedBorder: border(palette.focus),
+                    focusedBorder: border(palette.focus, 2),
                   ),
                 ),
               ),
@@ -519,10 +519,7 @@ class _Failed extends StatelessWidget {
           const SizedBox(height: Space.sm),
           Pressable(
             onPressed: folder.load,
-            child: Text(
-              'Try again',
-              style: TextStyle(fontSize: Font.ui, color: palette.link),
-            ),
+            child: Text('Try again', style: palette.linkWords(Font.ui)),
           ),
         ],
       ),

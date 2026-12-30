@@ -209,7 +209,7 @@ class _Bar extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
         child: Padding(

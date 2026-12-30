@@ -169,7 +169,7 @@ class _BarButton extends StatelessWidget {
               padding: const EdgeInsets.all(Space.xs),
               decoration: BoxDecoration(
                 color: on ? palette.selected : null,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
+                borderRadius: BorderRadius.circular(Space.radius),
               ),
               child: Icon(icon, size: 22, color: colour),
             ),

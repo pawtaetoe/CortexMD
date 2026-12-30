@@ -174,7 +174,7 @@ class _DayCellState extends State<DayCell> {
                 decoration: BoxDecoration(
                   color: hovered ? palette.accent.withAlpha(24) : null,
                   border: current || hovered ? Border.all(color: palette.focus, width: 1.5) : null,
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  borderRadius: BorderRadius.circular(Space.radius),
                 ),
                 child: Pressable(
                   onPressed: () {

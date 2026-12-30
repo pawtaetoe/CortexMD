@@ -350,7 +350,7 @@ class _DraftState extends State<_Draft> {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
     final edge = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderRadius: BorderRadius.circular(Space.radius),
       borderSide: BorderSide(color: palette.fieldLine),
     );
     return ListView(

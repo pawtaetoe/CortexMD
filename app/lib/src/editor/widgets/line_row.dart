@@ -525,7 +525,7 @@ class _BlockTint extends StatelessWidget {
         curve: Motion.curve,
         decoration: BoxDecoration(
           color: selected ? palette.accent.withAlpha(0x26) : palette.accent.withAlpha(0),
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,
       ),

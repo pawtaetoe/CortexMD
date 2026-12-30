@@ -60,7 +60,10 @@ class BlockHandle extends StatelessWidget {
         feedback: Material(
           color: palette.raised,
           elevation: 4,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(Space.radius),
+            side: BorderSide(color: palette.border),
+          ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
             child: Text(

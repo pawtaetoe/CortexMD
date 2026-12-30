@@ -223,7 +223,7 @@ class _PanelFieldState extends State<_PanelField> {
             filled: true,
             fillColor: palette.codeFill,
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Space.radiusSm),
+              borderRadius: BorderRadius.circular(Space.radius),
               borderSide: BorderSide.none,
             ),
           ),

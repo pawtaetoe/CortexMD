@@ -221,7 +221,10 @@ class _CaptureFace extends StatelessWidget {
         focusElevation: 2,
         hoverElevation: 2,
         highlightElevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Space.radiusLg)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Space.radiusLg),
+          side: BorderSide(color: palette.border),
+        ),
         child: const Icon(Icons.edit_note, size: _captureIcon),
       ),
     );

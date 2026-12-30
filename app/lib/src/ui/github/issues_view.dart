@@ -444,7 +444,7 @@ class _BoardColumn extends StatelessWidget {
         color: hovered
             ? Color.alphaBlend(palette.accent.withAlpha(28), palette.codeFill)
             : palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radius + 2),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: hovered ? palette.accent : Colors.transparent),
       ),
       child: content,
@@ -493,6 +493,7 @@ class _DraggableCard extends StatelessWidget {
                   width: width,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(Space.radius),
+                    border: Border.all(color: palette.border),
                     boxShadow: Elevation.raised(palette),
                   ),
                   child: card,

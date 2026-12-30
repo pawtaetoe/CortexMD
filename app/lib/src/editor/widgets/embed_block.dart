@@ -196,7 +196,7 @@ class _PdfPreview extends StatelessWidget {
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                       border: Border.all(color: palette.border),
                     ),
                     child: AnimatedOpacity(

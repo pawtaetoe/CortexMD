@@ -23,7 +23,7 @@ class DiffHunk extends StatelessWidget {
       margin: const EdgeInsets.only(top: Space.xs),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: palette.border),
       ),
       child: Column(

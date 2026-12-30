@@ -71,7 +71,7 @@ class _DraggingState extends State<_Dragging> {
       builder: (context, candidates, _) => DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(
             color: candidates.isEmpty ? palette.focus.withAlpha(0) : palette.focus,
             width: 2,
@@ -106,7 +106,7 @@ class DragFeedback extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.snug, vertical: Space.tight),
         decoration: BoxDecoration(
           color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
           boxShadow: Elevation.raised(palette),
         ),

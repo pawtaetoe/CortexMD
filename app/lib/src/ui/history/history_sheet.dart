@@ -188,7 +188,7 @@ class _HistorySheetState extends State<HistorySheet> {
             margin: const EdgeInsets.all(Space.sm),
             decoration: BoxDecoration(
               color: palette.raised,
-              borderRadius: BorderRadius.circular(Space.radius + 4),
+              borderRadius: BorderRadius.circular(Space.radiusLg),
               border: Border.all(color: palette.border),
               boxShadow: Elevation.raised(palette),
             ),

@@ -275,9 +275,9 @@ class _SearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    OutlineInputBorder border(Color colour) => OutlineInputBorder(
+    OutlineInputBorder border(Color colour, [double width = 1]) => OutlineInputBorder(
       borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: colour),
+      borderSide: BorderSide(color: colour, width: width),
     );
     // The hint is no name for a screen reader once words are typed, so the box has its own.
     return Semantics(
@@ -296,7 +296,7 @@ class _SearchField extends StatelessWidget {
           fillColor: palette.raised,
           contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
           enabledBorder: border(palette.fieldLine),
-          focusedBorder: border(palette.focus),
+          focusedBorder: border(palette.focus, 2),
         ),
       ),
     );

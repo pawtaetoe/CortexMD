@@ -389,7 +389,7 @@ class _JobPane extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius + 2),
+        borderRadius: BorderRadius.circular(Space.radiusLg),
         border: Border.all(color: palette.border),
       ),
       padding: const EdgeInsets.all(Space.md),

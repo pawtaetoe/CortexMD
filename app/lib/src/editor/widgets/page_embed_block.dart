@@ -262,7 +262,7 @@ class _TitleLink extends StatelessWidget {
                 heading == null ? title : '$title › $heading',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: style.copyWith(color: palette.link),
+                style: style.merge(palette.linkWords()),
               ),
             ),
           ],
@@ -345,10 +345,7 @@ class _CappedState extends State<_Capped> {
                 setState(() => _open = !_open);
               },
               padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
-              child: Text(
-                _open ? 'Show less' : 'Show more',
-                style: TextStyle(fontSize: Font.small, color: palette.link),
-              ),
+              child: Text(_open ? 'Show less' : 'Show more', style: palette.linkWords(Font.small)),
             ),
           ),
       ],
@@ -384,10 +381,7 @@ class _Note extends StatelessWidget {
           if (action != null)
             Pressable(
               onPressed: action.$2,
-              child: Text(
-                action.$1,
-                style: TextStyle(fontSize: Font.ui, color: palette.link),
-              ),
+              child: Text(action.$1, style: palette.linkWords(Font.ui)),
             ),
         ],
       ),

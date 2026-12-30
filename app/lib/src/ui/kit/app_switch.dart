@@ -42,6 +42,7 @@ class AppSwitch extends StatelessWidget {
           focusNode: focusNode,
           padding: EdgeInsets.zero,
           radius: _height / 2,
+          ringOutside: true,
           child: SpringToggle(
             on: value,
             builder: (context, t) => Container(

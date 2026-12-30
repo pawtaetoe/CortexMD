@@ -137,6 +137,14 @@ class Palette {
     agentWash: Color(0xFF103037),
   );
 
+  // A text link or action with no button shape.
+  TextStyle linkWords([double? size]) => TextStyle(
+    fontSize: size,
+    color: link,
+    decoration: TextDecoration.underline,
+    decorationColor: linkLine,
+  );
+
   // A control that is off: faded to this share.
   static const disabledOpacity = 0.55;
   static const clear = Color(0x00000000);
@@ -239,17 +247,17 @@ class Tones {
   );
 }
 
-// Shadows: `raised` for menus, cards and dragged rows; `overlay` for sheets, the palette and
-// notices. Darker in dark mode, where a stone shadow wouldn't show.
+// Shadows, for floating things only: `raised` for menus and dragged rows; `overlay` for
+// dialogs, sheets and notices. Darker in dark mode, where a light one wouldn't show.
 abstract final class Elevation {
   static const _raisedLight = [
-    BoxShadow(color: Color(0x261C1917), blurRadius: 20, offset: Offset(0, 6)),
+    BoxShadow(color: Color(0x2615181A), blurRadius: 20, offset: Offset(0, 6)),
   ];
   static const _raisedDark = [
     BoxShadow(color: Color(0x66000000), blurRadius: 20, offset: Offset(0, 6)),
   ];
   static const _overlayLight = [
-    BoxShadow(color: Color(0x331C1917), blurRadius: 32, offset: Offset(0, 12)),
+    BoxShadow(color: Color(0x3315181A), blurRadius: 32, offset: Offset(0, 12)),
   ];
   static const _overlayDark = [
     BoxShadow(color: Color(0x80000000), blurRadius: 32, offset: Offset(0, 12)),
@@ -273,9 +281,12 @@ abstract final class Space {
   static const lg = 16.0;
   static const xl = 24.0;
   static const xxl = 32.0;
-  static const radiusSm = 6.0;
-  static const radius = 8.0;
-  static const radiusLg = 16.0;
+  // Marks, tags, checkboxes and inline code.
+  static const radiusMark = 3.0;
+  // Controls, rows, menus and code blocks.
+  static const radius = 6.0;
+  // Dialogs, sheets and panels.
+  static const radiusLg = 12.0;
   // Sidebar width: 21.6 rem, narrower only in windows under 1280 px, never below 14.4 rem.
   static const sidebarMax = 345.6;
   static const sidebarMin = 230.4;

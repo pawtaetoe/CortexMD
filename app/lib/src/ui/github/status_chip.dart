@@ -28,7 +28,7 @@ class StatusChip extends StatelessWidget {
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
-      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(Space.radiusMark)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

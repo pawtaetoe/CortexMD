@@ -188,7 +188,7 @@ class _FileHeader extends StatelessWidget {
         decoration: BoxDecoration(
           color: palette.codeFill,
           border: Border.all(color: palette.border),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radiusSm)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
         ),
         child: Wrap(
           spacing: Space.sm,

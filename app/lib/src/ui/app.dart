@@ -26,10 +26,7 @@ import 'kit/app_scroll.dart';
 // A tooltip in the page's ink on the text colour, a hover's pause before it, and a long press
 // on a touch screen.
 TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
-  decoration: BoxDecoration(
-    color: palette.text,
-    borderRadius: BorderRadius.circular(Space.radiusSm),
-  ),
+  decoration: BoxDecoration(color: palette.text, borderRadius: BorderRadius.circular(Space.radius)),
   textStyle: TextStyle(fontFamily: Font.family, fontSize: Font.small, color: palette.page),
   padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
   margin: const EdgeInsets.all(Space.sm),
@@ -41,7 +38,7 @@ TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
 // the faint hint and the error ink. A field that sets its own border, or none, keeps it.
 InputDecorationTheme _field(Palette palette) {
   OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(Space.radiusSm),
+    borderRadius: BorderRadius.circular(Space.radius),
     borderSide: BorderSide(color: colour, width: width),
   );
   return InputDecorationTheme(
@@ -52,7 +49,7 @@ InputDecorationTheme _field(Palette palette) {
       (states) => states.contains(WidgetState.error)
           ? outline(palette.error)
           : states.contains(WidgetState.focused)
-          ? outline(palette.focus, 1.5)
+          ? outline(palette.focus, 2)
           : outline(palette.fieldLine),
     ),
   );
@@ -363,10 +360,7 @@ class _OpeningState extends State<_Opening> {
     final notes = onComputer(context) ? 'your notes folder' : 'your notes';
     Widget link(String label, VoidCallback onPressed) => Pressable(
       onPressed: onPressed,
-      child: Text(
-        label,
-        style: TextStyle(fontSize: Font.ui, color: palette.link),
-      ),
+      child: Text(label, style: palette.linkWords(Font.ui)),
     );
     return ColoredBox(
       color: palette.page,

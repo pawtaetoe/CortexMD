@@ -101,6 +101,34 @@ void main() {
     expect(find.text('Agreed.'), findsOneWidget);
   });
 
+  testWidgets('a phone’s comments open at the thread asked for, however far down', (tester) async {
+    final backend = _reviewed();
+    backend.threads['review'] = [
+      for (var at = 1; at <= 30; at++)
+        ReviewThread(
+          id: 'c$at',
+          title: '“passage $at”',
+          comments: [ThreadComment(id: 'm$at', writer: 'Ada', text: 'Comment $at')],
+          onPage: false,
+        ),
+    ];
+    await openPage(tester, _body, backend: backend);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    final editor = tester.widget<LineRow>(find.byType(LineRow).first).editor;
+
+    for (final id in ['c25', 'c3']) {
+      editor.review!.show(focus: id);
+      await tester.pumpAndSettle();
+      final card = find.byWidgetPredicate((widget) => widget is ThreadCard && widget.focused);
+      expect(tester.widget<ThreadCard>(card).thread.id, id);
+      final list = find.ancestor(of: card, matching: find.byType(Scrollable)).first;
+      final seen = tester.getRect(list);
+      expect(tester.getRect(card).top, greaterThanOrEqualTo(seen.top), reason: id);
+      expect(tester.getRect(card).bottom, lessThanOrEqualTo(seen.bottom), reason: id);
+    }
+  });
+
   testWidgets('an agent’s thread and a person’s look and read differently', (tester) async {
     const person = ReviewThread(
       id: 'c2',

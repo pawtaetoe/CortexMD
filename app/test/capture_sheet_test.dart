@@ -128,7 +128,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('12 comments'));
     await tester.pumpAndSettle();
-    final list = find.descendant(of: find.byType(ThreadsPanel), matching: find.byType(ListView));
+    final list = find.descendant(
+      of: find.byType(ThreadsPanel),
+      matching: find.byType(SingleChildScrollView),
+    );
     await tester.fling(list, const Offset(0, -6000), 4000);
     await tester.pumpAndSettle();
     final last = find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == 'c12');
@@ -155,7 +158,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('3 comments'));
     await tester.pumpAndSettle();
-    final list = find.descendant(of: find.byType(ThreadsPanel), matching: find.byType(ListView));
+    final list = find.descendant(
+      of: find.byType(ThreadsPanel),
+      matching: find.byType(SingleChildScrollView),
+    );
     // Nothing the list can show, at any scroll, lies under the button.
     expect(tester.getRect(list).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
     expect(find.text('Accept change'), findsWidgets);

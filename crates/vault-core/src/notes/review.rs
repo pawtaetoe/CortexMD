@@ -1076,6 +1076,66 @@ pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
     (!out.contains(MARK_OPEN) && !out.contains(MARK_CLOSE)).then_some(out)
 }
 
+// A search snippet without its comment marks' tags, whole or cut short at its ends.
+pub(crate) fn snippet_without_marks(snippet: &str) -> String {
+    let (lead, text) = match snippet.strip_prefix('…') {
+        Some(text) => ("…", text),
+        None => ("", snippet),
+    };
+    let (text, trail) = match text.strip_suffix('…') {
+        Some(text) => (text, "…"),
+        None => (text, ""),
+    };
+    let text = match text.find('>').map(|at| text.split_at(at + 1)) {
+        Some((tag, rest)) if ends_mark_tag(tag) => rest,
+        _ => text,
+    };
+    let mut rest = match text.rfind('<').map(|at| text.split_at(at)) {
+        Some((kept, tag)) if starts_mark_tag(tag) => kept,
+        _ => text,
+    };
+    let mut out = lead.to_owned();
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = after_mark_tag(&rest[at..]).unwrap_or_else(|| {
+            out.push('<');
+            &rest[at + 1..]
+        });
+    }
+    out + rest + trail
+}
+
+fn after_mark_tag(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix(MARK_CLOSE) {
+        return Some(after);
+    }
+    let (id, after) = text.strip_prefix(MARK_OPEN)?.split_once(MARK_ID_END)?;
+    is_comment_id(id).then_some(after)
+}
+
+// Whether `text` is the last part of a mark's tag, as `c1">`.
+fn ends_mark_tag(text: &str) -> bool {
+    MARK_CLOSE.ends_with(text)
+        || MARK_ID_END.ends_with(text)
+        || text.strip_suffix(MARK_ID_END).is_some_and(|open| {
+            let before = open.trim_end_matches(|c: char| c.is_ascii_digit());
+            let named = before
+                .strip_suffix('c')
+                .is_some_and(|tag| MARK_OPEN.ends_with(tag));
+            before.len() < open.len() && (before.is_empty() || named)
+        })
+}
+
+// Whether `text` is the first part of a mark's tag, as `<mark data`.
+fn starts_mark_tag(text: &str) -> bool {
+    MARK_CLOSE.starts_with(text)
+        || MARK_OPEN.starts_with(text)
+        || text.strip_prefix(MARK_OPEN).is_some_and(|id| {
+            let id = id.strip_suffix('"').unwrap_or(id);
+            id == "c" || is_comment_id(id)
+        })
+}
+
 // The envelope's body with each mark of `id` replaced by `replacement`, or by its passage when
 // `None`, and whether it had one. Text on both sides of a tag can join into Markdown that
 // hides a link from projection, such as a code fence above it, so that stays apart. A new text

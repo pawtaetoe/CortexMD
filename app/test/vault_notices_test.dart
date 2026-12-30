@@ -12,13 +12,15 @@ import 'package:cortexmd/src/state/vault_notices.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/page/conflict_notices.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/vault_notice_stack.dart';
-import 'package:flutter/material.dart' show TextField;
+import 'package:flutter/material.dart' show Scrollbar, ScrollbarTheme, TextField;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/app_fonts.dart';
 import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
@@ -265,5 +267,37 @@ void main() {
     for (final reason in saveRefusals.keys.take(2)) {
       expect(web, contains(reason));
     }
+  });
+
+  group('three at once', () {
+    setUpAll(loadAppFonts);
+
+    FakeBackend three() => _fellBack()
+      ..network = true
+      ..renamed = [
+        for (var at = 0; at < 7; at++)
+          RenamedPage(from: 'a:$at.md', to: 'a $at.md', linksUpdated: true),
+      ]
+      ..keptNames = [const KeptName(path: 'Locked.md', reason: 'inUse')];
+    final list = find
+        .ancestor(of: find.byType(NoticeBox).first, matching: find.byType(Scrollable))
+        .first;
+
+    testWidgets('they show whole, with no scrolling', (tester) async {
+      await pumpShell(tester, backend: three());
+      expect(find.byType(NoticeBox), findsNWidgets(3));
+      expect(tester.state<ScrollableState>(list).position.maxScrollExtent, 0);
+    });
+
+    testDesktop('past two thirds they scroll under a bar at rest, the view below', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpShell(tester, backend: three(), size: const Size(900, 600));
+      expect(tester.state<ScrollableState>(list).position.maxScrollExtent, greaterThan(0));
+      final bar = find.descendant(of: list, matching: find.byType(Scrollbar)).first;
+      expect(ScrollbarTheme.of(tester.element(bar)).thumbVisibility?.resolve({}), isTrue);
+      final main = tester.getSize(find.byType(MainArea)).height;
+      expect(tester.getSize(list).height, moreOrLessEquals(main * 2 / 3));
+    });
   });
 }

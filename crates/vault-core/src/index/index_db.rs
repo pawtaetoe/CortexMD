@@ -15,6 +15,7 @@ use crate::notes::calendar::{DatedTask, EventDates};
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{WritePolicy, is_template};
+use crate::notes::review::snippet_without_marks;
 use crate::notes::tasks::{Priority, Task};
 use crate::store::hash::RevHash;
 
@@ -974,6 +975,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(sql)?;
         let rows = statement.query_map(params, |row| {
             let policy: String = row.get(4)?;
+            let snippet: String = row.get(7)?;
             Ok(SearchHit {
                 path: row.get(0)?,
                 title: row.get(1)?,
@@ -982,7 +984,7 @@ impl IndexDb {
                 write_policy: WritePolicy::parse(&policy).unwrap_or(WritePolicy::HumanLocked),
                 open_reviews: row.get::<_, i64>(5)? as usize,
                 rev_hash: RevHash::from_stored(row.get(6)?),
-                snippet: row.get(7)?,
+                snippet: snippet_without_marks(&snippet),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1192,6 +1194,38 @@ mod tests {
         for query in ["#", "...", "🎉", "-> 🎉", "\"", "%", "_", "* ^ :"] {
             assert!(db.search(query, 10).unwrap().is_empty(), "{query:?}");
         }
+    }
+
+    // Words before and after the mark move where the snippet cuts, inside its tags too.
+    #[test]
+    fn a_snippet_shows_a_commented_passage_without_its_tags() {
+        let (_dir, mut db) = open();
+        for gap in 0..14 {
+            let words = "word ".repeat(gap);
+            index_note(
+                &mut db,
+                "a.md",
+                &format!(
+                    "Start {words}<mark data-c=\"c12\">passage</mark> {words}target !!! 目标在此 \
+                     {words}<mark data-c=\"c3\">passage</mark> {words}end\n"
+                ),
+            );
+            for query in ["target", "目标在此", "!!!"] {
+                let snippet = &db.search(query, 10).unwrap()[0].snippet;
+                assert!(snippet.contains(query), "{gap} {query} {snippet:?}");
+                for tag in ['<', '>', '"', '='] {
+                    assert!(!snippet.contains(tag), "{gap} {query} {snippet:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_snippet_keeps_other_markup() {
+        let (_dir, mut db) = open();
+        let body = "If a < b, <b>this</b> is 3 > 2";
+        index_note(&mut db, "a.md", body);
+        assert_eq!(db.search("this", 10).unwrap()[0].snippet, body);
     }
 
     #[test]

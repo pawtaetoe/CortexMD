@@ -356,37 +356,43 @@ class MainArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tabs = workspace.tabs;
+    // Built outside the LayoutBuilder, so a resize rebuilds neither.
+    final notices = ScrollbarTheme(
+      // A computer's bar shows at rest too, as a notice may lie below the edge.
+      data: ScrollbarTheme.of(context)
+          .copyWith(thumbVisibility: const WidgetStatePropertyAll(true)),
+      child: SingleChildScrollView(child: VaultNoticeStack(workspace: workspace)),
+    );
+    final view = Expanded(
+      child: ValueListenableBuilder<TabTarget>(
+        valueListenable: tabs.current,
+        builder: (context, target, _) => AnimatedSwitcher(
+          duration: Motion.switchFor(context),
+          switchInCurve: Motion.curve,
+          switchOutCurve: Motion.curve,
+          layoutBuilder: (current, previous) =>
+              Stack(fit: StackFit.expand, children: [...previous, ?current]),
+          child: KeyedSubtree(key: ValueKey((tabs.activeId.value, target)), child: _view(target)),
+        ),
+      ),
+    );
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Above every view, outside their scrolling, so it stays in sight.
-          VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
-          // Past a third of the window, as at a large text size, they scroll, so the view keeps
-          // its room.
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height / 3),
-            child: SingleChildScrollView(child: VaultNoticeStack(workspace: workspace)),
-          ),
-          Expanded(
-            child: ValueListenableBuilder<TabTarget>(
-              valueListenable: tabs.current,
-              builder: (context, target, _) => AnimatedSwitcher(
-                duration: Motion.switchFor(context),
-                switchInCurve: Motion.curve,
-                switchOutCurve: Motion.curve,
-                layoutBuilder: (current, previous) =>
-                    Stack(fit: StackFit.expand, children: [...previous, ?current]),
-                child: KeyedSubtree(
-                  key: ValueKey((tabs.activeId.value, target)),
-                  child: _view(target),
-                ),
-              ),
+      child: LayoutBuilder(
+        builder: (context, size) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Above every view, outside their scrolling, so it stays in sight.
+            VaultReadOnlyBanner(readOnly: workspace.vaultReadOnly),
+            // The view keeps a third of the room; notices past the rest scroll.
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: size.maxHeight * 2 / 3),
+              child: notices,
             ),
-          ),
-        ],
+            view,
+          ],
+        ),
       ),
     );
   }

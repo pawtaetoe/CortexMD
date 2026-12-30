@@ -932,10 +932,15 @@ void main() {
   testWidgets('moving the day cursor redraws only the two days it moves between', (tester) async {
     await pumpShell(tester, backend: _dated());
     await _openCalendar(tester);
-    final workspace = shellWorkspace(tester);
+    final calendar = shellWorkspace(tester).calendar;
+    // Mid-month, as leaving the month turns the grid.
+    final month = todayDay().substring(0, 8);
+    calendar.cursor.value = '${month}14';
+    await tester.pumpAndSettle();
+    expect(find.byType(EventChip), findsWidgets);
 
     final counts = BuildCounts()..start();
-    workspace.calendar.moveCursor(addDays(workspace.calendar.cursor.value, 1));
+    calendar.moveCursor('${month}15');
     await tester.pumpAndSettle();
     counts.stop();
 

@@ -54,20 +54,24 @@ class _ThreadsState extends State<_Threads> {
             ),
           );
         }
-        return ListView(
+        // Every card is laid out, as one far down a lazy list couldn't be scrolled to.
+        return SingleChildScrollView(
           padding: _scrollRoom,
-          children: [
-            for (final thread in threads)
-              Padding(
-                key: _keys.putIfAbsent(thread.id, GlobalKey.new),
-                padding: const EdgeInsets.only(bottom: Space.md),
-                child: ThreadCard(
-                  review: widget.review,
-                  thread: thread,
-                  focused: thread.id == widget.focus,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final thread in threads)
+                Padding(
+                  key: _keys.putIfAbsent(thread.id, GlobalKey.new),
+                  padding: const EdgeInsets.only(bottom: Space.md),
+                  child: ThreadCard(
+                    review: widget.review,
+                    thread: thread,
+                    focused: thread.id == widget.focus,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );

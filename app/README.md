@@ -71,7 +71,7 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `parity4_screenshot_test.dart` writes `palette-{groups,search}-<theme>.png` (the palette's headings), `table-menu-<theme>.png` (a cell's Row and Column menu), `presence-<theme>.png` (a space page others edit) and `capture-<theme>.png` (quick capture on a 390×844 phone), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`: the phone look needs a platform override that only a debug build takes.
 
-`suggestion_screenshot_test.dart` writes `suggestion-{desktop,phone}-{100,200}-<theme>.png` (an agent's suggestions drawn in the page, at 100% and 200% text) `suggestion-panel-…` (the same with a thread open) and `suggestion-person-…` (with a person's thread open), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`, like `parity4_screenshot_test.dart`.
+`suggestion_screenshot_test.dart` writes `suggestion-{desktop,phone}-{100,200}-<theme>.png` (an agent's suggestions drawn in the page, at 100% and 200% text), `suggestion-panel-…` (the same with a thread open) and `suggestion-person-…` (with a person's thread open), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`, like `parity4_screenshot_test.dart`.
 
 `INPUT_PROBE_TARGET=status_tap_probe_test.dart tool/input-probe.sh [log]` clicks the property bar's status chip with real X clicks at 1440×900, in its middle and near each edge, and prints an `INPUT_STATUS_TAP` line per click.
 

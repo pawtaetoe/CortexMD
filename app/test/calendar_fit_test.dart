@@ -116,6 +116,38 @@ void main() {
     );
   });
 
+  testWidgets('a week’s event shows its time wherever that fits, in one piece', (tester) async {
+    await _open(tester, mode: CalendarMode.week);
+    final blocks = find.byWidgetPredicate(
+      (widget) => widget is EventChip && widget.fills,
+      skipOffstage: false,
+    );
+    final seen = <bool>{};
+    for (var width = 1280.0; width >= 320; width -= 20) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpAndSettle();
+      expect(blocks, findsNWidgets(3), reason: '$width');
+      for (var index = 0; index < 3; index++) {
+        final time = tester.widget<EventChip>(blocks.at(index)).event.time!;
+        final text = paragraphOf(tester, blocks.at(index));
+        final drawn = TextPainter(
+          text: TextSpan(text: time, style: text.text.style),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final fits = drawn.width <= text.constraints.maxWidth;
+        drawn.dispose();
+        expect(text.text.toPlainText().startsWith(time), fits, reason: '$width');
+        if (fits) {
+          final selection = TextSelection(baseOffset: 0, extentOffset: time.length);
+          final tops = text.getBoxesForSelection(selection).map((box) => box.top).toSet();
+          expect(tops, hasLength(1), reason: '$width');
+        }
+        seen.add(fits);
+      }
+    }
+    expect(seen, {true, false});
+  });
+
   for (final width in const [800.0, 834.0, 1024.0]) {
     testWidgets('an event shows letters of its name ${width.toInt()} wide', (tester) async {
       await _open(tester, size: Size(width, 768));

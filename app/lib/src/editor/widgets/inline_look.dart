@@ -80,6 +80,28 @@ class NoteInlineLook implements InlineLook {
     return agent && !ownLine ? style.merge(palette.agentUnderline) : style;
   }
 
+  @override
+  TextStyle Function(List<Mark> marks) lineStyles(BuildContext context, Inline line) {
+    final review = EditorScope.maybeOf(context)?.review;
+    final suggested = review?.suggestedIn(line) ?? const {};
+    if (suggested.isEmpty) return (marks) => markStyle(context, marks);
+    final palette = Palette.of(context);
+    return (marks) {
+      final style = markStyle(context, marks);
+      final thread = threadOf(marks);
+      if (!suggested.contains(thread)) return style;
+      return style.copyWith(
+        color: palette.muted,
+        decoration: TextDecoration.lineThrough,
+        decorationStyle: TextDecorationStyle.solid,
+        decorationColor: palette.muted,
+        decorationThickness: 1,
+        // The wash only while the pointer is over it or its card.
+        backgroundColor: review!.hovered.value == thread ? palette.agentWash : Palette.clear,
+      );
+    };
+  }
+
   // A wavy line in the error colour, as every desktop's spell checker draws it.
   @override
   TextStyle misspelled(BuildContext context) => TextStyle(

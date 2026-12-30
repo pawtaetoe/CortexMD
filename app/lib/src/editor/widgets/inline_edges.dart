@@ -1,6 +1,6 @@
 // What a text style can't draw around a line's words: a code chip (Code fill, a Rule
-// outline, rounded), and the agent's dotted underline under words whose own line (a strike,
-// a link) takes the style's.
+// outline, rounded), the agent's dotted underline under words whose own line (a strike, a
+// link) takes the style's, and the strike through a page link or equation a suggestion replaces.
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -19,6 +19,7 @@ class InlineEdges extends SingleChildRenderObjectWidget {
     super.key,
     required this.runs,
     this.review,
+    this.line,
     this.repaint,
     required Widget super.child,
   });
@@ -26,28 +27,32 @@ class InlineEdges extends SingleChildRenderObjectWidget {
   // Read at paint time, as a line's text changes without this rebuilding.
   final List<InlineRun> Function() runs;
   final PageReview? review;
+  // The line whose suggestions are drawn on it; null where none are.
+  final Inline Function()? line;
   final Listenable? repaint;
 
   @override
   RenderInlineEdges createRenderObject(BuildContext context) =>
-      RenderInlineEdges(runs, review, repaint, Palette.of(context));
+      RenderInlineEdges(runs, review, line, repaint, Palette.of(context));
 
   @override
   void updateRenderObject(BuildContext context, RenderInlineEdges renderObject) =>
-      renderObject.update(runs, review, repaint, Palette.of(context));
+      renderObject.update(runs, review, line, repaint, Palette.of(context));
 }
 
 class RenderInlineEdges extends RenderProxyBox {
-  RenderInlineEdges(this._runs, this._review, this._repaint, this._palette);
+  RenderInlineEdges(this._runs, this._review, this._line, this._repaint, this._palette);
 
   List<InlineRun> Function() _runs;
   PageReview? _review;
+  Inline Function()? _line;
   Listenable? _repaint;
   Palette _palette;
 
   void update(
     List<InlineRun> Function() runs,
     PageReview? review,
+    Inline Function()? line,
     Listenable? repaint,
     Palette palette,
   ) {
@@ -57,6 +62,7 @@ class RenderInlineEdges extends RenderProxyBox {
     }
     _runs = runs;
     _review = review;
+    _line = line;
     _repaint = repaint;
     _palette = palette;
     markNeedsPaint();
@@ -75,8 +81,13 @@ class RenderInlineEdges extends RenderProxyBox {
   }
 
   // Where code chips and the agent's separate underlines run, in text offsets; `under`
-  // says the words have an underline of their own, so the dots go below it.
-  ({List<TextRange> chips, List<({TextRange range, bool under})> dotted}) _ranges() {
+  // says the words have an underline of their own, so the dots go below it. `struck` are the
+  // atoms a suggestion replaces.
+  ({List<TextRange> chips, List<({TextRange range, bool under})> dotted, List<TextRange> struck})
+  _ranges() {
+    final line = _line?.call();
+    final suggested = line == null ? null : _review?.suggestedIn(line);
+    final struck = <TextRange>[];
     final chips = <TextRange>[];
     final dotted = <({TextRange range, bool under})>[];
     var at = 0;
@@ -88,7 +99,9 @@ class RenderInlineEdges extends RenderProxyBox {
         chips.add(TextRange(start: joins ? chips.removeLast().start : at, end: end));
       }
       final thread = threadOf(run.marks);
-      if (thread != null &&
+      if (suggested?.contains(thread) ?? false) {
+        if (run.atom != null) struck.add(TextRange(start: at, end: end));
+      } else if (thread != null &&
           (_review?.byAgent(thread) ?? false) &&
           (hasOwnLine(run.marks) || run.atom?['type'] == 'wikilink')) {
         dotted.add((
@@ -100,7 +113,7 @@ class RenderInlineEdges extends RenderProxyBox {
       }
       at = end;
     }
-    return (chips: chips, dotted: dotted);
+    return (chips: chips, dotted: dotted, struck: struck);
   }
 
   // The boxes around the chips' words as painted, one a line each.
@@ -114,6 +127,10 @@ class RenderInlineEdges extends RenderProxyBox {
       // Level with the neighbours' underline unless one is there already.
       for (final rect in _rects([range])) under ? rect : rect.shift(const Offset(0, -2)),
   ];
+
+  // The boxes of the atoms struck through.
+  @visibleForTesting
+  List<Rect> struckRects() => _rects(_ranges().struck);
 
   List<Rect> _rects(List<TextRange> ranges) {
     if (ranges.isEmpty) return const [];
@@ -177,5 +194,14 @@ class RenderInlineEdges extends RenderProxyBox {
       drawAgentDots(canvas, rect.shift(offset), _palette);
     }
     super.paint(context, offset);
+    final strike = Paint()..color = _palette.muted;
+    for (final rect in struckRects()) {
+      final box = rect.shift(offset);
+      // The context's canvas can be another one once the child is painted.
+      context.canvas.drawRect(
+        Rect.fromCenter(center: box.center, width: box.width, height: box.height * 0.06),
+        strike,
+      );
+    }
   }
 }

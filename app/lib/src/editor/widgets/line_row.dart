@@ -1,8 +1,6 @@
 // One row of the editor: a line's EditableText (or a read-only block) with its list
 // marker, nesting, and the quote and callout bars around it. It rebuilds only when its
 // shape changes; typing rebuilds just its EditableText.
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +18,7 @@ import '../inline_menu.dart';
 import '../line_direction.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
+import '../markdown_codec.dart';
 import '../model/inline.dart';
 import '../model/line.dart';
 import '../model/selection.dart';
@@ -28,6 +27,7 @@ import 'atom_block.dart';
 import 'block_handle.dart';
 import 'inline_edges.dart';
 import 'line_hint.dart';
+import 'line_suggestions.dart';
 import 'thread_margin.dart';
 import 'web_pictures.dart';
 
@@ -176,6 +176,7 @@ class LineBody extends StatelessWidget {
         child: body,
       );
     }
+    final fold = _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape);
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
       child: Row(
@@ -190,10 +191,17 @@ class LineBody extends StatelessWidget {
           ),
           Padding(
             padding: EdgeInsets.only(top: top),
-            child: _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape),
+            child: review == null || line == null || !shape.foldable
+                ? fold
+                : BesideRail(review: review, line: line, child: fold),
           ),
           Expanded(
-            child: _BlockTint(selected: handle.blockSelected, child: body),
+            child: _BlockTint(
+              selected: handle.blockSelected,
+              child: review == null || line == null
+                  ? body
+                  : SuggestionRail(review: review, line: line, child: body),
+            ),
           ),
           Padding(
             padding: EdgeInsets.only(top: top),
@@ -284,6 +292,7 @@ class LineBody extends StatelessWidget {
         child: InlineEdges(
           runs: () => handle.controller!.shown.runs,
           review: editor.review,
+          line: () => handle.controller!.committed,
           repaint: handle.controller,
           child: EditableText(
             key: handle.editableKey,
@@ -341,12 +350,20 @@ class LineBody extends StatelessWidget {
       _ => editable,
     };
     final images = editor.webImages;
-    if (images == null || shape.kind == LineKind.code) return text;
+    final review = editor.review;
+    if ((images == null && review == null) || shape.kind == LineKind.code) return text;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         text,
-        WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
+        if (review != null)
+          SuggestedWords(
+            editor: editor,
+            review: review,
+            line: handle.controller!,
+            style: _style(context, palette),
+          ),
+        if (images != null) WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
       ],
     );
   }
@@ -581,7 +598,7 @@ class _CalloutTitle extends StatelessWidget {
       color: palette.text,
     );
     final named = kind.isEmpty ? 'Note' : kind[0].toUpperCase() + kind.substring(1).toLowerCase();
-    final inline = title.isEmpty ? Inline.plain(named) : _inlineOf(title);
+    final inline = title.isEmpty ? Inline.plain(named) : editor.backend.inlineOf(title);
     final look = editor.look;
     return Builder(
       builder: (context) => Pressable(
@@ -634,10 +651,4 @@ class _CalloutTitle extends StatelessWidget {
     'WARNING': Icons.warning_amber_outlined,
     'ERROR': Icons.error_outline,
   };
-
-  Inline _inlineOf(String markdown) {
-    final doc = (jsonDecode(editor.backend.docOf(markdown)) as Map).cast<String, Object?>();
-    final first = (doc['content'] as List?)?.firstOrNull;
-    return first is Map ? Inline.fromJson(first['content'] as List?) : Inline.plain(markdown);
-  }
 }

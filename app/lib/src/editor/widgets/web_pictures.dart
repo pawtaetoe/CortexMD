@@ -10,6 +10,7 @@ import '../../ui/kit/tokens.dart';
 import '../../ui/page/conflict_notices.dart';
 import '../web_image_source.dart';
 import '../web_images.dart';
+import 'keep_place.dart';
 
 const _maxHeight = 480.0;
 // Decoded no larger than this either way, enough for the note's column on a sharp screen.
@@ -120,23 +121,6 @@ class _WebPicturesState extends State<WebPictures> {
     if (!listEquals(shown, _shown)) setState(() => _shown = shown);
   }
 
-  // A picture above the visible page is about to change size: the page scrolls by the
-  // difference, so the reader's place stays put.
-  void _keepPlace() {
-    final row = context.findRenderObject() as RenderBox?;
-    final scrollable = Scrollable.maybeOf(context);
-    final page = scrollable?.context.findRenderObject();
-    if (row == null || !row.hasSize || page == null) return;
-    final before = row.size.height;
-    if (row.localToGlobal(Offset(0, before), ancestor: page).dy > 0) return;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !row.attached) return;
-      final position = scrollable!.position;
-      final to = position.pixels + row.size.height - before;
-      if (to != position.pixels) position.jumpTo(to);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_shown.isEmpty) return const SizedBox.shrink();
@@ -151,7 +135,7 @@ class _WebPicturesState extends State<WebPictures> {
               key: ValueKey((at, image.address)),
               images: widget.images,
               image: image,
-              onResize: _keepPlace,
+              onResize: () => keepPlace(context, context.findRenderObject() as RenderBox?),
             ),
         ],
       ),

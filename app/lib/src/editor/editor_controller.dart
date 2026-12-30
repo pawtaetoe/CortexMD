@@ -127,8 +127,18 @@ class EditorController {
   // The page's review threads, whose marks restyle as the pointer moves over them.
   set review(PageReview? next) {
     _review?.hovered.removeListener(_hoverMoved);
+    _review?.threads.removeListener(_threadsChanged);
     _review = next;
     next?.hovered.addListener(_hoverMoved);
+    next?.threads.addListener(_threadsChanged);
+  }
+
+  // Only the lines holding a thread restyle.
+  void _threadsChanged() {
+    for (final handle in _handles.values) {
+      final line = handle.controller;
+      if (line != null && threadsIn(line.committed).isNotEmpty) line.restyle();
+    }
   }
 
   // Only the lines holding the thread hovered before or now restyle.

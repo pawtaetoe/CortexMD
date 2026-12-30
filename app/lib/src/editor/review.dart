@@ -8,6 +8,7 @@ import '../core/backend.dart';
 import '../rust/api/page.dart';
 import '../rust/api/review.dart';
 import 'editor_backend.dart';
+import 'markdown_codec.dart';
 import 'model/inline.dart';
 
 // Runs a write from the note's rev, edits saved first, and shows the page it returns.
@@ -66,6 +67,24 @@ extension ThreadHand on ReviewThread {
   bool get byAgent => change != null || (comments.firstOrNull?.byAgent ?? false);
 }
 
+// A suggestion as the line holding its passage draws it.
+@immutable
+class LineSuggestion {
+  const LineSuggestion({required this.id, required this.old, required this.words});
+
+  final String id;
+  final Inline old;
+  // The new words; empty when the passage only goes.
+  final Inline words;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LineSuggestion && other.id == id && other.old == old && other.words == words;
+
+  @override
+  int get hashCode => Object.hash(id, old, words);
+}
+
 class PageReview {
   PageReview({
     required this.backend,
@@ -74,7 +93,7 @@ class PageReview {
     required this._review,
     required this._write,
   }) : threads = ValueNotifier(backend.reviewThreads(_review.value)) {
-    _review.addListener(_read);
+    _review.addListener(_reviewed);
     // Only where people comment through the server do comments carry their user name.
     if (rights.startsThreads) _whoAmI();
   }
@@ -95,12 +114,19 @@ class PageReview {
   // The signed-in user's name, whose comments can be deleted; null until known or unpaired.
   final me = ValueNotifier<String?>(null);
   var _disposed = false;
+  // The suggestions' Markdown as read once, so typing reads none again.
+  final _inlines = <String, Inline>{};
   // What is typed for the new thread, kept nowhere else.
   var typed = '';
 
   bool get open => view.value is! ThreadsClosed;
 
-  void _read() => threads.value = backend.reviewThreads(_review.value);
+  void _reviewed() {
+    _inlines.clear();
+    threads.value = backend.reviewThreads(_review.value);
+  }
+
+  Inline _inlineOf(String markdown) => _inlines[markdown] ??= backend.inlineOf(markdown);
 
   Future<void> _whoAmI() async {
     try {
@@ -123,6 +149,25 @@ class PageReview {
 
   // Whether thread `id` proposes a change (a suggestion) rather than only comments.
   bool suggests(String id) => threadOf(id)?.change != null;
+
+  // The suggestions drawn on `line`, in order: those whose passage it holds once, whole and as
+  // the agent quoted it. Only the panel shows the others.
+  List<LineSuggestion> suggestionsIn(Inline line) {
+    if (!threads.value.any((thread) => thread.change != null)) return const [];
+    final found = <LineSuggestion>[];
+    for (final (:id, :start, :end) in threadsIn(line)) {
+      final change = threadOf(id)?.change;
+      if (change == null || marksAny(line.slice(end), {id})) continue;
+      final passage = line.slice(start, end);
+      final quoted = passage.asCode == change.old;
+      if (!quoted && passage.asCode != _inlineOf(change.old).asCode) continue;
+      found.add(LineSuggestion(id: id, old: passage, words: _inlineOf(change.new_)));
+    }
+    return found;
+  }
+
+  // The threads of those suggestions.
+  Set<String> suggestedIn(Inline line) => {for (final each in suggestionsIn(line)) each.id};
 
   void show({String? focus}) {
     note.value = null;
@@ -190,7 +235,7 @@ class PageReview {
 
   void dispose() {
     _disposed = true;
-    _review.removeListener(_read);
+    _review.removeListener(_reviewed);
     for (final notifier in [threads, view, hovered, busy, note, me]) {
       notifier.dispose();
     }

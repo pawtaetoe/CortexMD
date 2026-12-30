@@ -358,8 +358,8 @@ class _DraftState extends State<_Draft> {
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),
-          decoration: const BoxDecoration(
-            border: Border(left: BorderSide(color: Hue.amber600, width: 3)),
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: palette.text, width: 3)),
           ),
           child: Text(
             '“${widget.passage}”',

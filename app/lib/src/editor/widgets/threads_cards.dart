@@ -108,7 +108,7 @@ class _ThreadCardState extends State<ThreadCard> {
     final palette = Palette.of(context);
     final thread = widget.thread;
     final change = thread.change;
-    final tint = change != null ? Hue.indigo500 : Hue.amber600;
+    final tint = change != null ? palette.agent : palette.text;
     final small = TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
     return MouseRegion(

@@ -4,6 +4,7 @@
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,7 +60,7 @@ void main() {
     expect(find.text('OK'), findsNothing);
     final disc = find.ancestor(of: find.text('9'), matching: find.byType(AnimatedContainer));
     final decoration = tester.widget<AnimatedContainer>(disc.first).decoration! as BoxDecoration;
-    expect(decoration.color, const Color(0xFF4F46E5));
+    expect(decoration.color, Palette.light.accentFill);
     // A weekday row of seven, from Sunday for the default locale.
     expect(find.text('S'), findsNWidgets(2));
   });

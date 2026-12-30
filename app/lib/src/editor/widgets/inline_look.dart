@@ -26,12 +26,14 @@ class EditorScope extends InheritedWidget {
   bool updateShouldNotify(EditorScope old) => !identical(old.editor, editor);
 }
 
-// A thread's passage: amber for comments, indigo for a proposed change, deeper while the
-// pointer is over it or its card.
-Color threadTint(PageReview? review, String? id) {
+// A thread's passage: selected fill for comments, the agent's wash for a proposed change,
+// deeper while the pointer is over it or its card.
+Color threadTint(Palette palette, PageReview? review, String? id) {
   final hovered = id != null && review?.hovered.value == id;
-  final hue = id != null && (review?.suggests(id) ?? false) ? Hue.indigo500 : Hue.amber600;
-  return hue.withAlpha(hovered ? 0x66 : 0x2E);
+  final suggests = id != null && (review?.suggests(id) ?? false);
+  final fill = suggests ? palette.agentWash : palette.selected;
+  if (!hovered) return fill;
+  return Color.alphaBlend((suggests ? palette.agent : palette.text).withAlpha(0x2E), fill);
 }
 
 class NoteInlineLook implements InlineLook {
@@ -58,7 +60,7 @@ class NoteInlineLook implements InlineLook {
       backgroundColor: code
           ? palette.codeFill
           : has('reviewHighlight')
-          ? threadTint(EditorScope.maybeOf(context)?.review, threadOf(marks))
+          ? threadTint(palette, EditorScope.maybeOf(context)?.review, threadOf(marks))
           : null,
     );
   }

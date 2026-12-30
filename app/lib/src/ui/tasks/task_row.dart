@@ -169,8 +169,8 @@ class _PriorityMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final (IconData icon, Color colour) = switch (priority) {
-      'highest' => (Icons.keyboard_double_arrow_up, Hue.rose600),
-      'high' => (Icons.keyboard_arrow_up, Hue.amber600),
+      'highest' => (Icons.keyboard_double_arrow_up, palette.error),
+      'high' => (Icons.keyboard_arrow_up, palette.warn),
       'medium' => (Icons.drag_handle, palette.accent),
       'low' => (Icons.keyboard_arrow_down, palette.muted),
       _ => (Icons.keyboard_double_arrow_down, palette.faint),

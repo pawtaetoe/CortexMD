@@ -45,7 +45,8 @@ class ThreadIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final suggests = review.suggests(id);
-    final hue = suggests ? Hue.indigo500 : Hue.amber600;
+    final palette = Palette.of(context);
+    final hue = suggests ? palette.agent : palette.text;
     final kind = suggests ? 'Suggestion' : 'Comment';
     final title = review.threadOf(id)?.title;
     return Tooltip(

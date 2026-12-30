@@ -32,8 +32,6 @@ import 'web_pictures.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
-// How strongly the accent tints selected text.
-const _selectionAlpha = 0x40;
 
 class LineRow extends StatefulWidget {
   const LineRow({super.key, required this.editor, required this.lineId});
@@ -290,7 +288,7 @@ class LineBody extends StatelessWidget {
           style: _style(context, palette),
           cursorColor: palette.text,
           backgroundCursorColor: palette.faint,
-          selectionColor: palette.accent.withAlpha(_selectionAlpha),
+          selectionColor: palette.selected,
           maxLines: null,
           keyboardType: TextInputType.multiline,
           textInputAction: TextInputAction.newline,

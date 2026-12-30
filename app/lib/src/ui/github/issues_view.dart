@@ -266,7 +266,7 @@ class _StatusLine extends StatelessWidget {
                 Icon(
                   problem != null ? Icons.warning_amber_rounded : Icons.sync,
                   size: 15,
-                  color: problem != null ? Hue.amber600 : palette.faint,
+                  color: problem != null ? palette.warn : palette.faint,
                 ),
                 const SizedBox(width: Space.xs),
                 Expanded(

@@ -90,6 +90,8 @@ class EditorController {
   final List<String> above;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
+  // Told after a change to a line that leaves none of its text composing.
+  VoidCallback? onComposed;
   // Scrolls line `index` into view when its row isn't built; set by the view.
   void Function(int index)? revealIndex;
   // Scrolls the page while a drag nears its top or bottom edge; null when it ends. Set by
@@ -267,6 +269,21 @@ class EditorController {
   // The lines whose rows are built.
   Iterable<int> get mountedLines => _handles.keys;
 
+  // The lines whose text an input method composes, not in the document yet.
+  Iterable<LineTextController> get _composingLines => _handles.values
+      .map((handle) => handle.controller)
+      .nonNulls
+      .where((line) => line.composing && line.text != line.committed.text);
+
+  bool get composing => _composingLines.isNotEmpty;
+
+  // Takes in the text being composed as it is, as the focus leaving does.
+  void endComposing() {
+    for (final line in _composingLines.toList()) {
+      line.clearComposing();
+    }
+  }
+
   // ---- Rows ----
 
   // The row of line `id` is being built.
@@ -312,8 +329,27 @@ class EditorController {
   KeyEventResult Function(LineHandle handle, KeyEvent event)? keyHandler;
 
   void unmount(LineHandle handle) {
-    if (identical(_handles[handle.lineId], handle)) _handles.remove(handle.lineId);
+    if (identical(_handles[handle.lineId], handle)) {
+      _handles.remove(handle.lineId);
+      if (handle.controller case final line?) _keepComposed(line);
+    }
     handle.dispose();
+  }
+
+  // Takes in what `line` still composed as its row goes. The tree is locked then, so no
+  // widget is told.
+  void _keepComposed(LineTextController line) {
+    final index = _doc.indexOf(line.lineId);
+    if (index < 0 || !editable || line.text == line.committed.text) return;
+    final edit = Edit(_doc);
+    _putTyped(edit, line, index, line.text);
+    final after = DocSelection.inLine(line.lineId, line.selection);
+    _history.record(
+      Transaction(edit.steps, _selection ?? after, after, EditKind.typing, DateTime.now()),
+    );
+    _version++;
+    onEdited?.call();
+    onComposed?.call();
   }
 
   // ---- Selection ----
@@ -408,17 +444,22 @@ class EditorController {
     final index = _doc.indexOf(line.lineId);
     if (index < 0) return;
     final next = line.value;
-    if (next.text != line.committed.text) {
-      if (line.composing) return;
-      if (_selection?.isCrossLine ?? false) {
-        _typeOverLines(line, next);
-      } else {
-        _typed(line, index, before, next);
-      }
+    if (next.text == line.committed.text) {
+      _selectedInLine(line, next.selection);
+    } else if (line.composing) {
       return;
+    } else if (_selection?.isCrossLine ?? false) {
+      _typeOverLines(line, next);
+    } else {
+      _typed(line, index, before, next);
     }
-    if (!next.selection.isValid) return;
-    final now = DocSelection.inLine(line.lineId, next.selection);
+    onComposed?.call();
+  }
+
+  // EditableText moved the selection in one line.
+  void _selectedInLine(LineTextController line, TextSelection next) {
+    if (!next.isValid) return;
+    final now = DocSelection.inLine(line.lineId, next);
     // A click in the page goes back to typing.
     _dropBlocks();
     if (now == _selection) return;
@@ -434,8 +475,25 @@ class EditorController {
 
   // Text EditableText changed in one line: recorded as typing.
   void _typed(LineTextController line, int index, TextEditingValue before, TextEditingValue next) {
+    final edit = Edit(_doc);
+    final (prefix, inserted) = _putTyped(edit, line, index, next.text);
+    final after = DocSelection.inLine(line.lineId, line.selection);
+    final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
+    _commit(edit, EditKind.typing, from, after, typed: line);
+    // The trigger leaves the line, so there is no typed character for a menu to follow.
+    if (inserted.isNotEmpty &&
+        line.selection.isCollapsed &&
+        inlineMenu.value == null &&
+        _shortcut(index, after, inserted)) {
+      return;
+    }
+    _trackMenu(line.lineId, prefix, inserted);
+  }
+
+  // Puts `now`, the text `line` shows, into the document at line `index`; the offset it
+  // changed from and the text put in there.
+  (int, String) _putTyped(Edit edit, LineTextController line, int index, String now) {
     final old = line.committed.text;
-    final now = next.text;
     var prefix = 0;
     final shortest = old.length < now.length ? old.length : now.length;
     while (prefix < shortest && old.codeUnitAt(prefix) == now.codeUnitAt(prefix)) {
@@ -453,7 +511,6 @@ class EditorController {
         ? pending.marks
         : line.committed.marksAt(prefix);
     _pendingMarks = null;
-    final edit = Edit(_doc);
     replaceText(edit, index, prefix, old.length - suffix, inserted, marks);
     final changed = _doc[index].inline;
     if (changed.text == now) {
@@ -462,17 +519,7 @@ class EditorController {
       // Stray atom characters were dropped: the caret follows what was kept.
       line.show(changed, TextSelection.collapsed(offset: changed.length - suffix));
     }
-    final after = DocSelection.inLine(line.lineId, line.selection);
-    final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
-    _commit(edit, EditKind.typing, from, after, typed: line);
-    // The trigger leaves the line, so there is no typed character for a menu to follow.
-    if (inserted.isNotEmpty &&
-        line.selection.isCollapsed &&
-        inlineMenu.value == null &&
-        _shortcut(index, after, inserted)) {
-      return;
-    }
-    _trackMenu(line.lineId, prefix, inserted);
+    return (prefix, inserted);
   }
 
   // Markdown just typed (`inserted`) at a paragraph's start, the caret `after` it, turned

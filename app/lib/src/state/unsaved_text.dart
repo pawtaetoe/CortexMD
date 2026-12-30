@@ -109,7 +109,7 @@ class UnsavedText {
   Future<bool> save(bool Function(String path) which) async {
     await Future.wait([
       for (final saver in _savers)
-        if (which(saver.path)) saver.flush(),
+        if (which(saver.path)) saver.flushComposed(),
       for (final path in {..._writes.keys, for (final edit in _kept) edit.path})
         if (which(path)) _try(path),
     ]);

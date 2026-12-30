@@ -213,6 +213,7 @@ class _PageBodyState extends State<PageBody> {
     _files = files;
     _editor
       ..onEdited = _saver.schedule
+      ..onComposed = _saver.landHeld
       ..review = _review
       ..pasteFile = files?.paste
       ..insertContent = files?.inserted

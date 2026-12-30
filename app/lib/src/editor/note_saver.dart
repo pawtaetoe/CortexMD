@@ -8,6 +8,7 @@
 //   on into its copy, whole each time. `copy` names it until the user has dealt with it.
 // - Another app's change shows at once unless edits wait to be saved, which then merge it.
 // - So does a write of the page's own (a file put in), unless something was typed meanwhile.
+// - Neither these nor a merge show while an input method composes a word: `_held` waits for it.
 // - A note another app holds open (FILE_IN_USE) is tried again every few seconds.
 // - Edits still unsaved as the editor closes are handed back, for the page store to keep.
 import 'dart:async';
@@ -146,6 +147,8 @@ class NoteSaver {
   var _retrying = false;
   // A write of its own (a thread answered, a file put in) while it runs; saves wait for it.
   Future<void>? _writing;
+  // The page as last read or written while a word was being composed, to show once that ends.
+  PageDoc? _held;
   // This editor has written the note or its copy.
   var _wrote = false;
   // The last save found no page at `path`, whatever became of the copy's notice.
@@ -163,7 +166,7 @@ class NoteSaver {
   String? get failure => _failure;
 
   // Nothing was typed or saved here, so other text may take its place.
-  bool get untouched => !_closed && _writing == null && !_dirty && !_wrote;
+  bool get untouched => !_closed && _writing == null && !_dirty && !_wrote && !editor.composing;
 
   // Sets property `key` (removes it on null), saved with the body; app-core refuses a value
   // of the wrong shape, which throws.
@@ -198,6 +201,12 @@ class NoteSaver {
     return _dirty ? _running = _saves() : Future.value();
   }
 
+  // As `flush`, with a word still being composed taken in first; for more than a pause in typing.
+  Future<void> flushComposed() {
+    editor.endComposing();
+    return flush();
+  }
+
   Future<void> _saves() async {
     try {
       do {
@@ -210,6 +219,7 @@ class NoteSaver {
       } while (_again && hasUnsaved);
     } finally {
       _running = null;
+      landHeld();
     }
   }
 
@@ -258,7 +268,7 @@ class NoteSaver {
   // does.
   Future<void> exclusive(Future<PageDoc> Function(String rev) write) async {
     if (_writing != null) throw StateError(_writingNow);
-    await flush();
+    await flushComposed();
     if (_closed) throw StateError(_closedFirst);
     // Another write waited for the same save, and began first.
     if (_writing != null) throw StateError(_writingNow);
@@ -274,33 +284,53 @@ class NoteSaver {
         // Typed meanwhile: it stays, and its save over the old base merges this in.
         _savedVersion = _neverSaved;
       } else {
-        _replaceWith(page);
+        _showOrHold(page);
+        onSaved(page);
       }
     } finally {
       _writing = null;
       written.complete();
       if (!_closed && _dirty) schedule();
+      landHeld();
     }
   }
 
-  void _replaceWith(PageDoc page) {
-    _adopt(page.note);
-    _show(page.docJson);
-    _loadedJson = page.docJson;
-    _shownBody = null;
-    onSaved(page);
+  // Shows `page`, read again after another app changed it, unless edits wait to be saved
+  // (the next save merges it then).
+  void adoptExternal(PageDoc page) {
+    if (_closed || _writing != null || _running != null || _dirty) return;
+    if (page.note.rev == _base.rev) {
+      _held = null;
+    } else {
+      _showOrHold(page);
+    }
   }
 
-  // Shows `page`, read again after another app changed it, unless edits wait to be saved
-  // (the next save merges it then); true when it showed it.
-  bool adoptExternal(PageDoc page) {
-    final busy = _writing != null || _running != null || _dirty;
-    if (_closed || busy || page.note.rev == _base.rev) return false;
+  // Shows `page`, or holds it while a word is being composed, whose text new rows would drop.
+  void _showOrHold(PageDoc page) {
+    if (editor.composing) {
+      _held = page;
+      return;
+    }
+    _held = null;
     _adopt(page.note);
     _show(page.docJson);
     _loadedJson = page.docJson;
     _shownBody = null;
-    return true;
+  }
+
+  // Shows the page held for a word being composed, once that is in the document or gone. With
+  // edits to save, their save over the old base merges the page in and shows the outcome.
+  void landHeld() {
+    final page = _held;
+    if (page == null || _closed || _writing != null || _running != null || editor.composing) return;
+    if (_dirty) {
+      _held = null;
+      _savedVersion = _neverSaved;
+      schedule();
+    } else {
+      _showOrHold(page);
+    }
   }
 
   void _adopt(NoteBase note) {
@@ -344,6 +374,8 @@ class NoteSaver {
     // Property edits made while saving stay to be saved next.
     final edited = _frontmatter != frontmatter;
     _wrote = true;
+    // Older than what the save found.
+    _held = null;
     _gone = outcome.status == SaveStatus.deleted;
     if (outcome.copy case final path?) {
       copy.value = (path: path, deleted: outcome.status == SaveStatus.deleted);
@@ -363,9 +395,17 @@ class NoteSaver {
         _again = true;
         _savedVersion = _neverSaved;
       case SaveStatus.merged || SaveStatus.conflict:
-        _adopt(note!);
-        _shownBody = diskBody;
-        _show(disk!);
+        if (editor.composing) {
+          // The old base stays, so the word's save merges this in again.
+          _held = PageDoc(path: path, title: title, note: note!, docJson: disk!);
+          _savedFrontmatter = frontmatter;
+          _shownBody = body;
+          _savedVersion = version;
+        } else {
+          _adopt(note!);
+          _shownBody = diskBody;
+          _show(disk!);
+        }
         _done(
           outcome.status == SaveStatus.merged ? const SaveDone(merged: true) : const SaveIdle(),
         );

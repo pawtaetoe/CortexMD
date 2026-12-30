@@ -146,6 +146,38 @@ void main() {
     expect(_icon(tester).color, Palette.light.attention);
   });
 
+  for (final size in [const Size(1440, 900), const Size(320, 640)]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('offline says so in words, whole, at ${size.width} wide and $scale text', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpShell(
+          tester,
+          size: size,
+          backend: FakeBackend(paired: true)
+            ..sync = SyncStatus(
+              reach: SyncReach.offline,
+              state: SyncState.idle,
+              lastSynced: _lastSynced,
+            ),
+        );
+        // A phone lists the pages on its Pages tab.
+        final words = find.descendant(of: find.byType(SyncFace), matching: find.text('Offline'));
+        expect(words, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(words);
+        // One line, so the word is never broken.
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(double.infinity)),
+        );
+        expect(words.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('the arrows stay still under reduced motion', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
       disableAnimations: true,

@@ -88,7 +88,11 @@ FakeBackend _backend() {
       id: 'c1',
       title: '“move the review to Thursdays”',
       comments: [
-        ThreadComment(id: 'm1', writer: 'grace', text: 'Does Thursday clash with the release train?'),
+        ThreadComment(
+          id: 'm1',
+          writer: 'grace',
+          text: 'Does Thursday clash with the release train?',
+        ),
         ThreadComment(id: 'm2', writer: 'ada', text: 'Not after the 14th; I checked.'),
       ],
       onPage: false,

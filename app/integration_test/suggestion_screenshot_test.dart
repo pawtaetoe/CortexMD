@@ -1,8 +1,9 @@
 // Screenshots of an agent's suggestions in SHOT_DIR, light then dark, at 100% and 200% text,
 // over the test fakes: suggestion-<size>-<text>-<theme>.png (drawn in the page, beside a
-// person's comment) and suggestion-panel-<size>-<text>-<theme>.png (with its thread open), on a
-// desktop and a 390×844 phone. Skips when SHOT_DIR is unset (README). Run it in debug: the
-// phone's look needs a platform override, which only a debug build takes.
+// person's comment), suggestion-panel-<size>-<text>-<theme>.png (with its thread open) and
+// suggestion-person-<size>-<text>-<theme>.png (with the person's thread open), on a desktop and
+// a 390×844 phone. Skips when SHOT_DIR is unset (README). Run it in debug: the phone's look
+// needs a platform override, which only a debug build takes.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -139,6 +140,11 @@ void main() {
           editor.review!.show(focus: 'c2');
           await tester.pump(_settle);
           await _shoot(boundary, '$out/suggestion-panel-$shot.png', ratio);
+          editor.review!.close();
+          await tester.pump(_settle);
+          editor.review!.show(focus: 'c5');
+          await tester.pump(_settle);
+          await _shoot(boundary, '$out/suggestion-person-$shot.png', ratio);
           editor.review!.close();
           await tester.pump(_settle);
         }

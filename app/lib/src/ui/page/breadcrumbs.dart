@@ -227,8 +227,16 @@ class _CrumbButton extends StatelessWidget {
               ? null
               : () => onOpen((path: path, title: crumb.title), clickIntent(middle: true)),
           label: path != null ? null : 'Show pages in ${crumb.title}',
-          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 13 : Space.xxs),
-          child: path != null ? text : ExcludeSemantics(child: text),
+          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 0 : Space.xxs),
+          // A minimum, not padding, so large text isn't cut off by the bar.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: tall ? 44 : 0),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: path != null ? text : ExcludeSemantics(child: text),
+            ),
+          ),
         ),
       ),
     );

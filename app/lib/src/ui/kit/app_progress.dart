@@ -36,7 +36,8 @@ class AppProgress extends StatelessWidget {
         ? _Bar(
             value: value,
             fill: color ?? palette.accent,
-            track: track ?? palette.codeFill,
+            // Code fill is the dark Raised colour, so no track would show on a card.
+            track: track ?? palette.outline,
             height: size,
           )
         : _Spinner(size: size, colour: color ?? palette.muted);
@@ -176,6 +177,8 @@ class _BarState extends State<_Bar> with SingleTickerProviderStateMixin {
         color: widget.fill,
         borderRadius: BorderRadius.circular(widget.height / 2),
       ),
+      // Childless, it would be 0 high under the bar's loose height.
+      child: const SizedBox.expand(),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.height / 2),

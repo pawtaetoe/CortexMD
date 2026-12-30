@@ -532,14 +532,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        tester
-            .getSize(
-              find
-                  .descendant(of: find.byType(AppProgress), matching: find.byType(DecoratedBox))
-                  .last,
-            )
-            .width,
-        50,
+        tester.getSize(
+          find.descendant(of: find.byType(AppProgress), matching: find.byType(DecoratedBox)).last,
+        ),
+        const Size(50, 4),
       );
     });
 

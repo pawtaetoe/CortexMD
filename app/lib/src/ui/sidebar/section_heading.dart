@@ -140,30 +140,40 @@ class SectionHeading extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final synced = section.kind == SideKind.server;
+            final heading = Semantics(
+              header: true,
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.small,
+                  fontWeight: FontWeight.w600,
+                  color: palette.muted,
+                ),
+              ),
+            );
             final title = [
               fold,
               Flexible(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Font.small,
-                      fontWeight: FontWeight.w600,
-                      color: palette.muted,
-                    ),
-                  ),
-                ),
+                // The sync mark and its words drop under the name when they don't fit.
+                child: synced
+                    ? Wrap(
+                        spacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          heading,
+                          SyncMark(workspace: workspace),
+                        ],
+                      )
+                    : heading,
               ),
-              if (section.kind == SideKind.server) ...[
-                const SizedBox(width: 2),
-                SyncMark(workspace: workspace),
-              ],
             ];
             // The name and its marks take the room left, so the buttons sit at the right edge.
-            if (_fitsOneLine(context, constraints.maxWidth, marked: marks.isNotEmpty)) {
+            // The sync mark's words count as marks, shown or not, so the buttons never move.
+            final marked = synced || marks.isNotEmpty;
+            if (_fitsOneLine(context, constraints.maxWidth, marked: marked)) {
               return Row(
                 children: [
                   Expanded(child: Row(children: [...title, ...marks])),

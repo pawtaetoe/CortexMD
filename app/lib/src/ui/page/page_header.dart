@@ -12,6 +12,7 @@ class _Header extends StatelessWidget {
     required this.onEnter,
     required this.hovered,
     required this.art,
+    required this.hands,
     required this.properties,
     required this.notices,
   });
@@ -29,6 +30,8 @@ class _Header extends StatelessWidget {
   final ValueNotifier<bool> hovered;
   // The cover and icon, above the title.
   final Widget art;
+  // Who last wrote, under the title.
+  final Hands hands;
   final Widget properties;
   // About conflict copies and web images, under the properties.
   final Widget notices;
@@ -51,6 +54,7 @@ class _Header extends StatelessWidget {
             onChanged: onTitle,
             onEnter: onEnter,
           ),
+          HandsLine(hands: hands),
           properties,
           notices,
         ],

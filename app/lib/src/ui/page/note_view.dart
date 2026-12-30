@@ -38,6 +38,7 @@ import '../title_morph.dart';
 import '../kit/tokens.dart';
 import 'conflict_compare.dart';
 import 'conflict_notices.dart';
+import 'hands_line.dart';
 import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
@@ -160,6 +161,7 @@ class _PageBodyState extends State<PageBody> {
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
+  late final Hands _hands;
   // The properties the page's parent gives its sub-pages; none at the top level.
   PropertySchema? _schema;
   StreamSubscription<List<String>>? _schemaChanges;
@@ -240,6 +242,7 @@ class _PageBodyState extends State<PageBody> {
       notices: widget.notices,
       vaultChanges: widget.vaultChanges,
     );
+    _hands = Hands(backend, doc.path);
     _view = EditorView(
       editor: _editor,
       files: _files,
@@ -265,6 +268,7 @@ class _PageBodyState extends State<PageBody> {
           editable: editable,
           hovered: _hovered,
         ),
+        hands: _hands,
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
@@ -422,6 +426,7 @@ class _PageBodyState extends State<PageBody> {
     _review.dispose();
     _files?.dispose();
     _links.dispose();
+    _hands.dispose();
     _title.dispose();
     _hovered.dispose();
     super.dispose();

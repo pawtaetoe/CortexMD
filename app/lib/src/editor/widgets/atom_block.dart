@@ -73,7 +73,7 @@ class AtomBlock extends StatelessWidget {
       valueListenable: selected,
       builder: (context, selected, child) => DecoratedBox(
         decoration: BoxDecoration(
-          color: selected ? palette.accent.withAlpha(0x33) : null,
+          color: selected ? palette.selected : null,
           borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,

@@ -530,7 +530,7 @@ class _FoldSlot extends StatelessWidget {
   }
 }
 
-// The accent tint over a row in the blocks selected with Esc; only this rebuilds as it shows.
+// The Selected fill behind a row in the blocks selected with Esc; only this rebuilds as it shows.
 class _BlockTint extends StatelessWidget {
   const _BlockTint({required this.selected, required this.child});
 
@@ -548,7 +548,7 @@ class _BlockTint extends StatelessWidget {
         duration: duration,
         curve: Motion.curve,
         decoration: BoxDecoration(
-          color: selected ? palette.accent.withAlpha(0x26) : palette.accent.withAlpha(0),
+          color: selected ? palette.selected : palette.selected.withAlpha(0),
           borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,

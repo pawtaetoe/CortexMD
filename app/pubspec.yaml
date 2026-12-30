@@ -40,6 +40,7 @@ flutter:
     - fonts/AtkinsonHyperlegibleNext-OFL.txt
     - fonts/AtkinsonHyperlegibleMono-OFL.txt
     - fonts/Inter-LICENSE.txt
+    - fonts/TablerIcons-LICENSE.txt
   # Atkinson Hyperlegible Next and Mono 2.001 (SIL OFL), the app's type (docs/design.md).
   # Inter 4.1 (SIL OFL) draws what they lack, as Cyrillic and Greek.
   fonts:
@@ -66,3 +67,7 @@ flutter:
           weight: 500
         - asset: fonts/Inter-SemiBold.ttf
           weight: 600
+    # Tabler Icons 3.28.1 outline (MIT), named only by lib/src/ui/kit/app_icons.dart.
+    - family: Tabler Icons
+      fonts:
+        - asset: fonts/TablerIcons.ttf

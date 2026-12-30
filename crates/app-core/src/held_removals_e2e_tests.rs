@@ -160,8 +160,12 @@ fn a_lost_space_waits(keep: bool) {
         let (Launched { app, runtime }, window) = &launch(&shared);
         runtime.block_on(async {
             synced(&shared, app).await;
-            rebuild(&shared, &own_vault(&shared)).await;
-            drop_space(&shared).await;
+            {
+                // The app never sees the server half emptied.
+                let _paused = app.spaces.pause().await;
+                rebuild(&shared, &own_vault(&shared)).await;
+                drop_space(&shared).await;
+            }
             app.sync_now().await.unwrap();
             app.spaces.refresh().await.unwrap();
             let asked = json!({
@@ -205,7 +209,9 @@ fn a_space_lost_with_the_server_is_removed_only_once_answered() {
 
 // As `drop_space`, by restoring a backup from before the space was made: the marker made with it
 // is gone too. The user's own vault hasn't changed since the backup, so it shows nothing.
-async fn lose_space(shared: &Shared) {
+async fn lose_space(shared: &Shared, app: &App) {
+    // The app never sees the space gone with its marker still there.
+    let _paused = app.spaces.pause().await;
     drop_space(shared).await;
     let data = cortex_server::config::DataDir::new(shared.server.dir.path());
     let db = cortex_server::db::ServerDb::open(&data.server_db()).unwrap();
@@ -219,7 +225,7 @@ fn a_space_newer_than_the_backup_waits_though_the_users_own_pages_are_unchanged(
     let (Launched { app, runtime }, window) = &launch(&shared);
     runtime.block_on(async {
         synced(&shared, app).await;
-        lose_space(&shared).await;
+        lose_space(&shared, app).await;
         app.spaces.refresh().await.unwrap();
         assert_eq!(window.held(&team()).unwrap()["gone"], true);
 
@@ -249,7 +255,7 @@ fn removing_a_lost_space_keeps_the_edits_that_never_synced() {
         synced(&shared, app).await;
         put(&app.sides.get(&team()), "same.md", "as synced\n").await;
         sync_team(app).await;
-        lose_space(&shared).await;
+        lose_space(&shared, app).await;
         app.spaces.refresh().await.unwrap();
         assert_eq!(window.held(&team()).unwrap()["pages"], 2);
 
@@ -311,7 +317,7 @@ fn someone_else_signing_in_waits_while_a_lost_space_is_held() {
         let (Launched { app, runtime }, _) = &launch(&shared);
         runtime.block_on(async {
             synced(&shared, app).await;
-            lose_space(&shared).await;
+            lose_space(&shared, app).await;
             app.spaces.refresh().await.unwrap();
         });
     }

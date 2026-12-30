@@ -217,6 +217,12 @@ impl SpaceManager {
         self.stop.cancel();
     }
 
+    // No refresh runs while this is held.
+    #[cfg(test)]
+    pub async fn pause(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.changing.lock().await
+    }
+
     async fn refreshes(self: Arc<Self>) {
         loop {
             tokio::select! {

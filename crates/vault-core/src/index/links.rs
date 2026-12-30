@@ -4,6 +4,7 @@ use crate::index::code::{
     Wikilinks, code_free_lines, ends_in_code, inline_code_ranges, paragraphs, plain_code_ranges,
 };
 use crate::notes::gh_ref::{GH_SCHEME, IssueRef};
+use crate::notes::review::snippet_without_marks;
 
 const OPEN: &str = "[[";
 const CLOSE: &str = "]]";
@@ -465,11 +466,15 @@ pub fn link_snippet(text: &str, slug: &str) -> Option<String> {
     let line = text[start..end].trim_end();
     let indent = line.len() - line.trim_start().len();
     let line = line.trim_start();
+    // Comment tags go before the cut, so it counts the words shown.
+    let link_char = snippet_without_marks(&line[..at - start - indent])
+        .chars()
+        .count();
+    let line = snippet_without_marks(line);
     let chars: Vec<char> = line.chars().collect();
     if chars.len() <= SNIPPET_CHARS {
-        return Some(line.to_owned());
+        return Some(line);
     }
-    let link_char = line[..at - start - indent].chars().count();
     let from = link_char
         .saturating_sub(SNIPPET_LEAD_CHARS)
         .min(chars.len() - SNIPPET_CHARS);
@@ -712,6 +717,21 @@ Skip [[@team]], [[@/x]], [[@Team/x]], [[@-t/x]], [[@team/]], `[[@team/c]]`, \\[[
         // Slug at char 202 of 205: the last 160 chars are kept.
         let near_end = link_snippet(&format!("{}[[x]]", "b".repeat(200)), "x").unwrap();
         assert_eq!(near_end, format!("…{}[[x]]", "b".repeat(155)));
+    }
+
+    #[test]
+    fn snippets_leave_out_comment_tags() {
+        let text = "The <mark data-c=\"c1\">old way</mark> of [[x]] here.";
+        assert_eq!(
+            link_snippet(text, "x").as_deref(),
+            Some("The old way of [[x]] here."),
+        );
+        // Tags don't count towards the length a line is cut at.
+        let fits = format!("<mark data-c=\"c1\">{}</mark>[[x]]", "a".repeat(155));
+        assert_eq!(
+            link_snippet(&fits, "x"),
+            Some(format!("{}[[x]]", "a".repeat(155))),
+        );
     }
 
     // Checking every link against every code span took minutes on such a page.

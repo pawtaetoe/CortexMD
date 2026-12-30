@@ -411,10 +411,14 @@ impl IndexDb {
                 .collect();
             let mut values: Vec<&dyn ToSql> = vec![&"", &limit, &note_type, &status, &under];
             values.extend(terms.iter().map(|term| term as &dyn ToSql));
+            // A cut end is marked `…`, as FTS5 does.
+            let from = format!("max(instr(c.body, ?6) - {LITERAL_SNIPPET_LEAD}, 1)");
             return self.hits(
                 &format!(
                     "SELECT {HIT_COLUMNS},
-                     substr(c.body, max(instr(c.body, ?6) - {LITERAL_SNIPPET_LEAD}, 1), {LITERAL_SNIPPET_CHARS})
+                     iif({from} > 1, '…', '')
+                     || substr(c.body, {from}, {LITERAL_SNIPPET_CHARS})
+                     || iif(length(c.body) >= {from} + {LITERAL_SNIPPET_CHARS}, '…', '')
                      FROM notes_cjk c JOIN notes n ON n.id = c.rowid
                      WHERE {HIT_FILTER}{each_found}
                      ORDER BY instr(n.title, ?6) = 0, n.title LIMIT ?2"
@@ -1218,6 +1222,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_snippet_keeps_a_quote_sign_and_a_last_angle_bracket() {
+        let (_dir, mut db) = open();
+        // Short bodies, so no search cuts them.
+        for (body, query) in [
+            ("> Quoted target line", "target"),
+            ("a target <m", "target"),
+            ("> 目标在此 !!! <m", "目标在此"),
+            ("> 目标在此 !!! <m", "!!!"),
+        ] {
+            index_note(&mut db, "a.md", body);
+            assert_eq!(db.search(query, 10).unwrap()[0].snippet, body, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_literal_snippet_marks_its_cut_ends() {
+        let (_dir, mut db) = open();
+        let body = format!("{}!!!{}", "a".repeat(50), "b".repeat(100));
+        index_note(&mut db, "a.md", &body);
+        // 40 chars lead the match, 100 are kept.
+        let kept = format!("…{}!!!{}…", "a".repeat(40), "b".repeat(57));
+        assert_eq!(db.search("!!!", 10).unwrap()[0].snippet, kept);
     }
 
     #[test]

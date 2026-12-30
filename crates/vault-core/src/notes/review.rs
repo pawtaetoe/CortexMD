@@ -1076,7 +1076,7 @@ pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
     (!out.contains(MARK_OPEN) && !out.contains(MARK_CLOSE)).then_some(out)
 }
 
-// A search snippet without its comment marks' tags, whole or cut short at its ends.
+// A snippet without its comment marks' tags; only an end marked `…` was cut, maybe in one.
 pub(crate) fn snippet_without_marks(snippet: &str) -> String {
     let (lead, text) = match snippet.strip_prefix('…') {
         Some(text) => ("…", text),
@@ -1087,11 +1087,11 @@ pub(crate) fn snippet_without_marks(snippet: &str) -> String {
         None => (text, ""),
     };
     let text = match text.find('>').map(|at| text.split_at(at + 1)) {
-        Some((tag, rest)) if ends_mark_tag(tag) => rest,
+        Some((tag, rest)) if !lead.is_empty() && ends_mark_tag(tag) => rest,
         _ => text,
     };
     let mut rest = match text.rfind('<').map(|at| text.split_at(at)) {
-        Some((kept, tag)) if starts_mark_tag(tag) => kept,
+        Some((kept, tag)) if !trail.is_empty() && starts_mark_tag(tag) => kept,
         _ => text,
     };
     let mut out = lead.to_owned();

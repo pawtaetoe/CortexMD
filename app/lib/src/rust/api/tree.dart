@@ -79,6 +79,7 @@ class TreeRow {
   final String? icon;
   final int depth;
   final int descendants;
+  final int agentThreads;
   final ConflictCopy? conflict;
 
   const TreeRow({
@@ -88,6 +89,7 @@ class TreeRow {
     this.icon,
     required this.depth,
     required this.descendants,
+    this.agentThreads = 0,
     this.conflict,
   });
 
@@ -99,6 +101,7 @@ class TreeRow {
       icon.hashCode ^
       depth.hashCode ^
       descendants.hashCode ^
+      agentThreads.hashCode ^
       conflict.hashCode;
 
   @override
@@ -112,5 +115,6 @@ class TreeRow {
           icon == other.icon &&
           depth == other.depth &&
           descendants == other.descendants &&
+          agentThreads == other.agentThreads &&
           conflict == other.conflict;
 }

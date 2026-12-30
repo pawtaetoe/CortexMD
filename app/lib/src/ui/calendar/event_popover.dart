@@ -120,6 +120,7 @@ class _EventPopoverState extends State<EventPopover> {
     final page = await write(_rev);
     _rev = page.note.rev;
     _reviewText.value = page.note.review;
+    widget.workspace.pages.onReviewWritten?.call();
   }
 
   // "Added by Jo · Changed by Mum, 2 hours ago" from the server's changes to the page, newest

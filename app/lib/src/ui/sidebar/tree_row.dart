@@ -25,6 +25,7 @@ import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
+import 'agent_count.dart';
 
 part 'page_row.dart';
 part 'row_drag.dart';
@@ -226,15 +227,24 @@ class RowBody extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
       child: Row(
         children: [
-          if (row.icon != null) ...[
-            Text(row.icon!, style: const TextStyle(fontSize: 13)),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: folder ? title : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
+          Expanded(
+            child: Row(
+              children: [
+                if (row.icon != null) ...[
+                  Text(row.icon!, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: folder
+                      ? title
+                      : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
+                ),
+                if (row.conflict != null) const _ConflictMark(),
+                ?mark,
+              ],
+            ),
           ),
-          if (row.conflict != null) const _ConflictMark(),
-          ?mark,
+          AgentCount(row.agentThreads),
         ],
       ),
     );

@@ -46,6 +46,8 @@ class PageStore {
   final _pages = <String, ValueNotifier<PageState>>{};
   // What was typed in the pages open, or left with a save that failed.
   late final unsaved = UnsavedText(_backend, onSaved: saved, onGone: _gone, onKept: _kept);
+  // A page's review block changed here, which no `vault-changed` event reports.
+  VoidCallback? onReviewWritten;
   // The page whose title should take the cursor, selected, once it shows (Rename).
   final renaming = ValueNotifier<String?>(null);
 

@@ -19533,6 +19533,7 @@ impl SseDecode for crate::api::tree::TreeRow {
         let mut var_icon = <Option<String>>::sse_decode(deserializer);
         let mut var_depth = <u32>::sse_decode(deserializer);
         let mut var_descendants = <u32>::sse_decode(deserializer);
+        let mut var_agentThreads = <u32>::sse_decode(deserializer);
         let mut var_conflict = <Option<crate::api::tree::ConflictCopy>>::sse_decode(deserializer);
         return crate::api::tree::TreeRow {
             key: var_key,
@@ -19541,6 +19542,7 @@ impl SseDecode for crate::api::tree::TreeRow {
             icon: var_icon,
             depth: var_depth,
             descendants: var_descendants,
+            agent_threads: var_agentThreads,
             conflict: var_conflict,
         };
     }
@@ -24383,6 +24385,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::tree::TreeRow {
             self.icon.into_into_dart().into_dart(),
             self.depth.into_into_dart().into_dart(),
             self.descendants.into_into_dart().into_dart(),
+            self.agent_threads.into_into_dart().into_dart(),
             self.conflict.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -27551,6 +27554,7 @@ impl SseEncode for crate::api::tree::TreeRow {
         <Option<String>>::sse_encode(self.icon, serializer);
         <u32>::sse_encode(self.depth, serializer);
         <u32>::sse_encode(self.descendants, serializer);
+        <u32>::sse_encode(self.agent_threads, serializer);
         <Option<crate::api::tree::ConflictCopy>>::sse_encode(self.conflict, serializer);
     }
 }

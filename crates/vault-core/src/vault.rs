@@ -5488,6 +5488,7 @@ mod tests {
             path: path.to_owned(),
             title: title.to_owned(),
             icon: icon.map(str::to_owned),
+            agent_threads: 0,
         };
         let notes = vec![
             listing("inbox/a.md", "A", Some("🧠")),

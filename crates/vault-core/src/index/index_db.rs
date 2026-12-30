@@ -21,7 +21,8 @@ use crate::store::hash::RevHash;
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
 // 12: page embeds (`![[page]]`) became links, not attachments.
 // 13: more text next to backticks and in lists reads as links.
-const SCHEMA_VERSION: i64 = 13;
+// 14: notes count their open agent threads.
+const SCHEMA_VERSION: i64 = 14;
 // - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 // - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "
@@ -35,6 +36,7 @@ const SCHEMA: &str = "
         author TEXT,
         write_policy TEXT NOT NULL,
         open_reviews INTEGER NOT NULL,
+        agent_threads INTEGER NOT NULL,
         template INTEGER NOT NULL,
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
@@ -112,12 +114,13 @@ pub struct FileStamp {
     pub size: i64,
 }
 
-// A note as lists show it: its title and page icon.
+// A note as lists show it: its title, page icon and open agent threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteListing {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    pub agent_threads: usize,
 }
 
 // A note as a folder's Table and Kanban views show it (docs/03 §4 item 3), with its hash
@@ -264,8 +267,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id, agent_threads)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 path.as_str(),
                 facts.title,
@@ -281,6 +284,7 @@ impl IndexDb {
                 stamp.size,
                 facts.properties,
                 facts.page_id,
+                facts.agent_threads as i64,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -555,7 +559,7 @@ impl IndexDb {
     // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
-            "SELECT DISTINCT n.path, n.title, n.icon
+            "SELECT DISTINCT n.path, n.title, n.icon, n.agent_threads
              FROM notes src JOIN links l ON l.note_id = src.id
              JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
              WHERE src.path = ?1 AND NOT n.template ORDER BY n.path",
@@ -665,7 +669,8 @@ impl IndexDb {
     // Every indexed note, by path.
     pub fn notes(&self) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
-            "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
+            "SELECT path, title, icon, agent_threads FROM notes
+             WHERE type IS NOT 'attachment' ORDER BY path",
         )?;
         let rows = statement.query_map([], listing)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -725,7 +730,8 @@ impl IndexDb {
         let note = self
             .conn
             .query_row(
-                "SELECT path, title, icon FROM notes WHERE path = ?1 AND type IS NOT 'attachment'",
+                "SELECT path, title, icon, agent_threads FROM notes
+                 WHERE path = ?1 AND type IS NOT 'attachment'",
                 [path],
                 listing,
             )
@@ -1035,12 +1041,13 @@ fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
         .optional()?)
 }
 
-// A row of path, title and icon as a note listing.
+// A row of path, title, icon and agent threads as a note listing.
 fn listing(row: &Row) -> rusqlite::Result<NoteListing> {
     Ok(NoteListing {
         path: row.get(0)?,
         title: row.get(1)?,
         icon: row.get(2)?,
+        agent_threads: row.get::<_, i64>(3)? as usize,
     })
 }
 

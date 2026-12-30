@@ -132,6 +132,26 @@ pub fn review_threads(review: &str) -> Vec<Thread> {
         .collect()
 }
 
+// How many open threads an agent started: a suggestion, or its comment first.
+pub fn agent_thread_count(review: &str) -> usize {
+    entry_spans(review)
+        .into_iter()
+        .map(|span| &review[span.range])
+        .filter(|entry| {
+            entry
+                .lines()
+                .next()
+                .is_some_and(|heading| heading.contains("status: open"))
+        })
+        .filter(|entry| {
+            parse_entry(entry).suggestion.is_some()
+                || thread_comments(entry)
+                    .first()
+                    .is_some_and(|said| said.comment.writer == AGENT)
+        })
+        .count()
+}
+
 // Marks each annotation's quote and adds its entry to the review block, numbering past every
 // id the file already uses; returns the file and the ids given, in order. All or nothing.
 pub fn add_review(

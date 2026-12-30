@@ -12562,7 +12562,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TreeRow dco_decode_tree_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7) throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8) throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return TreeRow(
       key: dco_decode_String(arr[0]),
       path: dco_decode_opt_String(arr[1]),
@@ -12570,7 +12570,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       icon: dco_decode_opt_String(arr[3]),
       depth: dco_decode_u_32(arr[4]),
       descendants: dco_decode_u_32(arr[5]),
-      conflict: dco_decode_opt_box_autoadd_conflict_copy(arr[6]),
+      agentThreads: dco_decode_u_32(arr[6]),
+      conflict: dco_decode_opt_box_autoadd_conflict_copy(arr[7]),
     );
   }
 
@@ -16542,6 +16543,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_icon = sse_decode_opt_String(deserializer);
     var var_depth = sse_decode_u_32(deserializer);
     var var_descendants = sse_decode_u_32(deserializer);
+    var var_agentThreads = sse_decode_u_32(deserializer);
     var var_conflict = sse_decode_opt_box_autoadd_conflict_copy(deserializer);
     return TreeRow(
       key: var_key,
@@ -16550,6 +16552,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       icon: var_icon,
       depth: var_depth,
       descendants: var_descendants,
+      agentThreads: var_agentThreads,
       conflict: var_conflict,
     );
   }
@@ -19565,6 +19568,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.icon, serializer);
     sse_encode_u_32(self.depth, serializer);
     sse_encode_u_32(self.descendants, serializer);
+    sse_encode_u_32(self.agentThreads, serializer);
     sse_encode_opt_box_autoadd_conflict_copy(self.conflict, serializer);
   }
 

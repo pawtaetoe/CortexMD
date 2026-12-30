@@ -119,6 +119,7 @@ mod tests {
                 path: "sync.md".to_owned(),
                 title: "Sync".to_owned(),
                 icon: None,
+                agent_threads: 0,
             }],
             body: "Line one.\nLine two runs on, well past the note saying the briefing was cut.\n",
         };

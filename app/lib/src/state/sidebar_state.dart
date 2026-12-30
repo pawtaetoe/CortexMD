@@ -194,6 +194,9 @@ class SidebarState {
   // The page's emoji, if it has one.
   String? iconOf(String path) => _rowOf(path)?.icon;
 
+  // The page's open threads an agent started.
+  int agentThreadsOf(String path) => _rowOf(path)?.agentThreads ?? 0;
+
   // Set when the page is a conflict copy, naming the note it was kept from.
   ConflictCopy? conflictOf(String path) => _rowOf(path)?.conflict;
 

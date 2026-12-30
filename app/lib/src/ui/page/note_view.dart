@@ -193,6 +193,9 @@ class _PageBodyState extends State<PageBody> {
       editor: _editor,
       onSaved: widget.pages.saved,
     );
+    // The sidebar counts the page's open agent threads again.
+    final pages = widget.pages;
+    _saver.review.addListener(() => pages.onReviewWritten?.call());
     final kept = widget.pages.unsaved.take(doc.path);
     if (kept != null) _saver.resume(kept);
     _review = PageReview(

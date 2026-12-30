@@ -49,7 +49,7 @@ class WhenScopeEditable extends StatelessWidget {
   );
 }
 
-// A text-link or icon write, faded and off with the reason while `repo` is read only.
+// A text-link or icon write, faint and off with the reason while `repo` is read only.
 class LockedPressable extends StatelessWidget {
   const LockedPressable({
     super.key,
@@ -72,14 +72,16 @@ class LockedPressable extends StatelessWidget {
     repo: repo,
     builder: (context, editable) => lockedTip(
       editable: editable,
-      child: AnimatedOpacity(
-        duration: Motion.colourFor(context),
-        opacity: editable ? 1 : 0.45,
-        child: Pressable(
-          label: editable ? label : '$label, read only',
-          onPressed: editable ? onPressed : null,
-          child: child,
-        ),
+      child: Pressable(
+        label: editable ? label : '$label, read only',
+        onPressed: editable ? onPressed : null,
+        // Recolours whatever word or icon the caller drew.
+        child: editable
+            ? child
+            : ColorFiltered(
+                colorFilter: ColorFilter.mode(Palette.of(context).faint, BlendMode.srcIn),
+                child: child,
+              ),
       ),
     ),
   );

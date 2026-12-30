@@ -222,10 +222,6 @@ class _SettingsFieldState extends State<SettingsField> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    OutlineInputBorder border(Color colour, [double width = 1]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: colour, width: width),
-    );
     return SettingsLabel(
       widget.label,
       child: Semantics(
@@ -267,8 +263,6 @@ class _SettingsFieldState extends State<SettingsField> {
                 horizontal: Space.md,
                 vertical: Space.snug,
               ),
-              enabledBorder: border(palette.fieldLine),
-              focusedBorder: border(palette.focus, 2),
               suffixIcon: widget.suffix,
               suffixIconConstraints: const BoxConstraints(),
             ),

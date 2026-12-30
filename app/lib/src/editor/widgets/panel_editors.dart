@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/buttons.dart';
+import '../../ui/kit/kit_icon.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -289,7 +290,7 @@ class _CalloutEditorState extends State<CalloutEditor> {
               child: ExcludeSemantics(
                 child: Row(
                   children: [
-                    Icon(AppIcons.colourDot, size: 10, color: palette.callout(kind)),
+                    KitIcon(AppIcons.colourDot, size: 10, color: palette.callout(kind)),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(

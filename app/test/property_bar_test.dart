@@ -8,6 +8,7 @@ import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_time_picker.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
 import 'package:cortexmd/src/ui/page/property_bar.dart';
@@ -102,24 +103,24 @@ void main() {
       expect(find.widgetWithText(StatusChip, 'draft'), findsOneWidget);
     });
 
-    // Each status's tone, in light and dark: review amber, done green, the rest (active,
-    // archived, backlog and a status of its own) neutral.
+    // Each status's icon and ink, in light and dark: review warns, done is OK, the rest (active,
+    // archived, backlog and a status of its own) Pencil. No fill behind any.
     for (final dark in [false, true]) {
-      testWidgets('statuses take their tones from the palette in ${dark ? 'dark' : 'light'}', (
+      testWidgets('statuses take an icon and ink from the palette in ${dark ? 'dark' : 'light'}', (
         tester,
       ) async {
         tester.platformDispatcher.platformBrightnessTestValue = dark
             ? Brightness.dark
             : Brightness.light;
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-        final tones = (dark ? Palette.dark : Palette.light).tones;
-        for (final (status, tone) in [
-          ('active', tones.neutral),
-          ('review', tones.amber),
-          ('done', tones.green),
-          ('archived', tones.neutral),
-          ('backlog', tones.neutral),
-          ('draft', tones.neutral),
+        final palette = dark ? Palette.dark : Palette.light;
+        for (final (status, icon, ink) in [
+          ('active', AppIcons.status, palette.muted),
+          ('review', AppIcons.waiting, palette.warn),
+          ('done', AppIcons.success, palette.ok),
+          ('archived', AppIcons.status, palette.muted),
+          ('backlog', AppIcons.status, palette.muted),
+          ('draft', AppIcons.status, palette.muted),
         ]) {
           await tester.pumpWidget(
             MaterialApp(
@@ -128,20 +129,11 @@ void main() {
               ),
             ),
           );
-          final fill =
-              tester
-                      .widget<Container>(
-                        find
-                            .descendant(
-                              of: find.byType(StatusChip),
-                              matching: find.byType(Container),
-                            )
-                            .first,
-                      )
-                      .decoration!
-                  as BoxDecoration;
-          expect(fill.color, tone.fill, reason: status);
-          expect(tester.widget<Text>(find.text(status)).style!.color, tone.ink, reason: status);
+          final chip = find.byType(StatusChip);
+          final mark = tester.widget<Icon>(find.descendant(of: chip, matching: find.byType(Icon)));
+          expect((mark.icon, mark.color), (icon, ink), reason: status);
+          expect(tester.widget<Text>(find.text(status)).style!.color, ink, reason: status);
+          expect(find.descendant(of: chip, matching: find.byType(DecoratedBox)), findsNothing);
         }
       });
     }

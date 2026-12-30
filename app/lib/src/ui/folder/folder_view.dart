@@ -326,10 +326,6 @@ class _ToolbarState extends State<_Toolbar> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final folder = widget.folder;
-    OutlineInputBorder border(Color colour, [double width = 1]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: colour, width: width),
-    );
     return ValueSelector<int?, bool>(
       listenable: folder.open,
       select: (open) => open != null,
@@ -372,8 +368,6 @@ class _ToolbarState extends State<_Toolbar> {
                       horizontal: Space.md,
                       vertical: Space.sm,
                     ),
-                    enabledBorder: border(palette.fieldLine),
-                    focusedBorder: border(palette.focus, 2),
                   ),
                 ),
               ),

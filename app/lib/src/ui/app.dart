@@ -12,6 +12,7 @@ import '../state/updates.dart';
 import '../state/workspace.dart';
 import 'close_guard.dart';
 import 'kit/app_progress.dart';
+import 'kit/field_border.dart';
 import 'kit/focus_area.dart';
 import 'kit/key_areas.dart';
 import 'kit/motion.dart';
@@ -39,26 +40,20 @@ TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
   triggerMode: TooltipTriggerMode.longPress,
 );
 
-// A text field with no look of its own: a hairline outline that turns to the focus colour,
-// the faint hint and the error ink. A field that sets its own border, or none, keeps it.
-InputDecorationTheme _field(Palette palette) {
-  OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(Space.radius),
-    borderSide: BorderSide(color: colour, width: width),
-  );
-  return InputDecorationTheme(
-    isDense: true,
-    hintStyle: TextStyle(color: palette.faint),
-    errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
-    border: WidgetStateInputBorder.resolveWith(
-      (states) => states.contains(WidgetState.error)
-          ? outline(palette.error)
-          : states.contains(WidgetState.focused)
-          ? outline(palette.focus, 2)
-          : outline(palette.fieldLine),
+// A text field with no look of its own: the field's edge and focus ring, the faint hint and
+// the error ink. A field that sets its own border, or none, keeps it.
+InputDecorationTheme _field(Palette palette) => InputDecorationTheme(
+  isDense: true,
+  hintStyle: TextStyle(color: palette.faint),
+  errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
+  border: WidgetStateInputBorder.resolveWith(
+    (states) => fieldBorder(
+      palette,
+      focused: states.contains(WidgetState.focused),
+      error: states.contains(WidgetState.error),
     ),
-  );
-}
+  ),
+);
 
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,

@@ -532,7 +532,6 @@ class _FolderCellState extends State<FolderCell> {
     final label = columnLabel(widget.column);
     final editing = _editing;
     if (editing != null) {
-      final line = BorderSide(color: palette.focus);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
         // Hears the focus leave the field and its button both.
@@ -566,8 +565,6 @@ class _FolderCellState extends State<FolderCell> {
                     )
                   : null,
               suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              border: OutlineInputBorder(borderSide: line),
-              focusedBorder: OutlineInputBorder(borderSide: line),
             ),
           ),
         ),

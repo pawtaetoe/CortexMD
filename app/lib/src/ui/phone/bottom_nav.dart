@@ -200,7 +200,7 @@ class CaptureButton extends StatelessWidget {
   );
 }
 
-// Faded, and saying why when pressed, while the vault is read-only. It stays pressable, so
+// Faint with no fill, and saying why when pressed, while the vault is read-only. It stays pressable, so
 // a press is answered rather than lost.
 class _CaptureFace extends StatelessWidget {
   const _CaptureFace({required this.readOnly, required this.onTap});
@@ -218,10 +218,9 @@ class _CaptureFace extends StatelessWidget {
         onPressed: onTap,
         heroTag: null,
         tooltip: readOnly ? readOnlyVaultHint : 'Quick capture',
-        backgroundColor: readOnly
-            ? palette.accentFill.withValues(alpha: Palette.disabledOpacity)
-            : palette.accentFill,
-        foregroundColor: palette.onAccent,
+        // Off, it takes the bar's own colour: it floats over the page, so not see-through.
+        backgroundColor: readOnly ? palette.raised : palette.accentFill,
+        foregroundColor: readOnly ? palette.faint : palette.onAccent,
         elevation: readOnly ? 0 : 2,
         focusElevation: 2,
         hoverElevation: 2,

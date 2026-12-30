@@ -408,10 +408,6 @@ class ReplyField extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
-    final edge = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: palette.fieldLine),
-    );
     return TypedText(
       controller: controller,
       builder: (onTyped) => TextField(
@@ -426,8 +422,6 @@ class ReplyField extends StatelessWidget {
           hintText: hint,
           hintStyle: body.copyWith(color: palette.faint),
           contentPadding: const EdgeInsets.all(Space.sm),
-          border: edge,
-          enabledBorder: edge,
         ),
         onSubmitted: (_) => onSubmitted(),
       ),

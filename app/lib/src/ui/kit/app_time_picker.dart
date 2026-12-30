@@ -11,6 +11,7 @@ import '../../calendar/calendar_dates.dart';
 import '../layout.dart';
 import 'app_icons.dart';
 import 'buttons.dart';
+import 'field_border.dart';
 import 'motion.dart';
 import 'popup.dart';
 import 'tokens.dart';
@@ -169,10 +170,6 @@ class _AppTimePickerState extends State<AppTimePicker> {
     final words = MaterialLocalizations.of(context);
     final height = _rowHeight(context);
     final rows = _rows;
-    OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: colour, width: width),
-    );
     final touch = isTouch(context);
     return CallbackShortcuts(
       bindings: {
@@ -208,8 +205,8 @@ class _AppTimePickerState extends State<AppTimePicker> {
                     horizontal: Space.md,
                     vertical: isPhone(context) ? Space.md : Space.snug,
                   ),
-                  enabledBorder: outline(_unreadable ? palette.error : palette.fieldLine),
-                  focusedBorder: outline(_unreadable ? palette.error : palette.focus, 2),
+                  enabledBorder: fieldBorder(palette, error: _unreadable),
+                  focusedBorder: fieldBorder(palette, focused: true, error: _unreadable),
                 ),
               ),
             ),

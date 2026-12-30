@@ -3,14 +3,10 @@ import 'package:flutter/widgets.dart';
 
 import '../layout.dart';
 
-// Tailwind's colours, for status tones and calendar colours only.
+// Tailwind's colours, for calendar colours only.
 abstract final class Hue {
-  static const stone100 = Color(0xFFF5F5F4);
-  static const stone200 = Color(0xFFE7E5E4);
   static const stone400 = Color(0xFFA8A29E);
   static const stone500 = Color(0xFF78716C);
-  static const stone700 = Color(0xFF44403C);
-  static const stone800 = Color(0xFF292524);
 }
 
 // The colours each surface takes, light or dark.
@@ -144,12 +140,7 @@ class Palette {
     decorationColor: linkLine,
   );
 
-  // A control that is off: faded to this share.
-  static const disabledOpacity = 0.55;
   static const clear = Color(0x00000000);
-
-  // Status fills with their ink, at 4.5:1 or more.
-  Tones get tones => identical(this, dark) ? Tones.dark : Tones.light;
 
   // A callout's accent by its kind, as src/styles.css tints them.
   Color callout(String kind) => switch (kind.toUpperCase()) {
@@ -171,7 +162,8 @@ typedef CalendarTone = ({Color bar, Color tint});
 
 // The calendars' eight named swatches, stored by name in a calendar page's `color`. Bars
 // are Tailwind's 600s in light and 400s in dark, 3:1 or more against the page; the tint is
-// the bar at a low alpha, under the page's own text. Stone is My events'.
+// the bar at a low alpha, under the page's own text. Stone is My events'. 'teal' is drawn
+// emerald and 'blue' indigo, away from blueprint; the stored names stay.
 abstract final class CalendarColours {
   static const names = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet', 'pink'];
   // The name of My events' swatch, which no calendar can take.
@@ -182,8 +174,8 @@ abstract final class CalendarColours {
     'orange': Color(0xFFEA580C),
     'amber': Color(0xFFD97706),
     'green': Color(0xFF16A34A),
-    'teal': Color(0xFF0D9488),
-    'blue': Color(0xFF2563EB),
+    'teal': Color(0xFF059669),
+    'blue': Color(0xFF4F46E5),
     'violet': Color(0xFF7C3AED),
     'pink': Color(0xFFDB2777),
     stone: Hue.stone500,
@@ -193,8 +185,8 @@ abstract final class CalendarColours {
     'orange': Color(0xFFFB923C),
     'amber': Color(0xFFFBBF24),
     'green': Color(0xFF4ADE80),
-    'teal': Color(0xFF2DD4BF),
-    'blue': Color(0xFF60A5FA),
+    'teal': Color(0xFF34D399),
+    'blue': Color(0xFF818CF8),
     'violet': Color(0xFFA78BFA),
     'pink': Color(0xFFF472B6),
     stone: Hue.stone400,
@@ -205,41 +197,6 @@ abstract final class CalendarColours {
     final bar = (dark ? _dark : _light)[name] ?? (dark ? Hue.stone400 : Hue.stone500);
     return (bar: bar, tint: bar.withAlpha(dark ? 0x40 : 0x24));
   }
-}
-
-// A soft fill and the ink read on it.
-typedef Tone = ({Color fill, Color ink});
-
-// Tailwind's 100 fills under 800 ink in light, 950 fills under 200 ink in dark.
-@immutable
-class Tones {
-  const Tones._({
-    required this.neutral,
-    required this.amber,
-    required this.green,
-    required this.red,
-  });
-
-  final Tone neutral;
-  final Tone amber;
-  final Tone green;
-  final Tone red;
-
-  List<Tone> get all => [neutral, amber, green, red];
-
-  static const light = Tones._(
-    neutral: (fill: Hue.stone100, ink: Hue.stone700),
-    amber: (fill: Color(0xFFFEF3C7), ink: Color(0xFF92400E)),
-    green: (fill: Color(0xFFD1FAE5), ink: Color(0xFF065F46)),
-    red: (fill: Color(0xFFFEE2E2), ink: Color(0xFF991B1B)),
-  );
-
-  static const dark = Tones._(
-    neutral: (fill: Hue.stone800, ink: Hue.stone200),
-    amber: (fill: Color(0xFF451A03), ink: Color(0xFFFDE68A)),
-    green: (fill: Color(0xFF022C22), ink: Color(0xFFA7F3D0)),
-    red: (fill: Color(0xFF450A0A), ink: Color(0xFFFECACA)),
-  );
 }
 
 // Shadows, for floating things only: `raised` for menus and dragged rows; `overlay` for

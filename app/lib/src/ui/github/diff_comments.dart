@@ -78,10 +78,6 @@ class CommentField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    OutlineInputBorder border(Color colour, [double width = 1]) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radius),
-      borderSide: BorderSide(color: colour, width: width),
-    );
     Widget field([VoidCallback? onTyped]) => TextField(
       controller: controller,
       onChanged: (_) => onTyped?.call(),
@@ -99,8 +95,6 @@ class CommentField extends StatelessWidget {
         filled: true,
         fillColor: palette.page,
         contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
-        enabledBorder: border(palette.fieldLine),
-        focusedBorder: border(palette.focus, 2),
       ),
     );
     return Semantics(
@@ -327,7 +321,7 @@ class PendingCard extends StatelessWidget {
     return Container(
       margin: EdgeInsets.fromLTRB(_cardInset(context), Space.xs, Space.md, Space.xs),
       padding: const EdgeInsets.all(Space.md),
-      decoration: _cardLook(palette).copyWith(color: palette.tones.amber.fill.withAlpha(70)),
+      decoration: _cardLook(palette),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -353,7 +347,7 @@ class PendingCard extends StatelessWidget {
               child: Icon(
                 AppIcons.remove,
                 size: 16,
-                color: palette.muted.withValues(alpha: onItsWay ? Palette.disabledOpacity : 1),
+                color: onItsWay ? palette.faint : palette.muted,
               ),
             ),
           ),

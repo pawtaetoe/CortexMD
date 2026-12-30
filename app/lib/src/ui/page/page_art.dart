@@ -428,7 +428,6 @@ class _IconPickerState extends State<IconPicker> {
                       counterText: '',
                       labelText: 'Any emoji',
                       labelStyle: TextStyle(fontSize: Font.small, color: palette.muted),
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),

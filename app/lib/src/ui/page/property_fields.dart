@@ -1,4 +1,4 @@
-// The property bar's values (the React app's PropertyBar): status as a tinted chip chosen
+// The property bar's values (the React app's PropertyBar): status as an icon and word chosen
 // from a menu, tags as chips with a field for more, and dates and times in the platform's
 // pickers; a page's own properties as typed text, chips from their choices, or a box. An
 // emptied value removes its key; a value the Calendar can't read says so.
@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../folder/property_types.dart';
+import '../github/status_chip.dart' as chips;
 import '../kit/app_date_picker.dart';
 import '../kit/app_icons.dart';
 import '../kit/app_time_picker.dart';
@@ -23,16 +24,6 @@ const statuses = {
   'done': 'Done',
   'archived': 'Archived',
 };
-
-// A status's chip colours; the word always shows, so the tint never carries it alone.
-Tone statusTone(Palette palette, String status) {
-  final tones = palette.tones;
-  return switch (status) {
-    'review' => tones.amber,
-    'done' => tones.green,
-    _ => tones.neutral,
-  };
-}
 
 // The quiet field a value sits in: a soft fill under the pointer and the focus ring.
 class _Field extends StatelessWidget {
@@ -101,31 +92,12 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = statusTone(Palette.of(context), status);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
-      decoration: BoxDecoration(
-        color: tone.fill,
-        borderRadius: BorderRadius.circular(Space.radiusMark),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: tone.ink.withAlpha(204), shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: Font.small, color: tone.ink),
-            ),
-          ),
-        ],
-      ),
-    );
+    final (icon, tone) = switch (status) {
+      'review' => (AppIcons.waiting, chips.ChipTone.waiting),
+      'done' => (AppIcons.success, chips.ChipTone.good),
+      _ => (AppIcons.status, chips.ChipTone.neutral),
+    };
+    return chips.StatusChip(icon: icon, text: label, tone: tone, maxLines: null);
   }
 }
 
@@ -634,7 +606,7 @@ class PickerField extends StatelessWidget {
             // Over the fill, which would hide it.
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
-              border: Border.all(color: palette.border),
+              border: Border.all(color: palette.outline),
               borderRadius: BorderRadius.circular(Space.radius),
             ),
             child: Pressable(

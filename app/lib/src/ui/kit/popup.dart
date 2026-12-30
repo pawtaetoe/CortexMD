@@ -16,6 +16,7 @@ import 'app_icons.dart';
 import 'buttons.dart';
 import 'choice_strip.dart';
 import 'key_cap.dart';
+import 'kit_icon.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import 'motion.dart';

@@ -283,13 +283,13 @@ void main() {
     expect(backend.captures, isEmpty);
   });
 
-  testWidgets('in a read-only vault Capture is faded, and a press says why', (tester) async {
+  testWidgets('in a read-only vault Capture is faint, and a press says why', (tester) async {
     await pumpShell(tester, size: _phone);
     shellWorkspace(tester).vaultReadOnly.value = true;
     await tester.pump();
     final fab = tester.widget<FloatingActionButton>(_captureItem);
     expect(fab.onPressed, isNotNull);
-    expect(fab.backgroundColor?.a, closeTo(Palette.disabledOpacity, 0.01));
+    expect((fab.backgroundColor, fab.foregroundColor), (Palette.light.raised, Palette.light.faint));
     expect(find.byTooltip(readOnlyVaultHint), findsOneWidget);
     expect(find.text(readOnlyVaultHint), findsNothing);
     await tester.tap(_captureItem);

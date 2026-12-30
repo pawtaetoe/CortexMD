@@ -81,7 +81,6 @@ class _NoticeState extends State<_Notice> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tones = palette.tones.amber;
     final branch = widget.branch;
     final when = agoWords(branch.committedAt, DateTime.now().toUtc());
     return TweenAnimationBuilder<double>(
@@ -92,12 +91,12 @@ class _NoticeState extends State<_Notice> {
         margin: const EdgeInsets.only(bottom: Space.sm),
         padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
         decoration: BoxDecoration(
-          color: tones.fill,
+          border: Border.all(color: palette.border),
           borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: Row(
           children: [
-            Icon(AppIcons.pullRequest, size: 16, color: tones.ink),
+            Icon(AppIcons.pullRequest, size: 16, color: palette.warn),
             const SizedBox(width: Space.sm),
             // The buttons drop under the words when the row is narrow.
             Expanded(
@@ -110,7 +109,7 @@ class _NoticeState extends State<_Notice> {
                     '${branch.name} had recent pushes, $when',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui, color: tones.ink),
+                    style: TextStyle(fontSize: Font.ui, color: palette.text),
                   ),
                   LabelButton('Create pull request', busy: _busy, onPressed: _create),
                   LabelButton('Edit first…', onPressed: _busy ? null : widget.onEdit),
@@ -121,7 +120,7 @@ class _NoticeState extends State<_Notice> {
             Pressable(
               label: 'Dismiss',
               onPressed: widget.onDismiss,
-              child: Icon(AppIcons.close, size: 16, color: tones.ink),
+              child: Icon(AppIcons.close, size: 16, color: palette.muted),
             ),
           ],
         ),

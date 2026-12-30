@@ -349,12 +349,10 @@ class _Line extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tones = palette.tones;
     return Container(
-      // An error line has a tinted row, a bar and a mark: colour is never the only cue.
+      // An error line has a bar and a mark: colour is never the only cue.
       decoration: line.error
           ? BoxDecoration(
-              color: tones.red.fill,
               border: Border(left: BorderSide(color: palette.error, width: 3)),
             )
           : null,
@@ -365,7 +363,7 @@ class _Line extends StatelessWidget {
             Semantics(
               container: true,
               label: 'Error',
-              child: Icon(AppIcons.error, size: 13, color: tones.red.ink),
+              child: Icon(AppIcons.error, size: 13, color: palette.error),
             ),
             const SizedBox(width: Space.xs),
           ],
@@ -375,7 +373,7 @@ class _Line extends StatelessWidget {
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.clip,
-              style: line.error ? style.copyWith(color: tones.red.ink) : style,
+              style: line.error ? style.copyWith(color: palette.error) : style,
             ),
           ),
         ],

@@ -72,19 +72,17 @@ class CodeGate extends StatelessWidget {
               ShownReading() => const Skeleton(label: 'Reading branches'),
               ShownSetup(:final words, :final inSettings) => EmptyNotice(
                 words: words,
-                icon: AppIcons.githubCode,
                 action: inSettings ? 'Open Settings' : null,
                 onAction: workspace.openSettings,
               ),
               ShownFailed(:final words) => EmptyNotice(
                 words: words,
-                icon: AppIcons.githubCode,
+                failed: true,
                 action: 'Try again',
                 onAction: branches.retry,
               ),
               ShownReady() when repo == null || branch == null => EmptyNotice(
                 words: 'No branches in ${branches.scope.covered}.',
-                icon: AppIcons.githubCode,
                 action: null,
                 onAction: () {},
               ),

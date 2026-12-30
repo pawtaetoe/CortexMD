@@ -115,7 +115,6 @@ class _BranchesViewState extends State<BranchesView> {
       list: _branches,
       reading: 'Reading branches',
       empty: () => 'No branches in ${_branches.scope.covered}.',
-      emptyIcon: AppIcons.gitBranch,
       row: (context, branch) {
         final open = _branches.openPulls.value[branch.name];
         return BranchRow(

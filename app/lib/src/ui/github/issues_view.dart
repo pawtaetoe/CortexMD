@@ -314,6 +314,7 @@ class IssuesListing extends StatelessWidget {
             ),
             IssuesFailed(:final words) => EmptyNotice(
               words: words,
+              failed: true,
               action: 'Try again',
               onAction: issues.reload,
             ),

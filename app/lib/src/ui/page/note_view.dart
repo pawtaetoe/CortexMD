@@ -32,6 +32,7 @@ import '../../state/page_store.dart';
 import '../../state/property_schema.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../title_morph.dart';

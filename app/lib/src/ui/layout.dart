@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show kFloatingActionButtonMargin;
 import 'package:flutter/widgets.dart';
 
 import 'kit/tokens.dart';
@@ -43,6 +44,8 @@ double ems(BuildContext context, double count) =>
 
 // Room under a scrolling view's last block, so it clears the window's foot.
 const viewBottomRoom = 120.0;
+// The phone's Capture button with its margins (`FloatingActionButton`'s 56).
+const captureRoom = 56 + 2 * kFloatingActionButtonMargin;
 
 // The notes' width chosen in Settings or a page's ⋯ menu (docs/03 §4, Note Width), for the
 // page below; Medium where none is given.

@@ -269,17 +269,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               spacing: Space.sm,
               runSpacing: Space.sm,
               children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    'Repositories',
-                    style: TextStyle(
-                      fontSize: Font.ui,
-                      fontWeight: FontWeight.w600,
-                      color: palette.text,
-                    ),
-                  ),
-                ),
+                Semantics(header: true, child: const SettingsHeading('Repositories')),
                 Builder(
                   builder: (button) =>
                       LabelButton('Link a repository…', onPressed: () => _linkRepository(button)),
@@ -382,6 +372,7 @@ class _TokenRow extends StatelessWidget {
               label: label,
               hint: 'github_pat_…',
               obscure: true,
+              invalid: problem != null,
               onChanged: (_) => onTyped(),
               onSubmitted: (_) => onSave(),
             ),
@@ -445,11 +436,10 @@ class _RepoRowState extends State<_RepoRow> {
       padding: const EdgeInsets.only(top: Space.sm),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
+          border: Border(top: BorderSide(color: palette.border)),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
+          padding: const EdgeInsets.only(top: Space.md, bottom: Space.xs),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

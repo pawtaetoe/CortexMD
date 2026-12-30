@@ -174,33 +174,37 @@ class ImportProgressCard extends StatelessWidget {
     final words = total == 0
         ? 'Importing from Notion…'
         : 'Importing from Notion… $done of $total pages';
-    return Semantics(
-      liveRegion: true,
-      label: words,
-      child: Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(maxWidth: 360),
-        margin: const EdgeInsets.only(top: Space.sm),
-        padding: const EdgeInsets.all(Space.md),
-        decoration: BoxDecoration(
-          color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
-          boxShadow: Elevation.overlay(palette),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(
-              child: Text(
-                words,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
+    // Above the app's pages, it brings its own text style.
+    return Material(
+      type: MaterialType.transparency,
+      child: Semantics(
+        liveRegion: true,
+        label: words,
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxWidth: 360),
+          margin: const EdgeInsets.only(top: Space.sm),
+          padding: const EdgeInsets.all(Space.md),
+          decoration: BoxDecoration(
+            color: palette.raised,
+            borderRadius: BorderRadius.circular(Space.radius),
+            border: Border.all(color: palette.border),
+            boxShadow: Elevation.overlay(palette),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Text(
+                  words,
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                ),
               ),
-            ),
-            const SizedBox(height: Space.sm),
-            AppProgress.bar(value: total == 0 ? null : done / total),
-          ],
+              const SizedBox(height: Space.sm),
+              AppProgress.bar(value: total == 0 ? null : done / total),
+            ],
+          ),
         ),
       ),
     );

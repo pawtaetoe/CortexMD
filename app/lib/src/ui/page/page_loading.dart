@@ -67,7 +67,7 @@ class _PageSkeleton extends StatelessWidget {
                     // A line of text's height.
                     height: Font.ui,
                     decoration: BoxDecoration(
-                      color: palette.codeFill,
+                      color: palette.hover,
                       borderRadius: BorderRadius.circular(Space.radius),
                     ),
                   ),

@@ -536,7 +536,7 @@ void main() {
 
     // A row well inside what is built.
     int middle(WidgetTester tester, EditorController editor) {
-      final id = tester.widget<LineRow>(find.byType(LineRow).at(8)).lineId;
+      final id = tester.widget<LineRow>(find.byType(LineRow).at(6)).lineId;
       return [for (var i = 0; i < editor.lineCount; i++) editor.idAt(i)].indexOf(id);
     }
 

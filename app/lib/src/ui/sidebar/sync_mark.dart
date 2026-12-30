@@ -1,5 +1,5 @@
 // The sync mark beside the Server heading (docs/03 §4; the React app's SyncIndicator):
-// turning arrows while syncing, a crossed cloud offline, an amber "!" when the user must act,
+// turning arrows while syncing, an amber crossed cloud offline, an amber "!" when the user must act,
 // a muted tick once synced. Its words are its tooltip and label; a press opens Settings,
 // where the server is set up and paired. Nothing shows before a first sync, and its slot
 // keeps its width so the heading never shifts. Only it rebuilds when sync changes.
@@ -69,7 +69,10 @@ class SyncFace extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final words = syncWords(context, view);
-    final colour = view.look == SyncLook.attention ? palette.attention : palette.muted;
+    final colour = switch (view.look) {
+      SyncLook.offline || SyncLook.attention => palette.warn,
+      SyncLook.syncing || SyncLook.synced => palette.muted,
+    };
     final icon = switch (view.look) {
       SyncLook.syncing => _Turning(child: Icon(AppIcons.syncing, size: 14, color: colour)),
       SyncLook.offline => Icon(AppIcons.offline, size: 14, color: colour),

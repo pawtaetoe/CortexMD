@@ -176,12 +176,7 @@ class _LogViewState extends State<LogView> {
     final log = _log;
     if (log == null) {
       return _failure != null
-          ? EmptyNotice(
-              words: _failure!,
-              action: 'Try again',
-              onAction: _load,
-              icon: AppIcons.runLog,
-            )
+          ? EmptyNotice(words: _failure!, action: 'Try again', onAction: _load, failed: true)
           : const Padding(
               padding: EdgeInsets.all(Space.md),
               child: Skeleton(label: 'Reading the log', rows: 8),

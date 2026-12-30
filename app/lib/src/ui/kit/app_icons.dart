@@ -151,8 +151,6 @@ abstract final class AppIcons {
   static const IconData embedLoop = IconData(0xeb72, fontFamily: family);
   // stack-2
   static const IconData embedTooDeep = IconData(0xeef7, fontFamily: family);
-  // circle-dot
-  static const IconData emptyList = IconData(0xefb1, fontFamily: family);
   // alert-circle
   static const IconData error = IconData(0xea05, fontFamily: family);
   // selector

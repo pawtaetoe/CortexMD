@@ -12,6 +12,15 @@ InputBorder fieldBorder(Palette palette, {bool focused = false, bool error = fal
   ring: focused ? palette.focus : null,
 );
 
+// A field with no edge of its own, which still takes the ring.
+InputBorder quietBorder(Palette palette) => WidgetStateInputBorder.resolveWith(
+  (states) => FieldBorder(
+    borderSide: BorderSide.none,
+    borderRadius: BorderRadius.circular(Space.radius),
+    ring: states.contains(WidgetState.focused) ? palette.focus : null,
+  ),
+);
+
 class FieldBorder extends OutlineInputBorder {
   const FieldBorder({super.borderSide, super.borderRadius, super.gapPadding, this.ring});
 

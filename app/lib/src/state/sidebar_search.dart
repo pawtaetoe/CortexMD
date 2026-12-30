@@ -15,12 +15,14 @@ enum SearchStatus { idle, pending, ready, failed }
 
 @immutable
 class SearchResults {
-  const SearchResults(this.status, this.hits, {this.failure = ''});
+  const SearchResults(this.status, this.hits, {this.query = '', this.failure = ''});
 
   static const idle = SearchResults(SearchStatus.idle, []);
 
   final SearchStatus status;
   final List<SearchHit> hits;
+  // What the hits matched, which trails the box while the next search runs.
+  final String query;
   final String failure;
 }
 
@@ -46,7 +48,8 @@ class SidebarSearch {
       return;
     }
     if (results.value.status != SearchStatus.pending) {
-      results.value = SearchResults(SearchStatus.pending, results.value.hits);
+      final shown = results.value;
+      results.value = SearchResults(SearchStatus.pending, shown.hits, query: shown.query);
     }
     _soon = Timer(delay, () => _search(query, asked));
   }
@@ -54,7 +57,8 @@ class SidebarSearch {
   Future<void> _search(String query, int asked) async {
     SearchResults found;
     try {
-      found = SearchResults(SearchStatus.ready, await _backend.search(query));
+      final hits = await _backend.search(query);
+      found = SearchResults(SearchStatus.ready, hits, query: query);
     } on Object catch (error) {
       found = SearchResults(SearchStatus.failed, const [], failure: failureWords(error));
     }

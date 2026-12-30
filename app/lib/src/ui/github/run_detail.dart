@@ -11,7 +11,6 @@ import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/run_detail_state.dart';
 import '../../state/workspace.dart';
-import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../layout.dart';
@@ -239,7 +238,7 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
             if (failure != null && _state.order.value.isEmpty) {
               return EmptyNotice(
                 words: failure,
-                icon: AppIcons.runs,
+                failed: true,
                 action: 'Try again',
                 onAction: _state.read,
               );
@@ -247,7 +246,6 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
             if (_state.order.value.isEmpty) {
               return const EmptyNotice(
                 words: 'This run has no jobs yet.',
-                icon: AppIcons.runs,
                 action: null,
                 onAction: _noop,
               );

@@ -12,8 +12,10 @@ import '../keys.dart';
 import '../kit/app_icon_button.dart';
 import '../kit/app_icons.dart';
 import '../kit/chosen_row.dart';
+import '../kit/field_border.dart';
 import '../layout.dart';
 import '../kit/key_cap.dart';
+import '../kit/match_text.dart';
 import '../kit/motion.dart';
 import '../kit/selector.dart';
 import '../title_morph.dart';
@@ -187,18 +189,25 @@ class _CommandPaletteState extends State<CommandPalette> {
   Widget _field(Palette colours, {Widget? leading}) => Focus(
     onKeyEvent: _key,
     skipTraversal: true,
-    child: TextField(
-      controller: _query,
-      focusNode: _focus,
-      onChanged: _palette.search,
-      textInputAction: TextInputAction.search,
-      style: TextStyle(fontSize: Font.body, color: colours.text),
-      decoration: InputDecoration(
-        hintText: 'Search pages and commands',
-        hintStyle: TextStyle(color: colours.faint),
-        border: InputBorder.none,
-        prefixIcon: leading,
-        contentPadding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
+    // Room for the ring inside the panel, which clips.
+    child: Padding(
+      padding: const EdgeInsets.all(Space.xs),
+      child: TextField(
+        controller: _query,
+        focusNode: _focus,
+        onChanged: _palette.search,
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: Font.body, color: colours.text),
+        decoration: InputDecoration(
+          hintText: 'Search pages and commands',
+          hintStyle: TextStyle(color: colours.faint),
+          border: quietBorder(colours),
+          prefixIcon: leading,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: Space.lg - Space.xs,
+            vertical: 14 - Space.xs,
+          ),
+        ),
       ),
     ),
   );
@@ -420,6 +429,7 @@ class _ResultsState extends State<_Results> {
               select: (selected) => selected == index,
               builder: (context, selected, _) => ResultRow(
                 item: items[index],
+                query: results.query,
                 selected: selected,
                 onTap: () => widget.onChoose(items[index], clickIntent()),
                 onMiddleClick: () => widget.onChoose(items[index], clickIntent(middle: true)),
@@ -525,6 +535,7 @@ class ResultRow extends StatelessWidget {
   const ResultRow({
     super.key,
     required this.item,
+    required this.query,
     required this.selected,
     required this.onTap,
     required this.onMiddleClick,
@@ -532,6 +543,7 @@ class ResultRow extends StatelessWidget {
   });
 
   final PaletteItem item;
+  final String query;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onMiddleClick;
@@ -549,10 +561,9 @@ class ResultRow extends StatelessWidget {
       ),
       CommandItem(:final command) => (_commandIcon(command.id), command.hint),
     };
-    final titleText = Text(
+    final titleText = MatchText(
       item.name,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      query: query,
       style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: colours.text),
     );
     return Semantics(
@@ -617,10 +628,9 @@ class ResultRow extends StatelessWidget {
                             CommandItem() => titleText,
                           },
                           if (detail.isNotEmpty)
-                            Text(
+                            MatchText(
                               detail,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              query: query,
                               style: TextStyle(fontSize: Font.small, color: colours.muted),
                             ),
                         ],

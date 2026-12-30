@@ -28,9 +28,8 @@ const threadsWidth = 340.0;
 const _phoneTop = 44.0;
 const _top = Space.sm;
 
-// The room around what scrolls in the sheet; on a phone its end clears the Capture button.
-EdgeInsets _scrollRoom(BuildContext context) =>
-    EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, isPhone(context) ? viewBottomRoom : Space.xl);
+// The room around what scrolls in the sheet.
+const _scrollRoom = EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl);
 
 class ThreadsLayer extends StatefulWidget {
   const ThreadsLayer({super.key, required this.review});
@@ -210,7 +209,6 @@ class ThreadsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final view = this.view;
     return Semantics(
       container: true,
       label: 'Comments',
@@ -219,45 +217,54 @@ class ThreadsPanel extends StatelessWidget {
           color: palette.page,
           border: Border(left: BorderSide(color: palette.border)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        'Comments',
-                        style: TextStyle(
-                          fontSize: Font.ui,
-                          fontWeight: FontWeight.w600,
-                          color: palette.text,
-                        ),
-                      ),
+        // Rebuilt as the keyboard resizes the sheet.
+        child: LayoutBuilder(builder: (context, _) => _sheet(context, palette)),
+      ),
+    );
+  }
+
+  Widget _sheet(BuildContext context, Palette palette) {
+    final view = this.view;
+    // Capture floats over the sheet's foot on a phone, so what scrolls ends above it.
+    final capture = isPhone(context) && View.of(context).viewInsets.bottom == 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Comments',
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      fontWeight: FontWeight.w600,
+                      color: palette.text,
                     ),
                   ),
-                  Pressable(
-                    label: 'Close comments',
-                    focusNode: closeFocus,
-                    onPressed: onClose,
-                    padding: const EdgeInsets.all(Space.xs),
-                    child: Icon(AppIcons.close, size: 18, color: palette.muted),
-                  ),
-                ],
+                ),
               ),
-            ),
-            _Note(review: review),
-            Expanded(
-              child: view is ThreadDraft
-                  ? _Draft(review: review, passage: view.passage)
-                  : _Threads(review: review, focus: view is ThreadsOpen ? view.focus : null),
-            ),
-          ],
+              Pressable(
+                label: 'Close comments',
+                focusNode: closeFocus,
+                onPressed: onClose,
+                padding: const EdgeInsets.all(Space.xs),
+                child: Icon(AppIcons.close, size: 18, color: palette.muted),
+              ),
+            ],
+          ),
         ),
-      ),
+        _Note(review: review),
+        Expanded(
+          child: view is ThreadDraft
+              ? _Draft(review: review, passage: view.passage)
+              : _Threads(review: review, focus: view is ThreadsOpen ? view.focus : null),
+        ),
+        if (capture) const SizedBox(height: captureRoom),
+      ],
     );
   }
 }
@@ -354,7 +361,7 @@ class _DraftState extends State<_Draft> {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
     return ListView(
-      padding: _scrollRoom(context),
+      padding: _scrollRoom,
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),

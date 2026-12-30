@@ -161,7 +161,8 @@ class Palette {
 typedef CalendarTone = ({Color bar, Color tint});
 
 // The calendars' eight named swatches, stored by name in a calendar page's `color`. Bars
-// are Tailwind's 600s in light and 400s in dark, 3:1 or more against the page; the tint is
+// are Tailwind's 600s in light (amber and green darkened) and 400s in dark, 3:1 or more
+// against the page and sidebar; the tint is
 // the bar at a low alpha, under the page's own text. Stone is My events'. 'teal' is drawn
 // emerald and 'blue' indigo, away from blueprint; the stored names stay.
 abstract final class CalendarColours {
@@ -172,8 +173,8 @@ abstract final class CalendarColours {
   static const _light = {
     'red': Color(0xFFDC2626),
     'orange': Color(0xFFEA580C),
-    'amber': Color(0xFFD97706),
-    'green': Color(0xFF16A34A),
+    'amber': Color(0xFFD27306),
+    'green': Color(0xFF16A24A),
     'teal': Color(0xFF059669),
     'blue': Color(0xFF4F46E5),
     'violet': Color(0xFF7C3AED),

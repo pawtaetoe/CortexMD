@@ -2,9 +2,11 @@
 // text matches, each with where it sits and the words around the match, a moment after the
 // last keystroke.
 import 'package:cortexmd/src/state/sidebar_search.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart' show Palette;
 import 'package:cortexmd/src/ui/sidebar/search_results.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -28,6 +30,27 @@ void main() {
     expect(find.text('Editor spike'), findsOneWidget);
     expect(find.text('Projects · Body of Editor spike.'), findsOneWidget);
     expect(find.byType(TreeRowTile), findsNothing);
+  });
+
+  testWidgets('the words matched are semi-bold on the selected fill', (tester) async {
+    await pumpShell(tester);
+    await _search(tester, 'editor');
+    final title = tester.widget<Text>(find.text('Editor spike')).textSpan! as TextSpan;
+    final spans = title.children!.cast<TextSpan>();
+    expect([for (final span in spans) span.text], ['Editor', ' spike']);
+    expect(spans.first.style!.fontWeight, FontWeight.w600);
+    expect(spans.first.style!.backgroundColor, Palette.light.selected);
+    expect(spans.last.style, isNull);
+  });
+
+  testWidgets('at 200% text the box’s hint shows whole', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpShell(tester);
+    final box = find.widgetWithText(TextField, 'Search pages');
+    final hint = find.descendant(of: box, matching: find.text('Search pages'));
+    expect(tester.renderObject<RenderParagraph>(hint).didExceedMaxLines, isFalse);
+    expect(tester.getRect(hint).bottom, lessThanOrEqualTo(tester.getRect(box).bottom));
   });
 
   testWidgets('with two sides, each result names its side', (tester) async {

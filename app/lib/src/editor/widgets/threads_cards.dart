@@ -55,7 +55,7 @@ class _ThreadsState extends State<_Threads> {
           );
         }
         return ListView(
-          padding: _scrollRoom(context),
+          padding: _scrollRoom,
           children: [
             for (final thread in threads)
               Padding(

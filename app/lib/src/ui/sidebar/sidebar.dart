@@ -144,7 +144,9 @@ class _KeepsRoom extends StatelessWidget {
     const rows = 4;
     // The gaps between them, and the line over the foot.
     const gaps = 2 * Space.md + Space.lg + Space.xxl;
-    final least = rows * math.max(minHit(context), ems(context, 2)) + gaps;
+    // Large text wraps the search hint onto more lines.
+    final hint = ems(context, 1) > Font.ui ? ems(context, 3) : 0.0;
+    final least = rows * math.max(minHit(context), ems(context, 2)) + gaps + hint;
     return LayoutBuilder(
       builder: (context, box) => SingleChildScrollView(
         primary: false,
@@ -276,6 +278,7 @@ class _SearchField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final large = MediaQuery.textScalerOf(context).scale(Font.ui) > Font.ui;
     // The hint is no name for a screen reader once words are typed, so the box has its own.
     return Semantics(
       label: 'Search pages',
@@ -285,8 +288,10 @@ class _SearchField extends StatelessWidget {
         decoration: InputDecoration(
           isDense: true,
           // Searches what pages say, not only their titles.
-          hintText: phone ? 'Search pages' : 'Search pages · ${keyLabel('K')}',
+          // Large text drops the shortcut, and wraps rather than cutting off.
+          hintText: phone || large ? 'Search pages' : 'Search pages · ${keyLabel('K')}',
           hintStyle: TextStyle(color: palette.faint),
+          hintMaxLines: large ? 3 : 1,
           prefixIcon: Icon(AppIcons.search, size: 16, color: palette.faint),
           prefixIconConstraints: const BoxConstraints(minWidth: 32),
           filled: true,

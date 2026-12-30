@@ -46,10 +46,11 @@ void main() {
       expect(contrast(p.onAccent, p.error), greaterThanOrEqualTo(_text), reason: 'on ink, danger');
     });
 
-    test('$name calendar swatches show on the page and carry ink', () {
+    test('$name calendar swatches show on the page and sidebar and carry ink', () {
       for (final swatch in [...CalendarColours.names, CalendarColours.stone]) {
         final (:bar, :tint) = p.calendarTone(swatch);
         expect(contrast(bar, p.page), greaterThanOrEqualTo(_mark), reason: '$swatch bar');
+        expect(contrast(bar, p.sidebar), greaterThanOrEqualTo(_mark), reason: '$swatch on sidebar');
         expect(
           contrast(p.text, Color.alphaBlend(tint, p.page)),
           greaterThanOrEqualTo(_text),

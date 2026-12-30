@@ -36,7 +36,9 @@ void main() {
     await pumpShell(tester, backend: _withTemplates());
     await _palette(tester, 'template');
 
-    final labels = [for (final text in tester.widgetList<Text>(_commands())) text.data];
+    final labels = [
+      for (final text in tester.widgetList<Text>(_commands())) text.textSpan!.toPlainText(),
+    ];
     expect(labels, ['New from template: Daily', 'New from template: Meeting']);
     expect(find.text('A new page from this template, its placeholders filled'), findsNWidgets(2));
   });

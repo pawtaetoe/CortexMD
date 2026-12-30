@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../core/backend.dart';
+import '../../editor/widgets/keep_place.dart';
 import '../../editor/page_changes.dart';
 import '../../state/day_clock.dart';
 import '../kit/hands.dart';
@@ -82,38 +83,80 @@ class Hands extends ValueNotifier<LastHands> {
   }
 }
 
-class HandsLine extends StatelessWidget {
+class HandsLine extends StatefulWidget {
   const HandsLine({super.key, required this.hands});
 
   final Hands hands;
+
+  @override
+  State<HandsLine> createState() => _HandsLineState();
+}
+
+class _HandsLineState extends State<HandsLine> {
+  Hands get hands => widget.hands;
+
+  @override
+  void initState() {
+    super.initState();
+    hands.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(HandsLine old) {
+    super.didUpdateWidget(old);
+    if (identical(old.hands, hands)) return;
+    old.hands.removeListener(_changed);
+    hands.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    hands.removeListener(_changed);
+    super.dispose();
+  }
+
+  // A second hand can wrap the line, maybe above the reader.
+  void _changed() => keepPlace(context, context.findRenderObject() as RenderBox?);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: hands,
     builder: (context, _) {
       final (:person, :agent, :name) = hands.value;
-      if (person == null && agent == null) return const SizedBox.shrink();
       final palette = Palette.of(context);
+      final muted = TextStyle(fontSize: Font.ui, color: palette.muted);
       return Padding(
         padding: const EdgeInsets.only(bottom: Space.md),
-        child: Wrap(
-          spacing: Space.lg,
-          runSpacing: Space.xs,
-          children: [
-            if (person != null)
-              HandWords(
-                mark: PersonMark(name: name ?? 'You', label: 'You'),
-                words: 'You, ${_when(context, person)}',
-                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+        child: person == null && agent == null
+            // Its room is held, so the page doesn't move when a hand appears.
+            ? ExcludeSemantics(
+                child: Visibility.maintain(
+                  visible: false,
+                  child: HandWords(
+                    mark: const PersonMark(name: 'You', label: 'You'),
+                    words: 'You',
+                    style: muted,
+                  ),
+                ),
+              )
+            : Wrap(
+                spacing: Space.lg,
+                runSpacing: Space.xs,
+                children: [
+                  if (person != null)
+                    HandWords(
+                      mark: PersonMark(name: name ?? 'You', label: 'You'),
+                      words: 'You, ${_when(context, person)}',
+                      style: muted,
+                    ),
+                  if (agent != null)
+                    HandWords(
+                      mark: const AgentMark(),
+                      words: 'Your agent, ${_when(context, agent)}',
+                      style: palette.agentWords(Font.ui),
+                    ),
+                ],
               ),
-            if (agent != null)
-              HandWords(
-                mark: const AgentMark(),
-                words: 'Your agent, ${_when(context, agent)}',
-                style: palette.agentWords(Font.ui),
-              ),
-          ],
-        ),
       );
     },
   );

@@ -11,6 +11,7 @@ import '../github/status_chip.dart' as chips;
 import '../kit/app_date_picker.dart';
 import '../kit/app_icons.dart';
 import '../kit/app_time_picker.dart';
+import '../kit/field_border.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -241,8 +242,11 @@ class _TagsFieldState extends State<TagsField> {
                     isDense: true,
                     hintText: widget.tags.isEmpty ? 'Empty' : 'Add tag',
                     hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 3),
+                    border: quietBorder(palette),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.tight,
+                      vertical: 3,
+                    ),
                   ),
                 ),
               ),
@@ -486,7 +490,7 @@ class _TypedFieldState extends State<TypedField> {
           isDense: true,
           hintText: 'Empty',
           hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-          border: InputBorder.none,
+          border: quietBorder(palette),
           contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
         ),
       ),

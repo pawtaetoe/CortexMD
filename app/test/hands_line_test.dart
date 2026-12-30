@@ -77,13 +77,22 @@ void main() {
     await _openJournal(tester, backend);
 
     expect(_words(tester), isEmpty);
-    expect(tester.getSize(find.byType(HandsLine)).height, 0);
+    expect(find.bySemanticsLabel(RegExp('^You')), findsNothing);
   });
 
-  testWidgets('with no rows there is no line', (tester) async {
-    await _openJournal(tester, FakeBackend());
+  testWidgets('a hand arriving moves nothing below it', (tester) async {
+    final backend = FakeBackend();
+    await _openJournal(tester, backend);
+    final held = tester.getRect(find.byType(HandsLine));
+    expect(held.height, greaterThan(0));
+    expect(find.bySemanticsLabel(RegExp('^You')), findsNothing);
 
-    expect(tester.getSize(find.byType(HandsLine)).height, 0);
+    backend.versions[_journal] = [_row('human', 0, 9)];
+    backend.eventSink.add(AppEvent(name: 'vault-changed', payload: jsonEncode([_journal])));
+    await tester.pumpAndSettle();
+
+    expect(_words(tester), ['You, today 9:00 AM']);
+    expect(tester.getRect(find.byType(HandsLine)), held);
   });
 
   testWidgets('a history that can’t be read leaves the page working', (tester) async {

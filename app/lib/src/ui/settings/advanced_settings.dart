@@ -66,16 +66,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ExcludeSemantics(
-                    child: Text(
-                      'Advanced',
-                      style: TextStyle(
-                        fontSize: Font.body + 1,
-                        fontWeight: FontWeight.w600,
-                        color: palette.text,
-                      ),
-                    ),
-                  ),
+                  const ExcludeSemantics(child: SettingsHeading('Advanced')),
                   const SizedBox(height: Space.xs),
                   Text(
                     'For developers: GitHub issues and repositories, and tokens for AI agents.',

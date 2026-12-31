@@ -22,6 +22,15 @@ Future<List<String>> _open(WidgetTester tester, Size size, double scale, PageMod
   FlutterError.onError = (details) => reports.add(details.toString());
   addTearDown(() => FlutterError.onError = handler);
   await pumpShell(tester, backend: FakeBackend(), size: size);
+  // The test font wraps the search hint, which can leave the row below the fold.
+  await tester.scrollUntilVisible(
+    find.text('Projects'),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    ),
+  );
   await tester.tap(find.text('Projects'));
   await tester.pumpAndSettle();
   shellWorkspace(tester).views.set('Projects.md', mode);

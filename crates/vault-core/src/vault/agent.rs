@@ -338,6 +338,8 @@ impl Vault {
             path: link.path,
             title: link.title,
             icon: None,
+            // A briefing lists no counts.
+            agent_threads: 0,
         });
         let mut pages: Vec<NoteListing> = self.indexer.linked_notes(path)?;
         pages.extend(incoming);

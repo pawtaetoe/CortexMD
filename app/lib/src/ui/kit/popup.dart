@@ -12,9 +12,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_icons.dart';
 import 'buttons.dart';
 import 'choice_strip.dart';
 import 'key_cap.dart';
+import 'kit_icon.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import 'motion.dart';
@@ -248,7 +250,7 @@ class _PanelCardState extends State<PanelCard> {
             child: Container(
               decoration: BoxDecoration(
                 color: palette.raised,
-                borderRadius: BorderRadius.circular(Space.radius + 4),
+                borderRadius: BorderRadius.circular(Space.radiusLg),
                 border: Border.all(color: palette.border),
                 boxShadow: Elevation.overlay(palette),
               ),
@@ -298,7 +300,7 @@ class PanelHeading extends StatelessWidget {
           onPressed: onClose ?? () => askToClose(context),
           label: 'Close',
           padding: EdgeInsets.all(phone ? Space.snug : Space.xs),
-          child: Icon(Icons.close, size: phone ? 24 : 16, color: palette.muted),
+          child: Icon(AppIcons.close, size: phone ? 24 : 16, color: palette.muted),
         ),
       ],
     );

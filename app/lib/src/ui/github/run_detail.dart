@@ -238,7 +238,7 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
             if (failure != null && _state.order.value.isEmpty) {
               return EmptyNotice(
                 words: failure,
-                icon: Icons.play_circle_outline,
+                failed: true,
                 action: 'Try again',
                 onAction: _state.read,
               );
@@ -246,7 +246,6 @@ class _RunDetailViewState extends State<RunDetailView> with WidgetsBindingObserv
             if (_state.order.value.isEmpty) {
               return const EmptyNotice(
                 words: 'This run has no jobs yet.',
-                icon: Icons.play_circle_outline,
                 action: null,
                 onAction: _noop,
               );
@@ -389,7 +388,7 @@ class _JobPane extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius + 2),
+        borderRadius: BorderRadius.circular(Space.radiusLg),
         border: Border.all(color: palette.border),
       ),
       padding: const EdgeInsets.all(Space.md),

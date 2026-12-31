@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/property_types.dart';
 import '../../rust/api/saved_views.dart';
+import '../kit/app_icons.dart';
 import '../page/property_fields.dart' show DateKind, StatusChip, dateWords;
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -51,7 +52,7 @@ class PropertyValue extends StatelessWidget {
         children: [for (final tag in tagsOf(row.properties)) ValueChip(tag, spoken: '$label: ')],
       ),
       CellKind.check => Icon(
-        value == true ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+        value == true ? AppIcons.checkboxOn : AppIcons.checkboxOff,
         size: 15,
         color: palette.muted,
         semanticLabel: '$label: ${value == true ? 'checked' : 'not checked'}',
@@ -119,7 +120,7 @@ class PageChip extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(right: 3),
             child: Icon(
-              Icons.north_east,
+              AppIcons.linkedPage,
               size: 11,
               color: path == null ? palette.faint : palette.link,
             ),
@@ -129,19 +130,21 @@ class PageChip extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: Font.small,
-              color: path == null ? palette.faint : palette.link,
-              decoration: path == null ? TextDecoration.lineThrough : null,
-              decorationColor: palette.faint,
-            ),
+            style: path == null
+                ? TextStyle(
+                    fontSize: Font.small,
+                    color: palette.faint,
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: palette.faint,
+                  )
+                : palette.linkWords(Font.small),
           ),
         ),
       ],
     );
     final shape = BoxDecoration(
       color: palette.codeFill,
-      borderRadius: BorderRadius.circular(Space.radiusSm),
+      borderRadius: BorderRadius.circular(Space.radius),
     );
     if (path == null) {
       return Semantics(

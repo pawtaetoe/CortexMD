@@ -1,4 +1,5 @@
 // Tooltips and text fields take the app's own look from the theme, in light and dark.
+import 'package:cortexmd/src/ui/kit/field_border.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/material.dart';
@@ -29,26 +30,47 @@ void main() {
         expect(tip.triggerMode, TooltipTriggerMode.longPress);
       });
 
-      testWidgets('a field has a hairline outline that turns to the focus colour', (tester) async {
+      testWidgets('a field has an outline, and a focus ring outside it', (tester) async {
         tester.platformDispatcher.platformBrightnessTestValue = brightness;
         addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
         await pumpShell(tester);
 
         final field = _theme(tester).inputDecorationTheme;
         final border = field.border! as WidgetStateInputBorder;
-        BorderSide side(Set<WidgetState> states) =>
-            (border.resolve(states) as OutlineInputBorder).borderSide;
+        FieldBorder of(Set<WidgetState> states) => border.resolve(states) as FieldBorder;
+        BorderSide side(Set<WidgetState> states) => of(states).borderSide;
 
-        expect(side({}).color, palette.fieldLine);
+        expect(side({}).color, palette.outline);
         expect(side({}).width, 1);
-        expect(side({WidgetState.focused}).color, palette.focus);
-        expect(side({WidgetState.focused}).width, 1.5);
+        expect(of({}).ring, isNull);
+        expect(side({WidgetState.focused}).color, palette.outline);
+        expect(of({WidgetState.focused}).ring, palette.focus);
         expect(side({WidgetState.error}).color, palette.error);
+        expect(side({WidgetState.error}).width, 2);
+        expect(of({WidgetState.error, WidgetState.focused}).ring, palette.focus);
         expect(field.hintStyle!.color, palette.faint);
         expect(field.isDense, isTrue);
       });
     });
   }
+
+  // The ring takes the outer 2 px, then a 2 px gap, then the field's own edge.
+  test('the focus ring leaves a gap round the field edge', () {
+    final rect = const Offset(0, 0) & const Size(100, 40);
+    expect(
+      (Canvas canvas) => fieldBorder(Palette.light, focused: true).paint(canvas, rect),
+      paints
+        ..drrect(
+          color: Palette.light.focus,
+          outer: RRect.fromRectAndRadius(rect, const Radius.circular(Space.radius)),
+        )
+        // A 1 px edge strokes down its middle, so 4.5 px in.
+        ..rrect(
+          color: Palette.light.outline,
+          rrect: RRect.fromRectAndRadius(rect.deflate(4.5), const Radius.circular(5.5)),
+        ),
+    );
+  });
 
   testWidgets('a field with no border of its own is drawn with the outline', (tester) async {
     await pumpShell(tester);

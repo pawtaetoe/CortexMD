@@ -178,7 +178,10 @@ void main() {
       );
       await tester.pump(_settle);
       await _shoot(boundary, '$out/capture-$name.png', ratio: ratio);
+      // Typed words ask before they go.
       await tester.tap(find.text('Cancel'));
+      await tester.pump(_settle);
+      await tester.tap(find.text('Discard'));
       await tester.pump(_settle);
     }
     debugDefaultTargetPlatformOverride = null;

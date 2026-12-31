@@ -32,12 +32,14 @@ import '../../state/page_store.dart';
 import '../../state/property_schema.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
 import 'conflict_compare.dart';
 import 'conflict_notices.dart';
+import 'hands_line.dart';
 import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
@@ -160,6 +162,7 @@ class _PageBodyState extends State<PageBody> {
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
+  late final Hands _hands;
   // The properties the page's parent gives its sub-pages; none at the top level.
   PropertySchema? _schema;
   StreamSubscription<List<String>>? _schemaChanges;
@@ -191,6 +194,9 @@ class _PageBodyState extends State<PageBody> {
       editor: _editor,
       onSaved: widget.pages.saved,
     );
+    // The sidebar counts the page's open agent threads again.
+    final pages = widget.pages;
+    _saver.review.addListener(() => pages.onReviewWritten?.call());
     final kept = widget.pages.unsaved.take(doc.path);
     if (kept != null) _saver.resume(kept);
     _review = PageReview(
@@ -199,6 +205,7 @@ class _PageBodyState extends State<PageBody> {
       rights: rights,
       review: _saver.review,
       write: _saver.exclusive,
+      shared: othersReach(doc.path, backend.sharedMarks()),
     );
     final editable = _editor.editable;
     final files = editable
@@ -207,6 +214,7 @@ class _PageBodyState extends State<PageBody> {
     _files = files;
     _editor
       ..onEdited = _saver.schedule
+      ..onComposed = _saver.landHeld
       ..review = _review
       ..pasteFile = files?.paste
       ..insertContent = files?.inserted
@@ -240,6 +248,7 @@ class _PageBodyState extends State<PageBody> {
       notices: widget.notices,
       vaultChanges: widget.vaultChanges,
     );
+    _hands = Hands(backend, doc.path);
     _view = EditorView(
       editor: _editor,
       files: _files,
@@ -265,6 +274,7 @@ class _PageBodyState extends State<PageBody> {
           editable: editable,
           hovered: _hovered,
         ),
+        hands: _hands,
         // Shown as they are where the page can't be edited.
         properties: IgnorePointer(
           ignoring: !editable,
@@ -350,6 +360,7 @@ class _PageBodyState extends State<PageBody> {
       context,
       title: _title.value,
       notices: widget.notices,
+      name: signedInName(backend),
       compare: () async {
         copyRev = (await backend.readPage(copy)).note.rev;
         return backend.compareNotes(path, copy);
@@ -422,6 +433,7 @@ class _PageBodyState extends State<PageBody> {
     _review.dispose();
     _files?.dispose();
     _links.dispose();
+    _hands.dispose();
     _title.dispose();
     _hovered.dispose();
     super.dispose();

@@ -10,6 +10,7 @@ import '../../state/sidebar_state.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../github/link_repos.dart';
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -93,7 +94,7 @@ class SectionHeading extends StatelessWidget {
           turns: folded ? 0 : 0.25,
           duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
           curve: Motion.curve,
-          child: Icon(Icons.chevron_right, size: 14, color: palette.faint),
+          child: Icon(AppIcons.collapsed, size: 14, color: palette.faint),
         ),
       ),
     );
@@ -121,7 +122,7 @@ class SectionHeading extends StatelessWidget {
             onPressed: () => workspace.newPage(section.id),
             label: 'New page in $name',
             padding: const EdgeInsets.all(Space.xs),
-            child: Icon(Icons.add, size: 14, color: palette.muted),
+            child: Icon(AppIcons.newPage, size: 14, color: palette.muted),
           ),
         ),
       if (section.kind == SideKind.space) _SpaceMenuButton(workspace: workspace, section: section),
@@ -134,35 +135,45 @@ class SectionHeading extends StatelessWidget {
         margin: const EdgeInsets.only(top: Space.sm, bottom: Space.xs),
         decoration: BoxDecoration(
           color: over ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final synced = section.kind == SideKind.server;
+            final heading = Semantics(
+              header: true,
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: Font.small,
+                  fontWeight: FontWeight.w600,
+                  color: palette.muted,
+                ),
+              ),
+            );
             final title = [
               fold,
               Flexible(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: Font.small,
-                      fontWeight: FontWeight.w600,
-                      color: palette.muted,
-                    ),
-                  ),
-                ),
+                // The sync mark and its words drop under the name when they don't fit.
+                child: synced
+                    ? Wrap(
+                        spacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          heading,
+                          SyncMark(workspace: workspace),
+                        ],
+                      )
+                    : heading,
               ),
-              if (section.kind == SideKind.server) ...[
-                const SizedBox(width: 2),
-                SyncMark(workspace: workspace),
-              ],
             ];
             // The name and its marks take the room left, so the buttons sit at the right edge.
-            if (_fitsOneLine(context, constraints.maxWidth, marked: marks.isNotEmpty)) {
+            // The sync mark's words count as marks, shown or not, so the buttons never move.
+            final marked = synced || marks.isNotEmpty;
+            if (_fitsOneLine(context, constraints.maxWidth, marked: marked)) {
               return Row(
                 children: [
                   Expanded(child: Row(children: [...title, ...marks])),
@@ -245,7 +256,7 @@ class PagesHeading extends StatelessWidget {
         padding: const EdgeInsets.only(left: Space.sm),
         decoration: BoxDecoration(
           color: over ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: over ? palette.focus : palette.focus.withAlpha(0)),
         ),
         child: Row(
@@ -297,7 +308,7 @@ class CollapseAllButton extends StatelessWidget {
                     ? 'Collapse all pages'
                     : 'Collapse all pages in ${section.name}',
                 padding: const EdgeInsets.all(Space.xs),
-                child: Icon(Icons.unfold_less, size: 14, color: palette.muted),
+                child: Icon(AppIcons.collapse, size: 14, color: palette.muted),
               ),
             )
           : const SizedBox.shrink(),
@@ -324,7 +335,7 @@ class _SpaceMenuButton extends StatelessWidget {
           onPressed: () => showMenuFrom(context, spaceMenu(context, workspace, space)),
           label: '${section.name} menu',
           padding: const EdgeInsets.all(Space.xs),
-          child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
+          child: Icon(AppIcons.more, size: 14, color: palette.muted),
         );
       },
     );
@@ -345,7 +356,7 @@ class LocalMenuButton extends StatelessWidget {
       onPressed: () => showMenuFrom(context, linkMenuEntries(context, workspace, localSection)),
       label: '${section.name} menu',
       padding: const EdgeInsets.all(Space.xs),
-      child: Icon(Icons.more_horiz, size: 14, color: palette.muted),
+      child: Icon(AppIcons.more, size: 14, color: palette.muted),
     );
   }
 }
@@ -362,7 +373,7 @@ class _Badge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(
         color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: palette.border),
       ),
       child: Text(

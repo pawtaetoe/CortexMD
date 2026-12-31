@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_icons.dart';
 import 'motion.dart';
 import 'popup.dart';
 import 'pressable.dart';
@@ -96,7 +97,11 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
     final chosen = _chosen;
     final shown = chosen?.label ?? widget.placeholder ?? widget.label;
     final quiet = widget.quiet;
-    final colour = quiet ? palette.faint : (chosen == null ? palette.muted : palette.text);
+    // With nothing to pick it is off: faint with no fill.
+    final enabled = widget.options.isNotEmpty;
+    final colour = quiet || !enabled
+        ? palette.faint
+        : (chosen == null ? palette.muted : palette.text);
     final size = quiet ? Font.small : Font.uiFor(context);
     // A field wraps, as names can differ only at their ends.
     final words = Text(
@@ -107,7 +112,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
     );
     final chevron = RotationTransition(
       turns: Tween<double>(begin: 0, end: 0.5).animate(_turn),
-      child: Icon(Icons.expand_more, size: quiet ? 14 : 16, color: colour),
+      child: Icon(AppIcons.dropdown, size: quiet ? 14 : 16, color: colour),
     );
     final lead = widget.icon ?? chosen?.icon;
     final content = Row(
@@ -123,9 +128,9 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
       ],
     );
     final trigger = Pressable(
-      onPressed: widget.options.isEmpty ? null : _show,
+      onPressed: enabled ? _show : null,
       label: chosen == null ? shown : '${widget.label}: $shown',
-      fill: quiet ? null : palette.raised,
+      fill: quiet || !enabled ? null : palette.raised,
       padding: quiet
           ? const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs)
           : EdgeInsets.symmetric(
@@ -148,8 +153,8 @@ class _AppSelectState<T> extends State<AppSelect<T>> with SingleTickerProviderSt
                 // Over the fill, which would hide it.
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
-                  border: Border.all(color: palette.fieldLine),
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  border: Border.all(color: enabled ? palette.outline : palette.faint),
+                  borderRadius: BorderRadius.circular(Space.radius),
                 ),
                 child: trigger,
               ),

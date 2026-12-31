@@ -2,6 +2,7 @@
 // Restore, New pull request and its banner, the pull request's tabs, Edit, Close or Reopen and
 // the Merge box. Offline their buttons are off with the reason, while comments still queue; a
 // 403 names the permission to add.
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_live.dart';
@@ -1139,7 +1140,7 @@ void main() {
       // Closing and reopening the pull request reads it again.
       fake.github.liveOffline = false;
       await tester.tap(
-        find.descendant(of: find.byType(PullDetailPane), matching: find.byIcon(Icons.close)),
+        find.descendant(of: find.byType(PullDetailPane), matching: find.byIcon(AppIcons.close)),
       );
       await tester.pumpAndSettle();
       await tester.tap(_in(PullsView, _week));

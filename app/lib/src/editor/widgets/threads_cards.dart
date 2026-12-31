@@ -54,20 +54,24 @@ class _ThreadsState extends State<_Threads> {
             ),
           );
         }
-        return ListView(
-          padding: _scrollRoom(context),
-          children: [
-            for (final thread in threads)
-              Padding(
-                key: _keys.putIfAbsent(thread.id, GlobalKey.new),
-                padding: const EdgeInsets.only(bottom: Space.md),
-                child: ThreadCard(
-                  review: widget.review,
-                  thread: thread,
-                  focused: thread.id == widget.focus,
+        // Every card is laid out, as one far down a lazy list couldn't be scrolled to.
+        return SingleChildScrollView(
+          padding: _scrollRoom,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final thread in threads)
+                Padding(
+                  key: _keys.putIfAbsent(thread.id, GlobalKey.new),
+                  padding: const EdgeInsets.only(bottom: Space.md),
+                  child: ThreadCard(
+                    review: widget.review,
+                    thread: thread,
+                    focused: thread.id == widget.focus,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );
@@ -108,9 +112,81 @@ class _ThreadCardState extends State<ThreadCard> {
     final palette = Palette.of(context);
     final thread = widget.thread;
     final change = thread.change;
-    final tint = change != null ? Hue.indigo500 : Hue.amber600;
+    final agent = thread.byAgent;
     final small = TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final passage = Text(
+      thread.title,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: agent
+          ? body
+                .copyWith(color: palette.muted, backgroundColor: palette.agentWash)
+                .merge(palette.agentUnderline)
+          : body.copyWith(color: palette.muted),
+    );
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The passage, marked as on the page.
+        if (agent)
+          passage
+        else
+          Container(
+            padding: const EdgeInsets.only(left: Space.sm),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: palette.text, width: 3)),
+            ),
+            child: passage,
+          ),
+        if (change != null) ...[
+          const SizedBox(height: Space.sm),
+          Text('Suggests', style: small),
+          const SizedBox(height: 2),
+          _ChangeWords(change: change, style: body),
+        ],
+        ThreadComments(review: _review, thread: thread, railed: agent),
+        const SizedBox(height: Space.md),
+        ReplyField(controller: _reply, hint: 'Reply', onSubmitted: _send),
+        const SizedBox(height: Space.sm),
+        ValueListenableBuilder<bool>(
+          valueListenable: _review.busy,
+          builder: (context, busy, _) => ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _reply,
+            builder: (context, reply, _) => Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              alignment: WrapAlignment.end,
+              children: [
+                if (change != null)
+                  LabelButton(
+                    'Accept change',
+                    tone: ButtonTone.primary,
+                    busy: busy,
+                    onPressed: () => _review.accept(thread.id),
+                  ),
+                LabelButton(
+                  change == null ? 'Resolve' : 'Dismiss',
+                  busy: busy,
+                  onPressed: () => _review.resolve(thread.id),
+                ),
+                // One filled button a card: a change's is Accept.
+                if (reply.text.trim().isNotEmpty)
+                  LabelButton(
+                    'Reply',
+                    tone: change == null ? ButtonTone.primary : ButtonTone.quiet,
+                    busy: busy,
+                    onPressed: _send,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+    // An agent's words are never boxed: such a card has a rule under it instead.
+    final boxed = !agent && !thread.comments.any((comment) => comment.byAgent);
+    final focus = BorderSide(color: widget.focused ? palette.text : Colors.transparent, width: 2);
     return MouseRegion(
       onEnter: (_) => _review.hovered.value = thread.id,
       onExit: (_) {
@@ -118,78 +194,82 @@ class _ThreadCardState extends State<ThreadCard> {
       },
       child: AnimatedContainer(
         duration: Motion.colourFor(context),
-        padding: const EdgeInsets.all(Space.md),
-        decoration: BoxDecoration(
-          color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(
-            color: widget.focused ? tint.withAlpha(0xAA) : palette.border,
-            width: widget.focused ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: boxed
+            ? const EdgeInsets.all(Space.md)
+            : const EdgeInsets.only(right: Space.md, bottom: Space.md),
+        decoration: boxed
+            ? BoxDecoration(
+                color: palette.raised,
+                borderRadius: BorderRadius.circular(Space.radius),
+                border: Border.all(
+                  color: widget.focused ? palette.text.withAlpha(0xAA) : palette.border,
+                  width: widget.focused ? 1.5 : 1,
+                ),
+              )
+            : BoxDecoration(
+                border: Border(
+                  right: focus,
+                  bottom: BorderSide(color: palette.border),
+                ),
+              ),
+        child: agent ? _Railed(label: _review.agentName, child: content) : content,
+      ),
+    );
+  }
+}
+
+// A card's words are plain text but for backticked code, which is boxed as on the page.
+List<InlineRun> _codeRuns(String text) {
+  final runs = <InlineRun>[];
+  var at = 0;
+  for (final match in RegExp(r'`([^`\n]+)`').allMatches(text)) {
+    if (match.start > at) runs.add(InlineRun(text.substring(at, match.start), const []));
+    runs.add(InlineRun(match[1]!, const [Mark.code]));
+    at = match.end;
+  }
+  if (at < text.length) runs.add(InlineRun(text.substring(at), const []));
+  return runs;
+}
+
+// `runs` as spans, in the text's own style; code is Mono, its chip drawn by InlineEdges.
+List<TextSpan> _codeSpans(List<InlineRun> runs, [TextStyle? style]) => [
+  for (final run in runs)
+    TextSpan(
+      text: run.text,
+      style: run.marks.isEmpty
+          ? style
+          : (style ?? const TextStyle()).copyWith(
+              fontFamily: Font.mono,
+              fontFamilyFallback: Font.monoFallback,
+            ),
+    ),
+];
+
+// A suggestion: the old words struck, the new in the agent's hand.
+class _ChangeWords extends StatelessWidget {
+  const _ChangeWords({required this.change, required this.style});
+
+  final ProposedChange change;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final old = _codeRuns(change.old);
+    final new_ = _codeRuns(change.new_);
+    const gap = InlineRun(' ', []);
+    return InlineEdges(
+      runs: () => [...old, gap, ...new_],
+      child: Text.rich(
+        TextSpan(
+          style: style,
           children: [
-            // The passage, with the tint its mark has on the page.
-            Container(
-              padding: const EdgeInsets.only(left: Space.sm),
-              decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: tint, width: 3)),
-              ),
-              child: Text(
-                thread.title,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: body.copyWith(color: palette.muted),
-              ),
+            ..._codeSpans(
+              old,
+              TextStyle(color: palette.muted, decoration: TextDecoration.lineThrough),
             ),
-            if (change != null) ...[
-              const SizedBox(height: Space.sm),
-              Text('Suggests', style: small),
-              const SizedBox(height: 2),
-              Text.rich(
-                TextSpan(
-                  style: body,
-                  children: [
-                    TextSpan(
-                      text: change.old,
-                      style: TextStyle(
-                        color: palette.error,
-                        decoration: TextDecoration.lineThrough,
-                      ),
-                    ),
-                    const TextSpan(text: '  →  '),
-                    TextSpan(
-                      text: change.new_,
-                      style: TextStyle(color: palette.ok),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            ThreadComments(review: _review, thread: thread),
-            const SizedBox(height: Space.md),
-            ReplyField(controller: _reply, hint: 'Reply', onSubmitted: _send),
-            const SizedBox(height: Space.sm),
-            ValueListenableBuilder<bool>(
-              valueListenable: _review.busy,
-              builder: (context, busy, _) => ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _reply,
-                builder: (context, reply, _) => Wrap(
-                  spacing: Space.sm,
-                  runSpacing: Space.sm,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    if (change != null)
-                      LabelButton('Accept', busy: busy, onPressed: () => _review.accept(thread.id)),
-                    LabelButton('Resolve', busy: busy, onPressed: () => _review.resolve(thread.id)),
-                    // Only a reply with text gets the filled button.
-                    if (reply.text.trim().isNotEmpty)
-                      LabelButton('Reply', tone: ButtonTone.primary, busy: busy, onPressed: _send),
-                  ],
-                ),
-              ),
-            ),
+            TextSpan(text: gap.text),
+            ..._codeSpans(new_, palette.agentWords().merge(palette.agentUnderline)),
           ],
         ),
       ),
@@ -197,12 +277,39 @@ class _ThreadCardState extends State<ThreadCard> {
   }
 }
 
+// The agent's dashed rail beside what it wrote.
+class _Railed extends StatelessWidget {
+  const _Railed({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final em = handEm(context);
+    return CustomPaint(
+      painter: AgentRailPainter(Palette.of(context), em: em, label: label),
+      child: Padding(
+        padding: EdgeInsets.only(left: AgentRailPainter.widthFor(em) + Space.sm),
+        child: child,
+      ),
+    );
+  }
+}
+
 // A thread's comments by writer, each over its text; the user's own offer Delete.
 class ThreadComments extends StatelessWidget {
-  const ThreadComments({super.key, required this.review, required this.thread});
+  const ThreadComments({
+    super.key,
+    required this.review,
+    required this.thread,
+    this.railed = false,
+  });
 
   final PageReview review;
   final ReviewThread thread;
+  // The card's rail already runs beside the agent's comments.
+  final bool railed;
 
   Future<void> _delete(BuildContext context, ThreadComment comment) async {
     final last = thread.comments.length == 1;
@@ -219,40 +326,71 @@ class ThreadComments extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final small = TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted);
-    final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final comment in thread.comments) ...[
           const SizedBox(height: Space.sm),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  comment.writer,
-                  style: small.copyWith(fontWeight: FontWeight.w600, color: palette.text),
-                ),
-              ),
-              ValueListenableBuilder<String?>(
-                valueListenable: review.me,
-                builder: (context, me, _) => me != null && me == comment.writer
-                    ? Pressable(
-                        label: 'Delete your comment',
-                        onPressed: () => _delete(context, comment),
-                        padding: const EdgeInsets.all(Space.xxs),
-                        radius: Space.xs,
-                        child: Icon(Icons.delete_outline, size: 16, color: palette.muted),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          SelectableText(comment.text, style: body),
+          if (comment.byAgent && !railed)
+            _Railed(label: review.agentName, child: _comment(context, comment))
+          else
+            _comment(context, comment),
         ],
+      ],
+    );
+  }
+
+  Widget _comment(BuildContext context, ThreadComment comment) {
+    final palette = Palette.of(context);
+    final agent = comment.byAgent;
+    final name = review.nameOf(comment);
+    final writer = agent
+        ? palette.agentWords(Font.small).copyWith(height: 1.4, fontWeight: FontWeight.w700)
+        : TextStyle(
+            fontSize: Font.small,
+            height: 1.4,
+            fontWeight: FontWeight.w600,
+            color: palette.text,
+          );
+    final body = agent
+        ? palette.agentWords(Font.ui).copyWith(height: 1.45)
+        : TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
+    final words = _codeRuns(comment.text);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            // The name beside it is what's read out.
+            ExcludeSemantics(
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: Font.small),
+                child: agent ? const AgentMark() : PersonMark(name: name),
+              ),
+            ),
+            const SizedBox(width: Space.xs),
+            Expanded(child: Text(name, style: writer)),
+            ValueListenableBuilder<String?>(
+              valueListenable: review.me,
+              builder: (context, me, _) => me != null && me == comment.writer
+                  ? Pressable(
+                      label: 'Delete your comment',
+                      onPressed: () => _delete(context, comment),
+                      padding: const EdgeInsets.all(Space.xxs),
+                      radius: Space.xs,
+                      child: Icon(AppIcons.delete, size: 16, color: palette.muted),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.xxs),
+        InlineEdges(
+          runs: () => words,
+          child: SelectableText.rich(TextSpan(children: _codeSpans(words)), style: body),
+        ),
       ],
     );
   }
@@ -275,10 +413,6 @@ class ReplyField extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
-    final edge = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: palette.fieldLine),
-    );
     return TypedText(
       controller: controller,
       builder: (onTyped) => TextField(
@@ -293,8 +427,6 @@ class ReplyField extends StatelessWidget {
           hintText: hint,
           hintStyle: body.copyWith(color: palette.faint),
           contentPadding: const EdgeInsets.all(Space.sm),
-          border: edge,
-          enabledBorder: edge,
         ),
         onSubmitted: (_) => onSubmitted(),
       ),

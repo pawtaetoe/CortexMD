@@ -104,9 +104,9 @@ class _AddLinesBarState extends State<AddLinesBar> {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: _dragging ? palette.selected : palette.codeFill,
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                     ),
-                    child: Icon(Icons.add, size: 14, color: palette.muted),
+                    child: Icon(AppIcons.add, size: 14, color: palette.muted),
                   ),
                 ),
               ),

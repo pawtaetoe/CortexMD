@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -149,7 +150,7 @@ class RepoFilter extends StatelessWidget {
                     style: words,
                   ),
                 ),
-                Icon(Icons.expand_more, size: 18, color: palette.muted),
+                Icon(AppIcons.dropdown, size: 18, color: palette.muted),
               ],
             ),
           ),
@@ -188,13 +189,14 @@ class EmptyNotice extends StatelessWidget {
     required this.words,
     required this.action,
     required this.onAction,
-    this.icon = Icons.adjust,
+    this.failed = false,
   });
 
   final String words;
   final String? action;
   final VoidCallback onAction;
-  final IconData icon;
+  // A failure: a Danger icon over the words, and a quiet way to try again.
+  final bool failed;
 
   @override
   Widget build(BuildContext context) {
@@ -205,8 +207,10 @@ class EmptyNotice extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 28, color: palette.faint),
-            const SizedBox(height: Space.md),
+            if (failed) ...[
+              Icon(AppIcons.error, size: 18, color: palette.error),
+              const SizedBox(height: Space.sm),
+            ],
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Semantics(
@@ -220,7 +224,11 @@ class EmptyNotice extends StatelessWidget {
             ),
             if (action != null) ...[
               const SizedBox(height: Space.lg),
-              LabelButton(action!, onPressed: onAction),
+              LabelButton(
+                action!,
+                tone: failed ? ButtonTone.quiet : ButtonTone.primary,
+                onPressed: onAction,
+              ),
             ],
           ],
         ),
@@ -237,7 +245,6 @@ class SectionListing<T> extends StatelessWidget {
     required this.list,
     required this.reading,
     required this.empty,
-    required this.emptyIcon,
     required this.row,
   });
 
@@ -247,7 +254,6 @@ class SectionListing<T> extends StatelessWidget {
   final String reading;
   // Why the list is empty, for the filters now.
   final String Function() empty;
-  final IconData emptyIcon;
   final Widget Function(BuildContext context, T item) row;
 
   @override
@@ -264,19 +270,17 @@ class SectionListing<T> extends StatelessWidget {
             ShownReading() => Skeleton(label: reading),
             ShownSetup(:final words, :final inSettings) => EmptyNotice(
               words: words,
-              icon: emptyIcon,
               action: inSettings ? 'Open Settings' : null,
               onAction: workspace.openSettings,
             ),
             ShownFailed(:final words) => EmptyNotice(
               words: words,
-              icon: emptyIcon,
+              failed: true,
               action: 'Try again',
               onAction: list.retry,
             ),
             ShownReady(:final items) when items.isEmpty => EmptyNotice(
               words: empty(),
-              icon: emptyIcon,
               action: null,
               onAction: () {},
             ),
@@ -446,7 +450,7 @@ class DetailShell extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: Space.lg),
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius + 2),
+        borderRadius: BorderRadius.circular(Space.radiusLg),
         border: Border.all(color: palette.border),
       ),
       child: Semantics(container: true, label: label, child: child),

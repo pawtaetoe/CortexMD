@@ -13,6 +13,7 @@ import 'package:cortexmd/src/editor/widgets/keyboard_bar.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/table_block.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/motion.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
@@ -381,7 +382,7 @@ void main() {
       expect(tips.every((tip) => tip.triggerMode == TooltipTriggerMode.longPress), isTrue);
 
       expect(find.text('Bold'), findsNothing);
-      await tester.longPress(find.byIcon(Icons.format_bold));
+      await tester.longPress(find.byIcon(AppIcons.bold));
       await tester.pumpAndSettle();
       expect(find.text('Bold'), findsOneWidget);
     });

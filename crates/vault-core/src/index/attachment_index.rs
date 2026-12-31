@@ -160,6 +160,7 @@ impl Worker {
             // Attachments are read-only to agents (docs/02 §3).
             write_policy: WritePolicy::HumanLocked,
             open_reviews: 0,
+            agent_threads: 0,
             body: body.unwrap_or_default(),
             links: Vec::new(),
             gh_refs: Vec::new(),

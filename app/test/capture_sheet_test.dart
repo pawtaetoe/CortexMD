@@ -128,11 +128,43 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('12 comments'));
     await tester.pumpAndSettle();
-    final list = find.descendant(of: find.byType(ThreadsPanel), matching: find.byType(ListView));
+    final list = find.descendant(
+      of: find.byType(ThreadsPanel),
+      matching: find.byType(SingleChildScrollView),
+    );
     await tester.fling(list, const Offset(0, -6000), 4000);
     await tester.pumpAndSettle();
     final last = find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == 'c12');
     expect(tester.getRect(last).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
+  });
+
+  testWidgets('at 200% text Capture covers none of the comments sheet', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final backend = FakeBackend()
+      ..reviews['Journal.md'] = 'review'
+      ..threads['review'] = [
+        for (var at = 1; at <= 3; at++)
+          ReviewThread(
+            id: 'c$at',
+            title: '“Line $at.”',
+            change: const ProposedChange(old: 'Line', new_: 'A line'),
+            comments: [ThreadComment(id: 'm$at', writer: 'Agent', text: 'Shorter?')],
+            onPage: true,
+          ),
+      ];
+    await pumpShell(tester, backend: backend, size: _phone);
+    shellWorkspace(tester).openPage('Journal.md', 'Journal');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3 comments'));
+    await tester.pumpAndSettle();
+    final list = find.descendant(
+      of: find.byType(ThreadsPanel),
+      matching: find.byType(SingleChildScrollView),
+    );
+    // Nothing the list can show, at any scroll, lies under the button.
+    expect(tester.getRect(list).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
+    expect(find.text('Accept change'), findsWidgets);
   });
 
   testWidgets('Capture steps aside while the keyboard is up', (tester) async {
@@ -283,13 +315,13 @@ void main() {
     expect(backend.captures, isEmpty);
   });
 
-  testWidgets('in a read-only vault Capture is faded, and a press says why', (tester) async {
+  testWidgets('in a read-only vault Capture is faint, and a press says why', (tester) async {
     await pumpShell(tester, size: _phone);
     shellWorkspace(tester).vaultReadOnly.value = true;
     await tester.pump();
     final fab = tester.widget<FloatingActionButton>(_captureItem);
     expect(fab.onPressed, isNotNull);
-    expect(fab.backgroundColor?.a, closeTo(Palette.disabledOpacity, 0.01));
+    expect((fab.backgroundColor, fab.foregroundColor), (Palette.light.raised, Palette.light.faint));
     expect(find.byTooltip(readOnlyVaultHint), findsOneWidget);
     expect(find.text(readOnlyVaultHint), findsNothing);
     await tester.tap(_captureItem);

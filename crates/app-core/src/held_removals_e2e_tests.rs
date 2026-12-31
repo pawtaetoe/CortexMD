@@ -2,9 +2,15 @@
 // vaults this test empties as a rebuilt server's are.
 
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use axum::extract::Request;
+use axum::http::Method;
+use axum::middleware::{Next, from_fn};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::App;
 use crate::events::{EventSink, HELD_REMOVALS, SPACE_REMOVED};
@@ -34,6 +40,17 @@ impl Window {
             .iter()
             .rfind(|(event, payload)| event == HELD_REMOVALS && payload["side"] == json!(side));
         last.map(|(_, payload)| payload.clone())
+    }
+
+    // How many pages waited on `side`, each time the window heard.
+    fn pages_asked(&self, side: &Side) -> Vec<u64> {
+        let heard = lock(&self.0);
+        let asked = heard
+            .iter()
+            .filter(|(event, payload)| event == HELD_REMOVALS && payload["side"] == json!(side));
+        asked
+            .map(|(_, payload)| payload["pages"].as_u64().unwrap())
+            .collect()
     }
 
     fn heard(&self, wanted: &str) -> bool {
@@ -160,8 +177,12 @@ fn a_lost_space_waits(keep: bool) {
         let (Launched { app, runtime }, window) = &launch(&shared);
         runtime.block_on(async {
             synced(&shared, app).await;
-            rebuild(&shared, &own_vault(&shared)).await;
-            drop_space(&shared).await;
+            {
+                // The app never sees the server half emptied.
+                let _paused = app.spaces.pause().await;
+                rebuild(&shared, &own_vault(&shared)).await;
+                drop_space(&shared).await;
+            }
             app.sync_now().await.unwrap();
             app.spaces.refresh().await.unwrap();
             let asked = json!({
@@ -205,7 +226,9 @@ fn a_space_lost_with_the_server_is_removed_only_once_answered() {
 
 // As `drop_space`, by restoring a backup from before the space was made: the marker made with it
 // is gone too. The user's own vault hasn't changed since the backup, so it shows nothing.
-async fn lose_space(shared: &Shared) {
+async fn lose_space(shared: &Shared, app: &App) {
+    // The app never sees the space gone with its marker still there.
+    let _paused = app.spaces.pause().await;
     drop_space(shared).await;
     let data = cortex_server::config::DataDir::new(shared.server.dir.path());
     let db = cortex_server::db::ServerDb::open(&data.server_db()).unwrap();
@@ -219,7 +242,7 @@ fn a_space_newer_than_the_backup_waits_though_the_users_own_pages_are_unchanged(
     let (Launched { app, runtime }, window) = &launch(&shared);
     runtime.block_on(async {
         synced(&shared, app).await;
-        lose_space(&shared).await;
+        lose_space(&shared, app).await;
         app.spaces.refresh().await.unwrap();
         assert_eq!(window.held(&team()).unwrap()["gone"], true);
 
@@ -249,7 +272,7 @@ fn removing_a_lost_space_keeps_the_edits_that_never_synced() {
         synced(&shared, app).await;
         put(&app.sides.get(&team()), "same.md", "as synced\n").await;
         sync_team(app).await;
-        lose_space(&shared).await;
+        lose_space(&shared, app).await;
         app.spaces.refresh().await.unwrap();
         assert_eq!(window.held(&team()).unwrap()["pages"], 2);
 
@@ -311,7 +334,7 @@ fn someone_else_signing_in_waits_while_a_lost_space_is_held() {
         let (Launched { app, runtime }, _) = &launch(&shared);
         runtime.block_on(async {
             synced(&shared, app).await;
-            lose_space(&shared).await;
+            lose_space(&shared, app).await;
             app.spaces.refresh().await.unwrap();
         });
     }
@@ -324,6 +347,63 @@ fn someone_else_signing_in_waits_while_a_lost_space_is_held() {
         let asked = shared.try_sign_in(app, BOB).await.unwrap();
         assert_eq!(asked.left_edits.map(|left| left.pages), Some(1));
     });
+}
+
+// The user answers while a round waits on the server, which had left the page already.
+fn answered_during_a_round(keep: bool) {
+    let holding = Arc::new(AtomicBool::new(false));
+    let (arrived, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let gate = (
+        Arc::clone(&holding),
+        Arc::clone(&arrived),
+        Arc::clone(&release),
+    );
+    let shared = Shared::with_routes(|router| {
+        router.layer(from_fn(move |request: Request, next: Next| {
+            let (holding, arrived, release) = gate.clone();
+            async move {
+                if request.method() == Method::PUT && holding.swap(false, Ordering::Relaxed) {
+                    arrived.notify_one();
+                    release.notified().await;
+                }
+                next.run(request).await
+            }
+        }))
+    });
+    let (Launched { app, runtime }, window) = &launch(&shared);
+    runtime.block_on(async {
+        synced(&shared, app).await;
+        rebuild(&shared, &own_vault(&shared)).await;
+        app.sync_now().await.unwrap();
+        assert_eq!(window.held(&Side::Server).unwrap()["pages"], 1);
+
+        // Sent after `diary.md` is left, as a round goes by path.
+        holding.store(true, Ordering::Relaxed);
+        put(&app.sides.server, "later.md", "later\n").await;
+        app.syncer.request();
+        let sending = tokio::time::timeout(Duration::from_secs(30), arrived.notified());
+        sending.await.expect("a round sends the page");
+        app.answer_removals(Side::Server, 1, keep).await.unwrap();
+        release.notify_one();
+        app.sync_now().await.unwrap();
+
+        let diary = keep.then_some("diary\n");
+        let here = text(&app.sides.server, "diary.md").await;
+        assert_eq!(here.as_deref(), diary);
+        let there = on_server(&shared, &own_vault(&shared), "diary.md").await;
+        assert_eq!(there.as_deref(), diary);
+        assert_eq!(window.pages_asked(&Side::Server), [1, 0]);
+    });
+}
+
+#[test]
+fn pages_kept_during_a_round_arent_asked_about_again() {
+    answered_during_a_round(true);
+}
+
+#[test]
+fn pages_removed_during_a_round_arent_asked_about_again() {
+    answered_during_a_round(false);
 }
 
 // Also once the server went back before, and all its spaces were there then.

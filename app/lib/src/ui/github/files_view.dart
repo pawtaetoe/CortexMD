@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/code_tree_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/app_progress.dart';
 import '../kit/motion.dart';
@@ -64,7 +65,7 @@ class _FilesViewState extends State<FilesView> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.arrow_back, size: 16, color: Palette.of(context).muted),
+                            Icon(AppIcons.back, size: 16, color: Palette.of(context).muted),
                             const SizedBox(width: Space.xs),
                             Text(
                               'Files',
@@ -162,10 +163,10 @@ class _TreeRow extends StatelessWidget {
     final path = row.entry.path;
     final openable = row.isFolder || row.entry.kind == 'file';
     final icon = switch (row.entry.kind) {
-      'dir' => row.open ? Icons.folder_open_outlined : Icons.folder_outlined,
-      'symlink' => Icons.link,
-      'submodule' => Icons.account_tree_outlined,
-      _ => Icons.description_outlined,
+      'dir' => row.open ? AppIcons.folderOpen : AppIcons.folder,
+      'symlink' => AppIcons.symlink,
+      'submodule' => AppIcons.submodule,
+      _ => AppIcons.repoFile,
     };
     return ValueSelector<String?, bool>(
       listenable: tree.selected,
@@ -184,7 +185,7 @@ class _TreeRow extends StatelessWidget {
             children: [
               if (row.isFolder)
                 Icon(
-                  row.open ? Icons.expand_more : Icons.chevron_right,
+                  row.open ? AppIcons.expanded : AppIcons.collapsed,
                   size: 16,
                   color: palette.muted,
                 )

@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../page/page_menu.dart';
 import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
@@ -17,6 +18,7 @@ import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
+import 'agent_count.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 
@@ -73,6 +75,7 @@ class PinnedSection extends StatelessWidget {
                       path: path,
                       title: title,
                       icon: sidebar.iconOf(path),
+                      agentThreads: sidebar.agentThreadsOf(path),
                       extent: extent,
                       place: at,
                       count: shown.length,
@@ -100,6 +103,7 @@ class PinnedRow extends StatelessWidget {
     required this.path,
     required this.title,
     required this.icon,
+    this.agentThreads = 0,
     required this.extent,
     required this.place,
     required this.count,
@@ -113,6 +117,7 @@ class PinnedRow extends StatelessWidget {
   final String path;
   final String title;
   final String? icon;
+  final int agentThreads;
   // The row's height, the same as a tree row's.
   final double extent;
   // Its place among the pins shown, how many show, and the pins shown next to it.
@@ -145,6 +150,7 @@ class PinnedRow extends StatelessWidget {
       builder: (context, open, _) => PinnedBody(
         title: title,
         icon: icon,
+        agentThreads: agentThreads,
         path: path,
         open: open,
         onPressed: () => onOpen(path, title, clickIntent()),
@@ -185,6 +191,7 @@ class PinnedBody extends StatelessWidget {
     super.key,
     required this.title,
     required this.icon,
+    this.agentThreads = 0,
     required this.path,
     required this.open,
     required this.onPressed,
@@ -193,6 +200,7 @@ class PinnedBody extends StatelessWidget {
 
   final String title;
   final String? icon;
+  final int agentThreads;
   final String path;
   final bool open;
   final VoidCallback onPressed;
@@ -213,25 +221,29 @@ class PinnedBody extends StatelessWidget {
             width: 20,
             child: icon != null
                 ? Text(icon!, style: const TextStyle(fontSize: 13))
-                : Icon(Icons.push_pin_outlined, size: 14, color: palette.faint),
+                : Icon(AppIcons.pinned, size: 14, color: palette.faint),
           ),
           const SizedBox(width: 4),
-          Flexible(
-            child: MorphSource(
-              path: path,
-              fontSize: Font.ui,
-              child: Text(
-                title.isEmpty ? 'Untitled' : title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.ui,
-                  color: palette.text,
-                  fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: MorphSource(
+                path: path,
+                fontSize: Font.ui,
+                child: Text(
+                  title.isEmpty ? 'Untitled' : title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.ui,
+                    color: palette.text,
+                    fontWeight: open ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
             ),
           ),
+          AgentCount(agentThreads),
         ],
       ),
     );

@@ -12,11 +12,14 @@ import '../../rust/api/spaces.dart';
 import '../../state/page_store.dart';
 import '../../state/workspace.dart';
 import '../compared_lines.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
+import '../kit/hands.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
+import '../page/hands_line.dart';
 
 // Lines drawn at first, and more at each ask, so a long page keeps the window quick and Restore
 // near.
@@ -31,12 +34,15 @@ class VersionRow extends StatefulWidget {
     required this.when,
     required this.restoring,
     required this.onRestore,
+    this.name,
   });
 
   final Workspace workspace;
   final String path;
   final PageVersion version;
   final String when;
+  // The signed-in account, for the person's mark.
+  final String? name;
   final bool restoring;
   // Answers whether it was restored; null while another version is.
   final Future<bool> Function()? onRestore;
@@ -108,7 +114,14 @@ class _VersionRowState extends State<VersionRow> with AutomaticKeepAliveClientMi
     super.build(context);
     final palette = Palette.of(context);
     final open = _changes != null;
+    // The hand that replaced this version, not the one that wrote it.
     final actor = widget.version.actor;
+    final (mark, who) = switch (actor) {
+      'human' => (PersonMark(name: widget.name ?? 'You', label: 'You'), 'you'),
+      'agent' => (const AgentMark(), 'your agent'),
+      _ => (null, otherHand(actor)),
+    };
+    final replaced = who == null ? 'replaced' : 'replaced by $who';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -119,14 +132,14 @@ class _VersionRowState extends State<VersionRow> with AutomaticKeepAliveClientMi
             child: Pressable(
               onPressed: _toggle,
               focusNode: _header,
-              label: '${widget.when}, replaced by $actor',
+              label: '${widget.when}, $replaced',
               child: ExcludeSemantics(
                 child: Row(
                   children: [
                     AnimatedRotation(
                       turns: open ? 0.25 : 0,
                       duration: Motion.colourFor(context),
-                      child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
+                      child: Icon(AppIcons.openRow, size: 16, color: palette.faint),
                     ),
                     const SizedBox(width: Space.xs),
                     Expanded(
@@ -137,10 +150,9 @@ class _VersionRowState extends State<VersionRow> with AutomaticKeepAliveClientMi
                             widget.when,
                             style: TextStyle(fontSize: Font.ui, color: palette.text),
                           ),
-                          Text(
-                            'Replaced by $actor',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          HandWords(
+                            mark: mark,
+                            words: 'R${replaced.substring(1)}',
                             style: TextStyle(fontSize: Font.small, color: palette.muted),
                           ),
                         ],

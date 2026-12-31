@@ -15,6 +15,7 @@ import '../../state/workspace.dart';
 import '../held_layer.dart';
 import '../history/history_sheet.dart';
 import '../join_sheet.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/app_icon_button.dart';
 import '../kit/motion.dart';
@@ -276,13 +277,13 @@ class _PagesBar extends StatelessWidget {
                   key: const ValueKey('back'),
                   label: 'Back',
                   onPressed: workspace.goBack,
-                  icon: Icons.arrow_back,
+                  icon: AppIcons.back,
                 )
               : AppIconButton(
                   key: const ValueKey('pages'),
                   label: 'Pages',
                   onPressed: onOpenList,
-                  icon: Icons.menu,
+                  icon: AppIcons.sidebarShow,
                 ),
         ),
       ),
@@ -310,13 +311,13 @@ class _PagesBar extends StatelessWidget {
         ),
       ),
       if (path != null) ...[
-        AppIconButton(label: 'History', onPressed: workspace.openHistory, icon: Icons.history),
+        AppIconButton(label: 'History', onPressed: workspace.openHistory, icon: AppIcons.history),
         if (canShare(path))
           Builder(
             builder: (button) => AppIconButton(
               label: 'Share',
               onPressed: () => showShareDialog(button, workspace, path),
-              icon: Icons.ios_share,
+              icon: AppIcons.share,
             ),
           ),
         Builder(
@@ -324,7 +325,7 @@ class _PagesBar extends StatelessWidget {
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
             label: 'Page menu',
             padding: const EdgeInsets.all(Space.md),
-            child: Icon(Icons.more_horiz, size: 20, color: palette.muted),
+            child: Icon(AppIcons.more, size: 20, color: palette.muted),
           ),
         ),
       ],

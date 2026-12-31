@@ -73,12 +73,12 @@ class _HeldListState extends State<HeldList> {
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _share),
           decoration: BoxDecoration(
             border: Border.all(color: palette.border),
-            borderRadius: BorderRadius.circular(Space.radiusSm),
+            borderRadius: BorderRadius.circular(Space.radius),
           ),
           foregroundDecoration: _focused
               ? BoxDecoration(
                   border: Border.all(color: palette.focus, width: 2),
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  borderRadius: BorderRadius.circular(Space.radius),
                 )
               : null,
           child: NotificationListener<ScrollMetricsNotification>(

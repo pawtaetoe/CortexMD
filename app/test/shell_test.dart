@@ -419,7 +419,7 @@ void main() {
   testWidgets('History lists versions and restores one', (tester) async {
     final backend = FakeBackend();
     backend.versions['Journal.md'] = [
-      const PageVersion(hash: 'abc', replacedAt: 1765180800, actor: 'you on Laptop'),
+      const PageVersion(hash: 'abc', replacedAt: 1765180800, actor: 'human'),
     ];
     await pumpShell(tester, backend: backend);
     await tester.tap(find.text('Journal'));
@@ -427,7 +427,7 @@ void main() {
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Replaced by you on Laptop'));
+    await tester.tap(find.text('Replaced by you'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Restore'));
     await tester.pumpAndSettle();
@@ -436,7 +436,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('Replaced by you on Laptop'), findsNothing);
+    expect(find.text('Replaced by you'), findsNothing);
   });
 
   // The sign-in step's field labelled `label`; Peers has an Email field too.

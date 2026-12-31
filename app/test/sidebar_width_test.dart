@@ -1,6 +1,7 @@
 // The sidebar on a tablet as the text grows: it leaves the page most of the window, and each
 // section's heading still shows its name, its badge and its buttons.
 import 'package:cortexmd/src/rust/api/spaces.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart' show Font;
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/section_heading.dart';
@@ -56,7 +57,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(of: heading, matching: find.byIcon(Icons.more_horiz)).hitTestable(),
+          find.descendant(of: heading, matching: find.byIcon(AppIcons.more)).hitTestable(),
           findsOneWidget,
         );
       }

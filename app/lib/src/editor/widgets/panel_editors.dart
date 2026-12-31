@@ -3,7 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/buttons.dart';
+import '../../ui/kit/kit_icon.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -200,31 +202,28 @@ class _PanelFieldState extends State<_PanelField> {
       skipTraversal: true,
       child: Padding(
         padding: const EdgeInsets.all(Space.xs),
-        child: TextField(
-          controller: widget.controller,
-          focusNode: _focus,
-          onChanged: widget.onChanged,
-          // In place of the field's own handling, which would drop the focus.
-          onEditingComplete: widget.onSubmitted,
-          style: TextStyle(
-            fontSize: Font.ui,
-            color: palette.text,
-            fontFamily: mono ? Font.mono : null,
-            fontFamilyFallback: mono ? Font.monoFallback : null,
-          ),
-          cursorColor: palette.text,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: widget.hint,
-            labelText: null,
-            semanticCounterText: widget.label,
-            hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-            contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
-            filled: true,
-            fillColor: palette.codeFill,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(Space.radiusSm),
-              borderSide: BorderSide.none,
+        // Named for screen readers, as the hint goes once there is text.
+        child: Semantics(
+          label: widget.label,
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            onChanged: widget.onChanged,
+            // In place of the field's own handling, which would drop the focus.
+            onEditingComplete: widget.onSubmitted,
+            style: TextStyle(
+              fontSize: Font.ui,
+              color: palette.text,
+              fontFamily: mono ? Font.mono : null,
+              fontFamilyFallback: mono ? Font.monoFallback : null,
+            ),
+            cursorColor: palette.text,
+            // The edge and focus ring are the theme's.
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: widget.hint,
+              hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
+              contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
             ),
           ),
         ),
@@ -288,7 +287,7 @@ class _CalloutEditorState extends State<CalloutEditor> {
               child: ExcludeSemantics(
                 child: Row(
                   children: [
-                    Icon(Icons.circle, size: 10, color: palette.callout(kind)),
+                    KitIcon(AppIcons.colourDot, size: 10, color: palette.callout(kind)),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(
@@ -296,7 +295,7 @@ class _CalloutEditorState extends State<CalloutEditor> {
                         style: TextStyle(fontSize: Font.ui, color: palette.text),
                       ),
                     ),
-                    if (kind == _kind) Icon(Icons.check, size: 15, color: palette.accent),
+                    if (kind == _kind) Icon(AppIcons.chosen, size: 15, color: palette.accent),
                   ],
                 ),
               ),

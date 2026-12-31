@@ -1,20 +1,9 @@
 // What can be read of a text on the screen, in the app's own font.
-import 'dart:io';
-
-import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Real letters: the test font's are far wider than any real one's.
-Future<void> loadInter() async {
-  final inter = FontLoader(Font.family);
-  for (final face in const ['Regular', 'Medium', 'SemiBold']) {
-    inter.addFont(File('fonts/Inter-$face.ttf').readAsBytes().then(ByteData.sublistView));
-  }
-  await inter.load();
-}
+export 'app_fonts.dart';
 
 // Found off the screen too.
 RenderParagraph paragraphOf(WidgetTester tester, Finder text) => tester.renderObject(

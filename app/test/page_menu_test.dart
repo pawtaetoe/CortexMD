@@ -140,7 +140,7 @@ void main() {
       const agent = [
         'Agent',
         'Agent access',
-        'Let an AI assistant read or edit this page',
+        'Let your agent read or edit this page',
         'Read only',
         'Request agent review…',
       ];

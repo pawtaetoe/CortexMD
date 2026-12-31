@@ -4,6 +4,7 @@
 // is laid out by RaTeX and opens its TeX for editing when clicked.
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/hands.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -11,6 +12,7 @@ import '../inline_menu.dart';
 import '../line_text_controller.dart';
 import '../model/inline.dart';
 import '../review.dart';
+import 'inline_edges.dart';
 import 'math_view.dart';
 
 // The editor a row belongs to, for chips inside its text to act on.
@@ -26,12 +28,14 @@ class EditorScope extends InheritedWidget {
   bool updateShouldNotify(EditorScope old) => !identical(old.editor, editor);
 }
 
-// A thread's passage: amber for comments, indigo for a proposed change, deeper while the
-// pointer is over it or its card.
-Color threadTint(PageReview? review, String? id) {
+// A thread's passage: the agent's wash for its threads, selected fill for a person's,
+// deeper while the pointer is over it or its card.
+Color threadTint(Palette palette, PageReview? review, String? id) {
   final hovered = id != null && review?.hovered.value == id;
-  final hue = id != null && (review?.suggests(id) ?? false) ? Hue.indigo500 : Hue.amber600;
-  return hue.withAlpha(hovered ? 0x66 : 0x2E);
+  final agent = id != null && (review?.byAgent(id) ?? false);
+  final fill = agent ? palette.agentWash : palette.selected;
+  if (!hovered) return fill;
+  return Color.alphaBlend((agent ? palette.agent : palette.text).withAlpha(0x2E), fill);
 }
 
 class NoteInlineLook implements InlineLook {
@@ -42,25 +46,60 @@ class NoteInlineLook implements InlineLook {
     final palette = Palette.of(context);
     bool has(String type) => marks.any((mark) => mark.type == type);
     final linked = has('link');
+    final reviewed = has('reviewHighlight');
+    final review = reviewed ? EditorScope.maybeOf(context)?.review : null;
+    final thread = reviewed ? threadOf(marks) : null;
+    final agent = thread != null && (review?.byAgent(thread) ?? false);
+    // A style holds one kind of line: beside a solid one, InlineEdges draws the agent's dots.
+    final ownLine = agent && hasOwnLine(marks);
     final decorations = [
       if (has('strike')) TextDecoration.lineThrough,
-      if (has('underline') || linked) TextDecoration.underline,
+      if (has('underline') || linked || (reviewed && !ownLine)) TextDecoration.underline,
     ];
     final code = has('code');
-    return TextStyle(
+    final style = TextStyle(
       fontWeight: has('bold') ? FontWeight.w600 : null,
       fontStyle: has('italic') ? FontStyle.italic : null,
       decoration: decorations.isEmpty ? null : TextDecoration.combine(decorations),
-      decorationColor: linked ? palette.linkLine : null,
-      color: linked ? palette.link : null,
+      decorationColor: reviewed && !ownLine
+          ? palette.text
+          : linked
+          ? palette.linkLine
+          : null,
+      // Code in an agent's range is still boxed, and its words are the agent's colour.
+      color: code && agent
+          ? palette.agent
+          : linked
+          ? palette.link
+          : null,
       fontFamily: code ? Font.mono : null,
       fontFamilyFallback: code ? Font.monoFallback : null,
-      backgroundColor: code
-          ? palette.codeFill
-          : has('reviewHighlight')
-          ? threadTint(EditorScope.maybeOf(context)?.review, threadOf(marks))
-          : null,
+      // Code has no fill here: InlineEdges draws its chip, under the text's selection.
+      backgroundColor: reviewed && !code ? threadTint(palette, review, thread) : null,
     );
+    return agent && !ownLine ? style.merge(palette.agentUnderline) : style;
+  }
+
+  @override
+  TextStyle Function(List<Mark> marks) lineStyles(BuildContext context, Inline line) {
+    final review = EditorScope.maybeOf(context)?.review;
+    final suggested = review?.suggestedIn(line) ?? const {};
+    if (suggested.isEmpty) return (marks) => markStyle(context, marks);
+    final palette = Palette.of(context);
+    return (marks) {
+      final style = markStyle(context, marks);
+      final thread = threadOf(marks);
+      if (!suggested.contains(thread)) return style;
+      return style.copyWith(
+        color: palette.muted,
+        decoration: TextDecoration.lineThrough,
+        decorationStyle: TextDecorationStyle.solid,
+        decorationColor: palette.muted,
+        decorationThickness: 1,
+        // The wash only while the pointer is over it or its card.
+        backgroundColor: review!.hovered.value == thread ? palette.agentWash : Palette.clear,
+      );
+    };
   }
 
   // A wavy line in the error colour, as every desktop's spell checker draws it.
@@ -142,6 +181,9 @@ class _PageLinkChip extends StatelessWidget {
               style: style.copyWith(
                 color: palette.link,
                 decoration: TextDecoration.underline,
+                // Solid in an agent's range too, whose dots InlineEdges draws below.
+                decorationStyle: TextDecorationStyle.solid,
+                decorationThickness: 1,
                 decorationColor: palette.linkLine,
               ),
             ),
@@ -178,15 +220,23 @@ class _MathChip extends StatelessWidget {
         color: style.color ?? palette.text,
       ),
       // The line scales what it holds by the page's text size already.
-      _ => MediaQuery.withNoTextScaling(
-        child: Text(
-          latex,
-          style: style.copyWith(
-            fontFamily: Font.mono,
-            fontFamilyFallback: Font.monoFallback,
-            fontSize: size * 0.9,
-            color: result == null ? null : palette.error,
-            backgroundColor: palette.codeFill,
+      // TeX source is code: the same chip, its edge drawn over so nothing moves.
+      _ => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: palette.border),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
+        ),
+        child: MediaQuery.withNoTextScaling(
+          child: Text(
+            latex,
+            style: style.copyWith(
+              fontFamily: Font.mono,
+              fontFamilyFallback: Font.monoFallback,
+              fontSize: size * 0.9,
+              color: result == null ? null : palette.error,
+              backgroundColor: palette.codeFill,
+            ),
           ),
         ),
       ),

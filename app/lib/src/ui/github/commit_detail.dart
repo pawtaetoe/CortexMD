@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -38,7 +39,7 @@ class CommitDetailView extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.arrow_back, size: 16, color: palette.muted),
+                Icon(AppIcons.back, size: 16, color: palette.muted),
                 const SizedBox(width: Space.xs),
                 Text(
                   'Commits',

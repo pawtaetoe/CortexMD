@@ -8,11 +8,17 @@ import 'package:cortexmd/src/editor/model/selection.dart';
 import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/format_toolbar.dart';
 import 'package:cortexmd/src/editor/review.dart';
+import 'package:cortexmd/src/editor/model/inline.dart';
+import 'package:cortexmd/src/editor/widgets/inline_look.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
+import 'package:cortexmd/src/ui/kit/hands.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
@@ -91,9 +97,126 @@ void main() {
 
     expect(find.byType(ThreadCard), findsOneWidget);
     expect(find.text('“this passage”'), findsOneWidget);
-    expect(find.text('Agent'), findsOneWidget);
+    expect(find.text('Your agent'), findsOneWidget);
     expect(find.text('Shorter, perhaps?'), findsOneWidget);
     expect(find.text('Agreed.'), findsOneWidget);
+  });
+
+  testWidgets('on a page the user shares, the agent may be another’s', (tester) async {
+    final backend = _reviewed()..marks = [const SharedMark(path: editorPage, people: 1, links: 0)];
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    editor.review!.show();
+    await tester.pumpAndSettle();
+    expect(find.text('An agent'), findsOneWidget);
+    expect(find.text('Your agent'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Your agent')), findsNothing);
+  });
+
+  testWidgets('a phone’s comments open at the thread asked for, however far down', (tester) async {
+    final backend = _reviewed();
+    backend.threads['review'] = [
+      for (var at = 1; at <= 30; at++)
+        ReviewThread(
+          id: 'c$at',
+          title: '“passage $at”',
+          comments: [ThreadComment(id: 'm$at', writer: 'Ada', text: 'Comment $at')],
+          onPage: false,
+        ),
+    ];
+    await openPage(tester, _body, backend: backend);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    final editor = tester.widget<LineRow>(find.byType(LineRow).first).editor;
+
+    for (final id in ['c25', 'c3']) {
+      editor.review!.show(focus: id);
+      await tester.pumpAndSettle();
+      final card = find.byWidgetPredicate((widget) => widget is ThreadCard && widget.focused);
+      expect(tester.widget<ThreadCard>(card).thread.id, id);
+      final list = find.ancestor(of: card, matching: find.byType(Scrollable)).first;
+      final seen = tester.getRect(list);
+      expect(tester.getRect(card).top, greaterThanOrEqualTo(seen.top), reason: id);
+      expect(tester.getRect(card).bottom, lessThanOrEqualTo(seen.bottom), reason: id);
+    }
+  });
+
+  testWidgets('an agent’s thread and a person’s look and read differently', (tester) async {
+    const person = ReviewThread(
+      id: 'c2',
+      title: '“Last”',
+      comments: [ThreadComment(id: 'm3', writer: 'User', text: 'Why last?')],
+      onPage: true,
+    );
+    const suggestion = ReviewThread(
+      id: 'c1',
+      title: '“this passage”',
+      change: ProposedChange(old: 'this passage', new_: 'this part'),
+      comments: [ThreadComment(id: 'm1', writer: 'Agent', text: 'Shorter.')],
+      onPage: true,
+    );
+    final body = {
+      'type': 'doc',
+      'content': [
+        {
+          'type': 'paragraph',
+          'content': [_text('this passage', 'c1')],
+        },
+        {
+          'type': 'paragraph',
+          'content': [_text('Last', 'c2')],
+        },
+      ],
+    };
+    final backend = _reviewed()..threads['review'] = [suggestion, person];
+    final (editor, _) = await openPage(tester, body, backend: backend);
+
+    // In the page: the wash and dots for the agent, Selected and a solid line for a person.
+    final context = tester.element(find.byType(ThreadIcon).first);
+    final palette = Palette.of(context);
+    TextStyle range(String id) =>
+        const NoteInlineLook().markStyle(tester.element(find.byType(LineRow).first), [
+          Mark('reviewHighlight', {'commentId': id}),
+        ]);
+    expect(range('c1').decorationStyle, TextDecorationStyle.dotted);
+    expect(range('c1').backgroundColor, palette.agentWash);
+    expect(range('c2').decoration, TextDecoration.underline);
+    expect(range('c2').decorationStyle, isNull);
+    expect(range('c2').backgroundColor, palette.selected);
+
+    Finder inMargin(Type mark) =>
+        find.descendant(of: find.byType(ThreadIcon), matching: find.byType(mark));
+    expect(inMargin(AgentMark), findsOneWidget);
+    expect(inMargin(PersonMark), findsOneWidget);
+
+    editor.review!.show();
+    await tester.pumpAndSettle();
+    Finder inCard(String id, Finder matching) => find.descendant(
+      of: find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == id),
+      matching: matching,
+    );
+    expect(inCard('c1', find.text('Your agent')), findsOneWidget);
+    expect(inCard('c1', find.byType(AgentMark)), findsOneWidget);
+    expect(inCard('c1', find.text('Accept change')), findsOneWidget);
+    expect(inCard('c1', find.text('Dismiss')), findsOneWidget);
+    expect(inCard('c2', find.text('You')), findsOneWidget);
+    expect(inCard('c2', find.byType(PersonMark)), findsOneWidget);
+    expect(inCard('c2', find.byType(AgentMark)), findsNothing);
+    expect(inCard('c2', find.text('Resolve')), findsOneWidget);
+    Finder rail(String id) => inCard(
+      id,
+      find.byWidgetPredicate((each) => each is CustomPaint && each.painter is AgentRailPainter),
+    );
+    expect(rail('c1'), findsOneWidget);
+    expect(rail('c2'), findsNothing);
+    final words = tester.widget<SelectableText>(
+      inCard('c1', find.widgetWithText(SelectableText, 'Shorter.')),
+    );
+    expect(words.style!.fontFamily, Font.mono);
+    expect(words.style!.color, palette.agent);
+
+    await tester.tap(find.text('Accept change'));
+    await tester.pumpAndSettle();
+    expect(backend.threadOps, ['accept $editorPage c1']);
   });
 
   testWidgets('a reply and a resolve each go through app-core from the saved rev', (tester) async {
@@ -168,7 +291,7 @@ void main() {
 
     final close = find.descendant(
       of: find.byType(ThreadsPanel),
-      matching: find.byIcon(Icons.close),
+      matching: find.byIcon(AppIcons.close),
     );
     for (final leave in [find.text('Cancel'), close]) {
       await tester.tap(leave);
@@ -223,7 +346,8 @@ void main() {
   testWidgets('a line with a thread shows its icon in the margin, which opens it', (tester) async {
     await openPage(tester, _body, backend: _reviewed());
     expect(find.byType(ThreadIcon), findsOneWidget);
-    expect(find.bySemanticsLabel('Open comment on “this passage”'), findsOneWidget);
+    // The mark's hand is read out after the action.
+    expect(find.bySemanticsLabel('Open comment on “this passage”\nYour agent'), findsOneWidget);
 
     await tester.tap(find.byType(ThreadIcon));
     await tester.pumpAndSettle();
@@ -548,7 +672,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Couldn’t add the pasted image. The vault is read-only.'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.tap(find.byIcon(AppIcons.close).last);
       await tester.pumpAndSettle();
       expect(find.textContaining('Couldn’t add'), findsNothing);
     });

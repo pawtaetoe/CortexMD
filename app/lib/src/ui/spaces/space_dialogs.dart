@@ -9,6 +9,7 @@ import '../../rust/api/spaces.dart';
 import '../../state/share_state.dart';
 import '../../state/space_actions.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_progress.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';

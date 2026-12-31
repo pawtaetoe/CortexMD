@@ -22,8 +22,9 @@ Future<T?> showSheet<T>(BuildContext context, WidgetBuilder builder) {
         barrierLabel: localizations.scrimLabel,
         barrierOnTapHint: localizations.scrimOnTapHint(localizations.bottomSheetLabel),
         backgroundColor: Palette.of(context).raised,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(Space.radius + 8)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radiusLg)),
+          side: BorderSide(color: Palette.of(context).border),
         ),
         modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
         transitionAnimationController: reduced ? null : _SheetMotion(vsync: navigator),

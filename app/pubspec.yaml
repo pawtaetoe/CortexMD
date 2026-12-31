@@ -35,8 +35,29 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  # Inter 4.1 (SIL OFL, fonts/Inter-LICENSE.txt), the app's UI and note type (docs/03 §4).
+  # The fonts' licences, registered with the app (lib/src/ui/kit/font_licences.dart).
+  assets:
+    - fonts/AtkinsonHyperlegibleNext-OFL.txt
+    - fonts/AtkinsonHyperlegibleMono-OFL.txt
+    - fonts/Inter-LICENSE.txt
+    - fonts/TablerIcons-LICENSE.txt
+  # Atkinson Hyperlegible Next and Mono 2.001 (SIL OFL), the app's type (docs/design.md).
+  # Inter 4.1 (SIL OFL) draws what they lack, as Cyrillic and Greek.
   fonts:
+    - family: Atkinson Hyperlegible Next
+      fonts:
+        - asset: fonts/AtkinsonHyperlegibleNext-Regular.ttf
+        - asset: fonts/AtkinsonHyperlegibleNext-Italic.ttf
+          style: italic
+        - asset: fonts/AtkinsonHyperlegibleNext-SemiBold.ttf
+          weight: 600
+        - asset: fonts/AtkinsonHyperlegibleNext-Bold.ttf
+          weight: 700
+    - family: Atkinson Hyperlegible Mono
+      fonts:
+        - asset: fonts/AtkinsonHyperlegibleMono-Regular.ttf
+        - asset: fonts/AtkinsonHyperlegibleMono-Bold.ttf
+          weight: 700
     - family: Inter
       fonts:
         - asset: fonts/Inter-Regular.ttf
@@ -46,3 +67,7 @@ flutter:
           weight: 500
         - asset: fonts/Inter-SemiBold.ttf
           weight: 600
+    # Tabler Icons 3.28.1 outline (MIT), named only by lib/src/ui/kit/app_icons.dart.
+    - family: Tabler Icons
+      fonts:
+        - asset: fonts/TablerIcons.ttf

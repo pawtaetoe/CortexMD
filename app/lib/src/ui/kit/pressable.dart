@@ -23,10 +23,11 @@ class Pressable extends StatefulWidget {
     this.fill,
     this.hoverFill,
     this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
-    this.radius = Space.radiusSm,
+    this.radius = Space.radius,
     this.focusNode,
     this.onMiddleClick,
     this.growHit = true,
+    this.ringOutside = false,
   });
 
   final VoidCallback? onPressed;
@@ -44,6 +45,8 @@ class Pressable extends StatefulWidget {
   final VoidCallback? onMiddleClick;
   // Whether a small button takes the larger hit area; off for packed ones, like a month's chips.
   final bool growHit;
+  // Rings around the child, for one too small to hold the ring.
+  final bool ringOutside;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -92,7 +95,9 @@ class _PressableState extends State<Pressable> {
               minSize: widget.growHit ? minHit(context) : 0,
               // The ring shows at once; only the fill eases.
               child: CustomPaint(
-                foregroundPainter: _focused ? _FocusRing(palette, widget.radius) : null,
+                foregroundPainter: _focused
+                    ? _FocusRing(palette, widget.radius, outside: widget.ringOutside)
+                    : null,
                 child: AnimatedContainer(
                   duration: Motion.colour,
                   curve: Motion.curve,
@@ -112,24 +117,28 @@ class _PressableState extends State<Pressable> {
   }
 }
 
-// The focus ring, drawn over the button's edge with a line of the panel's colour inside it, so
-// it shows on a fill of any colour, the ring's own too.
+// The focus ring, drawn over the button's edge with a gap of the panel's colour inside it, so
+// it shows on a fill of any colour, the ring's own too. Drawn inside, no scroll view cuts it.
 class _FocusRing extends CustomPainter {
-  const _FocusRing(this.palette, this.radius);
+  const _FocusRing(this.palette, this.radius, {required this.outside});
 
   final Palette palette;
   final double radius;
+  final bool outside;
 
   static const _ring = 2.0;
-  static const _gap = 1.0;
+  static const _gap = 2.0;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final edge = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
+    final own = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(radius));
+    final edge = outside ? own.inflate(_ring + _gap) : own;
     final inner = edge.deflate(_ring);
-    canvas
-      ..drawDRRect(edge, inner, Paint()..color = palette.focus)
-      ..drawDRRect(inner, inner.deflate(_gap), Paint()..color = palette.raised);
+    canvas.drawDRRect(edge, inner, Paint()..color = palette.focus);
+    // Outside, the surface behind is the gap.
+    if (!outside) {
+      canvas.drawDRRect(inner, own.deflate(_ring + _gap), Paint()..color = palette.raised);
+    }
   }
 
   // Shows only; the button under it takes the press.
@@ -137,7 +146,8 @@ class _FocusRing extends CustomPainter {
   bool hitTest(Offset position) => false;
 
   @override
-  bool shouldRepaint(_FocusRing old) => old.palette != palette || old.radius != radius;
+  bool shouldRepaint(_FocusRing old) =>
+      old.palette != palette || old.radius != radius || old.outside != outside;
 }
 
 // Grows to at least `minSize` square when its child is smaller, keeping the child centred.

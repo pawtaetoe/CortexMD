@@ -7,6 +7,7 @@ import '../../state/calendar_list.dart';
 import '../../state/calendar_state.dart';
 import '../../state/notices.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/menu_button.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
@@ -207,7 +208,7 @@ class _NewEventState extends State<_NewEvent> with RunsBusy<_NewEvent> {
                           title,
                           () => _change(() => _into = key),
                           checked: key == _into,
-                          icon: Icons.circle,
+                          icon: AppIcons.colourDot,
                           iconColor: tone.bar,
                         ),
                     ],

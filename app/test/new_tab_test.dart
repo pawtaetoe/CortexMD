@@ -2,6 +2,7 @@
 // their icons and places, opened by click, keyboard or into a new tab.
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
@@ -53,10 +54,7 @@ void main() {
     await _visit(tester, [('Journal.md', 'Journal'), ('Reading list.md', 'Reading list')]);
     expect(find.descendant(of: find.byType(RecentList), matching: find.text('📓')), findsOneWidget);
     expect(
-      find.descendant(
-        of: find.byType(RecentList),
-        matching: find.byIcon(Icons.description_outlined),
-      ),
+      find.descendant(of: find.byType(RecentList), matching: find.byIcon(AppIcons.page)),
       findsOneWidget,
     );
   });

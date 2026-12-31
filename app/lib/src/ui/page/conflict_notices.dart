@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../editor/note_saver.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/tokens.dart';
 
@@ -69,8 +70,8 @@ class CopyOfNotice extends StatelessWidget {
   }
 }
 
-// A soft amber box with a warning mark, the words and their buttons; read out when it shows.
-// `quiet` makes it grey with an info mark, for news that isn't a warning; `below` goes under
+// A plain outlined box with a warning mark, the words and their buttons; read out when it shows.
+// `quiet` gives it a muted info mark, for news that isn't a warning; `below` goes under
 // the words, as a list of pages; `label` names it for screen readers.
 class NoticeBox extends StatelessWidget {
   const NoticeBox({
@@ -107,9 +108,8 @@ class NoticeBox extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(Space.md),
           decoration: BoxDecoration(
-            color: tint.withAlpha(quiet ? 16 : 24),
             borderRadius: BorderRadius.circular(Space.radius),
-            border: Border.all(color: tint.withAlpha(quiet ? 60 : 90)),
+            border: Border.all(color: palette.border),
           ),
           child: Wrap(
             spacing: Space.sm,
@@ -123,11 +123,7 @@ class NoticeBox extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: Space.xxs),
                     child: ExcludeSemantics(
-                      child: Icon(
-                        quiet ? Icons.info_outline : Icons.warning_amber_rounded,
-                        size: 16,
-                        color: tint,
-                      ),
+                      child: Icon(quiet ? AppIcons.info : AppIcons.warning, size: 16, color: tint),
                     ),
                   ),
                   const SizedBox(width: Space.sm),

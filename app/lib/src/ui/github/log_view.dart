@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
@@ -175,12 +176,7 @@ class _LogViewState extends State<LogView> {
     final log = _log;
     if (log == null) {
       return _failure != null
-          ? EmptyNotice(
-              words: _failure!,
-              action: 'Try again',
-              onAction: _load,
-              icon: Icons.receipt_long_outlined,
-            )
+          ? EmptyNotice(words: _failure!, action: 'Try again', onAction: _load, failed: true)
           : const Padding(
               padding: EdgeInsets.all(Space.md),
               child: Skeleton(label: 'Reading the log', rows: 8),
@@ -313,7 +309,7 @@ class _Heading extends StatelessWidget {
       child: ExcludeSemantics(
         child: Row(
           children: [
-            Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18, color: palette.muted),
+            Icon(open ? AppIcons.expanded : AppIcons.collapsed, size: 18, color: palette.muted),
             const SizedBox(width: Space.xs),
             if (step case final step?) ...[
               StepIcon(status: step.status, conclusion: step.conclusion),
@@ -331,7 +327,7 @@ class _Heading extends StatelessWidget {
                 ),
               ),
             ),
-            if (section.hasError) Icon(Icons.error_outline, size: 15, color: palette.error),
+            if (section.hasError) Icon(AppIcons.error, size: 15, color: palette.error),
           ],
         ),
       ),
@@ -348,12 +344,10 @@ class _Line extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tones = palette.tones;
     return Container(
-      // An error line has a tinted row, a bar and a mark: colour is never the only cue.
+      // An error line has a bar and a mark: colour is never the only cue.
       decoration: line.error
           ? BoxDecoration(
-              color: tones.red.fill,
               border: Border(left: BorderSide(color: palette.error, width: 3)),
             )
           : null,
@@ -364,7 +358,7 @@ class _Line extends StatelessWidget {
             Semantics(
               container: true,
               label: 'Error',
-              child: Icon(Icons.error_outline, size: 13, color: tones.red.ink),
+              child: Icon(AppIcons.error, size: 13, color: palette.error),
             ),
             const SizedBox(width: Space.xs),
           ],
@@ -374,7 +368,7 @@ class _Line extends StatelessWidget {
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.clip,
-              style: line.error ? style.copyWith(color: tones.red.ink) : style,
+              style: line.error ? style.copyWith(color: palette.error) : style,
             ),
           ),
         ],

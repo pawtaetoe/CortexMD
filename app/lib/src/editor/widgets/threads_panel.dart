@@ -1,21 +1,25 @@
 // The page's review threads in a sheet along the editor's right edge: each thread's
 // passage, its proposed change, its comments by writer (the user's own with Delete), and a
-// reply with Resolve (and Accept for a change); or a new thread on the selected passage. Closed, a quiet button at
+// reply with Resolve (Accept change and Dismiss for a change); or a new thread on the selected passage. Closed, a quiet button at
 // the top right opens it. It listens to the review alone, so opening it or hovering a card
 // rebuilds neither the page nor its rows.
 // The thread list, a card, its comments and the reply box are a part, in threads_cards.dart.
 import 'package:flutter/material.dart';
 
 import '../../rust/api/review.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/buttons.dart';
 import '../../ui/confirm.dart';
 import '../../ui/layout.dart';
+import '../../ui/kit/hands.dart';
 import '../../ui/kit/key_areas.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/popup.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
+import '../model/inline.dart';
 import '../review.dart';
+import 'inline_edges.dart';
 
 part 'threads_cards.dart';
 
@@ -24,9 +28,8 @@ const threadsWidth = 340.0;
 const _phoneTop = 44.0;
 const _top = Space.sm;
 
-// The room around what scrolls in the sheet; on a phone its end clears the Capture button.
-EdgeInsets _scrollRoom(BuildContext context) =>
-    EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, isPhone(context) ? viewBottomRoom : Space.xl);
+// The room around what scrolls in the sheet.
+const _scrollRoom = EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xl);
 
 class ThreadsLayer extends StatefulWidget {
   const ThreadsLayer({super.key, required this.review});
@@ -174,7 +177,7 @@ class _OpenButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.mode_comment_outlined, size: 16, color: palette.muted),
+              Icon(AppIcons.comments, size: 16, color: palette.muted),
               const SizedBox(width: 6),
               Text(
                 label,
@@ -206,7 +209,6 @@ class ThreadsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final view = this.view;
     return Semantics(
       container: true,
       label: 'Comments',
@@ -215,45 +217,54 @@ class ThreadsPanel extends StatelessWidget {
           color: palette.page,
           border: Border(left: BorderSide(color: palette.border)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        'Comments',
-                        style: TextStyle(
-                          fontSize: Font.ui,
-                          fontWeight: FontWeight.w600,
-                          color: palette.text,
-                        ),
-                      ),
+        // Rebuilt as the keyboard resizes the sheet.
+        child: LayoutBuilder(builder: (context, _) => _sheet(context, palette)),
+      ),
+    );
+  }
+
+  Widget _sheet(BuildContext context, Palette palette) {
+    final view = this.view;
+    // Capture floats over the sheet's foot on a phone, so what scrolls ends above it.
+    final capture = isPhone(context) && View.of(context).viewInsets.bottom == 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.sm),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Comments',
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      fontWeight: FontWeight.w600,
+                      color: palette.text,
                     ),
                   ),
-                  Pressable(
-                    label: 'Close comments',
-                    focusNode: closeFocus,
-                    onPressed: onClose,
-                    padding: const EdgeInsets.all(Space.xs),
-                    child: Icon(Icons.close, size: 18, color: palette.muted),
-                  ),
-                ],
+                ),
               ),
-            ),
-            _Note(review: review),
-            Expanded(
-              child: view is ThreadDraft
-                  ? _Draft(review: review, passage: view.passage)
-                  : _Threads(review: review, focus: view is ThreadsOpen ? view.focus : null),
-            ),
-          ],
+              Pressable(
+                label: 'Close comments',
+                focusNode: closeFocus,
+                onPressed: onClose,
+                padding: const EdgeInsets.all(Space.xs),
+                child: Icon(AppIcons.close, size: 18, color: palette.muted),
+              ),
+            ],
+          ),
         ),
-      ),
+        _Note(review: review),
+        Expanded(
+          child: view is ThreadDraft
+              ? _Draft(review: review, passage: view.passage)
+              : _Threads(review: review, focus: view is ThreadsOpen ? view.focus : null),
+        ),
+        if (capture) const SizedBox(height: captureRoom),
+      ],
     );
   }
 }
@@ -279,7 +290,7 @@ class _Note extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
-                  note.problem ? Icons.error_outline : Icons.check_circle_outline,
+                  note.problem ? AppIcons.error : AppIcons.success,
                   size: 16,
                   color: note.problem ? palette.error : palette.ok,
                 ),
@@ -349,17 +360,13 @@ class _DraftState extends State<_Draft> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final body = TextStyle(fontSize: Font.ui, height: 1.45, color: palette.text);
-    final edge = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: palette.fieldLine),
-    );
     return ListView(
-      padding: _scrollRoom(context),
+      padding: _scrollRoom,
       children: [
         Container(
           padding: const EdgeInsets.only(left: Space.sm),
-          decoration: const BoxDecoration(
-            border: Border(left: BorderSide(color: Hue.amber600, width: 3)),
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: palette.text, width: 3)),
           ),
           child: Text(
             '“${widget.passage}”',
@@ -380,8 +387,6 @@ class _DraftState extends State<_Draft> {
             hintText: 'Add a comment',
             hintStyle: body.copyWith(color: palette.faint),
             contentPadding: const EdgeInsets.all(Space.sm),
-            border: edge,
-            enabledBorder: edge,
           ),
         ),
         const SizedBox(height: Space.sm),

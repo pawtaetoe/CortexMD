@@ -76,7 +76,7 @@ class _AgentTokensSectionState extends State<AgentTokensSection>
     final made = _made;
     return SettingsSection(
       title: 'Agent tokens',
-      note: 'Tokens let AI agents read and write your Synced pages through the server.',
+      note: 'Tokens let agents read and write your Synced pages through the server.',
       children: [
         if (made != null) _MadeToken(made: made, onDone: () => setState(() => _made = null)),
         ...loadState(context),

@@ -7,7 +7,9 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/github_pulls.dart';
 import 'package:cortexmd/src/state/diff_rows.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/layout.dart' show touchTarget;
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
 import 'package:cortexmd/src/ui/github/diff_view.dart';
@@ -213,6 +215,12 @@ void main() {
       await mouse.moveTo(from + const Offset(0, 4));
       await mouse.moveTo(to);
       await tester.pump();
+      // The numbers being taken are filled with the selection's colour.
+      final gutter = find.ancestor(of: _number(2, '11'), matching: find.byType(Container));
+      expect(
+        tester.widgetList<Container>(gutter).map((box) => box.color),
+        contains(Palette.light.selected),
+      );
       await mouse.up();
       await tester.pumpAndSettle();
       expect(find.text('Comment on new lines 11 to 12'), findsOneWidget);
@@ -342,7 +350,7 @@ void main() {
       await _openFiles(tester);
       await comment(tester, _number(2, '11'), 'Never mind.', 'Add to review');
       await tester.tap(
-        find.descendant(of: find.byType(PendingCard), matching: find.byIcon(Icons.close)),
+        find.descendant(of: find.byType(PendingCard), matching: find.byIcon(AppIcons.remove)),
       );
       await tester.pumpAndSettle();
       expect(find.text('Discard this comment?'), findsOneWidget);

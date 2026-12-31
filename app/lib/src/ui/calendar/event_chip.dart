@@ -69,7 +69,11 @@ class EventChip extends StatelessWidget {
         var timeFits = timed;
         if (timed) {
           final time = TextPainter(
-            text: TextSpan(text: event.time, style: style),
+            // In the font it is drawn in.
+            text: TextSpan(
+              text: event.time,
+              style: DefaultTextStyle.of(context).style.merge(style),
+            ),
             textDirection: TextDirection.ltr,
             textScaler: scaler,
           )..layout();
@@ -113,7 +117,7 @@ class EventChip extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: tone.tint,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(Space.radiusMark),
         border: lifted ? Border.all(color: palette.focus) : null,
       ),
       child: Stack(

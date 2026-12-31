@@ -15,13 +15,15 @@ use crate::notes::calendar::{DatedTask, EventDates};
 use crate::notes::gh_ref::{IssueRef, RepoName};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{WritePolicy, is_template};
+use crate::notes::review::snippet_without_marks;
 use crate::notes::tasks::{Priority, Task};
 use crate::store::hash::RevHash;
 
 // Bump on any schema change: the index is rebuilt, never migrated (docs/05 §3).
 // 12: page embeds (`![[page]]`) became links, not attachments.
 // 13: more text next to backticks and in lists reads as links.
-const SCHEMA_VERSION: i64 = 13;
+// 14: notes count their open agent threads.
+const SCHEMA_VERSION: i64 = 14;
 // - `properties`: the frontmatter as a JSON object (`NoteFacts::properties`).
 // - `tasks.tags`: a task's lowercased tags joined by spaces, for its tag filter.
 const SCHEMA: &str = "
@@ -35,6 +37,7 @@ const SCHEMA: &str = "
         author TEXT,
         write_policy TEXT NOT NULL,
         open_reviews INTEGER NOT NULL,
+        agent_threads INTEGER NOT NULL,
         template INTEGER NOT NULL,
         rev_hash TEXT NOT NULL,
         mtime INTEGER NOT NULL,
@@ -112,12 +115,13 @@ pub struct FileStamp {
     pub size: i64,
 }
 
-// A note as lists show it: its title and page icon.
+// A note as lists show it: its title, page icon and open agent threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoteListing {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    pub agent_threads: usize,
 }
 
 // A note as a folder's Table and Kanban views show it (docs/03 §4 item 3), with its hash
@@ -264,8 +268,8 @@ impl IndexDb {
             delete_rows(&tx, id)?;
         }
         tx.execute(
-            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO notes (path, title, icon, type, status, author, write_policy, open_reviews, template, rev_hash, mtime, size, properties, page_id, agent_threads)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 path.as_str(),
                 facts.title,
@@ -281,6 +285,7 @@ impl IndexDb {
                 stamp.size,
                 facts.properties,
                 facts.page_id,
+                facts.agent_threads as i64,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -406,10 +411,14 @@ impl IndexDb {
                 .collect();
             let mut values: Vec<&dyn ToSql> = vec![&"", &limit, &note_type, &status, &under];
             values.extend(terms.iter().map(|term| term as &dyn ToSql));
+            // A cut end is marked `…`, as FTS5 does.
+            let from = format!("max(instr(c.body, ?6) - {LITERAL_SNIPPET_LEAD}, 1)");
             return self.hits(
                 &format!(
                     "SELECT {HIT_COLUMNS},
-                     substr(c.body, max(instr(c.body, ?6) - {LITERAL_SNIPPET_LEAD}, 1), {LITERAL_SNIPPET_CHARS})
+                     iif({from} > 1, '…', '')
+                     || substr(c.body, {from}, {LITERAL_SNIPPET_CHARS})
+                     || iif(length(c.body) >= {from} + {LITERAL_SNIPPET_CHARS}, '…', '')
                      FROM notes_cjk c JOIN notes n ON n.id = c.rowid
                      WHERE {HIT_FILTER}{each_found}
                      ORDER BY instr(n.title, ?6) = 0, n.title LIMIT ?2"
@@ -555,7 +564,7 @@ impl IndexDb {
     // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
-            "SELECT DISTINCT n.path, n.title, n.icon
+            "SELECT DISTINCT n.path, n.title, n.icon, n.agent_threads
              FROM notes src JOIN links l ON l.note_id = src.id
              JOIN notes n ON n.path = (l.dst_slug || '.md') COLLATE NOCASE
              WHERE src.path = ?1 AND NOT n.template ORDER BY n.path",
@@ -665,7 +674,8 @@ impl IndexDb {
     // Every indexed note, by path.
     pub fn notes(&self) -> Result<Vec<NoteListing>> {
         let mut statement = self.conn.prepare(
-            "SELECT path, title, icon FROM notes WHERE type IS NOT 'attachment' ORDER BY path",
+            "SELECT path, title, icon, agent_threads FROM notes
+             WHERE type IS NOT 'attachment' ORDER BY path",
         )?;
         let rows = statement.query_map([], listing)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -725,7 +735,8 @@ impl IndexDb {
         let note = self
             .conn
             .query_row(
-                "SELECT path, title, icon FROM notes WHERE path = ?1 AND type IS NOT 'attachment'",
+                "SELECT path, title, icon, agent_threads FROM notes
+                 WHERE path = ?1 AND type IS NOT 'attachment'",
                 [path],
                 listing,
             )
@@ -968,6 +979,7 @@ impl IndexDb {
         let mut statement = self.conn.prepare(sql)?;
         let rows = statement.query_map(params, |row| {
             let policy: String = row.get(4)?;
+            let snippet: String = row.get(7)?;
             Ok(SearchHit {
                 path: row.get(0)?,
                 title: row.get(1)?,
@@ -976,7 +988,7 @@ impl IndexDb {
                 write_policy: WritePolicy::parse(&policy).unwrap_or(WritePolicy::HumanLocked),
                 open_reviews: row.get::<_, i64>(5)? as usize,
                 rev_hash: RevHash::from_stored(row.get(6)?),
-                snippet: row.get(7)?,
+                snippet: snippet_without_marks(&snippet),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1035,12 +1047,13 @@ fn note_id(tx: &Transaction, path: &str) -> Result<Option<i64>> {
         .optional()?)
 }
 
-// A row of path, title and icon as a note listing.
+// A row of path, title, icon and agent threads as a note listing.
 fn listing(row: &Row) -> rusqlite::Result<NoteListing> {
     Ok(NoteListing {
         path: row.get(0)?,
         title: row.get(1)?,
         icon: row.get(2)?,
+        agent_threads: row.get::<_, i64>(3)? as usize,
     })
 }
 
@@ -1185,6 +1198,63 @@ mod tests {
         for query in ["#", "...", "🎉", "-> 🎉", "\"", "%", "_", "* ^ :"] {
             assert!(db.search(query, 10).unwrap().is_empty(), "{query:?}");
         }
+    }
+
+    // Words before and after the mark move where the snippet cuts, inside its tags too.
+    #[test]
+    fn a_snippet_shows_a_commented_passage_without_its_tags() {
+        let (_dir, mut db) = open();
+        for gap in 0..14 {
+            let words = "word ".repeat(gap);
+            index_note(
+                &mut db,
+                "a.md",
+                &format!(
+                    "Start {words}<mark data-c=\"c12\">passage</mark> {words}target !!! 目标在此 \
+                     {words}<mark data-c=\"c3\">passage</mark> {words}end\n"
+                ),
+            );
+            for query in ["target", "目标在此", "!!!"] {
+                let snippet = &db.search(query, 10).unwrap()[0].snippet;
+                assert!(snippet.contains(query), "{gap} {query} {snippet:?}");
+                for tag in ['<', '>', '"', '='] {
+                    assert!(!snippet.contains(tag), "{gap} {query} {snippet:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_snippet_keeps_a_quote_sign_and_a_last_angle_bracket() {
+        let (_dir, mut db) = open();
+        // Short bodies, so no search cuts them.
+        for (body, query) in [
+            ("> Quoted target line", "target"),
+            ("a target <m", "target"),
+            ("> 目标在此 !!! <m", "目标在此"),
+            ("> 目标在此 !!! <m", "!!!"),
+        ] {
+            index_note(&mut db, "a.md", body);
+            assert_eq!(db.search(query, 10).unwrap()[0].snippet, body, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_literal_snippet_marks_its_cut_ends() {
+        let (_dir, mut db) = open();
+        let body = format!("{}!!!{}", "a".repeat(50), "b".repeat(100));
+        index_note(&mut db, "a.md", &body);
+        // 40 chars lead the match, 100 are kept.
+        let kept = format!("…{}!!!{}…", "a".repeat(40), "b".repeat(57));
+        assert_eq!(db.search("!!!", 10).unwrap()[0].snippet, kept);
+    }
+
+    #[test]
+    fn a_snippet_keeps_other_markup() {
+        let (_dir, mut db) = open();
+        let body = "If a < b, <b>this</b> is 3 > 2";
+        index_note(&mut db, "a.md", body);
+        assert_eq!(db.search("this", 10).unwrap()[0].snippet, body);
     }
 
     #[test]

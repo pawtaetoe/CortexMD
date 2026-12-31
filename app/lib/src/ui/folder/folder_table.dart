@@ -17,6 +17,7 @@ import '../../rust/api/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_paths.dart';
 import '../../state/page_views.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_scroll.dart';
 import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
@@ -216,8 +217,8 @@ class _Header extends StatelessWidget {
       folder: fileNameOf(folder.path),
       notices: links.notices,
       before: [
-        MenuEntry('Sort ascending', () => sortBy(false), icon: Icons.arrow_upward),
-        MenuEntry('Sort descending', () => sortBy(true), icon: Icons.arrow_downward),
+        MenuEntry('Sort ascending', () => sortBy(false), icon: AppIcons.sortAscending),
+        MenuEntry('Sort descending', () => sortBy(true), icon: AppIcons.sortDescending),
       ],
     );
   }
@@ -262,7 +263,7 @@ class _Header extends StatelessWidget {
                       ),
                       if (sorted)
                         Icon(
-                          down ? Icons.arrow_downward : Icons.arrow_upward,
+                          down ? AppIcons.sortDescending : AppIcons.sortAscending,
                           size: 13,
                           color: palette.muted,
                         ),
@@ -277,7 +278,7 @@ class _Header extends StatelessWidget {
                   onPressed: () => _menu(anchor, defined),
                   label: 'More for the property $label',
                   padding: const EdgeInsets.symmetric(horizontal: Space.xxs, vertical: Space.sm),
-                  child: Icon(Icons.more_horiz, size: 14, color: palette.faint),
+                  child: Icon(AppIcons.more, size: 14, color: palette.faint),
                 ),
               ),
           ],
@@ -307,7 +308,7 @@ class _Header extends StatelessWidget {
               },
               label: 'Add a property',
               padding: const EdgeInsets.all(Space.sm),
-              child: Icon(Icons.add, size: 15, color: palette.muted),
+              child: Icon(AppIcons.add, size: 15, color: palette.muted),
             ),
           ),
       ],
@@ -531,7 +532,6 @@ class _FolderCellState extends State<FolderCell> {
     final label = columnLabel(widget.column);
     final editing = _editing;
     if (editing != null) {
-      final line = BorderSide(color: palette.focus);
       return CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): _stop},
         // Hears the focus leave the field and its button both.
@@ -559,14 +559,12 @@ class _FolderCellState extends State<FolderCell> {
                           onPressed: _link,
                           label: 'Link a page',
                           padding: const EdgeInsets.all(Space.xs),
-                          child: Icon(Icons.link, size: 15, color: palette.muted),
+                          child: Icon(AppIcons.linkPage, size: 15, color: palette.muted),
                         ),
                       ),
                     )
                   : null,
               suffixIconConstraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              border: OutlineInputBorder(borderSide: line),
-              focusedBorder: OutlineInputBorder(borderSide: line),
             ),
           ),
         ),
@@ -609,7 +607,7 @@ class _FolderCellState extends State<FolderCell> {
             onPressed: _relationMenu,
             label: 'Change $label of ${widget.row.title}',
             padding: const EdgeInsets.all(Space.xs),
-            child: Icon(Icons.expand_more, size: 15, color: palette.faint),
+            child: Icon(AppIcons.dropdown, size: 15, color: palette.faint),
           ),
         ],
       );
@@ -697,7 +695,7 @@ class ValueChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
         decoration: BoxDecoration(
           color: palette.codeFill,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
         child: Text(

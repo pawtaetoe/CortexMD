@@ -12,6 +12,7 @@ import 'package:cortexmd/src/state/appearance.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/shell.dart';
+import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
@@ -145,6 +146,18 @@ void main() {
     for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
       final name = theme.name;
       workspace.appearance.setTheme(theme);
+      await tester.pump(_settle);
+      // Opening pages scrolled the tree; show it from the top, rows uncut.
+      // The search box scrolls sideways; the tree is the one that scrolls down.
+      final tree = find.descendant(
+        of: find.byType(Sidebar),
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      for (final list in tester.stateList<ScrollableState>(tree)) {
+        list.position.jumpTo(0);
+      }
       await tester.pump(_settle);
       await _shootPart(
         boundary,

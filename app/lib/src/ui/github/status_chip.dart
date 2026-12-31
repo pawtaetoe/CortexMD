@@ -1,4 +1,5 @@
-// A small status as a soft pill: an icon and a word, so colour is never the only cue.
+// A small status: an icon and a word in its ink, so colour is never the only cue. No fill,
+// as a grey box means code.
 import 'package:flutter/material.dart';
 
 import '../kit/tokens.dart';
@@ -11,24 +12,26 @@ class StatusChip extends StatelessWidget {
     required this.icon,
     required this.text,
     this.tone = ChipTone.neutral,
+    this.maxLines = 1,
   });
 
   final IconData icon;
   final String text;
   final ChipTone tone;
+  // Null wraps the words whole.
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
-    final tones = Palette.of(context).tones;
-    final (fill: fill, ink: ink) = switch (tone) {
-      ChipTone.neutral => tones.neutral,
-      ChipTone.good => tones.green,
-      ChipTone.bad => tones.red,
-      ChipTone.waiting => tones.amber,
+    final palette = Palette.of(context);
+    final ink = switch (tone) {
+      ChipTone.neutral => palette.muted,
+      ChipTone.good => palette.ok,
+      ChipTone.bad => palette.error,
+      ChipTone.waiting => palette.warn,
     };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
-      decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(10)),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.xxs),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -37,8 +40,8 @@ class StatusChip extends StatelessWidget {
           Flexible(
             child: Text(
               text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              maxLines: maxLines,
+              overflow: maxLines == null ? null : TextOverflow.ellipsis,
               style: TextStyle(fontSize: Font.small, color: ink),
             ),
           ),

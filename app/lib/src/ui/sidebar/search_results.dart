@@ -10,6 +10,7 @@ import '../../state/sidebar_search.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/match_text.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../title_morph.dart';
@@ -106,6 +107,7 @@ class _SearchResultsListState extends State<SearchResultsList> {
             itemBuilder: (context, at) => SearchResultRow(
               key: ValueKey('$at:${results.hits[at].path}'),
               hit: results.hits[at],
+              query: results.query,
               place: workspace.sidebar.placeOf(results.hits[at].path),
               current: workspace.tabs.currentPath,
               onOpen: widget.onOpen,
@@ -123,6 +125,7 @@ class SearchResultRow extends StatelessWidget {
   const SearchResultRow({
     super.key,
     required this.hit,
+    required this.query,
     required this.place,
     required this.current,
     required this.onOpen,
@@ -130,6 +133,7 @@ class SearchResultRow extends StatelessWidget {
   });
 
   final SearchHit hit;
+  final String query;
   // Where the page sits, as "Local / Projects"; '' at a lone side's top level.
   final String place;
   final ValueListenable<String?> current;
@@ -160,22 +164,20 @@ class SearchResultRow extends StatelessWidget {
             MorphSource(
               path: hit.path,
               fontSize: Font.ui,
-              child: Text(
+              child: MatchText(
                 hit.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                query: query,
                 style: TextStyle(
                   fontSize: Font.ui,
                   color: palette.text,
-                  fontWeight: open ? FontWeight.w500 : FontWeight.w400,
+                  fontWeight: open ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),
             ),
             if (detail.isNotEmpty)
-              Text(
+              MatchText(
                 detail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                query: query,
                 style: TextStyle(fontSize: Font.small, color: palette.muted),
               ),
           ],

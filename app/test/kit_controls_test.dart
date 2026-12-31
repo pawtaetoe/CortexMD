@@ -3,6 +3,7 @@
 // springs to its new state and jumps under reduced motion.
 import 'package:cortexmd/src/ui/kit/app_checkbox.dart';
 import 'package:cortexmd/src/ui/kit/app_icon_button.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_progress.dart';
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -388,7 +389,7 @@ void main() {
       var pressed = 0;
       await _pump(
         tester,
-        AppIconButton(icon: Icons.history, label: 'History', onPressed: () => pressed++),
+        AppIconButton(icon: AppIcons.history, label: 'History', onPressed: () => pressed++),
       );
 
       await tester.tap(find.byType(AppIconButton));
@@ -403,7 +404,7 @@ void main() {
       await _pump(
         tester,
         AppIconButton(
-          icon: Icons.history,
+          icon: AppIcons.history,
           label: 'History',
           onPressed: () => pressed++,
           focusNode: node,
@@ -419,7 +420,10 @@ void main() {
 
     testWidgets('is named once for screen readers, and in a tooltip on long press', (tester) async {
       final semantics = tester.ensureSemantics();
-      await _pump(tester, AppIconButton(icon: Icons.history, label: 'History', onPressed: () {}));
+      await _pump(
+        tester,
+        AppIconButton(icon: AppIcons.history, label: 'History', onPressed: () {}),
+      );
 
       expect(
         tester.getSemantics(find.byType(Pressable)),
@@ -445,7 +449,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await _pump(
         tester,
-        const AppIconButton(icon: Icons.history, label: 'History', onPressed: null),
+        const AppIconButton(icon: AppIcons.history, label: 'History', onPressed: null),
       );
 
       expect(
@@ -465,11 +469,17 @@ void main() {
 
     testWidgets('is a finger square on Android and 38 on a computer', (tester) async {
       await _on(TargetPlatform.android, () async {
-        await _pump(tester, AppIconButton(icon: Icons.history, label: 'History', onPressed: () {}));
+        await _pump(
+          tester,
+          AppIconButton(icon: AppIcons.history, label: 'History', onPressed: () {}),
+        );
         expect(tester.getSize(find.byType(Pressable)), const Size(48, 48));
       });
       await _on(TargetPlatform.linux, () async {
-        await _pump(tester, AppIconButton(icon: Icons.history, label: 'History', onPressed: () {}));
+        await _pump(
+          tester,
+          AppIconButton(icon: AppIcons.history, label: 'History', onPressed: () {}),
+        );
         expect(tester.getSize(find.byType(Pressable)), const Size(38, 38));
       });
     });
@@ -522,14 +532,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        tester
-            .getSize(
-              find
-                  .descendant(of: find.byType(AppProgress), matching: find.byType(DecoratedBox))
-                  .last,
-            )
-            .width,
-        50,
+        tester.getSize(
+          find.descendant(of: find.byType(AppProgress), matching: find.byType(DecoratedBox)).last,
+        ),
+        const Size(50, 4),
       );
     });
 

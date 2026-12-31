@@ -4,6 +4,7 @@
 // block handle a mouse would hover. Taps never take the focus from the line.
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -67,59 +68,59 @@ class KeyboardBarRow extends StatelessWidget {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: Space.xs),
                 children: [
-                  _BarButton('Insert block', Icons.add, onPressed: editor.openSlashMenu),
-                  _BarButton('Block menu', Icons.drag_indicator, onPressed: _blockMenu),
+                  _BarButton('Insert block', AppIcons.add, onPressed: editor.openSlashMenu),
+                  _BarButton('Block menu', AppIcons.dragHandle, onPressed: _blockMenu),
                   _BarButton(
                     'Bold',
-                    Icons.format_bold,
+                    AppIcons.bold,
                     on: editor.selectionHasMark('bold'),
                     onPressed: () => editor.toggleMark(Mark.bold),
                   ),
                   _BarButton(
                     'Italic',
-                    Icons.format_italic,
+                    AppIcons.italic,
                     on: editor.selectionHasMark('italic'),
                     onPressed: () => editor.toggleMark(Mark.italic),
                   ),
                   _BarButton(
                     'Underline',
-                    Icons.format_underlined,
+                    AppIcons.underline,
                     on: editor.selectionHasMark('underline'),
                     onPressed: () => editor.toggleMark(Mark.underline),
                   ),
                   _BarButton(
                     'Strikethrough',
-                    Icons.format_strikethrough,
+                    AppIcons.strikethrough,
                     on: editor.selectionHasMark('strike'),
                     onPressed: () => editor.toggleMark(Mark.strike),
                   ),
                   _BarButton(
                     'Inline code',
-                    Icons.code,
+                    AppIcons.inlineCode,
                     on: editor.selectionHasMark('code'),
                     onPressed: () => editor.toggleMark(Mark.code),
                   ),
                   _BarButton(
                     'Link',
-                    Icons.link,
+                    AppIcons.link,
                     on: editor.selectionHasMark('link'),
                     onPressed: selected ? _link : null,
                   ),
                   if (review != null && review.rights.startsThreads)
                     _BarButton(
                       'Comment',
-                      Icons.add_comment_outlined,
+                      AppIcons.addComment,
                       onPressed: selected ? () => review.draft(editor.selectedPassage()) : null,
                     ),
-                  _BarButton('Undo', Icons.undo, onPressed: editor.undo),
-                  _BarButton('Redo', Icons.redo, onPressed: editor.redo),
+                  _BarButton('Undo', AppIcons.undo, onPressed: editor.undo),
+                  _BarButton('Redo', AppIcons.redo, onPressed: editor.redo),
                 ],
               ),
             ),
             VerticalDivider(width: 1, thickness: 1, color: palette.border),
             _BarButton(
               'Hide keyboard',
-              Icons.keyboard_hide_outlined,
+              AppIcons.hideKeyboard,
               onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
             ),
           ],
@@ -169,7 +170,7 @@ class _BarButton extends StatelessWidget {
               padding: const EdgeInsets.all(Space.xs),
               decoration: BoxDecoration(
                 color: on ? palette.selected : null,
-                borderRadius: BorderRadius.circular(Space.radiusSm),
+                borderRadius: BorderRadius.circular(Space.radius),
               ),
               child: Icon(icon, size: 22, color: colour),
             ),

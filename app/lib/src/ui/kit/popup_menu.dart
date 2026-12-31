@@ -417,7 +417,11 @@ class _MenuRow extends StatelessWidget {
           child: Row(
             children: [
               if (entry.icon case final icon?) ...[
-                Icon(icon, size: _menuIcon, color: entry.iconColor ?? palette.muted),
+                KitIcon(
+                  icon,
+                  size: _menuIcon,
+                  color: entry.enabled ? entry.iconColor ?? palette.muted : palette.faint,
+                ),
                 const SizedBox(width: Space.sm),
               ],
               Expanded(
@@ -455,7 +459,7 @@ class _MenuRow extends StatelessWidget {
                 const SizedBox(width: Space.md),
                 KeyCap(keys),
               ],
-              if (entry.checked) Icon(Icons.check, size: _menuIcon, color: palette.accent),
+              if (entry.checked) Icon(AppIcons.chosen, size: _menuIcon, color: palette.accent),
             ],
           ),
         ),

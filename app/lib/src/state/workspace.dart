@@ -90,6 +90,7 @@ abstract class _WorkspaceCore {
     pages.unsaved
       ..onLateSave = _savedLate
       ..onLeftCopy = _leftCopy;
+    pages.onReviewWritten = _refreshTreesSoon;
     dayClock.addListener(_dayChanged);
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
@@ -457,10 +458,12 @@ abstract class _WorkspaceCore {
       case 'presence':
         presence.heard(event.payload);
     }
-    if (_treeEvents.contains(event.name)) {
-      _treesSoon?.cancel();
-      _treesSoon = Timer(_treeQuiet, refreshTrees);
-    }
+    if (_treeEvents.contains(event.name)) _refreshTreesSoon();
+  }
+
+  void _refreshTreesSoon() {
+    _treesSoon?.cancel();
+    _treesSoon = Timer(_treeQuiet, refreshTrees);
   }
 
   // A progress event's `{ done, total }`.

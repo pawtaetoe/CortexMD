@@ -132,6 +132,26 @@ pub fn review_threads(review: &str) -> Vec<Thread> {
         .collect()
 }
 
+// How many open threads an agent started: a suggestion, or its comment first.
+pub fn agent_thread_count(review: &str) -> usize {
+    entry_spans(review)
+        .into_iter()
+        .map(|span| &review[span.range])
+        .filter(|entry| {
+            entry
+                .lines()
+                .next()
+                .is_some_and(|heading| heading.contains("status: open"))
+        })
+        .filter(|entry| {
+            parse_entry(entry).suggestion.is_some()
+                || thread_comments(entry)
+                    .first()
+                    .is_some_and(|said| said.comment.writer == AGENT)
+        })
+        .count()
+}
+
 // Marks each annotation's quote and adds its entry to the review block, numbering past every
 // id the file already uses; returns the file and the ids given, in order. All or nothing.
 pub fn add_review(
@@ -1054,6 +1074,66 @@ pub(crate) fn without_mark_tags(line: &str) -> Option<String> {
     }
     let out = out.replace(MARK_CLOSE, "");
     (!out.contains(MARK_OPEN) && !out.contains(MARK_CLOSE)).then_some(out)
+}
+
+// A snippet without its comment marks' tags; only an end marked `…` was cut, maybe in one.
+pub(crate) fn snippet_without_marks(snippet: &str) -> String {
+    let (lead, text) = match snippet.strip_prefix('…') {
+        Some(text) => ("…", text),
+        None => ("", snippet),
+    };
+    let (text, trail) = match text.strip_suffix('…') {
+        Some(text) => (text, "…"),
+        None => (text, ""),
+    };
+    let text = match text.find('>').map(|at| text.split_at(at + 1)) {
+        Some((tag, rest)) if !lead.is_empty() && ends_mark_tag(tag) => rest,
+        _ => text,
+    };
+    let mut rest = match text.rfind('<').map(|at| text.split_at(at)) {
+        Some((kept, tag)) if !trail.is_empty() && starts_mark_tag(tag) => kept,
+        _ => text,
+    };
+    let mut out = lead.to_owned();
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = after_mark_tag(&rest[at..]).unwrap_or_else(|| {
+            out.push('<');
+            &rest[at + 1..]
+        });
+    }
+    out + rest + trail
+}
+
+fn after_mark_tag(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix(MARK_CLOSE) {
+        return Some(after);
+    }
+    let (id, after) = text.strip_prefix(MARK_OPEN)?.split_once(MARK_ID_END)?;
+    is_comment_id(id).then_some(after)
+}
+
+// Whether `text` is the last part of a mark's tag, as `c1">`.
+fn ends_mark_tag(text: &str) -> bool {
+    MARK_CLOSE.ends_with(text)
+        || MARK_ID_END.ends_with(text)
+        || text.strip_suffix(MARK_ID_END).is_some_and(|open| {
+            let before = open.trim_end_matches(|c: char| c.is_ascii_digit());
+            let named = before
+                .strip_suffix('c')
+                .is_some_and(|tag| MARK_OPEN.ends_with(tag));
+            before.len() < open.len() && (before.is_empty() || named)
+        })
+}
+
+// Whether `text` is the first part of a mark's tag, as `<mark data`.
+fn starts_mark_tag(text: &str) -> bool {
+    MARK_CLOSE.starts_with(text)
+        || MARK_OPEN.starts_with(text)
+        || text.strip_prefix(MARK_OPEN).is_some_and(|id| {
+            let id = id.strip_suffix('"').unwrap_or(id);
+            id == "c" || is_comment_id(id)
+        })
 }
 
 // The envelope's body with each mark of `id` replaced by `replacement`, or by its passage when

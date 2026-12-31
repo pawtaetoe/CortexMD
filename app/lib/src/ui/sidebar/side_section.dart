@@ -148,10 +148,7 @@ class _NoRows extends StatelessWidget {
             const SizedBox(height: Space.xs),
             Pressable(
               onPressed: onNewPage,
-              child: Text(
-                'Make the first page',
-                style: TextStyle(fontSize: Font.ui, color: palette.link),
-              ),
+              child: Text('Make the first page', style: palette.linkWords(Font.ui)),
             ),
           ],
         ],

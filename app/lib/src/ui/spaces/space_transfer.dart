@@ -100,9 +100,7 @@ class _TransferState extends State<_Transfer> {
                           child: Row(
                             children: [
                               Icon(
-                                _picked?.user == member.user
-                                    ? Icons.radio_button_checked
-                                    : Icons.radio_button_unchecked,
+                                _picked?.user == member.user ? AppIcons.radioOn : AppIcons.radioOff,
                                 size: 16,
                                 color: palette.accent,
                               ),

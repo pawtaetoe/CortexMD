@@ -2,8 +2,8 @@
 // that page's tab.
 import 'package:cortexmd/src/rust/api/tree.dart';
 import 'package:cortexmd/src/state/page_actions.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
@@ -20,7 +20,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_onTabs(find.text('📓')), findsOneWidget);
-    expect(_onTabs(find.byIcon(Icons.description_outlined)), findsOneWidget);
+    expect(_onTabs(find.byIcon(AppIcons.page)), findsOneWidget);
   });
 
   testWidgets('a new emoji rebuilds only that page’s tab', (tester) async {

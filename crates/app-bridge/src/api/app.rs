@@ -212,6 +212,7 @@ impl CortexApp {
                     path: note.path,
                     title: note.title,
                     icon: note.icon,
+                    agent_threads: note.agent_threads,
                     conflict: note.conflict.map(|conflict| ConflictCopy {
                         original: conflict.original,
                     }),

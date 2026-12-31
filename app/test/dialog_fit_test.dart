@@ -278,7 +278,7 @@ Future<void> _expectKept(WidgetTester tester, Finder field, List<String> typed) 
 }
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   for (final dialog in _dialogs) {
     testWidgets('${dialog.name}: the last button is in reach at every size', (tester) async {

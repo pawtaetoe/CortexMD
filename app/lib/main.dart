@@ -14,12 +14,14 @@ import 'src/rust/api/app.dart';
 import 'src/rust/frb_generated.dart';
 import 'src/state/updates.dart';
 import 'src/ui/app.dart';
+import 'src/ui/kit/font_licences.dart';
 import 'src/ui/kit/wheel_scroll.dart';
 
 // A `cortexmd://` invite or sign-in link the OS opened CortexMD with, or hands it later,
 // waits for the Join sheet.
 Future<void> main(List<String> args) async {
   _AppBinding();
+  registerFontLicences();
   await RustLib.init();
   final links = OsLinks(args);
   if (Platform.isAndroid) unawaited(links.askForLaunchLink());

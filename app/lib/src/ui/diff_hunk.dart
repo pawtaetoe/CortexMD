@@ -1,9 +1,10 @@
-// One hunk of a line diff in the body font: removed lines tinted red, added lines green, each
-// with a − or + icon in its margin. `spoken` names each side for screen readers ("On the page
+// One hunk of a prose line diff in the body font: removed lines struck, added lines underlined,
+// each with a − or + icon in its margin. `spoken` names each side for screen readers ("On the page
 // now:", "Your copy:"), so a side doesn't hang on its colour or icon.
 import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
+import 'kit/app_icons.dart';
 import 'kit/tokens.dart';
 
 const _plainSpoken = {'removed': 'Removed:', 'added': 'Added:'};
@@ -23,19 +24,14 @@ class DiffHunk extends StatelessWidget {
       margin: const EdgeInsets.only(top: Space.xs),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final line in lines)
-            Container(
-              color: switch (line.kind) {
-                'added' => palette.ok.withAlpha(36),
-                'removed' => palette.error.withAlpha(30),
-                _ => null,
-              },
+            Padding(
               padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.sm, Space.xxs),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -44,8 +40,8 @@ class DiffHunk extends StatelessWidget {
                     width: 20,
                     height: Font.ui * 1.5,
                     child: switch (line.kind) {
-                      'added' => Icon(Icons.add, size: 14, color: palette.ok),
-                      'removed' => Icon(Icons.remove, size: 14, color: palette.error),
+                      'added' => Icon(AppIcons.diffAdded, size: 14, color: palette.text),
+                      'removed' => Icon(AppIcons.diffRemoved, size: 14, color: palette.muted),
                       _ => null,
                     },
                   ),
@@ -55,7 +51,14 @@ class DiffHunk extends StatelessWidget {
                       semanticsLabel: spoken.containsKey(line.kind)
                           ? '${spoken[line.kind]} ${line.text}'
                           : null,
-                      style: words,
+                      style: switch (line.kind) {
+                        'added' => words.copyWith(decoration: TextDecoration.underline),
+                        'removed' => words.copyWith(
+                          color: palette.muted,
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                        _ => words,
+                      },
                     ),
                   ),
                 ],

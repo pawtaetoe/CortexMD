@@ -10,6 +10,7 @@ import 'package:cortexmd/src/rust/api/spaces.dart' show SpaceInfo;
 import 'package:cortexmd/src/state/share_state.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/chosen_row.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
@@ -292,7 +293,7 @@ void main() {
 
     testWidgets('can still be undone after the dialog is closed', (tester) async {
       final backend = await openWith(tester, alan);
-      await tester.tap(_inDialog(find.byIcon(Icons.close)).first);
+      await tester.tap(_inDialog(find.byIcon(AppIcons.close)).first);
       await tester.pumpAndSettle();
       expect(find.byType(ShareDialog), findsNothing);
 
@@ -304,7 +305,7 @@ void main() {
 
     testWidgets('shows in a dialog reopened since, as well as in the page', (tester) async {
       final backend = await openWith(tester, alan);
-      await tester.tap(_inDialog(find.byIcon(Icons.close)).first);
+      await tester.tap(_inDialog(find.byIcon(AppIcons.close)).first);
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Page menu'));
       await tester.pumpAndSettle();
@@ -874,7 +875,7 @@ void main() {
     final level = find.widgetWithText(LabelButton, 'Can view');
 
     expect(find.textContaining('▾'), findsNothing);
-    expect(find.descendant(of: level, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
+    expect(find.descendant(of: level, matching: find.byIcon(AppIcons.dropdown)), findsOneWidget);
     expect(
       tester.getSemantics(level),
       isSemantics(isButton: true, hasExpandedState: true, isExpanded: false),
@@ -1027,7 +1028,7 @@ void main() {
     expect(backend.links['server:Team notes.md']!.single.expiresAt, isNotNull);
 
     // Closed and opened again, the address is gone; Copy asks the device for it.
-    await tester.tap(_inDialog(find.byIcon(Icons.close)));
+    await tester.tap(_inDialog(find.byIcon(AppIcons.close)));
     await tester.pumpAndSettle();
     expect(find.byType(ShareDialog), findsNothing);
     await tester.tap(find.bySemanticsLabel('Page menu'));

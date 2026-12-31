@@ -14,10 +14,12 @@ import '../../state/page_paths.dart';
 import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 
 // Crumbs shown in full; a longer trail keeps the first and the last two.
 const _maxCrumbs = 4;
@@ -226,8 +228,16 @@ class _CrumbButton extends StatelessWidget {
               ? null
               : () => onOpen((path: path, title: crumb.title), clickIntent(middle: true)),
           label: path != null ? null : 'Show pages in ${crumb.title}',
-          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 13 : Space.xxs),
-          child: path != null ? text : ExcludeSemantics(child: text),
+          padding: EdgeInsets.symmetric(horizontal: Space.xs, vertical: tall ? 0 : Space.xxs),
+          // A minimum, not padding, so large text isn't cut off by the bar.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: tall ? touchTarget : 0),
+            child: Align(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: path != null ? text : ExcludeSemantics(child: text),
+            ),
+          ),
         ),
       ),
     );
@@ -277,7 +287,7 @@ class _BesideButton extends StatelessWidget {
         onPressed: () => _showPages(button, crumb.beside, crumb.checked, onOpen),
         label: 'Show pages next to ${crumb.title}',
         padding: const EdgeInsets.all(3),
-        child: Icon(Icons.expand_more, size: 14, color: palette.faint),
+        child: Icon(AppIcons.dropdown, size: 14, color: palette.faint),
       ),
     );
   }

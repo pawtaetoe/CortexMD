@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/list_motion.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -185,7 +186,7 @@ class _Line extends StatelessWidget {
                     Text(row.icon!, style: const TextStyle(fontSize: Font.ui)),
                     const SizedBox(width: 6),
                   ] else ...[
-                    Icon(Icons.description_outlined, size: 15, color: palette.faint),
+                    Icon(AppIcons.page, size: 15, color: palette.faint),
                     const SizedBox(width: 6),
                   ],
                   Expanded(

@@ -85,7 +85,7 @@ class _Popover extends StatelessWidget {
             constraints: BoxConstraints(maxHeight: place.room),
             decoration: BoxDecoration(
               color: palette.raised,
-              borderRadius: BorderRadius.circular(Space.radius + 2),
+              borderRadius: BorderRadius.circular(Space.radius),
               border: Border.all(color: palette.border),
               boxShadow: Elevation.raised(palette),
             ),

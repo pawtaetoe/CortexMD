@@ -147,7 +147,7 @@ Future<void> _editStage(WidgetTester tester) async {
 }
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   group('GitHub tokens', () {
     // What the fake refuses, as app-core refuses text that is no token.
@@ -322,7 +322,8 @@ void main() {
           for (final words in [refusal, 'Paste a token first.', 'Save token', 'Save admin token']) {
             final shown = tester.getRect(find.text(words));
             expect(shown.left, greaterThanOrEqualTo(section.left), reason: '$words $at');
-            expect(shown.right, lessThanOrEqualTo(section.right), reason: '$words $at');
+            // A flexed line can end a rounding error past the edge.
+            expect(shown.right, lessThanOrEqualTo(section.right + 0.01), reason: '$words $at');
           }
           for (final label in ['Token', 'Admin token']) {
             expect(tester.getSize(_field(label)).width, greaterThan(100), reason: '$label $at');

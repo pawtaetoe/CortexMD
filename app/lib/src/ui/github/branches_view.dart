@@ -9,6 +9,7 @@ import '../../rust/api/github_pulls.dart';
 import '../../state/branches_state.dart';
 import '../../state/section_scope.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -114,7 +115,6 @@ class _BranchesViewState extends State<BranchesView> {
       list: _branches,
       reading: 'Reading branches',
       empty: () => 'No branches in ${_branches.scope.covered}.',
-      emptyIcon: Icons.account_tree_outlined,
       row: (context, branch) {
         final open = _branches.openPulls.value[branch.name];
         return BranchRow(
@@ -173,7 +173,7 @@ class BranchRow extends StatelessWidget {
             '${branch.protected ? ', protected' : ''}',
         child: Row(
           children: [
-            Icon(Icons.account_tree_outlined, size: 16, color: palette.muted),
+            Icon(AppIcons.gitBranch, size: 16, color: palette.muted),
             const SizedBox(width: Space.sm),
             // The actions go under the branch where they don't fit beside it.
             Expanded(
@@ -197,11 +197,11 @@ class BranchRow extends StatelessWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           if (branch.isDefault)
-                            const StatusChip(icon: Icons.star_outline, text: 'Default'),
+                            const StatusChip(icon: AppIcons.defaultBranch, text: 'Default'),
                           if (branch.protected)
-                            const StatusChip(icon: Icons.lock_outline, text: 'Protected'),
+                            const StatusChip(icon: AppIcons.protectedBranch, text: 'Protected'),
                           if (_distance case final distance?)
-                            StatusChip(icon: Icons.swap_vert, text: distance),
+                            StatusChip(icon: AppIcons.aheadBehind, text: distance),
                           Text(
                             'Last commit $sha, ${agoWords(branch.committedAt, DateTime.now())}',
                             style: detail,
@@ -222,7 +222,7 @@ class BranchRow extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.call_split, size: 15, color: palette.accent),
+                                Icon(AppIcons.pullRequest, size: 15, color: palette.accent),
                                 const SizedBox(width: Space.xs),
                                 Flexible(
                                   child: ExcludeSemantics(
@@ -257,7 +257,7 @@ class BranchRow extends StatelessWidget {
                             repo: branch.repo,
                             label: 'Delete branch ${branch.name}',
                             onPressed: onDelete,
-                            child: Icon(Icons.delete_outline, size: 18, color: palette.muted),
+                            child: Icon(AppIcons.delete, size: 18, color: palette.muted),
                           ),
                       ],
                     ),

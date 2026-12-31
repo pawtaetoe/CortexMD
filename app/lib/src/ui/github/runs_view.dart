@@ -48,7 +48,6 @@ class _RunsViewState extends State<RunsView> {
       list: _runs,
       reading: 'Reading CI runs',
       empty: () => 'No CI runs yet in ${_runs.scope.covered}.',
-      emptyIcon: Icons.play_circle_outline,
       row: (context, run) => RunRow(
         workspace: widget.workspace,
         section: widget.section,

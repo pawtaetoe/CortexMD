@@ -11,6 +11,7 @@ import '../../editor/image_files.dart';
 import '../../editor/note_saver.dart';
 import '../../editor/widgets/stored_picture.dart';
 import '../../rust/api/app.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/popup.dart';
@@ -134,13 +135,13 @@ class _PageArtState extends State<PageArt> {
                   children: [
                     if (icon.isEmpty)
                       _QuietButton(
-                        icon: Icons.sentiment_satisfied_alt_outlined,
+                        icon: AppIcons.pageIcon,
                         label: 'Add icon',
                         onPressed: () => _pickIcon(''),
                       ),
                     if (cover.isEmpty)
                       _QuietButton(
-                        icon: Icons.image_outlined,
+                        icon: AppIcons.image,
                         label: _busy ? 'Adding cover…' : 'Add cover',
                         onPressed: _busy ? null : _addCover,
                       ),
@@ -307,7 +308,7 @@ class _PageCoverState extends State<PageCover> {
                   child: Container(
                     decoration: BoxDecoration(
                       color: palette.raised.withAlpha(230),
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                       border: Border.all(color: palette.border),
                     ),
                     child: Row(
@@ -427,7 +428,6 @@ class _IconPickerState extends State<IconPicker> {
                       counterText: '',
                       labelText: 'Any emoji',
                       labelStyle: TextStyle(fontSize: Font.small, color: palette.muted),
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),

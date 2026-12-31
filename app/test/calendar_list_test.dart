@@ -9,6 +9,7 @@ import 'package:cortexmd/src/rust/api/app.dart' show MovedPage;
 import 'package:cortexmd/src/rust/api/views.dart';
 import 'package:cortexmd/src/state/calendar_list.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_dialogs.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_list_panel.dart';
@@ -242,7 +243,7 @@ void main() {
     expect(top('Band'), greaterThan(synced));
     expect(top('Choir'), lessThan(device));
     expect(top('Family'), greaterThan(device));
-    expect(find.byIcon(Icons.group_outlined), findsNWidgets(2));
+    expect(find.byIcon(AppIcons.sharedCalendar), findsNWidgets(2));
   });
 
   testWidgets('events carry their calendar’s colour as a bar and a tint', (tester) async {

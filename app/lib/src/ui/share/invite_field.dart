@@ -205,7 +205,7 @@ class _InviteFieldState extends State<InviteField> {
                   padding: const EdgeInsets.all(Space.xs),
                   decoration: BoxDecoration(
                     color: palette.raised,
-                    borderRadius: BorderRadius.circular(Space.radiusSm),
+                    borderRadius: BorderRadius.circular(Space.radius),
                     border: Border.all(color: palette.border),
                   ),
                   child: Column(

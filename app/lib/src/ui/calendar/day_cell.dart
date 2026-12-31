@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../calendar/calendar_dates.dart';
 import '../../rust/api/views.dart';
 import '../../state/calendar_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
@@ -147,7 +148,7 @@ class _DayCellState extends State<DayCell> {
                             alignment: Alignment.topRight,
                             child: SizedBox.square(
                               dimension: number,
-                              child: Icon(Icons.add, size: 14, color: palette.muted),
+                              child: Icon(AppIcons.add, size: 14, color: palette.muted),
                             ),
                           ),
                         )
@@ -174,7 +175,7 @@ class _DayCellState extends State<DayCell> {
                 decoration: BoxDecoration(
                   color: hovered ? palette.accent.withAlpha(24) : null,
                   border: current || hovered ? Border.all(color: palette.focus, width: 1.5) : null,
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  borderRadius: BorderRadius.circular(Space.radius),
                 ),
                 child: Pressable(
                   onPressed: () {

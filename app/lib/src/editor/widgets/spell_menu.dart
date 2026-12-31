@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/kit/app_icons.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import 'floating_menu.dart';
@@ -45,28 +46,18 @@ class _SpellMenuState extends State<SpellMenu> {
                 ),
               MenuEntry(
                 'Add to dictionary',
-                icon: Icons.library_add_outlined,
+                icon: AppIcons.addToDictionary,
                 onPick: () => editor.addToDictionary(panel.word),
               ),
               MenuEntry(
                 'Ignore',
-                icon: Icons.visibility_off_outlined,
+                icon: AppIcons.hideSecret,
                 onPick: () => editor.ignoreWord(panel.word),
               ),
               // The selection (the word, unless the click was in a wider one).
-              MenuEntry('Cut', icon: Icons.content_cut, hint: keyLabel('X'), onPick: editor.cut),
-              MenuEntry(
-                'Copy',
-                icon: Icons.content_copy_outlined,
-                hint: keyLabel('C'),
-                onPick: editor.copy,
-              ),
-              MenuEntry(
-                'Paste',
-                icon: Icons.content_paste,
-                hint: keyLabel('V'),
-                onPick: editor.paste,
-              ),
+              MenuEntry('Cut', icon: AppIcons.cut, hint: keyLabel('X'), onPick: editor.cut),
+              MenuEntry('Copy', icon: AppIcons.copy, hint: keyLabel('C'), onPick: editor.copy),
+              MenuEntry('Paste', icon: AppIcons.paste, hint: keyLabel('V'), onPick: editor.paste),
             ],
           ),
         );

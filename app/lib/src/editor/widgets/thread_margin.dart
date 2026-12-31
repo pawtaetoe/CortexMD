@@ -1,9 +1,10 @@
-// The icons in a row's right margin, one per review thread whose passage the line holds: a
-// speech bubble for a comment, a pen for a proposed change. A click opens the thread; the
-// icon of the thread under the pointer, here or on its card, deepens. Each margin follows its
+// The marks in a row's right margin, one per review thread whose passage the line holds: the
+// agent's square, or the disc of the person who started it. A click opens the thread; the
+// mark of the thread under the pointer, here or on its card, deepens. Each margin follows its
 // own line's text and the hovered thread, so neither rebuilds the row.
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/hands.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/selector.dart';
@@ -44,10 +45,11 @@ class ThreadIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final suggests = review.suggests(id);
-    final hue = suggests ? Hue.indigo500 : Hue.amber600;
-    final kind = suggests ? 'Suggestion' : 'Comment';
-    final title = review.threadOf(id)?.title;
+    final kind = review.suggests(id) ? 'Suggestion' : 'Comment';
+    final thread = review.threadOf(id);
+    final title = thread?.title;
+    final first = thread?.comments.firstOrNull;
+    final writer = first == null ? 'You' : review.nameOf(first);
     return Tooltip(
       message: '$kind: click to open, or Alt+↓ and Alt+↑ to step through',
       excludeFromSemantics: true,
@@ -62,10 +64,15 @@ class ThreadIcon extends StatelessWidget {
           builder: (context, lit, _) => AnimatedOpacity(
             opacity: lit ? 1 : 0.7,
             duration: Motion.colourFor(context),
-            child: Icon(
-              suggests ? Icons.edit_note : Icons.mode_comment_outlined,
-              size: 16,
-              color: hue,
+            // The gutter is fixed, so large text shrinks the mark into it.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontSize: Font.small),
+                child: review.byAgent(id)
+                    ? AgentMark(label: review.agentName)
+                    : PersonMark(name: writer),
+              ),
             ),
           ),
         ),

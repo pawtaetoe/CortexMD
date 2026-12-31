@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github.dart';
 import '../../rust/api/people.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_progress.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -54,7 +55,7 @@ class IssueFieldRow extends StatelessWidget {
                   Flexible(child: child),
                   if (editable) ...[
                     const SizedBox(width: Space.xs),
-                    Icon(Icons.edit_outlined, size: 14, color: palette.faint),
+                    Icon(AppIcons.edit, size: 14, color: palette.faint),
                   ],
                 ],
               ),

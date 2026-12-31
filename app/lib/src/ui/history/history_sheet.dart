@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../core/backend.dart';
 import '../../rust/api/app.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
@@ -17,6 +18,7 @@ import '../kit/scroll_away_header.dart';
 import '../kit/skeleton.dart';
 import '../kit/key_areas.dart';
 import '../kit/tokens.dart';
+import '../page/hands_line.dart';
 import 'version_row.dart';
 
 const _sheetWidth = 360.0;
@@ -149,6 +151,15 @@ class HistorySheet extends StatefulWidget {
 class _HistorySheetState extends State<HistorySheet> {
   late Future<List<PageVersion>> _versions = _read();
   String? _restoring;
+  String? _name;
+
+  @override
+  void initState() {
+    super.initState();
+    signedInName(widget.workspace.backend).then((name) {
+      if (mounted) setState(() => _name = name);
+    });
+  }
 
   Future<List<PageVersion>> _read() => widget.workspace.backend.history(widget.path);
 
@@ -188,7 +199,7 @@ class _HistorySheetState extends State<HistorySheet> {
             margin: const EdgeInsets.all(Space.sm),
             decoration: BoxDecoration(
               color: palette.raised,
-              borderRadius: BorderRadius.circular(Space.radius + 4),
+              borderRadius: BorderRadius.circular(Space.radiusLg),
               border: Border.all(color: palette.border),
               boxShadow: Elevation.raised(palette),
             ),
@@ -219,7 +230,7 @@ class _HistorySheetState extends State<HistorySheet> {
                           focusNode: widget.closeFocus,
                           label: 'Close history',
                           padding: const EdgeInsets.all(Space.xs),
-                          child: Icon(Icons.close, size: 16, color: palette.muted),
+                          child: Icon(AppIcons.close, size: 16, color: palette.muted),
                         ),
                       ],
                     ),
@@ -300,6 +311,7 @@ class _HistorySheetState extends State<HistorySheet> {
           path: widget.path,
           version: version,
           when: when,
+          name: _name,
           restoring: _restoring == version.hash,
           onRestore: _restoring == null ? () => _restore(version, when) : null,
         );

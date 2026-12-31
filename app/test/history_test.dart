@@ -7,6 +7,8 @@ import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/ui/diff_hunk.dart';
 import 'package:cortexmd/src/ui/history/history_sheet.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
+import 'package:cortexmd/src/ui/kit/hands.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/kit/skeleton.dart';
 import 'package:flutter/material.dart';
@@ -25,13 +27,13 @@ const _notCompared = 'Your latest edits couldn’t be saved, so they aren’t in
 
 final _inSheet = find.byType(HistorySheet);
 final _restore = find.descendant(of: _inSheet, matching: find.text('Restore'));
-final _close = find.descendant(of: _inSheet, matching: find.byIcon(Icons.close));
+final _close = find.descendant(of: _inSheet, matching: find.byIcon(AppIcons.close));
 final _closeButton = find.ancestor(of: _close, matching: find.byType(Pressable));
 
 Finder _said(String words) =>
     find.descendant(of: _inSheet, matching: find.textContaining(words, findRichText: true));
 
-PageVersion _version(String hash, {int hoursAgo = 0, String actor = 'you on Laptop'}) =>
+PageVersion _version(String hash, {int hoursAgo = 0, String actor = 'human'}) =>
     PageVersion(hash: hash, replacedAt: 1765180800 - hoursAgo * 3600, actor: actor);
 
 List<DiffLine> _added(int lines) => [
@@ -54,7 +56,7 @@ int _drawnLines(WidgetTester tester) => tester
     .fold(0, (sum, hunk) => sum + hunk.lines.length);
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   // Journal with `versions`, one by default, and its History open.
   Future<FakeBackend> openHistory(
@@ -81,7 +83,7 @@ void main() {
     // Nothing is read, and nothing can be restored, before a version is open.
     expect(backend.comparedVersions, isEmpty);
     expect(_restore, findsNothing);
-    final row = find.bySemanticsLabel(RegExp('replaced by you on Laptop'));
+    final row = find.bySemanticsLabel(RegExp('replaced by you'));
     expect(tester.getSemantics(row), isSemantics(hasExpandedState: true, isExpanded: false));
 
     await toggle(tester);
@@ -89,11 +91,18 @@ void main() {
     expect(tester.getSemantics(row), isSemantics(hasExpandedState: true, isExpanded: true));
     expect(
       _said(
-        'Lines marked − (red) are on the page now. '
-        'Lines marked + (green) are in this version.',
+        'Struck lines, marked −, are on the page now. '
+        'Underlined lines, marked +, are in this version.',
       ),
       findsOneWidget,
     );
+    // Told apart by shape, not red and green.
+    for (final (words, decoration) in [
+      ('Ship the calendar', TextDecoration.lineThrough),
+      ('Ship the calendar and the share dialog', TextDecoration.underline),
+    ]) {
+      expect(tester.widget<Text>(find.text(words)).style!.decoration, decoration);
+    }
     expect(
       find.bySemanticsLabel(
         'Plans for the week\n'
@@ -113,6 +122,29 @@ void main() {
     expect(_restore, findsNothing);
     semantics.dispose();
   });
+
+  // A row's actor replaced the version; sync and outside writes are nobody's hand.
+  for (final (actor, words, mark) in [
+    ('human', 'Replaced by you', PersonMark),
+    ('agent', 'Replaced by your agent', AgentMark),
+    ('sync', 'Replaced by a synced device', null),
+    ('outside', 'Replaced by another app', null),
+    ('unheard-of', 'Replaced', null),
+  ]) {
+    testWidgets('a row replaced by “$actor” reads “$words”', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openHistory(tester, versions: [_version('abc', actor: actor)]);
+      expect(find.descendant(of: _inSheet, matching: find.text(words)), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(', ${words.toLowerCase()}\$')), findsOneWidget);
+      for (final type in [PersonMark, AgentMark]) {
+        expect(
+          find.descendant(of: _inSheet, matching: find.byType(type)),
+          type == mark ? findsOneWidget : findsNothing,
+        );
+      }
+      semantics.dispose();
+    });
+  }
 
   testWidgets('a version equal to the page says so and has nothing to restore', (tester) async {
     final backend = FakeBackend()..versionLines['abc'] = const [];
@@ -257,7 +289,7 @@ void main() {
     await toggle(tester);
     // The page as it was goes on top.
     backend
-      ..versions[editorPage] = [_version('new', actor: 'you, restoring'), _version('abc')]
+      ..versions[editorPage] = [_version('new', actor: 'sync'), _version('abc')]
       ..revs[editorPage] = 'rev-restored'
       ..versionLines['abc'] = const [];
     Focus.of(tester.element(_restore)).requestFocus();
@@ -269,7 +301,7 @@ void main() {
     expect(_said(_same), findsOneWidget);
     expect(
       tester.getTopLeft(_said(_same)).dy,
-      greaterThan(tester.getTopLeft(_said('Replaced by you on Laptop')).dy),
+      greaterThan(tester.getTopLeft(_said('Replaced by you')).dy),
     );
 
     // The focus is on the row, whose Enter closes it.

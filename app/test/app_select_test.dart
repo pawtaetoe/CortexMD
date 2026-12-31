@@ -1,5 +1,6 @@
 // AppSelect: the chosen option and a chevron; its options open as a menu (a sheet on a phone),
 // the chosen one ticked; a tap or the keyboard picks, Escape closes and the focus goes back.
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_select.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,7 +48,7 @@ void main() {
   testWidgets('shows the chosen option with a chevron, else its placeholder', (tester) async {
     await _pump(tester);
     expect(find.text('Backlog'), findsOneWidget);
-    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    expect(find.byIcon(AppIcons.dropdown), findsOneWidget);
 
     await _pump(tester, value: null, placeholder: 'Choose a status');
     expect(find.text('Choose a status'), findsOneWidget);
@@ -63,9 +64,9 @@ void main() {
 
     expect(find.text('Active'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
-    final ticked = find.ancestor(of: find.byIcon(Icons.check), matching: find.byType(Row));
+    final ticked = find.ancestor(of: find.byIcon(AppIcons.chosen), matching: find.byType(Row));
     expect(find.descendant(of: ticked.first, matching: find.text('Backlog')), findsOneWidget);
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(AppIcons.chosen), findsOneWidget);
 
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();

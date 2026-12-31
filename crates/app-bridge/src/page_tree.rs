@@ -1,5 +1,5 @@
 // Each side's pages nested by path (`a/b.md` holds the pages in `a/b/`, docs/01 §1) and
-// sorted by title, as rows in tree order.
+// sorted by title, as rows in tree order, each with its own open agent threads.
 
 use std::collections::HashMap;
 
@@ -13,6 +13,7 @@ pub(crate) struct Listed {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    pub agent_threads: u32,
     pub conflict: Option<ConflictCopy>,
 }
 
@@ -21,6 +22,7 @@ struct TreeNode {
     path: Option<String>,
     title: String,
     icon: Option<String>,
+    agent_threads: u32,
     conflict: Option<ConflictCopy>,
     children: Vec<usize>,
 }
@@ -43,6 +45,7 @@ pub(crate) fn tree_rows(prefix: &str, pages: Vec<Listed>) -> Vec<TreeRow> {
         node.path = Some(page.path);
         node.title = page.title;
         node.icon = page.icon;
+        node.agent_threads = page.agent_threads;
         node.conflict = page.conflict;
     }
     let mut roots = std::mem::take(&mut nodes.roots);
@@ -72,6 +75,7 @@ impl Nodes {
             path: None,
             title: name.to_owned(),
             icon: None,
+            agent_threads: 0,
             conflict: None,
             children: Vec::new(),
         });
@@ -102,6 +106,7 @@ fn flatten(index: usize, depth: u32, nodes: &mut [TreeNode], rows: &mut Vec<Tree
         path: node.path.take(),
         title: std::mem::take(&mut node.title),
         icon: node.icon.take(),
+        agent_threads: node.agent_threads,
         conflict: node.conflict.take(),
         depth,
         descendants: 0,
@@ -121,6 +126,7 @@ mod tests {
             path: path.to_owned(),
             title: title.to_owned(),
             icon: None,
+            agent_threads: 0,
             conflict: None,
         }
     }

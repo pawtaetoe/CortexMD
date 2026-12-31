@@ -13,6 +13,7 @@ import '../../state/folder_calendar.dart';
 import '../../state/folder_state.dart';
 import '../../state/page_views.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../layout.dart';
@@ -325,10 +326,6 @@ class _ToolbarState extends State<_Toolbar> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final folder = widget.folder;
-    OutlineInputBorder border(Color colour) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: colour),
-    );
     return ValueSelector<int?, bool>(
       listenable: folder.open,
       select: (open) => open != null,
@@ -363,7 +360,7 @@ class _ToolbarState extends State<_Toolbar> {
                     isDense: true,
                     hintText: 'Search',
                     hintStyle: TextStyle(color: palette.faint),
-                    prefixIcon: Icon(Icons.search, size: 16, color: palette.faint),
+                    prefixIcon: Icon(AppIcons.search, size: 16, color: palette.faint),
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
                     filled: true,
                     fillColor: palette.raised,
@@ -371,8 +368,6 @@ class _ToolbarState extends State<_Toolbar> {
                       horizontal: Space.md,
                       vertical: Space.sm,
                     ),
-                    enabledBorder: border(palette.fieldLine),
-                    focusedBorder: border(palette.focus),
                   ),
                 ),
               ),
@@ -519,10 +514,7 @@ class _Failed extends StatelessWidget {
           const SizedBox(height: Space.sm),
           Pressable(
             onPressed: folder.load,
-            child: Text(
-              'Try again',
-              style: TextStyle(fontSize: Font.ui, color: palette.link),
-            ),
+            child: Text('Try again', style: palette.linkWords(Font.ui)),
           ),
         ],
       ),

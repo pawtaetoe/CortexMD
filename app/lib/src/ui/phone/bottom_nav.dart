@@ -8,16 +8,18 @@ import 'package:flutter/material.dart';
 
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
+import '../kit/app_icons.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
 
-// The bar's parts: the least it takes, a soft pill behind each icon, the icon, and the gap
-// between them and the name. The pill and icon grow with the reader's text size.
+// The bar's parts: the least it takes, each icon's box, the icon, and the gap between them
+// and the name. The box and icon grow with the reader's text size.
 const bottomBarHeight = 56.0;
-const _pillWidth = 52.0;
-const _pillHeight = 28.0;
+const _iconBoxHeight = 28.0;
+// The current place's ink bar.
+const _currentBarHeight = 3.0;
 const _iconSize = 22.0;
 const _labelGap = Space.xxs;
 // The name's line as a share of its size, with the bar's room above and below the lot.
@@ -26,20 +28,23 @@ const _barPad = Space.xs;
 // Capture's icon.
 const _captureIcon = 28.0;
 
-// The bar's height: its least, or what the pill and the name take at the reader's text size.
+// The bar's height: its least, or what the icon and name take at the reader's text size.
 double _barHeight(BuildContext context) {
   final scaler = MediaQuery.textScalerOf(context);
   final content =
-      scaler.scale(_pillHeight) + _labelGap + scaler.scale(Font.small) * _labelLine + 2 * _barPad;
+      scaler.scale(_iconBoxHeight) +
+      _labelGap +
+      scaler.scale(Font.small) * _labelLine +
+      2 * _barPad;
   return content > bottomBarHeight ? content : bottomBarHeight;
 }
 
 IconData _icon(Destination place, bool current) => switch (place) {
-  Destination.pages => current ? Icons.description : Icons.description_outlined,
-  Destination.search => Icons.search,
-  Destination.calendar => current ? Icons.calendar_month : Icons.calendar_month_outlined,
-  Destination.tasks => current ? Icons.check_circle : Icons.check_circle_outline,
-  Destination.settings => current ? Icons.settings : Icons.settings_outlined,
+  Destination.pages => current ? AppIcons.pagesCurrent : AppIcons.pages,
+  Destination.search => AppIcons.search,
+  Destination.calendar => current ? AppIcons.calendarCurrent : AppIcons.calendar,
+  Destination.tasks => current ? AppIcons.tasksCurrent : AppIcons.tasks,
+  Destination.settings => current ? AppIcons.settingsCurrent : AppIcons.settings,
 };
 
 class BottomNav extends StatelessWidget {
@@ -130,7 +135,7 @@ class NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     selected: current,
-    // The pill and colour show the current place, so Pressable's own fill stays off.
+    // The bar and weight show the current place, so Pressable's own fill stays off.
     child: Pressable(
       onPressed: onTap,
       label: place.label,
@@ -195,7 +200,7 @@ class CaptureButton extends StatelessWidget {
   );
 }
 
-// Faded, and saying why when pressed, while the vault is read-only. It stays pressable, so
+// Faint with no fill, and saying why when pressed, while the vault is read-only. It stays pressable, so
 // a press is answered rather than lost.
 class _CaptureFace extends StatelessWidget {
   const _CaptureFace({required this.readOnly, required this.onTap});
@@ -213,16 +218,18 @@ class _CaptureFace extends StatelessWidget {
         onPressed: onTap,
         heroTag: null,
         tooltip: readOnly ? readOnlyVaultHint : 'Quick capture',
-        backgroundColor: readOnly
-            ? palette.accentFill.withValues(alpha: Palette.disabledOpacity)
-            : palette.accentFill,
-        foregroundColor: palette.onAccent,
+        // Off, it takes the bar's own colour: it floats over the page, so not see-through.
+        backgroundColor: readOnly ? palette.raised : palette.accentFill,
+        foregroundColor: readOnly ? palette.faint : palette.onAccent,
         elevation: readOnly ? 0 : 2,
         focusElevation: 2,
         hoverElevation: 2,
         highlightElevation: 2,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Space.radiusLg)),
-        child: const Icon(Icons.edit_note, size: _captureIcon),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Space.radiusLg),
+          side: BorderSide(color: palette.border),
+        ),
+        child: const Icon(AppIcons.capture, size: _captureIcon),
       ),
     );
   }
@@ -246,31 +253,39 @@ class _Face extends StatelessWidget {
     final palette = Palette.of(context);
     final colour = current ? palette.accentText : palette.muted;
     final scaler = MediaQuery.textScalerOf(context);
-    final pillHeight = scaler.scale(_pillHeight);
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Stack(
+      fit: StackFit.expand,
       children: [
-        // A soft pill marks the current place, besides its colour and filled icon.
-        AnimatedContainer(
-          duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-          curve: Motion.curve,
-          width: scaler.scale(_pillWidth),
-          height: pillHeight,
-          decoration: BoxDecoration(
-            color: current ? palette.selected : palette.selected.withAlpha(0),
-            borderRadius: BorderRadius.circular(pillHeight / 2),
-          ),
-          child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
+        Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: scaler.scale(_iconBoxHeight),
+              child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
+            ),
+            const SizedBox(height: _labelGap),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: labelSize,
+                fontWeight: current ? FontWeight.w600 : FontWeight.w400,
+                color: colour,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: _labelGap),
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: labelSize,
-            fontWeight: current ? FontWeight.w600 : FontWeight.w500,
-            color: colour,
+        // An ink bar over the current place.
+        Positioned(
+          top: 0,
+          left: Space.tight,
+          right: Space.tight,
+          height: _currentBarHeight,
+          child: AnimatedContainer(
+            duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
+            curve: Motion.curve,
+            color: current ? palette.accent : palette.accent.withAlpha(0),
           ),
         ),
       ],

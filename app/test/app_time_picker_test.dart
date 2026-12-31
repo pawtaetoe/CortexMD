@@ -1,6 +1,7 @@
 // AppTimePicker: a field to type a time in, over a list of times every half hour. A tap on a
 // time picks it and closes, with no OK; Up, Down and Enter work it from the keyboard; Escape
 // closes; on a phone it is a sheet of finger-sized rows that leaves the keyboard shut.
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_time_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -84,7 +85,7 @@ void main() {
     await tapOpen(tester);
 
     expect(find.text('9:30 AM'), findsOneWidget);
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(AppIcons.chosen), findsOneWidget);
     expect(find.text('Type a time, like 9:30'), findsOneWidget);
     expect(find.text('OK'), findsNothing);
     // Scrolled to it, not left at midnight.
@@ -176,7 +177,7 @@ void main() {
   testWidgets('with no time, it starts on 9:00', (tester) async {
     final (closed, _) = await _pump(tester, value: null);
     await tapOpen(tester);
-    expect(find.byIcon(Icons.check), findsNothing);
+    expect(find.byIcon(AppIcons.chosen), findsNothing);
     await press(tester, LogicalKeyboardKey.enter);
     expect(closed.time, '09:00');
   });
@@ -186,7 +187,7 @@ void main() {
     await tapOpen(tester);
 
     expect(find.text('9:45 AM'), findsOneWidget);
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(AppIcons.chosen), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('9:30 AM')).dy,
       lessThan(tester.getTopLeft(find.text('9:45 AM')).dy),

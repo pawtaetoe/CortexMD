@@ -1,13 +1,12 @@
 // One row of the editor: a line's EditableText (or a read-only block) with its list
 // marker, nesting, and the quote and callout bars around it. It rebuilds only when its
 // shape changes; typing rebuilds just its EditableText.
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/flip.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
@@ -20,20 +19,21 @@ import '../inline_menu.dart';
 import '../line_direction.dart';
 import '../line_handle.dart';
 import '../line_shape.dart';
+import '../markdown_codec.dart';
 import '../model/inline.dart';
 import '../model/line.dart';
 import '../model/selection.dart';
 import '../reveal_slide.dart';
 import 'atom_block.dart';
 import 'block_handle.dart';
+import 'inline_edges.dart';
 import 'line_hint.dart';
+import 'line_suggestions.dart';
 import 'thread_margin.dart';
 import 'web_pictures.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
 const listGutter = 24.0;
-// How strongly the accent tints selected text.
-const _selectionAlpha = 0x40;
 
 class LineRow extends StatefulWidget {
   const LineRow({super.key, required this.editor, required this.lineId});
@@ -177,6 +177,7 @@ class LineBody extends StatelessWidget {
         child: body,
       );
     }
+    final fold = _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape);
     return Padding(
       padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
       child: Row(
@@ -191,10 +192,17 @@ class LineBody extends StatelessWidget {
           ),
           Padding(
             padding: EdgeInsets.only(top: top),
-            child: _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape),
+            child: review == null || line == null || !shape.foldable
+                ? fold
+                : BesideRail(review: review, line: line, child: fold),
           ),
           Expanded(
-            child: _BlockTint(selected: handle.blockSelected, child: body),
+            child: _BlockTint(
+              selected: handle.blockSelected,
+              child: review == null || line == null
+                  ? body
+                  : SuggestionRail(review: review, line: line, child: body),
+            ),
           ),
           Padding(
             padding: EdgeInsets.only(top: top),
@@ -229,7 +237,7 @@ class LineBody extends StatelessWidget {
               duration: Motion.colourFor(context),
               curve: Motion.curve,
               child: Icon(
-                rtl ? Icons.arrow_left : Icons.arrow_right,
+                rtl ? AppIcons.foldCaretRtl : AppIcons.foldCaret,
                 size: 20,
                 color: palette.muted,
               ),
@@ -282,29 +290,35 @@ class LineBody extends StatelessWidget {
         cursor: SystemMouseCursors.text,
         onHover: editor.review == null ? null : (event) => editor.hoverAt(handle, event.position),
         onExit: editor.review == null ? null : (_) => editor.hoverAt(handle, null),
-        child: EditableText(
-          key: handle.editableKey,
-          controller: handle.controller!,
-          focusNode: handle.focusNode!,
-          readOnly: !editor.editable,
-          style: _style(context, palette),
-          cursorColor: palette.text,
-          backgroundCursorColor: palette.faint,
-          selectionColor: palette.accent.withAlpha(_selectionAlpha),
-          maxLines: null,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          rendererIgnoresPointer: true,
-          showSelectionHandles: false,
-          autocorrect: false,
-          enableSuggestions: false,
-          contentInsertionConfiguration: editor.insertContent == null
-              ? null
-              : ContentInsertionConfiguration(
-                  onContentInserted: editor.insertContent!,
-                  allowedMimeTypes: insertableImages,
-                ),
-          onTapOutside: (_) {},
+        child: InlineEdges(
+          runs: () => handle.controller!.shown.runs,
+          review: editor.review,
+          line: () => handle.controller!.committed,
+          repaint: handle.controller,
+          child: EditableText(
+            key: handle.editableKey,
+            controller: handle.controller!,
+            focusNode: handle.focusNode!,
+            readOnly: !editor.editable,
+            style: _style(context, palette),
+            cursorColor: palette.text,
+            backgroundCursorColor: palette.faint,
+            selectionColor: palette.selected,
+            maxLines: null,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            rendererIgnoresPointer: true,
+            showSelectionHandles: false,
+            autocorrect: false,
+            enableSuggestions: false,
+            contentInsertionConfiguration: editor.insertContent == null
+                ? null
+                : ContentInsertionConfiguration(
+                    onContentInserted: editor.insertContent!,
+                    allowedMimeTypes: insertableImages,
+                  ),
+            onTapOutside: (_) {},
+          ),
         ),
       ),
     );
@@ -337,12 +351,20 @@ class LineBody extends StatelessWidget {
       _ => editable,
     };
     final images = editor.webImages;
-    if (images == null || shape.kind == LineKind.code) return text;
+    final review = editor.review;
+    if ((images == null && review == null) || shape.kind == LineKind.code) return text;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         text,
-        WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
+        if (review != null)
+          SuggestedWords(
+            editor: editor,
+            review: review,
+            line: handle.controller!,
+            style: _style(context, palette),
+          ),
+        if (images != null) WebPictures(images: images, spot: (line: handle.lineId, cell: -1)),
       ],
     );
   }
@@ -361,7 +383,7 @@ class LineBody extends StatelessWidget {
           child: Semantics(
             checked: shape.checked,
             child: Icon(
-              shape.checked ? Icons.check_box_outlined : Icons.check_box_outline_blank,
+              shape.checked ? AppIcons.checkboxOn : AppIcons.checkboxOff,
               size: 18,
               color: shape.checked ? palette.accent : palette.faint,
             ),
@@ -498,7 +520,7 @@ class _FoldSlot extends StatelessWidget {
                 turns: shape.folded ? 0 : 0.25,
                 duration: duration,
                 curve: Motion.curve,
-                child: Icon(Icons.arrow_right, size: 18, color: palette.muted),
+                child: Icon(AppIcons.foldCaret, size: 18, color: palette.muted),
               ),
             ),
           ),
@@ -508,7 +530,7 @@ class _FoldSlot extends StatelessWidget {
   }
 }
 
-// The accent tint over a row in the blocks selected with Esc; only this rebuilds as it shows.
+// The Selected fill behind a row in the blocks selected with Esc; only this rebuilds as it shows.
 class _BlockTint extends StatelessWidget {
   const _BlockTint({required this.selected, required this.child});
 
@@ -526,8 +548,8 @@ class _BlockTint extends StatelessWidget {
         duration: duration,
         curve: Motion.curve,
         decoration: BoxDecoration(
-          color: selected ? palette.accent.withAlpha(0x26) : palette.accent.withAlpha(0),
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          color: selected ? palette.selected : palette.selected.withAlpha(0),
+          borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,
       ),
@@ -577,7 +599,7 @@ class _CalloutTitle extends StatelessWidget {
       color: palette.text,
     );
     final named = kind.isEmpty ? 'Note' : kind[0].toUpperCase() + kind.substring(1).toLowerCase();
-    final inline = title.isEmpty ? Inline.plain(named) : _inlineOf(title);
+    final inline = title.isEmpty ? Inline.plain(named) : editor.backend.inlineOf(title);
     final look = editor.look;
     return Builder(
       builder: (context) => Pressable(
@@ -592,24 +614,30 @@ class _CalloutTitle extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              _icons[kind.toUpperCase()] ?? Icons.info_outline,
+              _icons[kind.toUpperCase()] ?? AppIcons.calloutNote,
               size: 17,
               color: palette.callout(kind),
             ),
             const SizedBox(width: 6),
             Expanded(
-              child: Text.rich(
-                TextSpan(
-                  style: style,
-                  children: [
-                    for (final run in inline.runs)
-                      run.atom != null && run.text == atomChar
-                          ? look.atom(context, run, style)
-                          : TextSpan(
-                              text: run.text,
-                              style: run.marks.isEmpty ? null : look.markStyle(context, run.marks),
-                            ),
-                  ],
+              child: InlineEdges(
+                runs: () => inline.runs,
+                review: editor.review,
+                child: Text.rich(
+                  TextSpan(
+                    style: style,
+                    children: [
+                      for (final run in inline.runs)
+                        run.atom != null && run.text == atomChar
+                            ? look.atom(context, run, style)
+                            : TextSpan(
+                                text: run.text,
+                                style: run.marks.isEmpty
+                                    ? null
+                                    : look.markStyle(context, run.marks),
+                              ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -620,14 +648,8 @@ class _CalloutTitle extends StatelessWidget {
   }
 
   static const _icons = {
-    'TIP': Icons.lightbulb_outline,
-    'WARNING': Icons.warning_amber_outlined,
-    'ERROR': Icons.error_outline,
+    'TIP': AppIcons.calloutTip,
+    'WARNING': AppIcons.calloutWarning,
+    'ERROR': AppIcons.calloutError,
   };
-
-  Inline _inlineOf(String markdown) {
-    final doc = (jsonDecode(editor.backend.docOf(markdown)) as Map).cast<String, Object?>();
-    final first = (doc['content'] as List?)?.firstOrNull;
-    return first is Map ? Inline.fromJson(first['content'] as List?) : Inline.plain(markdown);
-  }
 }

@@ -128,6 +128,8 @@ pub struct NoteEntry {
     pub(crate) path: String,
     title: String,
     icon: Option<String>,
+    // The open threads an agent started.
+    agent_threads: usize,
     // Set for a conflict copy: `original` is the note it was kept from, `None` once gone.
     conflict: Option<ConflictCopy>,
 }
@@ -392,6 +394,7 @@ fn note_entries(side: &Side, notes: Vec<NoteListing>) -> Vec<NoteEntry> {
             path: side.qualify(&note.path),
             title: note.title,
             icon: note.icon,
+            agent_threads: note.agent_threads,
             conflict,
         })
         .collect()
@@ -1263,6 +1266,7 @@ impl App {
             path: side.qualify(path.as_str()),
             title,
             icon: None,
+            agent_threads: 0,
             conflict: None,
         })
     }
@@ -1285,6 +1289,7 @@ impl App {
             path: side.qualify(path.as_str()),
             title,
             icon: None,
+            agent_threads: 0,
             conflict: None,
         })
     }
@@ -1491,6 +1496,7 @@ impl App {
             title: listed
                 .as_ref()
                 .map_or_else(|| path.clone(), |note| note.title.clone()),
+            agent_threads: listed.as_ref().map_or(0, |note| note.agent_threads),
             icon: listed.and_then(|note| note.icon),
             path: side.qualify(&path),
             conflict: None,
@@ -1732,6 +1738,7 @@ mod tests {
             path: path.to_owned(),
             title: "Plan".to_owned(),
             icon: None,
+            agent_threads: 2,
         };
         let entries = note_entries(
             &Side::Local,
@@ -1745,10 +1752,11 @@ mod tests {
             json!(entries),
             json!([
                 { "path": "plan.conflict-d.md", "title": "Plan", "icon": null,
-                  "conflict": { "original": "plan.md" } },
-                { "path": "plan.md", "title": "Plan", "icon": null, "conflict": null },
+                  "agent_threads": 2, "conflict": { "original": "plan.md" } },
+                { "path": "plan.md", "title": "Plan", "icon": null, "agent_threads": 2,
+                  "conflict": null },
                 { "path": "gone.conflict-d.md", "title": "Plan", "icon": null,
-                  "conflict": { "original": null } },
+                  "agent_threads": 2, "conflict": { "original": null } },
             ]),
         );
     }
@@ -1759,6 +1767,7 @@ mod tests {
             path: path.to_owned(),
             title: "Plan".to_owned(),
             icon: None,
+            agent_threads: 0,
         };
         let entries = note_entries(
             &Side::Server,

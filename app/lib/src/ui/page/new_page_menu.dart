@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -31,7 +32,7 @@ class NewPageMenuButton extends StatelessWidget {
             onPressed: () => showMenuFrom(button, _entries()),
             label: 'New page from a template',
             padding: const EdgeInsets.all(Space.tight),
-            child: Icon(Icons.expand_more, size: 16, color: palette.muted),
+            child: Icon(AppIcons.dropdown, size: 16, color: palette.muted),
           ),
         );
       },
@@ -41,13 +42,18 @@ class NewPageMenuButton extends StatelessWidget {
   List<MenuItem> _entries() {
     final name = workspace.nameFromTemplate!;
     return [
-      MenuEntry('Blank page', () => workspace.newPage(), icon: Icons.add, keys: keyLabel('N')),
+      MenuEntry(
+        'Blank page',
+        () => workspace.newPage(),
+        icon: AppIcons.newPage,
+        keys: keyLabel('N'),
+      ),
       const MenuHeading('From a template'),
       for (final (path, title) in workspace.templates)
         MenuEntry(
           title,
           () => name(path, title),
-          icon: Icons.description_outlined,
+          icon: AppIcons.template,
           hint: workspace.serverShown
               ? (workspace.sidebar.section(sideOf(path))?.name ?? 'This device')
               : null,

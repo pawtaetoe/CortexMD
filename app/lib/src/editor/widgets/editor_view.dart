@@ -9,19 +9,23 @@ import 'dart:math' as math;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/app_progress.dart';
 import '../../ui/kit/focus_area.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
+import '../../ui/kit/selector.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../editor_keys.dart';
 import '../file_import.dart';
 import '../model/selection.dart';
+import '../review.dart';
 import 'block_handle.dart';
 import 'editor_overlay.dart';
 import 'inline_look.dart';
+import 'keep_place.dart';
 import 'keyboard_bar.dart';
 import 'line_row.dart';
 import 'row_heights.dart';
@@ -58,9 +62,14 @@ class EditorView extends StatefulWidget {
 
 class _EditorViewState extends State<EditorView> {
   final _scroll = ScrollController();
+  // Whether the page stands beside the comments, told once its lines have moved.
+  final _beside = ValueNotifier(false);
+  late final _moves = Listenable.merge([_scroll, _beside]);
   final _rows = <int, Widget>{};
   final _heights = RowHeights();
   var _generation = 0;
+  // The lines the rows were last built from.
+  late ShownLines _built = _editor.shownLines;
   Timer? _edgeTimer;
   Offset? _pointer;
 
@@ -80,6 +89,7 @@ class _EditorViewState extends State<EditorView> {
   void dispose() {
     _edgeTimer?.cancel();
     _editor.edgeScroll = null;
+    _beside.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -162,6 +172,19 @@ class _EditorViewState extends State<EditorView> {
     child: LineRow(editor: _editor, lineId: id),
   );
 
+  // Tells where an item built from `old` stands now, null when its line is gone or hidden.
+  int? Function(int item) _movedFrom(ShownLines old) {
+    late final lines = MovedLines(old.doc, _editor.document);
+    return (item) {
+      if (item == 0) return 0;
+      if (item > old.lines.length) return item - old.lines.length + _editor.shownCount;
+      final line = old.lines[item - 1];
+      final next = line < old.doc.length ? lines.startOf(line, line) : null;
+      final shown = next == null ? -1 : _editor.shownPosition(next);
+      return shown < 0 ? null : shown + 1;
+    };
+  }
+
   // The page's content height: items are the header, the lines that show, the space below
   // them and the footer.
   double _estimate(int lastIndex, double trailing) {
@@ -211,9 +234,37 @@ class _EditorViewState extends State<EditorView> {
     await widget.files?.dropped(files, details.globalPosition);
   }
 
+  // The margins either side of the page's text, their gutters included, in `width`. Beside the open comments the
+  // page moves over by what they would cover, then narrows; where too little is left for its
+  // lines, they lie over it as on a phone.
+  (double left, double right) _sides(BuildContext context, double width, {required bool beside}) {
+    final least = leftGutter(phone: false) + Space.xs;
+    final note = NoteWidth.of(context);
+    final side = ((width - note) / 2).clamp(least, double.infinity);
+    const taken = threadsWidth + threadGutter;
+    if (!beside || side >= taken || width - least - taken < threadsWidth) return (side, side);
+    return ((width - note - taken).clamp(least, side), taken);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final review = _editor.review;
+    if (review == null) return _page(context, beside: false);
     final phone = isPhone(context);
+    return ValueSelector<ThreadsView, bool>(
+      listenable: review.view,
+      select: (view) => !phone && view is! ThreadsClosed,
+      builder: (context, beside, _) => _page(context, beside: beside),
+    );
+  }
+
+  Widget _page(BuildContext context, {required bool beside}) {
+    final phone = isPhone(context);
+    if (beside != _beside.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _beside.value = beside;
+      });
+    }
     Widget list = ValueListenableBuilder<int>(
       valueListenable: _editor.layout,
       builder: (context, _, _) {
@@ -222,6 +273,8 @@ class _EditorViewState extends State<EditorView> {
           _rows.clear();
           _heights.clear();
         }
+        final moved = _movedFrom(_built);
+        _built = _editor.shownLines;
         final doc = _editor.document;
         _rows.removeWhere((id, _) => doc.indexOf(id) < 0);
         _heights.retain((id) => doc.indexOf(id) >= 0);
@@ -229,21 +282,21 @@ class _EditorViewState extends State<EditorView> {
           builder: (context, constraints) {
             // A phone's page keeps only the handle's gutter and a finger's width of margin.
             final gutter = leftGutter(phone: phone);
-            final side = phone
-                ? handleGutter + Space.xs
-                : ((constraints.maxWidth - NoteWidth.of(context)) / 2).clamp(
-                    gutter + Space.xs,
-                    double.infinity,
-                  );
-            return ListView.custom(
+            final (left, right) = phone
+                ? (handleGutter + Space.xs, threadGutter)
+                : _sides(context, constraints.maxWidth, beside: beside);
+            return KeptPlaceList.custom(
               controller: _scroll,
+              generation: _generation,
+              beside: beside,
+              moved: moved,
               // Each row's block handle (and fold caret) stands in the left margin, its
               // thread icons in the right. On a phone the thread gutter is wider than a
               // finger's margin, so it is the margin.
               padding: EdgeInsets.fromLTRB(
-                side - gutter,
+                left - gutter,
                 phone ? _phoneTop : 0,
-                phone ? 0 : side - threadGutter,
+                right - threadGutter,
                 phone ? keyboardBarHeight : 0,
               ),
               childrenDelegate: EstimatedRows(
@@ -299,7 +352,7 @@ class _EditorViewState extends State<EditorView> {
         children: [
           Positioned.fill(child: list),
           Positioned.fill(
-            child: EditorOverlay(editor: _editor, scroll: _scroll),
+            child: EditorOverlay(editor: _editor, moves: _moves),
           ),
           if (review != null) Positioned.fill(child: ThreadsLayer(review: review)),
           if (phone) Positioned(left: 0, right: 0, bottom: 0, child: KeyboardBar(editor: _editor)),
@@ -363,7 +416,7 @@ class _ImportLine extends StatelessWidget {
             palette,
             key: const ValueKey('failed'),
             children: [
-              Icon(Icons.error_outline, size: 16, color: palette.error),
+              Icon(AppIcons.error, size: 16, color: palette.error),
               const SizedBox(width: Space.sm),
               Flexible(
                 child: Text(
@@ -376,7 +429,7 @@ class _ImportLine extends StatelessWidget {
                 label: 'Dismiss',
                 onPressed: files.dismiss,
                 padding: const EdgeInsets.all(Space.xxs),
-                child: Icon(Icons.close, size: 16, color: palette.muted),
+                child: Icon(AppIcons.close, size: 16, color: palette.muted),
               ),
             ],
           ),

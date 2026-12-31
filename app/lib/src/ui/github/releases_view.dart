@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -96,16 +97,12 @@ class _ReleaseCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                StatusChip(icon: Icons.sell_outlined, text: release.tag),
+                StatusChip(icon: AppIcons.releaseTag, text: release.tag),
                 if (release.draft)
-                  const StatusChip(
-                    icon: Icons.edit_outlined,
-                    text: 'Draft',
-                    tone: ChipTone.waiting,
-                  ),
+                  const StatusChip(icon: AppIcons.draft, text: 'Draft', tone: ChipTone.waiting),
                 if (release.prerelease)
                   const StatusChip(
-                    icon: Icons.science_outlined,
+                    icon: AppIcons.preRelease,
                     text: 'Pre-release',
                     tone: ChipTone.waiting,
                   ),
@@ -128,7 +125,7 @@ class _ReleaseCard extends StatelessWidget {
                   onPressed: () => workspace.openOnGitHub(asset.url),
                   child: Row(
                     children: [
-                      Icon(Icons.download_outlined, size: 16, color: palette.accentText),
+                      Icon(AppIcons.download, size: 16, color: palette.accentText),
                       const SizedBox(width: Space.sm),
                       Expanded(
                         child: ExcludeSemantics(
@@ -171,7 +168,7 @@ class _TagRow extends StatelessWidget {
         label: 'Tag ${tag.name}',
         child: Row(
           children: [
-            ExcludeSemantics(child: Icon(Icons.sell_outlined, size: 16, color: palette.muted)),
+            ExcludeSemantics(child: Icon(AppIcons.releaseTag, size: 16, color: palette.muted)),
             const SizedBox(width: Space.sm),
             Expanded(
               child: ExcludeSemantics(

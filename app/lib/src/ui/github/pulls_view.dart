@@ -47,7 +47,6 @@ class _PullsViewState extends State<PullsView> {
       list: _pulls,
       reading: 'Reading pull requests',
       empty: _emptyWords,
-      emptyIcon: Icons.call_split,
       row: (context, pull) =>
           PullRow(pulls: _pulls, pull: pull, showRepo: _pulls.scope.repos.value.length >= 2),
     );

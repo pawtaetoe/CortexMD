@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/spaces.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../diff_hunk.dart';
 import '../kit/app_progress.dart';
+import '../kit/hands.dart';
+import '../page/hands_line.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/skeleton.dart';
@@ -139,12 +142,11 @@ class _ChangeListState extends State<ChangeList> {
   }
 }
 
-// Who made `change`: a person, their agent, or sync.
-String whoChanged(SpaceChange change) => switch (change.actor) {
-  'agent' => '${change.name.isEmpty ? change.user : change.name}’s agent',
-  'sync' => 'Sync',
-  _ => change.name.isEmpty ? change.user : change.name,
-};
+// Who made `change`: a person, their agent, a synced device or another app.
+String whoChanged(SpaceChange change) {
+  final person = change.name.isEmpty ? change.user : change.name;
+  return change.actor == 'agent' ? '$person’s agent' : otherHand(change.actor) ?? person;
+}
 
 // One change: its page, who and when. With `diffs` it unfolds what changed, as only a
 // space's pages have their versions on the server; without, it opens the page.
@@ -191,6 +193,11 @@ class _ChangeRowState extends State<ChangeRow> {
         '${words.formatMediumDate(at)}, ${words.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
     final open = _diff != null;
     final who = whoChanged(_change);
+    final mark = switch (_change.actor) {
+      'agent' => const AgentMark(),
+      'human' => PersonMark(name: who),
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -206,10 +213,10 @@ class _ChangeRowState extends State<ChangeRow> {
                   AnimatedRotation(
                     turns: open ? 0.25 : 0,
                     duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-                    child: Icon(Icons.chevron_right, size: 16, color: palette.faint),
+                    child: Icon(AppIcons.openRow, size: 16, color: palette.faint),
                   )
                 else
-                  Icon(Icons.description_outlined, size: 16, color: palette.faint),
+                  Icon(AppIcons.page, size: 16, color: palette.faint),
                 const SizedBox(width: Space.xs),
                 // Who and when go under the title where they don't fit beside it.
                 Expanded(
@@ -226,8 +233,12 @@ class _ChangeRowState extends State<ChangeRow> {
                           color: palette.text,
                         ),
                       ),
-                      Text(
-                        '$who, $when',
+                      HandWords(
+                        mark: mark,
+                        // Without a mark the words open the line, so take a capital.
+                        words: mark == null
+                            ? '${who[0].toUpperCase()}${who.substring(1)}, $when'
+                            : '$who, $when',
                         style: TextStyle(fontSize: Font.small, color: palette.muted),
                       ),
                     ],

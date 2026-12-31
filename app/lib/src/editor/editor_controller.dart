@@ -49,6 +49,9 @@ const _noSelection = TextSelection.collapsed(offset: -1);
 // A heading as the page's outline lists it: its line, level (1 for H1) and words.
 typedef OutlineHeading = ({int id, int level, String text});
 
+// A page and the indexes of its lines that show.
+typedef ShownLines = ({EditorDocument doc, List<int> lines});
+
 bool _collapsed(OrderedRange range) =>
     range.startLine == range.endLine && range.startOffset == range.endOffset;
 
@@ -87,6 +90,8 @@ class EditorController {
   final List<String> above;
   // Told after every change to the document, for saving.
   VoidCallback? onEdited;
+  // Told after a change to a line that leaves none of its text composing.
+  VoidCallback? onComposed;
   // Scrolls line `index` into view when its row isn't built; set by the view.
   void Function(int index)? revealIndex;
   // Scrolls the page while a drag nears its top or bottom edge; null when it ends. Set by
@@ -127,8 +132,18 @@ class EditorController {
   // The page's review threads, whose marks restyle as the pointer moves over them.
   set review(PageReview? next) {
     _review?.hovered.removeListener(_hoverMoved);
+    _review?.threads.removeListener(_threadsChanged);
     _review = next;
     next?.hovered.addListener(_hoverMoved);
+    next?.threads.addListener(_threadsChanged);
+  }
+
+  // Only the lines holding a thread restyle.
+  void _threadsChanged() {
+    for (final handle in _handles.values) {
+      final line = handle.controller;
+      if (line != null && threadsIn(line.committed).isNotEmpty) line.restyle();
+    }
   }
 
   // Only the lines holding the thread hovered before or now restyle.
@@ -222,6 +237,8 @@ class EditorController {
   Line lineAt(int index) => _doc[index];
 
   // The lines that show: not folded away or in a closed toggle.
+  ShownLines get shownLines => (doc: _doc, lines: _shown);
+
   int get shownCount => _shown.length;
 
   // The index of the line at `position` among those that show.
@@ -251,6 +268,21 @@ class EditorController {
 
   // The lines whose rows are built.
   Iterable<int> get mountedLines => _handles.keys;
+
+  // The lines whose text an input method composes, not in the document yet.
+  Iterable<LineTextController> get _composingLines => _handles.values
+      .map((handle) => handle.controller)
+      .nonNulls
+      .where((line) => line.composing && line.text != line.committed.text);
+
+  bool get composing => _composingLines.isNotEmpty;
+
+  // Takes in the text being composed as it is, as the focus leaving does.
+  void endComposing() {
+    for (final line in _composingLines.toList()) {
+      line.clearComposing();
+    }
+  }
 
   // ---- Rows ----
 
@@ -297,8 +329,27 @@ class EditorController {
   KeyEventResult Function(LineHandle handle, KeyEvent event)? keyHandler;
 
   void unmount(LineHandle handle) {
-    if (identical(_handles[handle.lineId], handle)) _handles.remove(handle.lineId);
+    if (identical(_handles[handle.lineId], handle)) {
+      _handles.remove(handle.lineId);
+      if (handle.controller case final line?) _keepComposed(line);
+    }
     handle.dispose();
+  }
+
+  // Takes in what `line` still composed as its row goes. The tree is locked then, so no
+  // widget is told.
+  void _keepComposed(LineTextController line) {
+    final index = _doc.indexOf(line.lineId);
+    if (index < 0 || !editable || line.text == line.committed.text) return;
+    final edit = Edit(_doc);
+    _putTyped(edit, line, index, line.text);
+    final after = DocSelection.inLine(line.lineId, line.selection);
+    _history.record(
+      Transaction(edit.steps, _selection ?? after, after, EditKind.typing, DateTime.now()),
+    );
+    _version++;
+    onEdited?.call();
+    onComposed?.call();
   }
 
   // ---- Selection ----
@@ -393,17 +444,22 @@ class EditorController {
     final index = _doc.indexOf(line.lineId);
     if (index < 0) return;
     final next = line.value;
-    if (next.text != line.committed.text) {
-      if (line.composing) return;
-      if (_selection?.isCrossLine ?? false) {
-        _typeOverLines(line, next);
-      } else {
-        _typed(line, index, before, next);
-      }
+    if (next.text == line.committed.text) {
+      _selectedInLine(line, next.selection);
+    } else if (line.composing) {
       return;
+    } else if (_selection?.isCrossLine ?? false) {
+      _typeOverLines(line, next);
+    } else {
+      _typed(line, index, before, next);
     }
-    if (!next.selection.isValid) return;
-    final now = DocSelection.inLine(line.lineId, next.selection);
+    onComposed?.call();
+  }
+
+  // EditableText moved the selection in one line.
+  void _selectedInLine(LineTextController line, TextSelection next) {
+    if (!next.isValid) return;
+    final now = DocSelection.inLine(line.lineId, next);
     // A click in the page goes back to typing.
     _dropBlocks();
     if (now == _selection) return;
@@ -419,8 +475,25 @@ class EditorController {
 
   // Text EditableText changed in one line: recorded as typing.
   void _typed(LineTextController line, int index, TextEditingValue before, TextEditingValue next) {
+    final edit = Edit(_doc);
+    final (prefix, inserted) = _putTyped(edit, line, index, next.text);
+    final after = DocSelection.inLine(line.lineId, line.selection);
+    final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
+    _commit(edit, EditKind.typing, from, after, typed: line);
+    // The trigger leaves the line, so there is no typed character for a menu to follow.
+    if (inserted.isNotEmpty &&
+        line.selection.isCollapsed &&
+        inlineMenu.value == null &&
+        _shortcut(index, after, inserted)) {
+      return;
+    }
+    _trackMenu(line.lineId, prefix, inserted);
+  }
+
+  // Puts `now`, the text `line` shows, into the document at line `index`; the offset it
+  // changed from and the text put in there.
+  (int, String) _putTyped(Edit edit, LineTextController line, int index, String now) {
     final old = line.committed.text;
-    final now = next.text;
     var prefix = 0;
     final shortest = old.length < now.length ? old.length : now.length;
     while (prefix < shortest && old.codeUnitAt(prefix) == now.codeUnitAt(prefix)) {
@@ -438,7 +511,6 @@ class EditorController {
         ? pending.marks
         : line.committed.marksAt(prefix);
     _pendingMarks = null;
-    final edit = Edit(_doc);
     replaceText(edit, index, prefix, old.length - suffix, inserted, marks);
     final changed = _doc[index].inline;
     if (changed.text == now) {
@@ -447,17 +519,7 @@ class EditorController {
       // Stray atom characters were dropped: the caret follows what was kept.
       line.show(changed, TextSelection.collapsed(offset: changed.length - suffix));
     }
-    final after = DocSelection.inLine(line.lineId, line.selection);
-    final from = _selection ?? DocSelection.inLine(line.lineId, before.selection);
-    _commit(edit, EditKind.typing, from, after, typed: line);
-    // The trigger leaves the line, so there is no typed character for a menu to follow.
-    if (inserted.isNotEmpty &&
-        line.selection.isCollapsed &&
-        inlineMenu.value == null &&
-        _shortcut(index, after, inserted)) {
-      return;
-    }
-    _trackMenu(line.lineId, prefix, inserted);
+    return (prefix, inserted);
   }
 
   // Markdown just typed (`inserted`) at a paragraph's start, the caret `after` it, turned
@@ -925,7 +987,8 @@ class EditorController {
   void replaceDocument(EditorDocument next) {
     final range = _range();
     final linking = panel.value is LinkPanel;
-    final linked = linking && range != null ? selectionIn(next, _doc, range) : null;
+    final moved = range == null ? null : MovedLines(_doc, next);
+    final linked = linking ? moved?.selectionOf(range!) : null;
     // Folds stay on their headings by key.
     final folds = _foldKeys();
     _doc = next;
@@ -943,7 +1006,10 @@ class EditorController {
     generation++;
     _pendingMarks = null;
     if (range != null) {
-      final at = range.startLine.clamp(0, next.length - 1);
+      // Lines put in above it move the caret with its line, and don't scroll to another.
+      final at =
+          moved!.startOf(range.startLine, range.startLine) ??
+          range.startLine.clamp(0, next.length - 1);
       final line = next.textLineFrom(at, 1) >= 0
           ? next.textLineFrom(at, 1)
           : next.textLineFrom(at, -1);

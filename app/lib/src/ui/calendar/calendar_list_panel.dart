@@ -9,6 +9,7 @@ import '../../state/calendar_list.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -274,7 +275,7 @@ class _CalendarRow extends StatelessWidget {
                       Tooltip(
                         message: 'Shared',
                         excludeFromSemantics: true,
-                        child: Icon(Icons.group_outlined, size: 15, color: palette.faint),
+                        child: Icon(AppIcons.sharedCalendar, size: 15, color: palette.faint),
                       ),
                     ],
                   ],
@@ -287,7 +288,7 @@ class _CalendarRow extends StatelessWidget {
               onPressed: () => showMenuFrom(button, menu(button)),
               label: 'Calendar options for $title',
               padding: const EdgeInsets.all(Space.tight),
-              child: Icon(Icons.more_horiz, size: 16, color: palette.muted),
+              child: Icon(AppIcons.more, size: 16, color: palette.muted),
             ),
           ),
         ],
@@ -312,14 +313,14 @@ class _Check extends StatelessWidget {
       height: 18,
       decoration: BoxDecoration(
         color: shown ? tone.bar : tone.bar.withAlpha(0),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(Space.radiusMark),
         border: Border.all(color: tone.bar, width: 1.5),
       ),
       // The tick says it is shown, so colour isn't the only cue.
       child: AnimatedOpacity(
         duration: Motion.colourFor(context),
         opacity: shown ? 1 : 0,
-        child: Icon(Icons.check, size: 13, color: palette.page),
+        child: Icon(AppIcons.chosen, size: 13, color: palette.page),
       ),
     );
   }

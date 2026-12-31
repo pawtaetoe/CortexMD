@@ -240,7 +240,9 @@ void main() {
       expect(find.text('CortexMD 9.0.0 is out. Download it from its page.'), findsOneWidget);
       final page = find.text('Open download page');
       expect(tester.getBottomLeft(reason).dy, lessThan(tester.getTopLeft(page).dy));
-      expect(tester.getTopLeft(reason).dx, tester.getTopLeft(find.text('Updates')).dx);
+      // Its icon leads the sentence, on the section's left edge.
+      final line = find.ancestor(of: reason, matching: find.byType(Row)).first;
+      expect(tester.getTopLeft(line).dx, tester.getTopLeft(find.text('Updates')).dx);
       await tester.tap(page);
       await tester.pumpAndSettle();
       expect(backend.openedLinks, [_page]);

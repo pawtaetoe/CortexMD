@@ -1,4 +1,4 @@
-// Someone else is editing a space page (docs/06 §8, Presence): a small green dot after its
+// Someone else is editing a space page (docs/06 §8, Presence): their disc after its
 // title in the tree, its words the tooltip and read out with the title, and the same words
 // in the open page's header, or on a phone, a line under its title. Each fades in as they come; each listens to its page alone.
 import 'package:flutter/foundation.dart';
@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
 import '../state/presence_state.dart';
+import 'kit/hands.dart';
 import 'kit/motion.dart';
 import 'kit/selector.dart';
 import 'kit/tokens.dart';
@@ -48,7 +49,7 @@ class EditorsDot extends StatelessWidget {
         excludeFromSemantics: true,
         child: Padding(
           padding: const EdgeInsets.only(left: Space.tight),
-          child: _FadeIn(child: _Dot(ring: true)),
+          child: _FadeIn(child: _Editor(editors: editors)),
         ),
       ),
     );
@@ -75,7 +76,11 @@ class EditorsNote extends StatelessWidget {
           final words = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const _Dot(ring: false),
+              // No one's disc, but its room, while the line is empty.
+              Visibility.maintain(
+                visible: editors != null,
+                child: _Editor(editors: editors),
+              ),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
@@ -144,25 +149,19 @@ class _EditingReportState extends State<EditingReport> {
   );
 }
 
-class _Dot extends StatelessWidget {
-  const _Dot({required this.ring});
+// The first editor's disc; the words beside it name them all.
+class _Editor extends StatelessWidget {
+  const _Editor({required this.editors});
 
-  // A soft ring sets the tree's dot apart from a lit row.
-  final bool ring;
+  final List<PageEditor>? editors;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(
-        color: palette.ok,
-        shape: BoxShape.circle,
-        border: ring ? Border.all(color: palette.ok.withAlpha(60), width: 2, strokeAlign: 1) : null,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: Font.small),
+      child: PersonMark(name: editors?.first.name ?? ''),
+    ),
+  );
 }
 
 class _FadeIn extends StatelessWidget {

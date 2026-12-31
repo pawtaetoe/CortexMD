@@ -87,35 +87,52 @@ class OrderedRange {
   }
 }
 
-// `range` of `from` over the same lines of `next`, another version of the page: those before
-// the first line that differs or after the last, or else the only ones that read the same.
-// Null when they changed, or more than one run of lines could be them.
-DocSelection? selectionIn(EditorDocument next, EditorDocument from, OrderedRange range) {
-  final shorter = math.min(from.length, next.length);
-  bool same(int at, int to) => from[at].kind == next[to].kind && from[at].text == next[to].text;
-  var above = 0;
-  while (above < shorter && same(above, above)) {
-    above++;
+// Where the lines of `from` stand in `next`, another version of the page.
+class MovedLines {
+  MovedLines(this.from, this.next) {
+    final shorter = math.min(from.length, next.length);
+    while (_above < shorter && _same(_above, _above)) {
+      _above++;
+    }
+    while (_below < shorter - _above && _same(from.length - 1 - _below, next.length - 1 - _below)) {
+      _below++;
+    }
   }
-  final grown = next.length - from.length;
-  var below = 0;
-  while (below < shorter - above && same(from.length - 1 - below, next.length - 1 - below)) {
-    below++;
+
+  final EditorDocument from;
+  final EditorDocument next;
+  // How many lines read the same at both starts, then at both ends.
+  var _above = 0;
+  var _below = 0;
+
+  bool _same(int at, int to) => from[at].kind == next[to].kind && from[at].text == next[to].text;
+
+  // Where lines `first` to `last` start now: those before the first line that differs or after
+  // the last, or else the only ones that read the same. Null when they changed, or more than
+  // one run of lines could be them.
+  int? startOf(int first, int last) {
+    if (last < _above) return first;
+    if (first >= from.length - _below) return first + next.length - from.length;
+    final span = last - first;
+    int? found;
+    for (var start = _above; start + span < next.length - _below; start++) {
+      var at = 0;
+      while (at <= span && _same(first + at, start + at)) {
+        at++;
+      }
+      if (at <= span) continue;
+      if (found != null) return null;
+      found = start;
+    }
+    return found;
   }
-  final span = range.endLine - range.startLine;
-  final starts = [
-    if (range.endLine < above)
-      range.startLine
-    else if (range.startLine >= from.length - below)
-      range.startLine + grown
-    else
-      for (var start = above; start + span < next.length - below; start++)
-        if ([for (var at = 0; at <= span; at++) at]
-            .every((at) => same(range.startLine + at, start + at)))
-          start,
-  ];
-  if (starts.length != 1) return null;
-  final first = DocPosition(next[starts.single].id, range.startOffset);
-  final last = DocPosition(next[starts.single + span].id, range.endOffset);
-  return range.forward ? DocSelection(first, last) : DocSelection(last, first);
+
+  // `range` over the same lines; null when `startOf` finds none.
+  DocSelection? selectionOf(OrderedRange range) {
+    final start = startOf(range.startLine, range.endLine);
+    if (start == null) return null;
+    final first = DocPosition(next[start].id, range.startOffset);
+    final last = DocPosition(next[start + range.endLine - range.startLine].id, range.endOffset);
+    return range.forward ? DocSelection(first, last) : DocSelection(last, first);
+  }
 }

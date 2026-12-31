@@ -3,7 +3,9 @@
 // closes; Today and Clear are there where asked; on a phone it is a sheet of finger-sized days.
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/ui/kit/app_date_picker.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,7 +61,7 @@ void main() {
     expect(find.text('OK'), findsNothing);
     final disc = find.ancestor(of: find.text('9'), matching: find.byType(AnimatedContainer));
     final decoration = tester.widget<AnimatedContainer>(disc.first).decoration! as BoxDecoration;
-    expect(decoration.color, const Color(0xFF4F46E5));
+    expect(decoration.color, Palette.light.accentFill);
     // A weekday row of seven, from Sunday for the default locale.
     expect(find.text('S'), findsNWidgets(2));
   });
@@ -89,11 +91,11 @@ void main() {
     final (closed, _) = await _pump(tester);
     await tapOpen(tester);
 
-    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.tap(find.byIcon(AppIcons.next));
     await tester.pumpAndSettle();
     expect(find.text('January 2027'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.chevron_left));
-    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.tap(find.byIcon(AppIcons.previous));
+    await tester.tap(find.byIcon(AppIcons.previous));
     await tester.pumpAndSettle();
     expect(find.text('November 2026'), findsOneWidget);
     expect(closed.done, isFalse);
@@ -230,10 +232,7 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       final day = find.ancestor(of: find.text('12'), matching: find.byType(SizedBox)).first;
       expect(tester.getSize(day).height, greaterThanOrEqualTo(44));
-      final next = find.ancestor(
-        of: find.byIcon(Icons.chevron_right),
-        matching: find.byType(Pressable),
-      );
+      final next = find.ancestor(of: find.byIcon(AppIcons.next), matching: find.byType(Pressable));
       expect(tester.getSize(next).height, greaterThanOrEqualTo(48));
 
       await tester.tap(find.text('12'));
@@ -251,7 +250,7 @@ void main() {
     await _pump(tester);
     await tapOpen(tester);
 
-    await tester.tap(find.byIcon(Icons.chevron_right));
+    await tester.tap(find.byIcon(AppIcons.next));
     await tester.pump();
     expect(find.text('January 2027'), findsOneWidget);
     expect(tester.hasRunningAnimations, isFalse);

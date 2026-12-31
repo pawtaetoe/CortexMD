@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../state/notices.dart';
 import '../kit/app_checkbox.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_switch.dart';
 import '../kit/buttons.dart';
 import '../kit/popup.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
+import '../kit/field_border.dart';
 import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 
@@ -36,17 +38,7 @@ class SettingsSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: Font.body + 1,
-                fontWeight: FontWeight.w600,
-                color: palette.text,
-              ),
-            ),
-          ),
+          Semantics(header: true, child: SettingsHeading(title)),
           if (note != null) ...[
             const SizedBox(height: Space.xs),
             Text(
@@ -60,6 +52,23 @@ class SettingsSection extends StatelessWidget {
       ),
     );
   }
+}
+
+// The small Pencil heading over a group of rows.
+class SettingsHeading extends StatelessWidget {
+  const SettingsHeading(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    title,
+    style: TextStyle(
+      fontSize: Font.small,
+      fontWeight: FontWeight.w600,
+      color: Palette.of(context).muted,
+    ),
+  );
 }
 
 // A setting's name on the left and its control on the right.
@@ -165,9 +174,12 @@ class SettingsField extends StatefulWidget {
     this.maxLines = 1,
     this.onChanged,
     this.saved,
+    this.invalid = false,
   });
 
   final TextEditingController controller;
+  // Wears the Danger outline, as what was typed wasn't taken.
+  final bool invalid;
   // What is stored now, for a field that stays open once saved; see TypedText.
   final String? saved;
   // Heard on what the user types, not on text set from code.
@@ -221,10 +233,6 @@ class _SettingsFieldState extends State<SettingsField> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    OutlineInputBorder border(Color colour) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(Space.radiusSm),
-      borderSide: BorderSide(color: colour),
-    );
     return SettingsLabel(
       widget.label,
       child: Semantics(
@@ -262,12 +270,14 @@ class _SettingsFieldState extends State<SettingsField> {
               hintStyle: TextStyle(color: palette.faint),
               filled: true,
               fillColor: palette.raised,
+              enabledBorder: widget.invalid ? fieldBorder(palette, error: true) : null,
+              focusedBorder: widget.invalid
+                  ? fieldBorder(palette, focused: true, error: true)
+                  : null,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: Space.md,
                 vertical: Space.snug,
               ),
-              enabledBorder: border(palette.fieldLine),
-              focusedBorder: border(palette.focus),
               suffixIcon: widget.suffix,
               suffixIconConstraints: const BoxConstraints(),
             ),
@@ -357,7 +367,7 @@ class _PasswordFieldState extends State<PasswordField> {
           onPressed: () => setState(() => _shown = !_shown),
           padding: const EdgeInsets.all(Space.xs),
           child: Icon(
-            _shown ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            _shown ? AppIcons.hideSecret : AppIcons.showSecret,
             size: 16,
             color: palette.muted,
           ),
@@ -374,17 +384,42 @@ class FailureLine extends StatelessWidget {
   final String words;
 
   @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: Space.sm),
+    child: Semantics(liveRegion: true, child: _Failure(words, size: Font.ui)),
+  );
+}
+
+// A Danger icon and the sentence.
+class _Failure extends StatelessWidget {
+  const _Failure(this.words, {required this.size, this.maxLines});
+
+  final String words;
+  final double size;
+  final int? maxLines;
+
+  @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: Space.sm),
-      child: Semantics(
-        liveRegion: true,
-        child: Text(
-          words,
-          style: TextStyle(fontSize: Font.ui, color: palette.error),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          AppIcons.error,
+          size: MediaQuery.textScalerOf(context).scale(16),
+          color: palette.error,
         ),
-      ),
+        const SizedBox(width: Space.xs),
+        Flexible(
+          child: Text(
+            words,
+            maxLines: maxLines,
+            overflow: maxLines == null ? null : TextOverflow.ellipsis,
+            style: TextStyle(fontSize: size, color: palette.error),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -429,12 +464,9 @@ class _FailureSlotState extends State<FailureSlot> {
       liveRegion: true,
       child: Padding(
         padding: const EdgeInsets.only(top: Space.sm),
-        child: Text(
-          widget.words ?? '',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: Font.small, color: Palette.of(context).error),
-        ),
+        child: widget.words == null
+            ? const SizedBox.shrink()
+            : _Failure(widget.words!, size: Font.small, maxLines: 2),
       ),
     ),
   );

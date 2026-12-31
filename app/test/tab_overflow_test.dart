@@ -2,6 +2,7 @@
 // wheel, shift-wheel or trackpad with fading ends, the active tab scrolls into view, and
 // "All open tabs" lists every tab to jump to; the tab keys keep working.
 import 'package:cortexmd/src/state/tabs_state.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -137,15 +138,12 @@ void main() {
         text.data,
     ];
     expect(titles, ['New tab', for (var at = 1; at <= 20; at++) 'Page $at']);
-    expect(find.descendant(of: menu, matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(find.descendant(of: menu, matching: find.byIcon(AppIcons.chosen)), findsOneWidget);
     expect(
       tester.getSemantics(find.descendant(of: menu, matching: find.text('Page 20'))),
       isSemantics(isChecked: true),
     );
-    expect(
-      find.descendant(of: menu, matching: find.byIcon(Icons.description_outlined)),
-      findsNWidgets(20),
-    );
+    expect(find.descendant(of: menu, matching: find.byIcon(AppIcons.page)), findsNWidgets(20));
 
     await tester.tap(find.descendant(of: menu, matching: find.text('Page 2')));
     await tester.pumpAndSettle();

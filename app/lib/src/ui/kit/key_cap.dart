@@ -16,7 +16,7 @@ class KeyCap extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
           border: Border.all(color: palette.quoteRail),
         ),
         child: Text(

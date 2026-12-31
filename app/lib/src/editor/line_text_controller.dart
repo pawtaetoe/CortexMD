@@ -14,6 +14,9 @@ typedef LineChanged = void Function(LineTextController line, TextEditingValue be
 abstract interface class InlineLook {
   TextStyle markStyle(BuildContext context, List<Mark> marks);
 
+  // As `markStyle`, for the runs of `line`: the words a suggestion replaces there are struck.
+  TextStyle Function(List<Mark> marks) lineStyles(BuildContext context, Inline line);
+
   // `lineId` and `offset` say where an atom in a line stands, for clicks on it to act there.
   InlineSpan atom(BuildContext context, InlineRun atom, TextStyle style, {int? lineId, int offset});
 
@@ -28,7 +31,7 @@ class LineTextController extends TextEditingController {
     required this.look,
     required this.onChanged,
     TextSelection? selection,
-  }) : _committed = inline,
+  }) : _committed = ValueNotifier(inline),
        super.fromValue(
          TextEditingValue(
            text: inline.text,
@@ -39,7 +42,7 @@ class LineTextController extends TextEditingController {
   final int lineId;
   final InlineLook look;
   final LineChanged onChanged;
-  Inline _committed;
+  final ValueNotifier<Inline> _committed;
   bool _quiet = false;
   // The composing view: the text it was built for, and the runs.
   (String, Inline)? _shown;
@@ -49,7 +52,13 @@ class LineTextController extends TextEditingController {
   (String, List<TextRange>)? _movedMisspelled;
 
   // The line as the model holds it.
-  Inline get committed => _committed;
+  Inline get committed => _committed.value;
+
+  // Told once `committed` changes, which for typing is after this line's own listeners.
+  ValueListenable<Inline> get commits => _committed;
+
+  // The runs as drawn, composing text included.
+  Inline get shown => _display();
 
   // Underlines `ranges`, the misspelled words of `checked`; told again with the same, it
   // draws nothing new.
@@ -137,8 +146,8 @@ class LineTextController extends TextEditingController {
   // Shows the model's `inline` and `selection`, as the editor changed them, without
   // reporting it back as an edit.
   void show(Inline inline, TextSelection selection) {
-    final restyled = inline != _committed;
-    _committed = inline;
+    final restyled = inline != committed;
+    _committed.value = inline;
     _shown = null;
     _quietly(TextEditingValue(text: inline.text, selection: selection));
     if (restyled && text == inline.text) notifyListeners();
@@ -146,8 +155,14 @@ class LineTextController extends TextEditingController {
 
   // Takes `inline`, which the typing that EditableText already shows produced.
   void commit(Inline inline) {
-    _committed = inline;
+    _committed.value = inline;
     _shown = null;
+  }
+
+  @override
+  void dispose() {
+    _committed.dispose();
+    super.dispose();
   }
 
   // Draws the text again with the same runs, as how a mark looks changed (a thread hovered).
@@ -173,16 +188,16 @@ class LineTextController extends TextEditingController {
   // The runs to draw: the model's, with the text changed since in place while composing.
   Inline _display() {
     final now = text;
-    if (now == _committed.text) return _committed;
+    if (now == committed.text) return committed;
     final cached = _shown;
     if (cached != null && cached.$1 == now) return cached.$2;
-    final old = _committed.text;
+    final old = committed.text;
     final (prefix, suffix) = _sameEnds(old, now);
-    final shown = _committed.replace(
+    final shown = committed.replace(
       prefix,
       old.length - suffix,
       now.substring(prefix, now.length - suffix),
-      _committed.marksAt(prefix),
+      committed.marksAt(prefix),
     );
     _shown = (now, shown);
     return shown;
@@ -195,6 +210,7 @@ class LineTextController extends TextEditingController {
     required bool withComposing,
   }) {
     final inline = _display();
+    final styleOf = look.lineStyles(context, committed);
     final composingRange = withComposing && composing ? value.composing : TextRange.empty;
     final misspelled = _misspellings();
     final wavy = misspelled.isEmpty ? null : look.misspelled(context);
@@ -202,7 +218,7 @@ class LineTextController extends TextEditingController {
     var at = 0;
     for (final run in inline.runs) {
       final end = at + run.text.length;
-      final runStyle = run.marks.isEmpty ? null : look.markStyle(context, run.marks);
+      final runStyle = run.marks.isEmpty ? null : styleOf(run.marks);
       if (run.atom != null && run.text == atomChar) {
         children.add(
           look.atom(

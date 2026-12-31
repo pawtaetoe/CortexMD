@@ -2,6 +2,7 @@
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
@@ -138,7 +139,7 @@ void main() {
         findsOneWidget,
       );
       // The warning takes the palette's attention colour, not a fixed amber.
-      final warning = tester.widget<Icon>(find.byIcon(Icons.warning_amber_rounded));
+      final warning = tester.widget<Icon>(find.byIcon(AppIcons.warning));
       expect(warning.color, Palette.light.attention);
     });
 
@@ -396,7 +397,7 @@ void main() {
       await _tapShown(tester, find.text('Try again'));
       expect(find.textContaining('Couldn’t check whether'), findsNothing);
       expect(find.text('Agent tokens'), findsOneWidget);
-      expect(find.textContaining('Tokens let AI agents'), findsOneWidget);
+      expect(find.textContaining('Tokens let agents'), findsOneWidget);
     });
 
     testWidgets('when the server settings can’t be read, Try again reads them', (tester) async {
@@ -519,7 +520,10 @@ void main() {
     final fake = FakeBackend();
     await pumpShell(tester, backend: fake);
     expect(
-      find.byType(Icon).evaluate().where((each) => (each.widget as Icon).icon == Icons.public),
+      find
+          .byType(Icon)
+          .evaluate()
+          .where((each) => (each.widget as Icon).icon == AppIcons.publicLink),
       isEmpty,
     );
 

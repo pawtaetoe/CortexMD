@@ -202,12 +202,11 @@ class CopyBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final tint = palette.tones.blue;
     return Container(
       margin: const EdgeInsets.only(top: Space.sm),
       padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
-        color: tint.fill,
+        color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: palette.border),
       ),
@@ -216,7 +215,7 @@ class CopyBox extends StatelessWidget {
         children: [
           Text(
             words,
-            style: TextStyle(fontSize: Font.small, color: tint.ink),
+            style: TextStyle(fontSize: Font.small, color: palette.muted),
           ),
           const SizedBox(height: Space.xs),
           Row(
@@ -229,7 +228,7 @@ class CopyBox extends StatelessWidget {
                     fontSize: Font.ui,
                     fontFamily: Font.mono,
                     fontFamilyFallback: Font.monoFallback,
-                    color: tint.ink,
+                    color: palette.text,
                   ),
                 ),
               ),

@@ -20,6 +20,7 @@ pub(crate) struct ListedNote {
     pub path: String,
     pub title: String,
     pub icon: Option<String>,
+    pub agent_threads: u32,
     #[serde(default)]
     pub conflict: Option<ListedConflict>,
 }

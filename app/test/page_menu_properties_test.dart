@@ -4,6 +4,7 @@
 import 'dart:convert';
 
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/page_art.dart';
 import 'package:cortexmd/src/ui/page/property_bar.dart';
@@ -203,7 +204,7 @@ void main() {
     testWidgets('the entry says in a line what Agent access is for', (tester) async {
       await _openJournal(tester, {});
       await _openMenu(tester);
-      expect(_inMenu('Let an AI assistant read or edit this page'), findsOneWidget);
+      expect(_inMenu('Let your agent read or edit this page'), findsOneWidget);
     });
 
     testWidgets('a set page shows its level, and an unknown value reads Read only', (tester) async {
@@ -239,7 +240,7 @@ void main() {
       ]) {
         expect(_inMenu(text), findsOneWidget, reason: text);
       }
-      final check = find.descendant(of: _menu, matching: find.byIcon(Icons.check));
+      final check = find.descendant(of: _menu, matching: find.byIcon(AppIcons.chosen));
       expect(check, findsOneWidget);
       // The mark sits on Can edit's row, between its name and its hint.
       final mark = tester.getCenter(check).dy;

@@ -12,13 +12,13 @@ import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/spell_menu.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/spelling.dart';
+import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -379,7 +379,7 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
-    expect(find.descendant(of: picker, matching: find.byIcon(Icons.expand_more)), findsOneWidget);
+    expect(find.descendant(of: picker, matching: find.byIcon(AppIcons.dropdown)), findsOneWidget);
 
     await tester.tap(picker);
     await tester.pumpAndSettle();
@@ -388,7 +388,10 @@ void main() {
       of: find.text('System (English (US))'),
       matching: find.byType(Pressable),
     );
-    expect(find.descendant(of: system.last, matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(
+      find.descendant(of: system.last, matching: find.byIcon(AppIcons.chosen)),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('English (UK)'));
     await tester.pumpAndSettle();

@@ -211,7 +211,7 @@ final List<_View> _views = [
 ];
 
 void main() {
-  setUpAll(loadInter);
+  setUpAll(loadAppFonts);
 
   for (final view in _views) {
     testWidgets('${view.name} fits every window at every text size', (tester) async {

@@ -7,7 +7,7 @@ use crate::notes::envelope::{Envelope, PAGE_ID_KEY, frontmatter_str};
 use crate::notes::gh_ref::IssueRef;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::WritePolicy;
-use crate::notes::review::block_last;
+use crate::notes::review::{agent_thread_count, block_last};
 use crate::notes::tasks::{Task, tasks};
 use crate::vault::is_conflict_copy;
 
@@ -28,6 +28,8 @@ pub struct NoteFacts {
     pub tags: Vec<String>,
     pub write_policy: WritePolicy,
     pub open_reviews: usize,
+    // The open reviews an agent started, not a person.
+    pub agent_threads: usize,
     pub body: String,
     pub links: Vec<String>,
     // `[[gh:…]]` issue references, a scheme apart from note links (docs/02 §2).
@@ -77,6 +79,8 @@ impl NoteFacts {
                 .map(str::to_owned)
         };
         let lines = code_free_lines(envelope.body);
+        let ordered = block_last(text);
+        let review = Envelope::split(&ordered).review;
 
         Self {
             title: field("title")
@@ -88,10 +92,8 @@ impl NoteFacts {
             author: field("author"),
             tags: frontmatter.as_ref().map(tags).unwrap_or_default(),
             write_policy: WritePolicy::from_frontmatter(path, frontmatter.as_ref()),
-            open_reviews: Envelope::split(&block_last(text))
-                .review
-                .map(count_open_reviews)
-                .unwrap_or_default(),
+            open_reviews: review.map(count_open_reviews).unwrap_or_default(),
+            agent_threads: review.map(agent_thread_count).unwrap_or_default(),
             body: envelope.body.to_owned(),
             links: note_links(envelope.body)
                 .into_iter()
@@ -335,6 +337,32 @@ Escaped \\[[not-a-link]] and `[[in-code]]` are skipped.
         let plain = NoteFacts::extract(&path, "- [x] Pack 📅 2026-12-09\n");
         assert_eq!(plain.event, None);
         assert_eq!((plain.tasks[0].line, plain.tasks[0].done), (1, true));
+    }
+
+    #[test]
+    fn only_open_threads_an_agent_started_count_as_the_agents() {
+        let entry = |id: u8, mode: &str, status: &str, lines: &str| {
+            format!("### [c{id}] “x” (`mode: {mode}` · `status: {status}`)\n{lines}\n")
+        };
+        let block = [
+            "<!-- cortex-review:start -->\n## Agent Review\n\n".to_owned(),
+            entry(1, "comment_only", "open", "> **Agent:** Check this."),
+            entry(2, "suggest", "open", "```diff\n- x\n+ y\n```"),
+            entry(
+                3,
+                "comment_only",
+                "open",
+                "> **alice:** Why?\n> **Agent:** So.",
+            ),
+            entry(4, "comment_only", "open", "> **User:** > **Agent:** no"),
+            entry(5, "comment_only", "resolved", "> **Agent:** Done."),
+            "<!-- cortex-review:end -->\n".to_owned(),
+        ]
+        .concat();
+        let path = VaultPath::parse("a.md").unwrap();
+        let facts = NoteFacts::extract(&path, &format!("Body x\n\n{block}"));
+        assert_eq!((facts.open_reviews, facts.agent_threads), (4, 2));
+        assert_eq!(NoteFacts::extract(&path, "Body\n").agent_threads, 0);
     }
 
     #[test]

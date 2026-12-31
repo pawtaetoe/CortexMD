@@ -4,6 +4,7 @@
 import 'package:flutter/material.dart';
 
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../page/property_fields.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -150,7 +151,7 @@ class _NewTaskState extends State<_NewTask> with RunsBusy<_NewTask> {
                             style: TextStyle(fontSize: Font.ui, color: palette.text),
                           ),
                         ),
-                        Icon(Icons.expand_more, size: 16, color: palette.muted),
+                        Icon(AppIcons.dropdown, size: 16, color: palette.muted),
                       ],
                     ),
                   ),

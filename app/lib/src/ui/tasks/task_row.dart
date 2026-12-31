@@ -7,6 +7,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../kit/app_checkbox.dart';
 import '../keys.dart';
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
@@ -129,7 +130,7 @@ class _TaskBody extends StatelessWidget {
       children: [
         AppCheckbox(
           value: task.done,
-          edge: overdue ? palette.error : palette.faint,
+          edge: overdue ? palette.error : null,
           label: task.done ? 'Done: ${task.text}' : 'To do: ${task.text}',
           onChanged: onTick,
         ),
@@ -169,11 +170,11 @@ class _PriorityMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final (IconData icon, Color colour) = switch (priority) {
-      'highest' => (Icons.keyboard_double_arrow_up, Hue.rose600),
-      'high' => (Icons.keyboard_arrow_up, Hue.amber600),
-      'medium' => (Icons.drag_handle, palette.accent),
-      'low' => (Icons.keyboard_arrow_down, palette.muted),
-      _ => (Icons.keyboard_double_arrow_down, palette.faint),
+      'highest' => (AppIcons.priorityHighest, palette.error),
+      'high' => (AppIcons.priorityHigh, palette.warn),
+      'medium' => (AppIcons.priorityMedium, palette.accent),
+      'low' => (AppIcons.priorityLow, palette.muted),
+      _ => (AppIcons.priorityLowest, palette.faint),
     };
     final name = '${priority[0].toUpperCase()}${priority.substring(1)} priority';
     return Semantics(

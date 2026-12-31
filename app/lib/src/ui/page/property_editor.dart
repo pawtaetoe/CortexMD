@@ -7,6 +7,7 @@ import '../../folder/property_types.dart';
 import '../../rust/api/saved_views.dart';
 import '../../state/notices.dart';
 import '../../state/property_schema.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_select.dart';
 import '../kit/buttons.dart';
 import '../kit/popup.dart';
@@ -15,13 +16,13 @@ import '../kit/tokens.dart';
 import '../settings/settings_parts.dart';
 
 IconData propertyTypeIcon(PropertyType type) => switch (type) {
-  PropertyType.text => Icons.notes,
-  PropertyType.number => Icons.tag,
-  PropertyType.select => Icons.arrow_drop_down_circle_outlined,
-  PropertyType.multiSelect => Icons.checklist,
-  PropertyType.date => Icons.calendar_today_outlined,
-  PropertyType.checkbox => Icons.check_box_outlined,
-  PropertyType.url => Icons.link,
+  PropertyType.text => AppIcons.propertyText,
+  PropertyType.number => AppIcons.propertyNumber,
+  PropertyType.select => AppIcons.propertySelect,
+  PropertyType.multiSelect => AppIcons.propertyMultiSelect,
+  PropertyType.date => AppIcons.date,
+  PropertyType.checkbox => AppIcons.propertyCheckbox,
+  PropertyType.url => AppIcons.propertyUrl,
 };
 
 // The panel for a new property of `owner`'s sub-pages, which are inside `folder`; its
@@ -60,12 +61,12 @@ Future<void> showPropertyMenu(
 }) => showMenuFrom(anchor, fromStart: fromStart, [
   ...before,
   if (before.isNotEmpty) null,
-  MenuEntry('Edit property…', icon: Icons.edit_outlined, () {
+  MenuEntry('Edit property…', icon: AppIcons.edit, () {
     if (anchor.mounted) editProperty(anchor, owner: owner, property: property, folder: folder);
   }),
   MenuEntry(
     'Delete property',
-    icon: Icons.delete_outline,
+    icon: AppIcons.delete,
     destructive: true,
     hint: 'From every sub-page of $folder',
     () async {
@@ -227,7 +228,7 @@ class _PropertyEditorState extends State<_PropertyEditor> with RunsBusy<_Propert
                         onPressed: () => _removeChoice(at),
                         label: 'Remove choice ${at + 1}',
                         padding: const EdgeInsets.all(Space.sm),
-                        child: Icon(Icons.close, size: 15, color: palette.muted),
+                        child: Icon(AppIcons.remove, size: 15, color: palette.muted),
                       ),
                     ],
                   ),

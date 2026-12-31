@@ -141,7 +141,6 @@ class _TypedPanelState extends State<_TypedPanel> {
                 isDense: true,
                 hintText: widget.name,
                 hintStyle: TextStyle(color: palette.faint),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Space.radiusSm)),
               ),
             ),
             const SizedBox(height: Space.xl),

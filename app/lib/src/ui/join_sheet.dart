@@ -12,6 +12,7 @@ import '../core/host_name.dart';
 import '../rust/api/people.dart';
 import '../rust/api/settings.dart';
 import '../state/workspace.dart';
+import 'kit/app_icons.dart';
 import 'kit/popup.dart';
 import 'left_edits.dart';
 import 'settings/settings_parts.dart';
@@ -320,7 +321,7 @@ class _JoinSheetState extends State<JoinSheet> with RunsBusy<JoinSheet> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.warning_amber_rounded, size: 16, color: palette.attention),
+                    Icon(AppIcons.warning, size: 16, color: palette.attention),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(

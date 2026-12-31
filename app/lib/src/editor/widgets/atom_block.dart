@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
@@ -72,7 +73,7 @@ class AtomBlock extends StatelessWidget {
       valueListenable: selected,
       builder: (context, selected, child) => DecoratedBox(
         decoration: BoxDecoration(
-          color: selected ? palette.accent.withAlpha(0x33) : null,
+          color: selected ? palette.selected : null,
           borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: child,
@@ -112,6 +113,11 @@ class CodeBox extends StatelessWidget {
           color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
         ),
+        // Drawn over the box, so the edge takes no room and rows keep their heights.
+        foregroundDecoration: BoxDecoration(
+          border: Border.all(color: palette.border),
+          borderRadius: BorderRadius.circular(Space.radius),
+        ),
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -131,7 +137,7 @@ class CodeBox extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(label.isEmpty ? 'Plain text' : label, style: labelStyle),
-                        Icon(Icons.expand_more, size: 14, color: palette.muted),
+                        Icon(AppIcons.dropdown, size: 14, color: palette.muted),
                       ],
                     ),
                   ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/chosen_row.dart';
 import '../../ui/kit/motion.dart';
@@ -499,7 +500,7 @@ class _EntryRow extends StatelessWidget {
                           style: TextStyle(fontSize: Font.ui, color: color),
                         ),
                       ),
-                      if (entry.checked) Icon(Icons.check, size: 15, color: palette.accent),
+                      if (entry.checked) Icon(AppIcons.chosen, size: 15, color: palette.accent),
                       if (entry.hint != null)
                         Text(
                           entry.hint!,

@@ -7,6 +7,7 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
@@ -191,7 +192,7 @@ class IssueStateIcon extends StatelessWidget {
     return Semantics(
       label: open ? 'Open' : 'Closed',
       child: Icon(
-        open ? Icons.radio_button_checked : Icons.check_circle_outline,
+        open ? AppIcons.issueOpen : AppIcons.issueClosed,
         size: 16,
         color: open ? palette.ok : palette.muted,
       ),
@@ -239,7 +240,7 @@ class LabelPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
         decoration: BoxDecoration(
           color: palette.codeFill,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(Space.radiusMark),
           border: Border.all(color: palette.border),
         ),
         child: Text(
@@ -345,7 +346,7 @@ class PendingMark extends StatelessWidget {
   Widget build(BuildContext context) => Tooltip(
     message: 'Waiting to send to GitHub',
     child: Icon(
-      Icons.cloud_upload_outlined,
+      AppIcons.pendingUpload,
       size: 15,
       color: Palette.of(context).muted,
       semanticLabel: 'Waiting to send to GitHub',

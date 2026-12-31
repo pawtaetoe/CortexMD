@@ -1,4 +1,4 @@
-// The property bar's values (the React app's PropertyBar): status as a tinted chip chosen
+// The property bar's values (the React app's PropertyBar): status as an icon and word chosen
 // from a menu, tags as chips with a field for more, and dates and times in the platform's
 // pickers; a page's own properties as typed text, chips from their choices, or a box. An
 // emptied value removes its key; a value the Calendar can't read says so.
@@ -7,8 +7,11 @@ import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../../folder/property_types.dart';
+import '../github/status_chip.dart' as chips;
 import '../kit/app_date_picker.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_time_picker.dart';
+import '../kit/field_border.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -22,17 +25,6 @@ const statuses = {
   'done': 'Done',
   'archived': 'Archived',
 };
-
-// A status's chip colours; the word always shows, so the tint never carries it alone.
-Tone statusTone(Palette palette, String status) {
-  final tones = palette.tones;
-  return switch (status) {
-    'active' => tones.blue,
-    'review' => tones.amber,
-    'done' => tones.green,
-    _ => tones.neutral,
-  };
-}
 
 // The quiet field a value sits in: a soft fill under the pointer and the focus ring.
 class _Field extends StatelessWidget {
@@ -101,28 +93,12 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = statusTone(Palette.of(context), status);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
-      decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: tone.ink.withAlpha(204), shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(fontSize: Font.small, color: tone.ink),
-            ),
-          ),
-        ],
-      ),
-    );
+    final (icon, tone) = switch (status) {
+      'review' => (AppIcons.waiting, chips.ChipTone.waiting),
+      'done' => (AppIcons.success, chips.ChipTone.good),
+      _ => (AppIcons.status, chips.ChipTone.neutral),
+    };
+    return chips.StatusChip(icon: icon, text: label, tone: tone, maxLines: null);
   }
 }
 
@@ -266,8 +242,11 @@ class _TagsFieldState extends State<TagsField> {
                     isDense: true,
                     hintText: widget.tags.isEmpty ? 'Empty' : 'Add tag',
                     hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 3),
+                    border: quietBorder(palette),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: Space.tight,
+                      vertical: 3,
+                    ),
                   ),
                 ),
               ),
@@ -288,7 +267,7 @@ class TagChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tone = Palette.of(context).tones.neutral;
+    final palette = Palette.of(context);
     return Container(
       padding: EdgeInsets.only(
         left: Space.tight,
@@ -296,7 +275,10 @@ class TagChip extends StatelessWidget {
         top: 1,
         bottom: 1,
       ),
-      decoration: BoxDecoration(color: tone.fill, borderRadius: BorderRadius.circular(5)),
+      decoration: BoxDecoration(
+        border: Border.all(color: palette.outline),
+        borderRadius: BorderRadius.circular(Space.radiusMark),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -304,7 +286,7 @@ class TagChip extends StatelessWidget {
           Flexible(
             child: Text(
               tag,
-              style: TextStyle(fontSize: Font.small, color: tone.ink),
+              style: TextStyle(fontSize: Font.small, color: palette.text),
             ),
           ),
           if (onRemove != null)
@@ -313,7 +295,7 @@ class TagChip extends StatelessWidget {
               label: 'Remove tag $tag',
               radius: 4,
               padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-              child: Icon(Icons.close, size: 12, color: tone.ink.withAlpha(180)),
+              child: Icon(AppIcons.remove, size: 12, color: palette.muted),
             ),
         ],
       ),
@@ -321,7 +303,7 @@ class TagChip extends StatelessWidget {
   }
 }
 
-// A choice as a soft chip, as tags show.
+// Choices as outlined chips, as tags show.
 class ChoiceChips extends StatelessWidget {
   const ChoiceChips({super.key, required this.picked});
 
@@ -508,7 +490,7 @@ class _TypedFieldState extends State<TypedField> {
           isDense: true,
           hintText: 'Empty',
           hintStyle: TextStyle(fontSize: Font.ui, color: palette.faint),
-          border: InputBorder.none,
+          border: quietBorder(palette),
           contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
         ),
       ),
@@ -628,8 +610,8 @@ class PickerField extends StatelessWidget {
             // Over the fill, which would hide it.
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
-              border: Border.all(color: palette.border),
-              borderRadius: BorderRadius.circular(Space.radiusSm),
+              border: Border.all(color: palette.outline),
+              borderRadius: BorderRadius.circular(Space.radius),
             ),
             child: Pressable(
               onPressed: () async {
@@ -661,7 +643,7 @@ class PickerField extends StatelessWidget {
                       ),
                     ),
                     Icon(
-                      kind == DateKind.date ? Icons.calendar_today_outlined : Icons.schedule,
+                      kind == DateKind.date ? AppIcons.date : AppIcons.time,
                       size: 15,
                       color: palette.muted,
                     ),
@@ -676,7 +658,7 @@ class PickerField extends StatelessWidget {
             onPressed: onCleared,
             label: 'Clear $label',
             padding: const EdgeInsets.all(Space.sm),
-            child: Icon(Icons.close, size: 15, color: palette.muted),
+            child: Icon(AppIcons.remove, size: 15, color: palette.muted),
           ),
       ],
     );

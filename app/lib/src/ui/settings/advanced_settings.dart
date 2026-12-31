@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
 import '../kit/pressable.dart';
@@ -65,19 +66,10 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ExcludeSemantics(
-                    child: Text(
-                      'Advanced',
-                      style: TextStyle(
-                        fontSize: Font.body + 1,
-                        fontWeight: FontWeight.w600,
-                        color: palette.text,
-                      ),
-                    ),
-                  ),
+                  const ExcludeSemantics(child: SettingsHeading('Advanced')),
                   const SizedBox(height: Space.xs),
                   Text(
-                    'For developers: GitHub issues and repositories, and tokens for AI agents.',
+                    'For developers: GitHub issues and repositories, and tokens for agents.',
                     style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
                   ),
                 ],
@@ -87,7 +79,7 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
               turns: _open ? 0.5 : 0,
               duration: Motion.reduced(context) ? Duration.zero : Motion.switchFor(context),
               curve: Motion.curve,
-              child: Icon(Icons.expand_more, color: palette.muted),
+              child: Icon(AppIcons.expanded, color: palette.muted),
             ),
           ],
         ),

@@ -25,22 +25,19 @@ class AppCheckbox extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   // What screen readers say, as "Done: Call Mum".
   final String label;
-  // The box's outline while unchecked; the muted ink by default.
+  // The box's outline while unchecked; the outline token by default.
   final Color? edge;
   final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) => Semantics(
     checked: value,
-    child: _Faded(
-      enabled: onChanged != null,
-      child: Pressable(
-        onPressed: onChanged == null ? null : () => onChanged!(!value),
-        label: label,
-        focusNode: focusNode,
-        padding: const EdgeInsets.all(Space.xs),
-        child: _Box(value: value, edge: edge),
-      ),
+    child: Pressable(
+      onPressed: onChanged == null ? null : () => onChanged!(!value),
+      label: label,
+      focusNode: focusNode,
+      padding: const EdgeInsets.all(Space.xs),
+      child: _Box(value: value, enabled: onChanged != null, edge: edge),
     ),
   );
 }
@@ -67,39 +64,43 @@ class AppCheckboxRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final size = Font.uiFor(context);
+    final enabled = onChanged != null;
     // One node reading the words, so the box says nothing of its own.
     return MergeSemantics(
       child: Semantics(
         checked: value,
-        child: _Faded(
-          enabled: onChanged != null,
-          child: Pressable(
-            onPressed: onChanged == null ? null : () => onChanged!(!value),
-            focusNode: focusNode,
-            padding: const EdgeInsets.all(Space.xs),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _Box(value: value),
-                const SizedBox(width: Space.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(fontSize: size, color: palette.text),
+        child: Pressable(
+          onPressed: onChanged == null ? null : () => onChanged!(!value),
+          focusNode: focusNode,
+          padding: const EdgeInsets.all(Space.xs),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Box(value: value, enabled: enabled),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: size,
+                        color: enabled ? palette.text : palette.faint,
                       ),
-                      if (detail != null)
-                        Text(
-                          detail!,
-                          style: TextStyle(fontSize: Font.small, color: palette.muted),
+                    ),
+                    if (detail != null)
+                      Text(
+                        detail!,
+                        style: TextStyle(
+                          fontSize: Font.small,
+                          color: enabled ? palette.muted : palette.faint,
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -107,39 +108,33 @@ class AppCheckboxRow extends StatelessWidget {
   }
 }
 
-class _Faded extends StatelessWidget {
-  const _Faded({required this.enabled, required this.child});
-
-  final bool enabled;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) =>
-      Opacity(opacity: enabled ? 1 : Palette.disabledOpacity, child: child);
-}
-
 class _Box extends StatelessWidget {
-  const _Box({required this.value, this.edge});
+  const _Box({required this.value, required this.enabled, this.edge});
 
   final bool value;
+  final bool enabled;
   final Color? edge;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final unchecked = edge ?? palette.faint;
+    final unchecked = enabled ? edge ?? palette.outline : palette.faint;
+    // Off, the box has a faint edge and tick and never fills.
+    final filled = enabled ? palette.accentFill : palette.faint;
     return SpringToggle(
       on: value,
       builder: (context, t) => Container(
         width: _side,
         height: _side,
         decoration: BoxDecoration(
-          color: Color.lerp(palette.accentFill.withAlpha(0), palette.accentFill, t),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: Color.lerp(unchecked, palette.accentFill, t)!, width: 1.5),
+          color: enabled
+              ? Color.lerp(palette.accentFill.withAlpha(0), palette.accentFill, t)
+              : null,
+          borderRadius: BorderRadius.circular(Space.radiusMark),
+          border: Border.all(color: Color.lerp(unchecked, filled, t)!, width: 1.5),
         ),
         child: CustomPaint(
-          painter: _Tick(progress: t, colour: palette.onAccent),
+          painter: _Tick(progress: t, colour: enabled ? palette.onAccent : palette.faint),
         ),
       ),
     );

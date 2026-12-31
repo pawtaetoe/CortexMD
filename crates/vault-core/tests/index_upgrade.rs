@@ -52,6 +52,33 @@ fn a_version_12_index_is_rebuilt_and_loses_nothing_else() {
 }
 
 #[test]
+fn a_version_13_index_counts_agent_threads_once_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir(&root).unwrap();
+    let text = "Body x\n\n<!-- cortex-review:start -->\n## Agent Review\n\n\
+                ### [c1] \u{201c}x\u{201d} (`mode: comment_only` \u{b7} `status: open`)\n\
+                > **Agent:** Why?\n\
+                <!-- cortex-review:end -->\n";
+    let actor = Actor::new("me", ActorKind::Human);
+    let mut vault = open(&root);
+    vault
+        .save(&note("a.md"), text.as_bytes(), None, &actor)
+        .unwrap();
+    drop(vault);
+    // Version 13 had no such column.
+    let index = rusqlite::Connection::open(root.join(".cortex/index.db")).unwrap();
+    index
+        .execute_batch("ALTER TABLE notes DROP COLUMN agent_threads; PRAGMA user_version = 13;")
+        .unwrap();
+    drop(index);
+
+    let vault = open(&root);
+    assert_eq!(vault.notes().unwrap()[0].agent_threads, 1);
+    assert_eq!(vault.read(&note("a.md")).unwrap().0, text.as_bytes());
+}
+
+#[test]
 fn a_page_with_frontmatter_too_much_to_read_is_indexed_quickly() {
     let time_for = |lines: usize| {
         let dir = tempfile::tempdir().unwrap();

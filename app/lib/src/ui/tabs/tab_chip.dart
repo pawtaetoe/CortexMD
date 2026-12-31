@@ -25,18 +25,18 @@ String _scoped(String view, String section, String name) =>
     section == localSection ? view : '$view: $name';
 
 IconData tabIcon(TabTarget target) => switch (target) {
-  PageTarget() => Icons.description_outlined,
-  NewTabTarget() => Icons.tab_outlined,
-  SettingsTarget() => Icons.settings_outlined,
-  BinTarget() => Icons.delete_outline,
-  CalendarTarget() => Icons.calendar_month_outlined,
-  TasksTarget() => Icons.check_circle_outline,
-  ChangesTarget() => Icons.update,
-  IssuesTarget() => Icons.adjust,
-  PullsTarget() => Icons.call_split,
-  CodeTarget() => Icons.code,
-  RunsTarget() || RunDetailTarget() => Icons.play_circle_outline,
-  AdminTarget() => Icons.admin_panel_settings_outlined,
+  PageTarget() => AppIcons.page,
+  NewTabTarget() => AppIcons.newTabPage,
+  SettingsTarget() => AppIcons.settings,
+  BinTarget() => AppIcons.bin,
+  CalendarTarget() => AppIcons.calendar,
+  TasksTarget() => AppIcons.tasks,
+  ChangesTarget() => AppIcons.changes,
+  IssuesTarget() => AppIcons.issues,
+  PullsTarget() => AppIcons.pullRequest,
+  CodeTarget() => AppIcons.githubCode,
+  RunsTarget() || RunDetailTarget() => AppIcons.runs,
+  AdminTarget() => AppIcons.repoAdmin,
 };
 
 class TabChip extends StatefulWidget {
@@ -282,7 +282,7 @@ class TabFace extends StatelessWidget {
                             onPressed: showClose ? onClose : null,
                             label: 'Close $title',
                             padding: const EdgeInsets.all(Space.xxs),
-                            child: Icon(Icons.close, size: 13, color: palette.muted),
+                            child: Icon(AppIcons.close, size: 13, color: palette.muted),
                           ),
                         ),
                       ),

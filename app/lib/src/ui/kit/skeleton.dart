@@ -33,8 +33,8 @@ class Skeleton extends StatelessWidget {
                 height: lineHeight,
                 margin: const EdgeInsets.symmetric(vertical: Space.snug),
                 decoration: BoxDecoration(
-                  color: palette.codeFill,
-                  borderRadius: BorderRadius.circular(Space.radiusSm),
+                  color: palette.hover,
+                  borderRadius: BorderRadius.circular(Space.radius),
                 ),
               ),
           ],

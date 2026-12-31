@@ -10,6 +10,7 @@ import '../../state/review_keeper.dart';
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/popup.dart';
@@ -55,7 +56,7 @@ class ReviewBar extends StatelessWidget {
             ),
             if (waiting > 0)
               StatusChip(
-                icon: Icons.hourglass_empty,
+                icon: AppIcons.waiting,
                 text: '$waiting pending ${waiting == 1 ? 'comment' : 'comments'}',
                 tone: ChipTone.waiting,
               ),

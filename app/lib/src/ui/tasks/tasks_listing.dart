@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
-import '../kit/buttons.dart';
+import '../github/section_parts.dart' show EmptyNotice;
 import '../kit/list_motion.dart';
 import '../kit/motion.dart';
 import '../kit/skeleton.dart';
@@ -36,22 +36,23 @@ class TasksListing extends StatelessWidget {
         final filter = tasks.filter.value;
         final Widget child = switch (shown) {
           TasksReading() => const Skeleton(label: 'Reading tasks'),
-          TasksFailed(:final words) => _Empty(
+          TasksFailed(:final words) => EmptyNotice(
             words: 'Couldn’t read the tasks. $words',
+            failed: true,
             action: 'Try again',
             onAction: tasks.reload,
           ),
-          TasksLoaded() when shown.isEmpty && filter.narrowed => _Empty(
+          TasksLoaded() when shown.isEmpty && filter.narrowed => EmptyNotice(
             words: 'No tasks match these filters.',
             action: 'Show all tasks',
             onAction: () => tasks.narrow(TasksFilter(status: filter.status)),
           ),
-          TasksLoaded() when shown.isEmpty && filter.status == TaskStatusChoice.done => _Empty(
+          TasksLoaded() when shown.isEmpty && filter.status == TaskStatusChoice.done => EmptyNotice(
             words: 'Nothing ticked off yet. Tasks you finish show here.',
             action: 'Show tasks to do',
             onAction: () => tasks.narrow(const TasksFilter()),
           ),
-          TasksLoaded() when shown.isEmpty => _Empty(
+          TasksLoaded() when shown.isEmpty => EmptyNotice(
             words:
                 'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / '
                 'menu or by typing [ ] and a space, and it shows up here.',
@@ -207,7 +208,7 @@ class _BoardState extends State<_Board> {
             padding: const EdgeInsets.all(Space.sm),
             decoration: BoxDecoration(
               color: palette.codeFill,
-              borderRadius: BorderRadius.circular(Space.radius + 2),
+              borderRadius: BorderRadius.circular(Space.radiusLg),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,41 +234,6 @@ class _BoardState extends State<_Board> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _Empty extends StatelessWidget {
-  const _Empty({required this.words, required this.action, required this.onAction});
-
-  final String words;
-  final String action;
-  final VoidCallback onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Align(
-      alignment: const Alignment(0, -0.5),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.check_circle_outline, size: 28, color: palette.faint),
-            const SizedBox(height: Space.md),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Text(
-                words,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: Font.body, height: 1.5, color: palette.muted),
-              ),
-            ),
-            const SizedBox(height: Space.lg),
-            LabelButton(action, onPressed: onAction),
-          ],
-        ),
-      ),
     );
   }
 }

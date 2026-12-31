@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
+import '../kit/app_icons.dart';
 import '../kit/app_scroll.dart';
 import '../kit/held_draggable.dart';
 import '../kit/list_motion.dart';
@@ -240,7 +241,7 @@ class _Card extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(inset, math.max(Space.xxs, inset - level), Space.xxs, inset),
       decoration: BoxDecoration(
         color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radiusSm),
+        borderRadius: BorderRadius.circular(Space.radius),
         border: Border.all(color: lifted ? palette.focus : palette.border),
         boxShadow: lifted ? Elevation.raised(palette) : null,
       ),
@@ -271,7 +272,7 @@ class _Card extends StatelessWidget {
                   onPressed: () => moveMenu(button),
                   label: 'Move ${row.title}',
                   padding: const EdgeInsets.all(Space.xs),
-                  child: Icon(Icons.more_horiz, size: 15, color: palette.faint),
+                  child: Icon(AppIcons.more, size: 15, color: palette.faint),
                 ),
               ),
             ],

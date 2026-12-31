@@ -279,7 +279,7 @@ void main() {
       await _shoot(boundary, '$out/settings-advanced-closed-$name.png');
       await tester.tap(advanced);
       await tester.pump(_settle);
-      await tester.ensureVisible(find.text('Open issues'));
+      await tester.ensureVisible(find.text('Link a repository…'));
       await tester.pump(_settle);
       await _shoot(boundary, '$out/settings-advanced-open-$name.png');
       await tester.tap(advanced);

@@ -17,6 +17,7 @@ import '../page/look_names.dart';
 import '../kit/tokens.dart';
 import '../views/simple_views.dart';
 import 'advanced_settings.dart';
+import 'licences.dart';
 import 'peers_settings.dart';
 import 'server_settings.dart';
 import 'settings_parts.dart';
@@ -253,13 +254,19 @@ class _SettingsViewState extends State<SettingsView> {
             const SizedBox(height: Space.xs),
             Text(
               'Your pages are plain text files${isPhone(context) ? '' : ' in your notes folder'}, '
-              'readable by any editor and by AI agents.',
+              'readable by any editor and by agents.',
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),
             if (workspace.updates case final updates?) ...[
               const SizedBox(height: Space.sm),
               UpdateRows(updates: updates),
             ],
+            const SizedBox(height: Space.sm),
+            SettingsRow(
+              label: 'Licences',
+              detail: 'Of the fonts, icons and packages the app is built with.',
+              child: LabelButton('Show licences', onPressed: () => showLicences(context)),
+            ),
           ],
         ),
       ],

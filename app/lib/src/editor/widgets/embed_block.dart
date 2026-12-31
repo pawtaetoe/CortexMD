@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/app.dart';
 import '../../rust/api/files.dart';
+import '../../ui/kit/app_icons.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_backend.dart';
@@ -196,7 +197,7 @@ class _PdfPreview extends StatelessWidget {
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: palette.codeFill,
-                      borderRadius: BorderRadius.circular(Space.radiusSm),
+                      borderRadius: BorderRadius.circular(Space.radius),
                       border: Border.all(color: palette.border),
                     ),
                     child: AnimatedOpacity(
@@ -242,7 +243,11 @@ class _Card extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.snug),
       child: Row(
         children: [
-          Icon(missing ? Icons.link_off : Icons.attach_file, size: 16, color: palette.muted),
+          Icon(
+            missing ? AppIcons.missingLink : AppIcons.attachment,
+            size: 16,
+            color: palette.muted,
+          ),
           const SizedBox(width: Space.sm),
           Expanded(
             child: Text(

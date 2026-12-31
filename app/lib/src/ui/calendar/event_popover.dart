@@ -15,6 +15,7 @@ import '../../rust/api/views.dart';
 import '../../state/page_actions.dart';
 import '../../state/page_paths.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../github/github_words.dart';
 import '../kit/popup.dart';
@@ -92,6 +93,7 @@ class _EventPopoverState extends State<EventPopover> {
           ),
           review: _reviewText,
           write: _write,
+          shared: othersReach(_event.path, backend.sharedMarks()),
         );
       });
     } on Object catch (error) {
@@ -120,6 +122,7 @@ class _EventPopoverState extends State<EventPopover> {
     final page = await write(_rev);
     _rev = page.note.rev;
     _reviewText.value = page.note.review;
+    widget.workspace.pages.onReviewWritten?.call();
   }
 
   // "Added by Jo · Changed by Mum, 2 hours ago" from the server's changes to the page, newest
@@ -186,7 +189,7 @@ class _EventPopoverState extends State<EventPopover> {
         PanelHeading(_event.title),
         const SizedBox(height: Space.sm),
         _Detail(
-          lead: Icon(Icons.schedule, size: 16, color: palette.faint),
+          lead: Icon(AppIcons.time, size: 16, color: palette.faint),
           child: Text(_when(context), style: muted),
         ),
         const SizedBox(height: Space.xs),

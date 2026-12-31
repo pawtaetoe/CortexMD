@@ -12,6 +12,7 @@ import '../state/updates.dart';
 import '../state/workspace.dart';
 import 'close_guard.dart';
 import 'kit/app_progress.dart';
+import 'kit/field_border.dart';
 import 'kit/focus_area.dart';
 import 'kit/key_areas.dart';
 import 'kit/motion.dart';
@@ -26,51 +27,56 @@ import 'kit/app_scroll.dart';
 // A tooltip in the page's ink on the text colour, a hover's pause before it, and a long press
 // on a touch screen.
 TooltipThemeData _tooltip(Palette palette) => TooltipThemeData(
-  decoration: BoxDecoration(
-    color: palette.text,
-    borderRadius: BorderRadius.circular(Space.radiusSm),
+  decoration: BoxDecoration(color: palette.text, borderRadius: BorderRadius.circular(Space.radius)),
+  textStyle: TextStyle(
+    fontFamily: Font.family,
+    fontFamilyFallback: Font.familyFallback,
+    fontSize: Font.small,
+    color: palette.page,
   ),
-  textStyle: TextStyle(fontFamily: Font.family, fontSize: Font.small, color: palette.page),
   padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
   margin: const EdgeInsets.all(Space.sm),
   waitDuration: const Duration(milliseconds: 500),
   triggerMode: TooltipTriggerMode.longPress,
 );
 
-// A text field with no look of its own: a hairline outline that turns to the focus colour,
-// the faint hint and the error ink. A field that sets its own border, or none, keeps it.
-InputDecorationTheme _field(Palette palette) {
-  OutlineInputBorder outline(Color colour, [double width = 1]) => OutlineInputBorder(
-    borderRadius: BorderRadius.circular(Space.radiusSm),
-    borderSide: BorderSide(color: colour, width: width),
-  );
-  return InputDecorationTheme(
-    isDense: true,
-    hintStyle: TextStyle(color: palette.faint),
-    errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
-    border: WidgetStateInputBorder.resolveWith(
-      (states) => states.contains(WidgetState.error)
-          ? outline(palette.error)
-          : states.contains(WidgetState.focused)
-          ? outline(palette.focus, 1.5)
-          : outline(palette.fieldLine),
+// A text field with no look of its own: the field's edge and focus ring, the faint hint and
+// the error ink. A field that sets its own border, or none, keeps it.
+InputDecorationTheme _field(Palette palette) => InputDecorationTheme(
+  isDense: true,
+  hintStyle: TextStyle(color: palette.faint),
+  errorStyle: TextStyle(fontSize: Font.small, color: palette.error),
+  border: WidgetStateInputBorder.resolveWith(
+    (states) => fieldBorder(
+      palette,
+      focused: states.contains(WidgetState.focused),
+      error: states.contains(WidgetState.error),
     ),
-  );
-}
+  ),
+);
 
 ThemeData _theme(Palette palette, Brightness brightness) => ThemeData(
   brightness: brightness,
   fontFamily: Font.family,
+  fontFamilyFallback: Font.familyFallback,
   scaffoldBackgroundColor: palette.page,
+  // Monochrome, so no derived role picks up a hue.
   colorScheme: ColorScheme.fromSeed(
     seedColor: palette.accent,
+    dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
     brightness: brightness,
     surface: palette.page,
+    onSurface: palette.text,
+    onSurfaceVariant: palette.muted,
     primary: palette.accent,
+    onPrimary: palette.onAccent,
+    outline: palette.outline,
+    outlineVariant: palette.border,
+    error: palette.error,
   ),
   textSelectionTheme: TextSelectionThemeData(
     cursorColor: palette.accent,
-    selectionColor: palette.linkLine.withAlpha(140),
+    selectionColor: palette.selected,
   ),
   tooltipTheme: _tooltip(palette),
   inputDecorationTheme: _field(palette),
@@ -355,10 +361,7 @@ class _OpeningState extends State<_Opening> {
     final notes = onComputer(context) ? 'your notes folder' : 'your notes';
     Widget link(String label, VoidCallback onPressed) => Pressable(
       onPressed: onPressed,
-      child: Text(
-        label,
-        style: TextStyle(fontSize: Font.ui, color: palette.link),
-      ),
+      child: Text(label, style: palette.linkWords(Font.ui)),
     );
     return ColoredBox(
       color: palette.page,

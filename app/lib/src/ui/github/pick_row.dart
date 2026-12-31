@@ -2,6 +2,7 @@
 // issue's label and assignee pickers share it.
 import 'package:flutter/material.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
@@ -32,7 +33,7 @@ class PickRow extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              picked ? Icons.check_box : Icons.check_box_outline_blank,
+              picked ? AppIcons.picked : AppIcons.checkboxOff,
               size: 18,
               color: picked ? palette.accent : palette.muted,
             ),

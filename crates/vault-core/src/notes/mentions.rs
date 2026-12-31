@@ -6,6 +6,7 @@ use std::ops::Range;
 use crate::index::code::{code_free_lines, inline_code_ranges};
 use crate::index::index_db::is_cjk;
 use crate::index::links::line_links;
+use crate::notes::review::snippet_without_marks;
 
 // Shortest name looked for; shorter ones match too many ordinary words.
 pub const MIN_NAME_CHARS: usize = 3;
@@ -189,9 +190,10 @@ fn sentence_around(line: &str, range: &Range<usize>) -> (String, String) {
         .trim_start_matches(['#', ' ']);
     let rest = &line[range.end..];
     let tail = &rest[..sentence_end(rest)];
+    // Comment tags go before the cuts, so no cut lands in one.
     (
-        cut_front(lead, LEAD_CHARS),
-        cut_back(tail.trim_end(), TAIL_CHARS),
+        cut_front(&snippet_without_marks(lead), LEAD_CHARS),
+        cut_back(snippet_without_marks(tail).trim_end(), TAIL_CHARS),
     )
 }
 
@@ -316,6 +318,15 @@ Plain roadmap here.
                 ("", "Ada", " notes")
             ]
         );
+    }
+
+    #[test]
+    fn sentences_leave_out_comment_tags_and_offsets_keep_to_the_file() {
+        let body = "<mark data-c=\"c1\">Ask Ada</mark> about <mark data-c=\"c2\">it</mark>.\n";
+        let found = &body_mentions(body, "Ada")[0];
+        assert_eq!(found.before, "Ask ");
+        assert_eq!(found.after, " about it.");
+        assert_eq!(&body[found.start..found.end], "Ada");
     }
 
     #[test]

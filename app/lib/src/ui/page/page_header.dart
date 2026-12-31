@@ -12,6 +12,7 @@ class _Header extends StatelessWidget {
     required this.onEnter,
     required this.hovered,
     required this.art,
+    required this.hands,
     required this.properties,
     required this.notices,
   });
@@ -29,6 +30,8 @@ class _Header extends StatelessWidget {
   final ValueNotifier<bool> hovered;
   // The cover and icon, above the title.
   final Widget art;
+  // Who last wrote, under the title.
+  final Hands hands;
   final Widget properties;
   // About conflict copies and web images, under the properties.
   final Widget notices;
@@ -51,6 +54,7 @@ class _Header extends StatelessWidget {
             onChanged: onTitle,
             onEnter: onEnter,
           ),
+          HandsLine(hands: hands),
           properties,
           notices,
         ],
@@ -207,6 +211,21 @@ class SaveLine extends StatelessWidget {
 
   static const _onlyHere = 'Saved on this device. Syncs when you’re back online.';
 
+  // With the Warn icon, as it waits for the connection.
+  static Widget _waiting(BuildContext context, TextStyle style) => Row(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(
+        AppIcons.offline,
+        size: MediaQuery.textScalerOf(context).scale(Font.small),
+        color: Palette.of(context).warn,
+      ),
+      const SizedBox(width: Space.xs),
+      Flexible(child: Text(_onlyHere, style: style)),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final style = TextStyle(fontSize: Font.small, color: Palette.of(context).faint);
@@ -225,7 +244,7 @@ class SaveLine extends StatelessWidget {
             // what to do.
             SaveIdle() || SaveFailed() => '',
           };
-          if (words == _onlyHere) return Text(words, style: style);
+          if (words == _onlyHere) return _waiting(context, style);
           final line = Text(
             words,
             // Left, clear of the History button at the page's top right.
@@ -238,7 +257,7 @@ class SaveLine extends StatelessWidget {
           // The longer words may wrap; their room is kept so typing doesn't move the page.
           return Stack(
             children: [
-              Visibility.maintain(visible: false, child: Text(_onlyHere, style: style)),
+              Visibility.maintain(visible: false, child: _waiting(context, style)),
               line,
             ],
           );

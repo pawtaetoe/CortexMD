@@ -12,6 +12,7 @@ import '../../rust/api/github_code.dart';
 import '../../state/diff_rows.dart';
 import '../../state/review_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/flip.dart';
 import '../layout.dart';
@@ -173,10 +174,10 @@ class _FileHeader extends StatelessWidget {
     final palette = Palette.of(context);
     final renamed = file.oldPath;
     final status = switch (file.status) {
-      'added' => (Icons.add_circle_outline, 'Added', ChipTone.good),
-      'removed' => (Icons.remove_circle_outline, 'Removed', ChipTone.bad),
-      'renamed' => (Icons.drive_file_rename_outline, 'Renamed', ChipTone.neutral),
-      'copied' => (Icons.copy_outlined, 'Copied', ChipTone.neutral),
+      'added' => (AppIcons.fileAdded, 'Added', ChipTone.good),
+      'removed' => (AppIcons.fileRemoved, 'Removed', ChipTone.bad),
+      'renamed' => (AppIcons.fileRenamed, 'Renamed', ChipTone.neutral),
+      'copied' => (AppIcons.fileCopied, 'Copied', ChipTone.neutral),
       _ => null,
     };
     return Semantics(
@@ -188,7 +189,7 @@ class _FileHeader extends StatelessWidget {
         decoration: BoxDecoration(
           color: palette.codeFill,
           border: Border.all(color: palette.border),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radiusSm)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
         ),
         child: Wrap(
           spacing: Space.sm,
@@ -295,7 +296,7 @@ class _HunkHeader extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
-      decoration: _boxed(palette, fill: palette.tones.blue.fill.withAlpha(90)),
+      decoration: _boxed(palette, fill: palette.codeFill),
       child: Text(header, style: diffMono(palette, colour: palette.muted)),
     );
   }
@@ -482,7 +483,7 @@ class _GutterState extends State<_Gutter> {
                 builder: (context, picked, child) => Container(
                   width: width,
                   padding: const EdgeInsets.only(right: Space.sm),
-                  color: picked ? palette.accent.withAlpha(60) : null,
+                  color: picked ? palette.selected : null,
                   child: child,
                 ),
                 child: label,

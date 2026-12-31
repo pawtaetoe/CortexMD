@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../ui/keys.dart';
+import '../../ui/kit/app_icons.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/blocks.dart';
@@ -16,21 +17,21 @@ import 'panel_editors.dart';
 import 'spell_menu.dart';
 
 class EditorOverlay extends StatelessWidget {
-  const EditorOverlay({super.key, required this.editor, required this.scroll});
+  const EditorOverlay({super.key, required this.editor, required this.moves});
 
   final EditorController editor;
-  // Menus move with the page as it scrolls.
-  final ScrollController scroll;
+  // Told as the page's lines move, so menus move with them.
+  final Listenable moves;
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
         Positioned.fill(
-          child: FormatToolbar(editor: editor, scroll: scroll),
+          child: FormatToolbar(editor: editor, moves: moves),
         ),
         Positioned.fill(
-          child: _InlineMenuLayer(editor: editor, scroll: scroll),
+          child: _InlineMenuLayer(editor: editor, moves: moves),
         ),
         Positioned.fill(child: _PanelLayer(editor: editor)),
       ],
@@ -47,10 +48,10 @@ Rect localRect(BuildContext context, Rect global) {
 }
 
 class _InlineMenuLayer extends StatelessWidget {
-  const _InlineMenuLayer({required this.editor, required this.scroll});
+  const _InlineMenuLayer({required this.editor, required this.moves});
 
   final EditorController editor;
-  final ScrollController scroll;
+  final Listenable moves;
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +60,7 @@ class _InlineMenuLayer extends StatelessWidget {
       builder: (context, menu, _) {
         if (menu == null) return const SizedBox.shrink();
         return ListenableBuilder(
-          listenable: scroll,
+          listenable: moves,
           builder: (context, _) {
             final caret = editor.caretRect();
             if (caret == null) return const SizedBox.shrink();
@@ -90,11 +91,15 @@ class SlashMenuCard extends StatelessWidget {
             for (final hit in menu.hits)
               MenuEntry(
                 hit.title.isEmpty ? 'Untitled' : hit.title,
-                icon: Icons.description_outlined,
+                icon: AppIcons.page,
                 hint: _folder(hit.path),
               ),
             if (menu.creates)
-              MenuEntry('Create “${menu.query.trim()}”', icon: Icons.add, hint: 'New sub-page'),
+              MenuEntry(
+                'Create “${menu.query.trim()}”',
+                icon: AppIcons.newPage,
+                hint: 'New sub-page',
+              ),
           ];
     final heading = slash ? 'Blocks' : (menu.embeds ? 'Embed a page' : 'Link to page');
     return Semantics(
@@ -215,28 +220,28 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
     const MenuEntry.heading('Row'),
     MenuEntry(
       'Insert row above',
-      icon: Icons.north,
+      icon: AppIcons.insertRowAbove,
       enabled: canInsertRowAbove(row),
       onPick: () => change((table) => addRow(table, row)),
     ),
     MenuEntry(
       'Insert row below',
-      icon: Icons.south,
+      icon: AppIcons.insertRowBelow,
       onPick: () => change((table) => addRow(table, row + 1)),
     ),
     MenuEntry(
       'Duplicate row',
-      icon: Icons.copy_all_outlined,
+      icon: AppIcons.duplicate,
       onPick: () => change((table) => duplicateRow(table, row)),
     ),
     MenuEntry(
       'Clear contents',
-      icon: Icons.format_clear,
+      icon: AppIcons.clearContents,
       onPick: () => change((table) => clearRow(table, row)),
     ),
     MenuEntry(
       'Delete row',
-      icon: Icons.delete_outline,
+      icon: AppIcons.delete,
       danger: true,
       enabled: canDeleteRow(node, row),
       onPick: () => change((table) => removeRow(table, row)),
@@ -244,27 +249,27 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
     const MenuEntry.heading('Column'),
     MenuEntry(
       'Insert column left',
-      icon: Icons.west,
+      icon: AppIcons.insertColumnLeft,
       onPick: () => change((table) => addColumn(table, column)),
     ),
     MenuEntry(
       'Insert column right',
-      icon: Icons.east,
+      icon: AppIcons.insertColumnRight,
       onPick: () => change((table) => addColumn(table, column + 1)),
     ),
     MenuEntry(
       'Duplicate column',
-      icon: Icons.copy_all_outlined,
+      icon: AppIcons.duplicate,
       onPick: () => change((table) => duplicateColumn(table, column)),
     ),
     MenuEntry(
       'Clear contents',
-      icon: Icons.format_clear,
+      icon: AppIcons.clearContents,
       onPick: () => change((table) => clearColumn(table, column)),
     ),
     MenuEntry(
       'Delete column',
-      icon: Icons.delete_outline,
+      icon: AppIcons.delete,
       danger: true,
       enabled: canDeleteColumn(node),
       onPick: () => change((table) => removeColumn(table, column)),
@@ -308,54 +313,50 @@ class _BlockMenu extends StatelessWidget {
         if (line.isText)
           MenuEntry(
             'Turn into',
-            icon: Icons.swap_horiz,
+            icon: AppIcons.turnInto,
             hint: '›',
             onPick: () => editor.openPanel(TurnIntoPanel(anchor, lineId)),
           ),
         if (canFold(doc, doc.indexOf(lineId)))
           MenuEntry(
             folded ? 'Expand section' : 'Collapse section',
-            icon: folded ? Icons.unfold_more : Icons.unfold_less,
+            icon: folded ? AppIcons.expand : AppIcons.collapse,
             onPick: () => editor.toggleFold(lineId),
           ),
         if (moves) ...[
           MenuEntry(
             'Turn into page',
-            icon: Icons.note_add_outlined,
+            icon: AppIcons.turnIntoPage,
             onPick: () => pages.turnIntoPage(lineId),
           ),
-          MenuEntry(
-            'Move to…',
-            icon: Icons.drive_file_move_outline,
-            onPick: () => pages.moveTo(lineId),
-          ),
+          MenuEntry('Move to…', icon: AppIcons.move, onPick: () => pages.moveTo(lineId)),
         ],
         MenuEntry(
           'Duplicate',
-          icon: Icons.copy_all_outlined,
+          icon: AppIcons.duplicate,
           hint: keyLabel('D'),
           onPick: () => editor.duplicate(lineId),
         ),
         MenuEntry(
           'Copy as text',
-          icon: Icons.content_copy,
+          icon: AppIcons.copyAsText,
           onPick: () => Clipboard.setData(ClipboardData(text: editor.blockMarkdown(lineId))),
         ),
         MenuEntry(
           'Move up',
-          icon: Icons.arrow_upward,
+          icon: AppIcons.moveUp,
           hint: keyLabel('↑', shift: true),
           onPick: () => editor.moveBlockStep(lineId, -1),
         ),
         MenuEntry(
           'Move down',
-          icon: Icons.arrow_downward,
+          icon: AppIcons.moveDown,
           hint: keyLabel('↓', shift: true),
           onPick: () => editor.moveBlockStep(lineId, 1),
         ),
         MenuEntry(
           'Delete',
-          icon: Icons.delete_outline,
+          icon: AppIcons.delete,
           danger: true,
           onPick: () => editor.deleteBlockAt(lineId),
         ),
@@ -365,17 +366,17 @@ class _BlockMenu extends StatelessWidget {
 }
 
 const blockTypeNames = {
-  BlockType.text: ('Text', Icons.notes),
-  BlockType.heading1: ('Heading 1', Icons.title),
-  BlockType.heading2: ('Heading 2', Icons.title),
-  BlockType.heading3: ('Heading 3', Icons.title),
-  BlockType.bulletList: ('Bulleted list', Icons.format_list_bulleted),
-  BlockType.orderedList: ('Numbered list', Icons.format_list_numbered),
-  BlockType.taskList: ('To-do list', Icons.check_box_outlined),
-  BlockType.toggle: ('Toggle', Icons.arrow_right),
-  BlockType.quote: ('Quote', Icons.format_quote),
-  BlockType.callout: ('Callout', Icons.info_outline),
-  BlockType.code: ('Code', Icons.code),
+  BlockType.text: ('Text', AppIcons.blockText),
+  BlockType.heading1: ('Heading 1', AppIcons.blockHeading),
+  BlockType.heading2: ('Heading 2', AppIcons.blockHeading),
+  BlockType.heading3: ('Heading 3', AppIcons.blockHeading),
+  BlockType.bulletList: ('Bulleted list', AppIcons.blockBulletList),
+  BlockType.orderedList: ('Numbered list', AppIcons.blockNumberedList),
+  BlockType.taskList: ('To-do list', AppIcons.blockTodoList),
+  BlockType.toggle: ('Toggle', AppIcons.blockToggle),
+  BlockType.quote: ('Quote', AppIcons.blockQuote),
+  BlockType.callout: ('Callout', AppIcons.blockCallout),
+  BlockType.code: ('Code', AppIcons.blockCode),
 };
 
 class _TurnIntoMenu extends StatelessWidget {

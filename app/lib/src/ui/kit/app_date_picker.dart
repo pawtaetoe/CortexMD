@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../../calendar/calendar_dates.dart';
 import '../layout.dart';
+import 'app_icons.dart';
 import 'buttons.dart';
 import 'motion.dart';
 import 'popup.dart';
@@ -153,13 +154,13 @@ class _AppDatePickerState extends State<AppDatePicker> with SingleTickerProvider
               onPressed: () => _step(const _StepIntent(months: -1)),
               label: 'Previous month',
               padding: EdgeInsets.all(nudge),
-              child: Icon(Icons.chevron_left, size: phone ? 22 : 18, color: palette.muted),
+              child: Icon(AppIcons.previous, size: phone ? 22 : 18, color: palette.muted),
             ),
             Pressable(
               onPressed: () => _step(const _StepIntent(months: 1)),
               label: 'Next month',
               padding: EdgeInsets.all(nudge),
-              child: Icon(Icons.chevron_right, size: phone ? 22 : 18, color: palette.muted),
+              child: Icon(AppIcons.next, size: phone ? 22 : 18, color: palette.muted),
             ),
           ],
         ),

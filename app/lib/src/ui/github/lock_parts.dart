@@ -9,6 +9,7 @@ import '../../core/backend.dart';
 import '../../rust/api/github.dart';
 import '../../state/repo_locks.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/motion.dart';
 import '../kit/tokens.dart';
@@ -152,7 +153,7 @@ class _LockBarState extends State<LockBar> {
       if (locked.isNotEmpty) {
         shown = _Bar(
           key: const ValueKey('locked'),
-          icon: Icons.lock_outline,
+          icon: AppIcons.locked,
           words: widget.repos.length > 1 ? 'Read only: ${locked.join(', ')}' : 'Read only',
           action: 'Unlock for 30 min',
           busy: _busy,
@@ -164,7 +165,7 @@ class _LockBarState extends State<LockBar> {
             .reduce((a, b) => a < b ? a : b);
         shown = _Bar(
           key: const ValueKey('unlocked'),
-          icon: Icons.lock_open_outlined,
+          icon: AppIcons.unlocked,
           words: 'Editable for ${unlockLeftWords(until, DateTime.now())}',
           action: 'Lock now',
           busy: _busy,
@@ -209,7 +210,7 @@ class _Bar extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radiusSm),
+          borderRadius: BorderRadius.circular(Space.radius),
           border: Border.all(color: palette.border),
         ),
         child: Padding(

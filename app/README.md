@@ -59,7 +59,7 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `views_screenshot_test.dart` writes `calendar-<theme>.png`, `table-<theme>.png`, `kanban-<theme>.png` and `views-{gallery,list,filter}-<theme>.png` (a reading list's saved views) over a generated vault, and `share-<theme>.png`, `tasks-{list,board,empty}-<theme>.png` and `settings-advanced-{closed,open}-<theme>.png` over the test `FakeBackend` (the real app here has no server), into `SHOT_DIR`.
 
-`phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`.
+`phone_screenshot_test.dart` writes `phone-{pages,page,drawer,search,calendar,tasks-list,tasks-board,tasks-empty,settings,settings-advanced,dialog,keyboard,share}-<theme>.png`, the phone layout at 390×844 with Android's look, over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`, like `parity4_screenshot_test.dart`.
 
 `page_menu_screenshot_test.dart` writes `page-menu-<theme>.png` (a Server page's ⋯), `row-menu-<theme>.png` (a right-click on a sidebar row) and `move-picker-<theme>.png`, over the test `FakeBackend`, into `SHOT_DIR`.
 
@@ -67,9 +67,11 @@ flutter drive --profile -d linux --driver=test_driver/integration_test.dart \
 
 `parity_screenshot_test.dart` writes `properties-{status,date}-<theme>.png` (the status menu and the date picker), `page-art-<theme>.png` (an icon and a cover), `read-only-<theme>.png`, `search-<theme>.png` (results with snippets) and `template-<theme>.png` (the New from template dialog), over the test `FakeBackend`, into `SHOT_DIR`.
 
-`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
+`parity3_screenshot_test.dart` writes `conflict-notice-<theme>.png` (a conflict copy naming its page), `conflict-compare-<theme>.png` (Compare versions), `history-<theme>.png` (History), `vault-switcher-<theme>.png`, `space-menu-<theme>.png` (an owner's space menu) and `vault-notices-<theme>.png` (the network, renamed and space-removed notices), over the test `FakeBackend`, into `SHOT_DIR`.
 
 `parity4_screenshot_test.dart` writes `palette-{groups,search}-<theme>.png` (the palette's headings), `table-menu-<theme>.png` (a cell's Row and Column menu), `presence-<theme>.png` (a space page others edit) and `capture-<theme>.png` (quick capture on a 390×844 phone), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`: the phone look needs a platform override that only a debug build takes.
+
+`suggestion_screenshot_test.dart` writes `suggestion-{desktop,phone}-{100,200}-<theme>.png` (an agent's suggestions drawn in the page, at 100% and 200% text), `suggestion-panel-…` (the same with a thread open) and `suggestion-person-…` (with a person's thread open), over the test `FakeBackend`, into `SHOT_DIR`. Run it without `--profile`, like `parity4_screenshot_test.dart`.
 
 `INPUT_PROBE_TARGET=status_tap_probe_test.dart tool/input-probe.sh [log]` clicks the property bar's status chip with real X clicks at 1440×900, in its middle and near each edge, and prints an `INPUT_STATUS_TAP` line per click.
 

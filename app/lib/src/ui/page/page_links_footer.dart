@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/page_links.dart';
 import '../../state/page_links.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
 import '../kit/pressable.dart';
@@ -160,7 +161,7 @@ class _PageTitle extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.description_outlined, size: 15, color: palette.muted),
+          Icon(AppIcons.page, size: 15, color: palette.muted),
           const SizedBox(width: Space.xs),
           Flexible(
             child: Text(
@@ -287,7 +288,7 @@ class _Sentence extends StatelessWidget {
               style: TextStyle(
                 color: palette.text,
                 fontWeight: FontWeight.w600,
-                backgroundColor: palette.accent.withAlpha(0x26),
+                backgroundColor: palette.selected,
               ),
             ),
             TextSpan(text: mention.after),

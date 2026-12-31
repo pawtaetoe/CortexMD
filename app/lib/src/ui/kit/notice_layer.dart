@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../state/notices.dart';
 import '../layout.dart';
+import 'app_icons.dart';
 import 'app_progress.dart';
 import 'key_areas.dart';
 import 'motion.dart';
@@ -173,33 +174,37 @@ class ImportProgressCard extends StatelessWidget {
     final words = total == 0
         ? 'Importing from Notion…'
         : 'Importing from Notion… $done of $total pages';
-    return Semantics(
-      liveRegion: true,
-      label: words,
-      child: Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(maxWidth: 360),
-        margin: const EdgeInsets.only(top: Space.sm),
-        padding: const EdgeInsets.all(Space.md),
-        decoration: BoxDecoration(
-          color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radius + 2),
-          border: Border.all(color: palette.border),
-          boxShadow: Elevation.overlay(palette),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ExcludeSemantics(
-              child: Text(
-                words,
-                style: TextStyle(fontSize: Font.ui, color: palette.text),
+    // Above the app's pages, it brings its own text style.
+    return Material(
+      type: MaterialType.transparency,
+      child: Semantics(
+        liveRegion: true,
+        label: words,
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxWidth: 360),
+          margin: const EdgeInsets.only(top: Space.sm),
+          padding: const EdgeInsets.all(Space.md),
+          decoration: BoxDecoration(
+            color: palette.raised,
+            borderRadius: BorderRadius.circular(Space.radius),
+            border: Border.all(color: palette.border),
+            boxShadow: Elevation.overlay(palette),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Text(
+                  words,
+                  style: TextStyle(fontSize: Font.ui, color: palette.text),
+                ),
               ),
-            ),
-            const SizedBox(height: Space.sm),
-            AppProgress.bar(value: total == 0 ? null : done / total),
-          ],
+              const SizedBox(height: Space.sm),
+              AppProgress.bar(value: total == 0 ? null : done / total),
+            ],
+          ),
         ),
       ),
     );
@@ -294,7 +299,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
               padding: const EdgeInsets.all(Space.sm),
               decoration: BoxDecoration(
                 color: palette.raised,
-                borderRadius: BorderRadius.circular(Space.radius + 2),
+                borderRadius: BorderRadius.circular(Space.radius),
                 border: Border.all(color: error ? palette.error : palette.border),
                 boxShadow: Elevation.overlay(palette),
               ),
@@ -306,7 +311,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                     if (error)
                       Padding(
                         padding: const EdgeInsets.only(left: Space.sm),
-                        child: Icon(Icons.error_outline, size: 16, color: palette.error),
+                        child: Icon(AppIcons.error, size: 16, color: palette.error),
                       ),
                     Flexible(
                       // The action goes under words too long to share a line with it, its label
@@ -331,11 +336,9 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                               onPressed: widget.onAct,
                               child: Text(
                                 action,
-                                style: TextStyle(
-                                  fontSize: Font.ui,
-                                  fontWeight: FontWeight.w600,
-                                  color: palette.link,
-                                ),
+                                style: palette
+                                    .linkWords(Font.ui)
+                                    .copyWith(fontWeight: FontWeight.w600),
                               ),
                             ),
                         ],
@@ -357,7 +360,7 @@ class _NoticeCardState extends State<_NoticeCard> with SingleTickerProviderState
                         padding: EdgeInsets.all(
                           ((isPhone(context) ? touchTarget : _closeSide) - _closeIcon) / 2,
                         ),
-                        child: Icon(Icons.close, size: _closeIcon, color: palette.muted),
+                        child: Icon(AppIcons.close, size: _closeIcon, color: palette.muted),
                       ),
                   ],
                 ),

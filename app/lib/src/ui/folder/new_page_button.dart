@@ -2,6 +2,7 @@
 // with `properties` (a column's status), opened to be named. Absent where the pages are read-only.
 import 'package:flutter/material.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import 'relation_picker.dart';
@@ -29,7 +30,7 @@ class NewPageButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.add, size: 16, color: palette.muted),
+              Icon(AppIcons.newPage, size: 16, color: palette.muted),
               const SizedBox(width: Space.xs),
               Text(
                 'New',

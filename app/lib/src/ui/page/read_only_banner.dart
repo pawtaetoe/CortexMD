@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../kit/app_icons.dart';
 import '../kit/tokens.dart';
 
 class ReadOnlyBanner extends StatelessWidget {
@@ -19,20 +20,32 @@ class ReadOnlyBanner extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.snug),
         decoration: BoxDecoration(
-          color: palette.accent.withAlpha(22),
-          border: Border(bottom: BorderSide(color: palette.accent.withAlpha(60))),
+          border: Border(bottom: BorderSide(color: palette.border)),
         ),
-        child: Text.rich(
-          TextSpan(
-            children: [
-              const TextSpan(
-                text: 'Read-only. ',
-                style: TextStyle(fontWeight: FontWeight.w600),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              AppIcons.locked,
+              size: MediaQuery.textScalerOf(context).scale(16),
+              color: palette.muted,
+            ),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    const TextSpan(
+                      text: 'Read-only. ',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    TextSpan(text: reason),
+                  ],
+                ),
+                style: TextStyle(fontSize: Font.small, color: palette.text, height: 1.4),
               ),
-              TextSpan(text: reason),
-            ],
-          ),
-          style: TextStyle(fontSize: Font.small, color: palette.text, height: 1.4),
+            ),
+          ],
         ),
       ),
     );

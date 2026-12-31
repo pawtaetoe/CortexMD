@@ -9,6 +9,7 @@ import '../core/backend.dart' show failureWords;
 import '../core/incoming_shares.dart';
 import '../rust/api/app.dart';
 import '../state/workspace.dart';
+import 'kit/app_icons.dart';
 import 'kit/buttons.dart';
 import 'layout.dart';
 import 'kit/popup.dart';
@@ -185,7 +186,7 @@ class _ShareSheetState extends State<ShareSheet> {
           decoration: InputDecoration(
             hintText: 'Find a page by name',
             hintStyle: TextStyle(color: palette.faint),
-            prefixIcon: Icon(Icons.search, color: palette.muted),
+            prefixIcon: Icon(AppIcons.search, color: palette.muted),
             isDense: true,
           ),
         ),
@@ -211,7 +212,7 @@ class _ShareSheetState extends State<ShareSheet> {
           ),
           child: Row(
             children: [
-              Icon(Icons.description_outlined, size: 18, color: palette.muted),
+              Icon(AppIcons.page, size: 18, color: palette.muted),
               const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(
@@ -270,7 +271,7 @@ class _Preview extends StatelessWidget {
           if (pictures != null)
             Row(
               children: [
-                Icon(Icons.image_outlined, size: 16, color: palette.muted),
+                Icon(AppIcons.image, size: 16, color: palette.muted),
                 const SizedBox(width: Space.xs),
                 Text(
                   pictures,

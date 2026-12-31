@@ -4,6 +4,7 @@ import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/page_links.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/page_links_footer.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,16 @@ void main() {
       findsOneWidget,
     );
     expect(inFoot(find.text('2 more mentions on this page')), findsOneWidget);
+    final sentence = tester.widget<Text>(
+      inFoot(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Text && widget.textSpan?.toPlainText() == 'Note it in the journal tonight.',
+        ),
+      ),
+    );
+    final name = (sentence.textSpan! as TextSpan).children![1] as TextSpan;
+    expect(name.style!.backgroundColor, Palette.light.selected);
 
     await tester.tap(inFoot(find.text('Projects')));
     await tester.pumpAndSettle();

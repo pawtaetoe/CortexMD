@@ -78,6 +78,7 @@ mod tests {
             path: path.to_owned(),
             title: path.to_owned(),
             icon: None,
+            agent_threads: 0,
             conflict: None,
         }
     }

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -144,7 +145,7 @@ class _CommitRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.snug),
         child: Row(
           children: [
-            Icon(Icons.commit, size: 16, color: palette.muted),
+            Icon(AppIcons.commit, size: 16, color: palette.muted),
             const SizedBox(width: Space.sm),
             Expanded(
               child: ExcludeSemantics(

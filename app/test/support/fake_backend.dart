@@ -510,8 +510,31 @@ class FakeBackend implements Backend {
   @override
   String markdownOf(String docJson) => docJson;
 
+  // What `docOf` reads Markdown as, where it isn't plain words or a document already.
+  final docs = <String, Map<String, Object?>>{};
+  // The Markdown read, in order.
+  final docReads = <String>[];
+
   @override
-  String docOf(String markdown) => markdown;
+  String docOf(String markdown) {
+    docReads.add(markdown);
+    if (markdown.startsWith('{')) return markdown;
+    return jsonEncode(
+      docs[markdown] ??
+          {
+            'type': 'doc',
+            'content': [
+              if (markdown.isNotEmpty)
+                {
+                  'type': 'paragraph',
+                  'content': [
+                    {'type': 'text', 'text': markdown},
+                  ],
+                },
+            ],
+          },
+    );
+  }
 
   @override
   Future<List<SearchHit>> search(String query) async {

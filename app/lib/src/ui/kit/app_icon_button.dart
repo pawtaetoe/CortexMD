@@ -24,15 +24,18 @@ class AppIconButton extends StatelessWidget {
   final FocusNode? focusNode;
 
   @override
-  Widget build(BuildContext context) => Tooltip(
-    message: label,
-    excludeFromSemantics: true,
-    child: Pressable(
-      onPressed: onPressed,
-      label: label,
-      focusNode: focusNode,
-      padding: const EdgeInsets.all(Space.sm),
-      child: Icon(icon, size: size, color: Palette.of(context).muted),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Pressable(
+        onPressed: onPressed,
+        label: label,
+        focusNode: focusNode,
+        padding: const EdgeInsets.all(Space.sm),
+        child: Icon(icon, size: size, color: onPressed == null ? palette.faint : palette.muted),
+      ),
+    );
+  }
 }

@@ -8,6 +8,7 @@ import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
+import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -435,7 +436,7 @@ class _StatusRow extends StatelessWidget {
                           style: TextStyle(fontSize: Font.ui, color: palette.text),
                         ),
                       ),
-                      if (movable) Icon(Icons.expand_more, size: 16, color: palette.muted),
+                      if (movable) Icon(AppIcons.dropdown, size: 16, color: palette.muted),
                     ],
                   ),
                 ),
@@ -516,7 +517,7 @@ class QueuedChanges extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.error_outline, size: 16, color: palette.error),
+                    Icon(AppIcons.error, size: 16, color: palette.error),
                     const SizedBox(width: Space.xs),
                     Expanded(
                       child: Column(

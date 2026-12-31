@@ -164,7 +164,7 @@ typedef CalendarTone = ({Color bar, Color tint});
 // are Tailwind's 600s in light (amber and green darkened) and 400s in dark, 3:1 or more
 // against the page and sidebar; the tint is
 // the bar at a low alpha, under the page's own text. Stone is My events'. 'teal' is drawn
-// emerald and 'blue' indigo, away from blueprint; the stored names stay.
+// a deep emerald and 'blue' cobalt, clear of green, violet and blueprint; the stored names stay.
 abstract final class CalendarColours {
   static const names = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet', 'pink'];
   // The name of My events' swatch, which no calendar can take.
@@ -175,8 +175,8 @@ abstract final class CalendarColours {
     'orange': Color(0xFFEA580C),
     'amber': Color(0xFFD27306),
     'green': Color(0xFF16A24A),
-    'teal': Color(0xFF059669),
-    'blue': Color(0xFF4F46E5),
+    'teal': Color(0xFF007A41),
+    'blue': Color(0xFF1D4ED8),
     'violet': Color(0xFF7C3AED),
     'pink': Color(0xFFDB2777),
     stone: Hue.stone500,
@@ -186,8 +186,8 @@ abstract final class CalendarColours {
     'orange': Color(0xFFFB923C),
     'amber': Color(0xFFFBBF24),
     'green': Color(0xFF4ADE80),
-    'teal': Color(0xFF34D399),
-    'blue': Color(0xFF818CF8),
+    'teal': Color(0xFF0E9F6E),
+    'blue': Color(0xFF3B82F6),
     'violet': Color(0xFFA78BFA),
     'pink': Color(0xFFF472B6),
     stone: Hue.stone400,

@@ -63,7 +63,7 @@ class LabelButton extends StatelessWidget {
     Widget said(String words) => Text(
       words,
       textAlign: TextAlign.center,
-      style: TextStyle(fontSize: Font.uiFor(context), fontWeight: FontWeight.w500, color: text),
+      style: TextStyle(fontSize: Font.uiFor(context), fontWeight: FontWeight.w600, color: text),
     );
     final name = doneLabel == null
         ? said(label)

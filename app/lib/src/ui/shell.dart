@@ -55,6 +55,7 @@ import 'tasks/new_task_dialog.dart';
 import 'tasks/tasks_view.dart';
 import 'title_morph.dart';
 import 'kit/tokens.dart';
+import 'notice_scroll.dart';
 import 'vault_notice_stack.dart';
 import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
@@ -357,12 +358,7 @@ class MainArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final tabs = workspace.tabs;
     // Built outside the LayoutBuilder, so a resize rebuilds neither.
-    final notices = ScrollbarTheme(
-      // A computer's bar shows at rest too, as a notice may lie below the edge.
-      data: ScrollbarTheme.of(context)
-          .copyWith(thumbVisibility: const WidgetStatePropertyAll(true)),
-      child: SingleChildScrollView(child: VaultNoticeStack(workspace: workspace)),
-    );
+    final notices = NoticeScroll(child: VaultNoticeStack(workspace: workspace));
     final view = Expanded(
       child: ValueListenableBuilder<TabTarget>(
         valueListenable: tabs.current,

@@ -12,6 +12,7 @@ import 'package:cortexmd/src/state/vault_notices.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/folder/folder_table.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
+import 'package:cortexmd/src/ui/notice_scroll.dart';
 import 'package:cortexmd/src/ui/page/conflict_notices.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -298,6 +299,24 @@ void main() {
       expect(ScrollbarTheme.of(tester.element(bar)).thumbVisibility?.resolve({}), isTrue);
       final main = tester.getSize(find.byType(MainArea)).height;
       expect(tester.getSize(list).height, moreOrLessEquals(main * 2 / 3));
+      expect(find.textContaining('more notice'), findsNothing);
+    });
+
+    testWidgets('a phone says how many lie below, and goes to the next', (tester) async {
+      await pumpShell(tester, backend: three(), size: const Size(390, 600));
+      final more = find.textContaining(RegExp(r'^\d more notices?$'));
+      expect(more, findsOneWidget);
+      final main = tester.getSize(find.byType(MainArea)).height;
+      final used = tester.getSize(find.byType(NoticeScroll)).height;
+      expect(used, lessThanOrEqualTo(main * 2 / 3 + 0.01), reason: 'the line takes no more room');
+
+      for (var taps = 0; taps < 3 && more.evaluate().isNotEmpty; taps++) {
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+      }
+      expect(more, findsNothing);
+      final last = tester.getRect(find.byType(NoticeBox).last);
+      expect(last.center.dy, lessThan(tester.getRect(list).bottom));
     });
   });
 }

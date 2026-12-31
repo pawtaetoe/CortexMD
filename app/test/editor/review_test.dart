@@ -18,6 +18,7 @@ import 'package:cortexmd/src/editor/widgets/thread_margin.dart';
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:flutter/gestures.dart';
@@ -99,6 +100,16 @@ void main() {
     expect(find.text('Your agent'), findsOneWidget);
     expect(find.text('Shorter, perhaps?'), findsOneWidget);
     expect(find.text('Agreed.'), findsOneWidget);
+  });
+
+  testWidgets('on a page the user shares, the agent may be another’s', (tester) async {
+    final backend = _reviewed()..marks = [const SharedMark(path: editorPage, people: 1, links: 0)];
+    final (editor, _) = await openPage(tester, _body, backend: backend);
+    editor.review!.show();
+    await tester.pumpAndSettle();
+    expect(find.text('An agent'), findsOneWidget);
+    expect(find.text('Your agent'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Your agent')), findsNothing);
   });
 
   testWidgets('a phone’s comments open at the thread asked for, however far down', (tester) async {

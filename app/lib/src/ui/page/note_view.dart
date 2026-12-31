@@ -205,6 +205,7 @@ class _PageBodyState extends State<PageBody> {
       rights: rights,
       review: _saver.review,
       write: _saver.exclusive,
+      shared: othersReach(doc.path, backend.sharedMarks()),
     );
     final editable = _editor.editable;
     final files = editable

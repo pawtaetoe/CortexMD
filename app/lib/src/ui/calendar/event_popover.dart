@@ -93,6 +93,7 @@ class _EventPopoverState extends State<EventPopover> {
           ),
           review: _reviewText,
           write: _write,
+          shared: othersReach(_event.path, backend.sharedMarks()),
         );
       });
     } on Object catch (error) {

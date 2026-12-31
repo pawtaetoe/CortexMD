@@ -54,12 +54,6 @@ const _ownWriter = 'User';
 
 extension CommentHand on ThreadComment {
   bool get byAgent => writer == _agentWriter;
-
-  String get writerName => switch (writer) {
-    _agentWriter => 'Your agent',
-    _ownWriter => 'You',
-    _ => writer,
-  };
 }
 
 extension ThreadHand on ReviewThread {
@@ -92,6 +86,7 @@ class PageReview {
     required this.rights,
     required this._review,
     required this._write,
+    this.shared = false,
   }) : threads = ValueNotifier(backend.reviewThreads(_review.value)) {
     _review.addListener(_reviewed);
     // Only where people comment through the server do comments carry their user name.
@@ -101,6 +96,8 @@ class PageReview {
   final EditorBackend backend;
   final String path;
   final PageRights rights;
+  // Others reach the page, so its agent may be theirs: the review names no owner.
+  final bool shared;
   final ValueListenable<String> _review;
   final PageWrite _write;
   final ValueNotifier<List<ReviewThread>> threads;
@@ -120,6 +117,14 @@ class PageReview {
   var typed = '';
 
   bool get open => view.value is! ThreadsClosed;
+
+  String get agentName => shared ? 'An agent' : 'Your agent';
+
+  String nameOf(ThreadComment comment) => switch (comment.writer) {
+    _agentWriter => agentName,
+    _ownWriter => 'You',
+    final writer => writer,
+  };
 
   void _reviewed() {
     _inlines.clear();

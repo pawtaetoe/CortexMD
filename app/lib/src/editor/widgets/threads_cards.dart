@@ -212,7 +212,7 @@ class _ThreadCardState extends State<ThreadCard> {
                   bottom: BorderSide(color: palette.border),
                 ),
               ),
-        child: agent ? _Railed(child: content) : content,
+        child: agent ? _Railed(label: _review.agentName, child: content) : content,
       ),
     );
   }
@@ -279,15 +279,16 @@ class _ChangeWords extends StatelessWidget {
 
 // The agent's dashed rail beside what it wrote.
 class _Railed extends StatelessWidget {
-  const _Railed({required this.child});
+  const _Railed({required this.label, required this.child});
 
+  final String label;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final em = handEm(context);
     return CustomPaint(
-      painter: AgentRailPainter(Palette.of(context), em: em),
+      painter: AgentRailPainter(Palette.of(context), em: em, label: label),
       child: Padding(
         padding: EdgeInsets.only(left: AgentRailPainter.widthFor(em) + Space.sm),
         child: child,
@@ -332,7 +333,7 @@ class ThreadComments extends StatelessWidget {
         for (final comment in thread.comments) ...[
           const SizedBox(height: Space.sm),
           if (comment.byAgent && !railed)
-            _Railed(child: _comment(context, comment))
+            _Railed(label: review.agentName, child: _comment(context, comment))
           else
             _comment(context, comment),
         ],
@@ -343,7 +344,7 @@ class ThreadComments extends StatelessWidget {
   Widget _comment(BuildContext context, ThreadComment comment) {
     final palette = Palette.of(context);
     final agent = comment.byAgent;
-    final name = comment.writerName;
+    final name = review.nameOf(comment);
     final writer = agent
         ? palette.agentWords(Font.small).copyWith(height: 1.4, fontWeight: FontWeight.w700)
         : TextStyle(

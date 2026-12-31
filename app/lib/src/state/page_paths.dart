@@ -2,6 +2,7 @@
 // `shared:plan:a.md`): their side, parent and where a move may take them (docs/01 §1,
 // docs/03 §4, Moving Across). Paths compare case-insensitively, as the vault does.
 import '../rust/api/app.dart';
+import '../rust/api/sharing.dart';
 
 const _sidePrefixes = ['space:', 'shared:'];
 
@@ -35,6 +36,11 @@ bool isSharedRoot(String path) => sideOf(path).startsWith('shared:') && parentOf
 
 // Whether `path` can be shared: only pages on the server can.
 bool canShare(String path) => sideOf(path) == 'server';
+
+// Whether others reach `path`: in a space, shared with the user, or under one of the pages the
+// user shares (`marks`).
+bool othersReach(String path, Iterable<SharedMark> marks) =>
+    _standsApart(sideOf(path)) || marks.any((mark) => isWithin(path, mark.path));
 
 bool _standsApart(String side) => side.startsWith('space:') || side.startsWith('shared:');
 

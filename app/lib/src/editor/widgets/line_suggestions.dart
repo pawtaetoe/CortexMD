@@ -79,9 +79,9 @@ class SuggestionRail extends StatelessWidget {
   final LineTextController line;
   final Widget child;
 
-  static String _said(LineSuggestion each) => each.words.isEmpty
-      ? 'Your agent suggests deleting “${each.old.asCode}”.'
-      : 'Your agent suggests “${each.words.asCode}” instead of “${each.old.asCode}”.';
+  String _said(LineSuggestion each) => each.words.isEmpty
+      ? '${review.agentName} suggests deleting “${each.old.asCode}”.'
+      : '${review.agentName} suggests “${each.words.asCode}” instead of “${each.old.asCode}”.';
 
   @override
   Widget build(BuildContext context) => _Suggestions(

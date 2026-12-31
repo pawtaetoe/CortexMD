@@ -48,7 +48,8 @@ class ThreadIcon extends StatelessWidget {
     final kind = review.suggests(id) ? 'Suggestion' : 'Comment';
     final thread = review.threadOf(id);
     final title = thread?.title;
-    final writer = thread?.comments.firstOrNull?.writerName ?? 'You';
+    final first = thread?.comments.firstOrNull;
+    final writer = first == null ? 'You' : review.nameOf(first);
     return Tooltip(
       message: '$kind: click to open, or Alt+↓ and Alt+↑ to step through',
       excludeFromSemantics: true,
@@ -68,7 +69,9 @@ class ThreadIcon extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: DefaultTextStyle.merge(
                 style: const TextStyle(fontSize: Font.small),
-                child: review.byAgent(id) ? const AgentMark() : PersonMark(name: writer),
+                child: review.byAgent(id)
+                    ? AgentMark(label: review.agentName)
+                    : PersonMark(name: writer),
               ),
             ),
           ),

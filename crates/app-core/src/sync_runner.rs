@@ -118,6 +118,8 @@ pub struct Syncer {
     unsaved: Mutex<Vec<UnsavedPage>>,
     // What the last round left for the user to decide, and the copy it is in.
     held: Mutex<Option<(PathBuf, Vec<Held>)>>,
+    // Answers about them, so a round can tell whether one landed since it began.
+    answers: AtomicU64,
     saved: Notify,
     // Commits made here other than sync's own, so a round can tell whether any landed.
     edits: Arc<AtomicU64>,
@@ -148,6 +150,7 @@ impl Syncer {
             finished: watch::Sender::new(0),
             unsaved: Mutex::default(),
             held: Mutex::default(),
+            answers: AtomicU64::default(),
             status: Mutex::new(SyncStatus {
                 reach: None,
                 state: SyncState::Idle,
@@ -278,6 +281,7 @@ impl Syncer {
             return self.settle(RunOutcome::NotPaired);
         }
         let edits_at_start = self.edits.load(Ordering::Relaxed);
+        let answers_at_start = self.answers.load(Ordering::Relaxed);
         let mut copy = QueuedVault::new(self.vault.clone(), self.runtime.clone(), root.clone());
         let device_id = self.device_id.clone();
         let sending = target.clone();
@@ -307,7 +311,7 @@ impl Syncer {
             && !self.stop.is_cancelled()
         {
             self.tell_unsaved(&report.unsaved);
-            self.tell_held(root, &report.held);
+            self.tell_held(root, &report.held, answers_at_start);
         }
         let outcome = match result {
             Ok(report) => RunOutcome::Synced {
@@ -355,11 +359,15 @@ impl Syncer {
     }
 
     // Asks the window about what a round left in the copy at `root`, when that changed. With no
-    // window to answer, the log says it, and it stays as it is.
-    fn tell_held(&self, root: PathBuf, held: &[Held]) {
+    // window to answer, the log says it, and it stays as it is. Said only if no answer landed
+    // after the first `answers`; the round each one asks for tells what waits then.
+    fn tell_held(&self, root: PathBuf, held: &[Held], answers: u64) {
         let now = (!held.is_empty()).then(|| (root, held.to_vec()));
         let changed = {
             let mut told = lock(&self.held);
+            if self.answers.load(Ordering::Relaxed) != answers {
+                return;
+            }
             let changed = *told != now;
             *told = now;
             changed
@@ -380,7 +388,8 @@ impl Syncer {
     // Takes back what the window was told of, once this syncs with nothing.
     pub fn nothing_waits(&self) {
         self.tell_unsaved(&[]);
-        self.tell_held(PathBuf::new(), &[]);
+        let answers = self.answers.load(Ordering::Relaxed);
+        self.tell_held(PathBuf::new(), &[], answers);
     }
 
     // Carries out the user's answer about the `count` files the last round left, then syncs. Of
@@ -413,7 +422,8 @@ impl Syncer {
             (self.notify)(SyncEvent::Changed(paths.collect()));
         }
         result?;
-        self.tell_held(PathBuf::new(), &[]);
+        let answers = self.answers.fetch_add(1, Ordering::Relaxed) + 1;
+        self.tell_held(PathBuf::new(), &[], answers);
         self.request();
         Ok(())
     }

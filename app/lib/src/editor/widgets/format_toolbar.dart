@@ -16,17 +16,18 @@ import 'editor_overlay.dart';
 import 'floating_menu.dart';
 
 class FormatToolbar extends StatelessWidget {
-  const FormatToolbar({super.key, required this.editor, required this.scroll});
+  const FormatToolbar({super.key, required this.editor, required this.moves});
 
   final EditorController editor;
-  final ScrollController scroll;
+  // Told as the page's lines move.
+  final Listenable moves;
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<DocSelection?>(
       valueListenable: editor.selectionNotifier,
       builder: (context, selection, _) => ListenableBuilder(
-        listenable: Listenable.merge([scroll, editor.revision, editor.panel, editor.inlineMenu]),
+        listenable: Listenable.merge([moves, editor.revision, editor.panel, editor.inlineMenu]),
         builder: (context, _) {
           if (editor.panel.value != null || editor.inlineMenu.value != null) {
             return const SizedBox.shrink();

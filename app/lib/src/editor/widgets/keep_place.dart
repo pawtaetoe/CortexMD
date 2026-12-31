@@ -16,8 +16,9 @@ void keepPlace(BuildContext context, RenderBox? box) {
   if (bottom.dy <= 0) place.hold();
 }
 
-// A list whose lines on screen stay put when `generation` changes. `moved` tells where an item
-// of the last generation stands in this one, null when it is gone.
+// A list whose lines on screen stay put when `generation` changes, or `beside`: whether a panel
+// takes room from the lines, which wraps them again. `moved` tells where an item of the last
+// generation stands in this one, null when it is gone.
 class KeptPlaceList extends ListView {
   const KeptPlaceList.custom({
     super.key,
@@ -25,36 +26,51 @@ class KeptPlaceList extends ListView {
     required EdgeInsets super.padding,
     required super.childrenDelegate,
     required this.generation,
+    required this.beside,
     required this.moved,
   }) : super.custom();
 
   final int generation;
+  final bool beside;
   final int? Function(int item) moved;
 
   @override
   List<Widget> buildSlivers(BuildContext context) => [
-    _Place(generation: generation, moved: moved, child: super.buildSlivers(context).single),
+    _Place(
+      generation: generation,
+      beside: beside,
+      moved: moved,
+      child: super.buildSlivers(context).single,
+    ),
   ];
 }
 
 class _Place extends SingleChildRenderObjectWidget {
-  const _Place({required this.generation, required this.moved, required super.child});
+  const _Place({
+    required this.generation,
+    required this.beside,
+    required this.moved,
+    required super.child,
+  });
 
   final int generation;
+  final bool beside;
   final int? Function(int item) moved;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderPlace(generation);
+  RenderObject createRenderObject(BuildContext context) => _RenderPlace(generation, beside);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderPlace renderObject) =>
-      renderObject.regenerate(generation, moved);
+  void updateRenderObject(BuildContext context, _RenderPlace renderObject) => renderObject
+    ..besidePanel(beside)
+    ..regenerate(generation, moved);
 }
 
 class _RenderPlace extends RenderProxySliver {
-  _RenderPlace(this._generation);
+  _RenderPlace(this._generation, this._beside);
 
   int _generation;
+  bool _beside;
   int? Function(int item)? _moved;
   // The items on screen before the change, the best to hold first; null when none is held.
   List<({int item, double offset})>? _seen;
@@ -73,6 +89,12 @@ class _RenderPlace extends RenderProxySliver {
       final offset = list.childScrollOffset(row);
       if (offset != null) yield (item: list.indexOf(row), offset: _padding.beforePadding + offset);
     }
+  }
+
+  void besidePanel(bool beside) {
+    if (beside == _beside) return;
+    _beside = beside;
+    hold();
   }
 
   void regenerate(int generation, int? Function(int item) moved) {

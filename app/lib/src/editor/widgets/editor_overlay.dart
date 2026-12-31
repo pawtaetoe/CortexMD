@@ -17,21 +17,21 @@ import 'panel_editors.dart';
 import 'spell_menu.dart';
 
 class EditorOverlay extends StatelessWidget {
-  const EditorOverlay({super.key, required this.editor, required this.scroll});
+  const EditorOverlay({super.key, required this.editor, required this.moves});
 
   final EditorController editor;
-  // Menus move with the page as it scrolls.
-  final ScrollController scroll;
+  // Told as the page's lines move, so menus move with them.
+  final Listenable moves;
 
   @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
         Positioned.fill(
-          child: FormatToolbar(editor: editor, scroll: scroll),
+          child: FormatToolbar(editor: editor, moves: moves),
         ),
         Positioned.fill(
-          child: _InlineMenuLayer(editor: editor, scroll: scroll),
+          child: _InlineMenuLayer(editor: editor, moves: moves),
         ),
         Positioned.fill(child: _PanelLayer(editor: editor)),
       ],
@@ -48,10 +48,10 @@ Rect localRect(BuildContext context, Rect global) {
 }
 
 class _InlineMenuLayer extends StatelessWidget {
-  const _InlineMenuLayer({required this.editor, required this.scroll});
+  const _InlineMenuLayer({required this.editor, required this.moves});
 
   final EditorController editor;
-  final ScrollController scroll;
+  final Listenable moves;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +60,7 @@ class _InlineMenuLayer extends StatelessWidget {
       builder: (context, menu, _) {
         if (menu == null) return const SizedBox.shrink();
         return ListenableBuilder(
-          listenable: scroll,
+          listenable: moves,
           builder: (context, _) {
             final caret = editor.caretRect();
             if (caret == null) return const SizedBox.shrink();

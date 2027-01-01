@@ -45,12 +45,15 @@ class EditorView extends StatefulWidget {
     super.key,
     required this.editor,
     required this.header,
+    this.underLines,
     this.footer,
     this.files,
   });
 
   final EditorController editor;
   final Widget header;
+  // Right under the last line (an empty page's sub-pages), over the space a click lands in.
+  final Widget? underLines;
   // Below the page's lines (Linked from, Mentioned in), built once it scrolls near.
   final Widget? footer;
   // Takes files dropped on the page; none where it can't be edited.
@@ -195,7 +198,7 @@ class _EditorViewState extends State<EditorView> {
     return _heights.estimate(
       trailing: trailing,
       after: Iterable.generate(unbuilt, (n) => _editor.document[_editor.shownLine(lastIndex + n)]),
-      fixed: (lastIndex <= lines ? _belowLines : 0) + _heights.footer,
+      fixed: (lastIndex <= lines ? _heights.underLines + _belowLines : 0) + _heights.footer,
     );
   }
 
@@ -218,6 +221,22 @@ class _EditorViewState extends State<EditorView> {
   }
 
   late final Widget _header = _Gutters(child: widget.header);
+
+  late final Widget _below = Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (widget.underLines case final under?)
+        MeasuredRow(
+          onHeight: (height) => _heights.underLines = height,
+          child: _Gutters(child: under),
+        ),
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _clickBelow,
+        child: const SizedBox(height: _belowLines),
+      ),
+    ],
+  );
 
   late final Widget? _footer = widget.footer == null
       ? null
@@ -304,13 +323,7 @@ class _EditorViewState extends State<EditorView> {
                   // Lines folded away or in a closed toggle have no rows.
                   if (index == 0) return _header;
                   if (index > _editor.shownCount + 1) return _footer!;
-                  if (index > _editor.shownCount) {
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _clickBelow,
-                      child: const SizedBox(height: _belowLines),
-                    );
-                  }
+                  if (index > _editor.shownCount) return _below;
                   return _row(_editor.idAt(_editor.shownLine(index - 1)));
                 },
                 childCount: _editor.shownCount + (_footer == null ? 2 : 3),

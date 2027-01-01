@@ -1597,6 +1597,7 @@ class FakeBackend implements Backend {
           ViewRow(
             path: page,
             title: title,
+            icon: props['icon'] as String?,
             rev: 'rev-0',
             propertiesJson: jsonEncode(props),
             relations: [

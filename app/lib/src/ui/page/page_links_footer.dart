@@ -6,11 +6,10 @@ import 'package:flutter/material.dart';
 
 import '../../rust/api/page_links.dart';
 import '../../state/page_links.dart';
-import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
-import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import 'page_foot_parts.dart';
 
 class PageLinksFooter extends StatefulWidget {
   const PageLinksFooter({super.key, required this.links, required this.editable, this.onOpenPage});
@@ -53,21 +52,24 @@ class _PageLinksFooterState extends State<PageLinksFooter> {
         return Padding(
           padding: const EdgeInsets.only(top: Space.xl, bottom: Space.xxl),
           child: failure != null && empty
-              ? _Failed(words: failure, onRetry: widget.links.load)
+              ? FootFailed(
+                  words: 'Couldn’t find the pages linking here. $failure',
+                  onRetry: widget.links.load,
+                )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Divider(height: 1, thickness: 1, color: palette.border),
                     const SizedBox(height: Space.lg),
                     if (view.linking.isNotEmpty) ...[
-                      _Heading(title: 'Linked from', count: view.linking.length),
+                      FootHeading(title: 'Linked from', count: view.linking.length),
                       for (final page in view.linking)
                         _LinkingRow(page: page, onOpen: widget.onOpenPage),
                     ],
                     if (view.linking.isNotEmpty && view.mentioning.isNotEmpty)
                       const SizedBox(height: Space.xl),
                     if (view.mentioning.isNotEmpty) ...[
-                      _Heading(
+                      FootHeading(
                         title: 'Pages that mention it',
                         count: view.mentioning.length,
                         more: view.next != null,
@@ -104,79 +106,6 @@ class _PageLinksFooterState extends State<PageLinksFooter> {
   }
 }
 
-class _Heading extends StatelessWidget {
-  const _Heading({required this.title, required this.count, this.more = false, this.action});
-
-  final String title;
-  final int count;
-  // More than `count` match.
-  final bool more;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final action = this.action;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Space.sm),
-      child: Row(
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
-            ),
-          ),
-          const SizedBox(width: Space.sm),
-          Text(
-            more ? '$count+' : '$count',
-            style: TextStyle(fontSize: Font.small, color: palette.faint),
-          ),
-          const Spacer(),
-          ?action,
-        ],
-      ),
-    );
-  }
-}
-
-// A page's title that opens it.
-class _PageTitle extends StatelessWidget {
-  const _PageTitle({required this.path, required this.title, required this.onOpen});
-
-  final String path;
-  final String title;
-  final void Function(String path, String title)? onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final shown = title.isEmpty ? 'Untitled' : title;
-    final onOpen = this.onOpen;
-    return Pressable(
-      label: 'Open $shown',
-      onPressed: onOpen == null ? null : () => onOpen(path, shown),
-      padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(AppIcons.page, size: 15, color: palette.muted),
-          const SizedBox(width: Space.xs),
-          Flexible(
-            child: Text(
-              shown,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _LinkingRow extends StatelessWidget {
   const _LinkingRow({required this.page, required this.onOpen});
 
@@ -191,7 +120,7 @@ class _LinkingRow extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _PageTitle(path: page.path, title: page.title, onOpen: onOpen),
+          FootPageTitle(path: page.path, title: page.title, onOpen: onOpen),
           if (page.snippet.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: Space.xl, top: Space.xxs),
@@ -233,7 +162,7 @@ class _MentionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _PageTitle(path: page.path, title: page.title, onOpen: onOpen),
+          FootPageTitle(path: page.path, title: page.title, onOpen: onOpen),
           for (final mention in page.mentions)
             Padding(
               padding: const EdgeInsets.only(left: Space.xl, top: Space.xxs),
@@ -295,29 +224,6 @@ class _Sentence extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Failed extends StatelessWidget {
-  const _Failed({required this.words, required this.onRetry});
-
-  final String words;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            'Couldn’t find the pages linking here. $words',
-            style: TextStyle(fontSize: Font.ui, color: palette.error),
-          ),
-        ),
-        LabelButton('Try again', onPressed: onRetry),
-      ],
     );
   }
 }

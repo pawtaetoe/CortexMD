@@ -36,6 +36,8 @@ class RowHeights {
   final _all = _Pool();
   // The footer's height, once built; it isn't a line, so it stays out of the averages.
   var footer = 0.0;
+  // The height of what stands right under the lines, likewise.
+  var underLines = 0.0;
   var _last = 0.0;
   double? _held;
 

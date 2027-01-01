@@ -30,6 +30,7 @@ import '../../state/page_links.dart';
 import '../../state/page_paths.dart';
 import '../../state/page_store.dart';
 import '../../state/property_schema.dart';
+import '../../state/sub_pages.dart';
 import '../../state/tabs_state.dart';
 import '../keys.dart';
 import '../kit/app_icons.dart';
@@ -43,6 +44,7 @@ import 'hands_line.dart';
 import 'page_art.dart';
 import 'page_links_footer.dart';
 import 'property_bar.dart';
+import 'sub_pages_list.dart';
 
 part 'page_header.dart';
 part 'page_loading.dart';
@@ -162,6 +164,7 @@ class _PageBodyState extends State<PageBody> {
   late final FileImport? _files;
   late final ValueNotifier<String> _title;
   late final PageLinks _links;
+  late final SubPages _subPages;
   late final Hands _hands;
   // The properties the page's parent gives its sub-pages; none at the top level.
   PropertySchema? _schema;
@@ -248,15 +251,14 @@ class _PageBodyState extends State<PageBody> {
       notices: widget.notices,
       vaultChanges: widget.vaultChanges,
     );
+    _subPages = SubPages(backend: backend, path: doc.path, vaultChanges: widget.vaultChanges);
     _hands = Hands(backend, doc.path);
+    void openHere(String path, String title) => widget.onOpenPage?.call(path, title, clickIntent());
     _view = EditorView(
       editor: _editor,
       files: _files,
-      footer: PageLinksFooter(
-        links: _links,
-        editable: editable,
-        onOpenPage: (path, title) => widget.onOpenPage?.call(path, title, clickIntent()),
-      ),
+      underLines: SubPagesList(subPages: _subPages, editor: _editor, onOpenPage: openHere),
+      footer: PageLinksFooter(links: _links, editable: editable, onOpenPage: openHere),
       header: _Header(
         path: doc.path,
         title: _title,
@@ -433,6 +435,7 @@ class _PageBodyState extends State<PageBody> {
     _review.dispose();
     _files?.dispose();
     _links.dispose();
+    _subPages.dispose();
     _hands.dispose();
     _title.dispose();
     _hovered.dispose();

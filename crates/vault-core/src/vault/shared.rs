@@ -1205,16 +1205,16 @@ mod tests {
         "<!-- cortex-review:end -->",
         "~~~\n<!-- cortex-review:end -->\n~~~",
         "```\n<!-- cortex-review:end -->\n\nTOKEN\n```",
-        "x \\Here !Here `Here` $Here$",
-        "| Here | https://a.b/Here |\n| --- | --- |\n| Here | [Here](https://a.b) |",
-        "<b>Here</b> <i title=\"Here\">",
+        "x \\HERE !HERE `HERE` $HERE$",
+        "| HERE | https://a.b/HERE |\n| --- | --- |\n| HERE | [HERE](https://a.b) |",
+        "<b>HERE</b> <i title=\"HERE\">",
         "---",
         "---\na: |\n  x\n```\n---",
     ];
 
     fn a_later_step() -> impl Strategy<Value = LaterStep> {
         let lines = proptest::collection::vec(proptest::sample::select(&ODD_LINES[..]), 0..4);
-        let quote = proptest::sample::select(&["Acme", "See", "Here", "`"][..]);
+        let quote = proptest::sample::select(&["Acme", "See", "HERE", "`"][..]);
         let place =
             proptest::option::of((0..3_usize, 0..4_usize).prop_map(|(nth, of)| Place { nth, of }));
         let new = proptest::sample::select(&["`", "~~~", "Look"][..]);
@@ -1248,9 +1248,9 @@ mod tests {
             const PATH: &str = "work/acme.md";
             const NAMES: [&str; 2] = ["work/hr/salary.md", "work/hr/sal`ary.md"];
             let (_dir, mut vault) = setup();
-            put(&mut vault, NAMES[0], "# Here\n");
+            put(&mut vault, NAMES[0], "# HERE\n");
             let own = own.join("\n").replace(TOKEN, "[[work/hr/salary]]");
-            put(&mut vault, PATH, &format!("# Acme\n\nSee [[work/hr/salary]] here.\n{own}\n"));
+            put(&mut vault, PATH, &format!("# Acme\n\nSee [[work/hr/salary]] HERE.\n{own}\n"));
             let (path, me) = (at(PATH), human());
             let start = |quote: &str, place: Option<Place>| CommentOp::Start {
                 quote: quote.to_owned(),
@@ -1331,13 +1331,15 @@ mod tests {
                         prop_assert_eq!(more, !linked.is_empty(), "from {:?}", before);
                     }
                     LaterStep::LinkMentions { all: false } => {
+                        // A page that links there isn't listed, so each place is tried.
                         let target = at(NAMES[named]);
-                        let found = vault.unlinked_mentions(&target, 0, 1).unwrap().pages;
-                        for page in found {
-                            let start = page.mentions[0].start;
-                            vault.link_mention(&path, &rev, start, &target, &me).unwrap();
-                            prop_assert_eq!(links(&text(&vault, PATH)), links(&before) + 1);
-                        }
+                        let own = review::block_last(&before);
+                        let places = Envelope::split(&own).body.match_indices("HERE");
+                        let linked = places
+                            .map(|(start, _)| vault.link_mention(&path, &rev, start, &target, &me))
+                            .any(|linked| linked.is_ok());
+                        let now = links(&text(&vault, PATH));
+                        prop_assert_eq!(now, links(&before) + usize::from(linked));
                     }
                     LaterStep::TypeAbove => {
                         let text = format!("Look\n{before}");

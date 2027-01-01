@@ -29,6 +29,50 @@ pub struct BodyMention {
     pub after: String,
 }
 
+// Whether a page's title can name it in other pages' text: not one too short, without letters,
+// numbered ("Topic 1") or a single word in lower case, which ordinary text is full of.
+pub fn can_be_mentioned(title: &str) -> bool {
+    let has_letters = |word: &str| word.chars().any(char::is_alphabetic);
+    let words: Vec<&str> = title
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .collect();
+    let is_numbered = words.len() == 2 && words.iter().any(|word| !has_letters(word));
+    let is_lower_case_word = is_cased_word(title) && !title.chars().any(char::is_uppercase);
+    title.trim().chars().count() >= MIN_NAME_CHARS
+        && has_letters(title)
+        && !is_numbered
+        && !is_lower_case_word
+}
+
+// The mentions of `name` in `body` that are meant as a name. A single word is one only with the
+// title's capitals, and where they don't just open a sentence, line, list item or heading.
+pub fn name_mentions(body: &str, name: &str) -> Vec<BodyMention> {
+    let mut found = body_mentions(body, name);
+    if is_cased_word(name) {
+        found.retain(|mention| mention.name == name.trim() && !opens_sentence(&mention.before));
+    }
+    found
+}
+
+// A single word with lower case letters. One in capitals, or a script without case, is not.
+fn is_cased_word(name: &str) -> bool {
+    !name.trim().contains(char::is_whitespace) && name.chars().any(char::is_lowercase)
+}
+
+// Whether `before`, a mention's sentence up to it, holds only list markers and other signs.
+fn opens_sentence(before: &str) -> bool {
+    let lead = before.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let after_number = lead
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .strip_prefix(") ");
+    let after_tick = lead
+        .strip_prefix(['x', 'X'])
+        .and_then(|rest| rest.strip_prefix("] "));
+    let words = after_number.or(after_tick).unwrap_or(lead);
+    !words.contains(char::is_alphanumeric)
+}
+
 // Every unlinked mention of `name` in `body`, in order; none for a name too short to look for.
 pub fn body_mentions(body: &str, name: &str) -> Vec<BodyMention> {
     let name: Vec<char> = name.trim().chars().collect();
@@ -293,6 +337,71 @@ Plain roadmap here.
             names("Due 2026-12 and 2026\n", "2026"),
             vec!["2026", "2026"]
         );
+    }
+
+    #[test]
+    fn titles_that_ordinary_text_is_full_of_cannot_be_mentioned() {
+        for title in [
+            "",
+            "Go",
+            "2025",
+            "2026-12",
+            "Topic 1",
+            "Lecture 3",
+            "Week - 2",
+            "log",
+            "follow-up",
+        ] {
+            assert!(!can_be_mentioned(title), "{title}");
+        }
+        for title in [
+            "Ada",
+            "SIT",
+            "CSC1106",
+            "Topic One",
+            "Lecture 3 notes",
+            "sync design",
+            "iPhone",
+            "同步设计",
+        ] {
+            assert!(can_be_mentioned(title), "{title}");
+        }
+    }
+
+    // How many mentions of `name` in `body` are meant as a name.
+    fn named(body: &str, name: &str) -> usize {
+        name_mentions(body, name).len()
+    }
+
+    #[test]
+    fn a_single_word_is_a_name_only_with_its_capitals_inside_a_sentence() {
+        assert_eq!(named("Fly to Glasgow. On 7/11 Glasgow.\n", "Glasgow"), 2);
+        assert_eq!(named("See **Table** and (Table).\n", "Table"), 2);
+        assert_eq!(named("The table and the TABLE.\n", "Table"), 0);
+        for opening in [
+            "Table one.",
+            "Done. Table one.",
+            "Done! Table one.",
+            "- Table",
+            "  - Table",
+            "- [ ] Table",
+            "  - [x] Table",
+            "1. Table",
+            "2) Table",
+            "## Table",
+            "> Table",
+            "**Table** one",
+            "| Table | x |",
+        ] {
+            assert_eq!(named(opening, "Table"), 0, "{opening}");
+        }
+    }
+
+    #[test]
+    fn capitals_scripts_without_case_and_several_words_are_names_anywhere() {
+        assert_eq!(named("SIT starts. SIT, sit, Sit.\n", "SIT"), 2);
+        assert_eq!(named("同步设计开始了\n", "同步设计"), 1);
+        assert_eq!(named("Sync design. A sync design.\n", "Sync design"), 2);
     }
 
     #[test]

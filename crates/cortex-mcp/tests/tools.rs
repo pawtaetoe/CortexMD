@@ -307,9 +307,14 @@ async fn outline_and_read_show_structure_lines_and_rev() {
 #[tokio::test]
 async fn outline_lists_unlinked_mentions_only_when_asked() {
     let plan = "---\ntitle: Road plan\n---\nGoals.\n";
-    let ideas =
-        "Links to [[plan|the road plan]].\n\nWe follow the Road Plan. `road plan` in code.\n";
-    let harness = connect(&[("plan.md", plan), ("ideas.md", ideas)]).await;
+    let ideas = "Ideas.\n\nWe follow the Road Plan. `road plan` in code.\n";
+    let linking = "Links to [[plan|the road plan]], the Road Plan.\n";
+    let harness = connect(&[
+        ("plan.md", plan),
+        ("ideas.md", ideas),
+        ("linking.md", linking),
+    ])
+    .await;
 
     let plain = harness
         .call("kb_outline", json!({ "path": "plan" }))

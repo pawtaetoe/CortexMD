@@ -279,11 +279,8 @@ mod tests {
             "---\ntitle: Road plan\n---\n## Goals\n\n- Ship\n",
         )
         .unwrap();
-        std::fs::write(
-            vault.join("notes.md"),
-            "See [[plan]].\n\nThe road plan holds.\n",
-        )
-        .unwrap();
+        std::fs::write(vault.join("notes.md"), "See [[plan]].\n").unwrap();
+        std::fs::write(vault.join("log.md"), "Log.\n\nThe road plan holds.\n").unwrap();
         let app = started(dir.path());
         let (linking, mentions, shown, undone) = runtime().block_on(async {
             let linking = app.linked_from("plan.md".to_owned()).await.unwrap();

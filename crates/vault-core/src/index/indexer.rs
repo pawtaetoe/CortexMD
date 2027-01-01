@@ -203,6 +203,10 @@ impl Indexer {
         self.db.mention_candidates(name, exclude, offset, limit)
     }
 
+    pub(crate) fn shares_title(&self, path: &str, title: &str) -> Result<bool> {
+        self.db.shares_title(path, title)
+    }
+
     pub(crate) fn gh_refs_in(&self, path: &VaultPath) -> Result<Vec<IssueRef>> {
         self.db.gh_refs_in(path.as_str())
     }

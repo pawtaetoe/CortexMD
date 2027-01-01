@@ -560,6 +560,24 @@ impl IndexDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    // Whether a note other than `path` has the title `title`, in any case; templates and
+    // attachments are left out. Compared here, as NOCASE knows ASCII only.
+    pub fn shares_title(&self, path: &str, title: &str) -> Result<bool> {
+        let title = title.trim().to_lowercase();
+        let mut statement = self.conn.prepare(
+            "SELECT title FROM notes
+             WHERE path <> ?1 AND NOT template AND type IS NOT 'attachment'",
+        )?;
+        let mut rows = statement.query([path])?;
+        while let Some(row) = rows.next()? {
+            let other: String = row.get(0)?;
+            if other.trim().to_lowercase() == title {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     // Notes that `path` links to and that exist, by path, templates left out; links match
     // ASCII case-insensitively.
     pub fn linked_notes(&self, path: &VaultPath) -> Result<Vec<NoteListing>> {

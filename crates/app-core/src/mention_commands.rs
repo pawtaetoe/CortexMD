@@ -194,7 +194,7 @@ async fn mentions_on(sides: &Sides, path: String, from: usize) -> CommandResult<
     })
 }
 
-// How many pages Link all would change, at most vault-core's LINK_ALL_LIMIT.
+// How many pages Link all would change.
 async fn count_on(sides: &Sides, path: String) -> CommandResult<usize> {
     let (side, path) = side_note(&path)?;
     let count = sides

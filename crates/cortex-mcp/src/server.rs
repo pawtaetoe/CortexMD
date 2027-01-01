@@ -158,7 +158,7 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). With unlinked: true, also the pages naming its title without linking it (unlinked: path, title, rev_hash, and each mention's line and sentence), 20 pages at a time from unlinked_from; unlinked_next continues. Inspect structure before reading."
+        description = "A note's #–### headings with line numbers, its rev_hash, and the pages linking to it (path, title, line, snippet). With unlinked: true, also the pages naming its title without linking it (unlinked: path, title, rev_hash, and each mention's line and sentence; empty when the title is shared, numbered or an ordinary word), 20 pages at a time from unlinked_from; unlinked_next continues. Inspect structure before reading."
     )]
     async fn kb_outline(&self, Parameters(params): Parameters<OutlineParams>) -> CallToolResult {
         let (unlinked, unlinked_from) = (params.unlinked, params.unlinked_from);

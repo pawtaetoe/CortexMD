@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use md_codec::{Limits, Stopped, block_starts, parse};
 
-use crate::notes::mentions::{BodyMention, body_mentions};
+use crate::notes::mentions::{BodyMention, name_mentions};
 use crate::notes::projection::{Tables, exposes_more, link_key, note_links};
 use crate::notes::trial::Trial;
 
@@ -187,7 +187,7 @@ fn moved(mentions: &[BodyMention], from: usize) -> Vec<BodyMention> {
 
 // The mentions of `name` in `body` but for those a `!` would make an embed or a backslash text.
 fn found_mentions(body: &str, name: &str) -> Vec<BodyMention> {
-    let mut found = body_mentions(body, name);
+    let mut found = name_mentions(body, name);
     found.retain(|mention| {
         let before = &body[..mention.start];
         !before.ends_with('!') && !is_escaped(before)
@@ -614,54 +614,57 @@ mod tests {
     #[test]
     fn linking_one_mention_keeps_its_text_and_the_rest() {
         let body = "See sync design. Then Sync Design again.\n";
-        let second = body_mentions(body, "Sync design")[1].start;
+        let second = name_mentions(body, "Sync design")[1].start;
         assert_eq!(
             link_mention(body, "Sync design", second, "projects/sync-design").unwrap(),
             "See sync design. Then [[projects/sync-design|Sync Design]] again.\n",
         );
         assert_eq!(link_mention(body, "Sync design", 1, "x"), None);
         assert_eq!(
-            link_mention("About roadmap.\n", "Roadmap", 6, "roadmap").unwrap(),
-            "About [[roadmap]].\n",
+            link_mention("About ROADMAP.\n", "ROADMAP", 6, "ROADMAP").unwrap(),
+            "About [[ROADMAP]].\n",
         );
     }
 
     #[test]
     fn linking_every_mention_links_each_once() {
-        let body = "Ada and ada.\n`Ada` stays.\n";
+        let body = "Ada King and ada king.\n`Ada King` stays.\n";
         assert_eq!(
-            link_every_mention(body, "Ada", "people/ada").unwrap(),
-            "[[people/ada|Ada]] and [[people/ada|ada]].\n`Ada` stays.\n",
+            link_every_mention(body, "Ada King", "people/ada").unwrap(),
+            "[[people/ada|Ada King]] and [[people/ada|ada king]].\n`Ada King` stays.\n",
         );
-        assert_eq!(link_every_mention("Nobody.\n", "Ada", "people/ada"), None);
+        assert_eq!(
+            link_every_mention("Nobody.\n", "Ada King", "people/ada"),
+            None,
+        );
     }
 
     #[test]
     fn a_mention_that_would_be_no_link_stays_text() {
         for body in [
-            "Pay: \\Title\n",
-            "Pay: !Title\n",
-            "Pay: \\!Title\n",
-            "Pay x**Title**y\n",
-            "`a\nTitle b`\n",
-            "Sum $Title + 1$ here\n",
-            "$$\nTitle\n$$\n",
-            "<a href=\"x\" title=\"Title\">x</a>\n",
-            "See www.a.b/Title\n",
-            "See ftp://a.b/Title\n",
-            "Mail me@Title.com\n",
-            "[Title]: https://a.b\n",
-            "See [Title][a]\n\n[a]: https://a.b\n",
-            "    Title in code\n",
+            "Pay: \\TITLE\n",
+            "Pay: !TITLE\n",
+            "Pay: \\!TITLE\n",
+            "Pay x**TITLE**y\n",
+            "`a\nTITLE b`\n",
+            "Sum $TITLE + 1$ here\n",
+            "$$\nTITLE\n$$\n",
+            "<a href=\"x\" title=\"TITLE\">x</a>\n",
+            "See www.a.b/TITLE\n",
+            "See ftp://a.b/TITLE\n",
+            "Mail me@TITLE.com\n",
+            "[TITLE]: https://a.b\n",
+            "See [TITLE][a]\n\n[a]: https://a.b\n",
+            "    TITLE in code\n",
         ] {
-            assert_eq!(link_every_mention(body, "Title", "hr/pay"), None, "{body}");
-            let start = body.find("Title").unwrap();
-            assert_eq!(link_mention(body, "Title", start, "hr/pay"), None, "{body}");
-            let mixed = format!("A Title first.\n\n{body}\nThe Title last.\n");
+            assert_eq!(link_every_mention(body, "TITLE", "hr/pay"), None, "{body}");
+            let start = body.find("TITLE").unwrap();
+            assert_eq!(link_mention(body, "TITLE", start, "hr/pay"), None, "{body}");
+            let mixed = format!("A TITLE first.\n\n{body}\nThe TITLE last.\n");
             let expected = mixed
-                .replace("A Title", "A [[hr/pay|Title]]")
-                .replace("The Title", "The [[hr/pay|Title]]");
-            let linked = link_every_mention(&mixed, "Title", "hr/pay").unwrap();
+                .replace("A TITLE", "A [[hr/pay|TITLE]]")
+                .replace("The TITLE", "The [[hr/pay|TITLE]]");
+            let linked = link_every_mention(&mixed, "TITLE", "hr/pay").unwrap();
             assert_eq!(linked, expected, "{body}");
         }
     }
@@ -669,33 +672,33 @@ mod tests {
     #[test]
     fn a_mention_in_marks_lists_and_tables_becomes_a_link() {
         for (body, expected) in [
-            ("**Title** is due\n", "**[[hr/pay|Title]]** is due\n"),
-            ("- [ ] Ask Title\n", "- [ ] Ask [[hr/pay|Title]]\n"),
+            ("**TITLE** is due\n", "**[[hr/pay|TITLE]]** is due\n"),
+            ("- [ ] Ask TITLE\n", "- [ ] Ask [[hr/pay|TITLE]]\n"),
             (
-                "<div>\nTitle\n</div>\n",
-                "<div>\n[[hr/pay|Title]]\n</div>\n",
+                "<div>\nTITLE\n</div>\n",
+                "<div>\n[[hr/pay|TITLE]]\n</div>\n",
             ),
-            ("<!-- Title -->\n", "<!-- [[hr/pay|Title]] -->\n"),
-            ("## Title\n", "## [[hr/pay|Title]]\n"),
-            ("Pay: [Title\n", "Pay: \\[[[hr/pay|Title]]\n"),
+            ("<!-- TITLE -->\n", "<!-- [[hr/pay|TITLE]] -->\n"),
+            ("## TITLE\n", "## [[hr/pay|TITLE]]\n"),
+            ("Pay: [TITLE\n", "Pay: \\[[[hr/pay|TITLE]]\n"),
             (
-                "[Title] and [x Title]\n",
-                "\\[[[hr/pay|Title]]] and [x [[hr/pay|Title]]]\n",
-            ),
-            (
-                "> [!tip]+ My Title\n> Title\n",
-                "> [!tip]+ My [[hr/pay|Title]]\n> [[hr/pay|Title]]\n",
+                "[TITLE] and [x TITLE]\n",
+                "\\[[[hr/pay|TITLE]]] and [x [[hr/pay|TITLE]]]\n",
             ),
             (
-                "| a | b |\n| --- | --- |\n| Title | 1 |\n",
-                "| a | b |\n| --- | --- |\n| [[hr/pay\\|Title]] | 1 |\n",
+                "> [!tip]+ My TITLE\n> TITLE\n",
+                "> [!tip]+ My [[hr/pay|TITLE]]\n> [[hr/pay|TITLE]]\n",
             ),
             (
-                "Title and [[hr/pay|Title]] and \\\\Title\n",
-                "[[hr/pay|Title]] and [[hr/pay|Title]] and \\\\[[hr/pay|Title]]\n",
+                "| a | b |\n| --- | --- |\n| TITLE | 1 |\n",
+                "| a | b |\n| --- | --- |\n| [[hr/pay\\|TITLE]] | 1 |\n",
+            ),
+            (
+                "TITLE and [[hr/pay|TITLE]] and \\\\TITLE\n",
+                "[[hr/pay|TITLE]] and [[hr/pay|TITLE]] and \\\\[[hr/pay|TITLE]]\n",
             ),
         ] {
-            let linked = link_every_mention(body, "Title", "hr/pay");
+            let linked = link_every_mention(body, "TITLE", "hr/pay");
             assert_eq!(linked.as_deref(), Some(expected));
         }
     }
@@ -705,79 +708,79 @@ mod tests {
         "",
         "",
         "",
-        "Title",
-        "A Title here.",
-        "- Title",
-        "  - Title",
-        "1. Title",
-        "    Title",
-        "   Title",
-        "# Title",
-        "Title\n---",
-        "+ Title:",
-        "*Title* (Title)",
-        "**Title",
-        "\\Title",
-        "!Title",
-        "[Title",
-        "Title]",
+        "TITLE",
+        "A TITLE here.",
+        "- TITLE",
+        "  - TITLE",
+        "1. TITLE",
+        "    TITLE",
+        "   TITLE",
+        "# TITLE",
+        "TITLE\n---",
+        "+ TITLE:",
+        "*TITLE* (TITLE)",
+        "**TITLE",
+        "\\TITLE",
+        "!TITLE",
+        "[TITLE",
+        "TITLE]",
         "[[a",
-        "$Title",
+        "$TITLE",
         "a$",
         "$$",
         "<div>",
         "</div>",
         "<!--",
         "-->",
-        "`Title",
+        "`TITLE",
         "```",
         "~~~",
-        "| Title | b |",
+        "| TITLE | b |",
         "| --- | --- |",
-        "> Title",
+        "> TITLE",
         "https:",
         "//a.b/",
         "ww",
-        "w. Title",
+        "w. TITLE",
         "www",
-        "#Title 100%",
-        "[Title]: x",
-        "[[a|b]] Title",
+        "#TITLE 100%",
+        "[TITLE]: x",
+        "[[a|b]] TITLE",
         "[[a|b]]",
         "---",
-        "\n```rust\n<p>\n\nTitle\n```\n",
+        "\n```rust\n<p>\n\nTITLE\n```\n",
         "```\n",
-        "- [ ] Title",
+        "- [ ] TITLE",
         "- [x] ",
-        "a - [ ] Title",
-        ">> Title",
-        "同步，Title。",
-        "— Title…",
-        "See `a/b.c`, Title",
-        "`a` Title `b_c`.",
-        "[a b](https://a.b/x_y), Title",
+        "a - [ ] TITLE",
+        ">> TITLE",
+        "同步，TITLE。",
+        "— TITLE…",
+        "See `a/b.c`, TITLE",
+        "`a` TITLE `b_c`.",
+        "[a b](https://a.b/x_y), TITLE",
         "- https://a.b/c-d",
-        "https://a.b/ Title",
-        "Costs $5 & Title",
-        "a_Title/b_c/Title",
-        "Wow! Title",
-        "Title!",
-        "| `a` | Title & x |",
-        "x**Title**y",
-        "**Title**",
-        "*Title",
-        "> [!note] Title",
-        "\t- Title",
-        "<details><summary>Title</summary>",
+        "https://a.b/ TITLE",
+        "Costs $5 & TITLE",
+        "a_TITLE/b_c/TITLE",
+        "Wow! TITLE",
+        "TITLE!",
+        "| `a` | TITLE & x |",
+        "x**TITLE**y",
+        "**TITLE**",
+        "*TITLE",
+        "> [!note] TITLE",
+        "\t- TITLE",
+        "<details><summary>TITLE</summary>",
         "</details>",
-        "<u>Title</u>",
+        "<u>TITLE</u>",
         "<a href=\"x\">",
-        "a < 3 Title",
+        "a < 3 TITLE",
         "[a]: https://a.b",
-        "[Title][a] [a]",
-        "    - Title",
+        "[TITLE][a] [a]",
+        "    - TITLE",
         "    text",
-        "Title [^1]",
+        "TITLE [^1]",
     ];
 
     proptest! {
@@ -788,8 +791,8 @@ mod tests {
             lines in proptest::collection::vec(proptest::sample::select(&LINES[..]), 1..8),
         ) {
             let body = lines.join("\n");
-            let mut plain = PlainText::new(&body, "Title", "hr/pay");
-            let mut found = found_mentions(&body, "Title");
+            let mut plain = PlainText::new(&body, "TITLE", "hr/pay");
+            let mut found = found_mentions(&body, "TITLE");
             found.retain(|mention| plain.holds(mention));
             prop_assert!(are_links_to_the_editor(&body, &found), "{body:?}");
         }
@@ -799,7 +802,7 @@ mod tests {
             lines in proptest::collection::vec(proptest::sample::select(&LINES[..]), 1..8),
         ) {
             let body = lines.join("\n");
-            let found = linkable_mentions(&body, "Title", "hr/pay", &mut effort());
+            let found = linkable_mentions(&body, "TITLE", "hr/pay", &mut effort());
             prop_assert!(found.untried.is_empty(), "{body:?}");
             prop_assert!(are_links_to_the_editor(&body, &found.links), "{body:?}");
         }

@@ -65,9 +65,7 @@ pub use folder_view::{
     ViewPage, ViewPages, ViewQuery,
 };
 pub use guest::ProjectedEdit;
-pub use mentions::{
-    LINK_ALL_LIMIT, LinkedPage, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions,
-};
+pub use mentions::{LinkedPage, MENTIONS_PER_PAGE, Mention, MentioningPage, Mentions};
 pub use page_embed::EmbeddedPage;
 pub use shared::{CommentOp, Commented, SharedFile};
 

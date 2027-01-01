@@ -455,6 +455,18 @@ mod tests {
         let (failed, _) = client.call("kb_search", json!({ "query": "steps" })).await;
         assert!(!failed);
         assert_eq!(heard.lock().unwrap().len(), 1);
+
+        // A page binned leaves the window too, and one put back returns to it.
+        let bin = json!({ "path": "agent-plan", "rev_hash": reply["rev_hash"] });
+        let (failed, binned) = client.call("kb_bin_note", bin).await;
+        assert!(!failed, "{binned}");
+        let left = service.run(|vault| vault.notes()).await.unwrap().unwrap();
+        assert!(left.is_empty());
+        let restore = json!({ "path": "agent-plan", "bin_id": binned["bin_id"] });
+        let (failed, restored) = client.call("kb_restore_note", restore).await;
+        assert!(!failed, "{restored}");
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard[1..], [["agent-plan.md"], ["agent-plan.md"]]);
     }
 
     // The notes listed on `service`'s vault.

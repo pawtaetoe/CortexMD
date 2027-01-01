@@ -43,6 +43,9 @@ pub struct Side {
     pub writable: bool,
 }
 
+// Starts each share root's prefix, `@shared/<root-slug>/`.
+const SHARED_PREFIX: &str = "@shared/";
+
 impl Side {
     // A host's one vault, its paths as they are.
     pub const ONLY: Side = Side {
@@ -54,6 +57,13 @@ impl Side {
     // `path` on this side as tool replies name it.
     pub fn name(&self, path: &str) -> String {
         format!("{}{path}", self.prefix)
+    }
+
+    // Whether `path` is the page shared with the user itself: a share root's top holds
+    // nothing else.
+    pub(crate) fn is_shared_root(&self, path: &str) -> bool {
+        let root = self.prefix.strip_prefix(SHARED_PREFIX);
+        root.is_some_and(|slug| !slug.is_empty()) && !path.contains('/')
     }
 }
 

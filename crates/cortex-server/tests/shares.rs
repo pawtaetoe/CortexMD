@@ -1351,6 +1351,32 @@ async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
     let outside = json!({ "path": "@shared/acme/elsewhere", "title": "No", "body": "" });
     let (failed, body) = agent.call("kb_create_note", outside).await;
     assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+
+    // At Can edit a sub-page can go to the owner's Bin, never the shared page itself. The Bin
+    // stays the owner's: not listed, and nothing put back from it.
+    let bin = |path: &str, rev: &Value| json!({ "path": path, "rev_hash": rev });
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme" }))
+        .await;
+    let root = bin("@shared/acme/acme", &read["rev_hash"]);
+    let (failed, body) = agent.call("kb_bin_note", root).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
+    let (_, read) = agent
+        .call("kb_read", json!({ "path": "@shared/acme/acme/plan" }))
+        .await;
+    let plan = bin("@shared/acme/acme/plan", &read["rev_hash"]);
+    share(&s, ACME, json!({ "user": "bob", "level": "comment" })).await;
+    let (failed, body) = agent.call("kb_bin_note", plan.clone()).await;
+    assert!(failed && body["code"] == "POLICY_DENIED", "{body}");
+    share(&s, ACME, json!({ "user": "bob", "level": "edit" })).await;
+    let (failed, body) = agent.call("kb_bin_note", plan).await;
+    assert!(!failed, "{body}");
+    assert_eq!(body, json!({ "binned": ["@shared/acme/acme/plan.md"] }));
+    let (_, listed) = agent.call("kb_list_bin", json!({})).await;
+    assert_eq!(listed["pages"], json!([]));
+    let restore = json!({ "path": "@shared/acme/acme/plan", "bin_id": 1 });
+    let (failed, body) = agent.call("kb_restore_note", restore).await;
+    assert!(failed && body["code"] == "PATH_INVALID", "{body}");
 }
 
 #[tokio::test]

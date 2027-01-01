@@ -1,7 +1,7 @@
 // Tool paths on a side seen through a guest's lens (docs/06 §10, Agents): a guest path maps
 // to the owner's only when the guest can see what is there, so hidden and missing answer
 // alike, and only pages at Can edit take writes.
-use vault_core::{VaultError, VaultPath};
+use vault_core::{RevHash, Vault, VaultError, VaultPath};
 
 use crate::host::{GuestLens, Side};
 use crate::reply::{ToolError, ToolResult};
@@ -47,6 +47,27 @@ impl GuestLens<'_> {
         })?;
         self.may_write(side, &page, &owner)?;
         Ok(owner.trim_end_matches(".md").to_owned())
+    }
+
+    // The owner's rev of note `owner`, while guest note `guest` is still at the projected
+    // rev `expected`.
+    pub(crate) fn current_rev(
+        &self,
+        vault: &Vault,
+        guest: &VaultPath,
+        owner: &VaultPath,
+        expected: &RevHash,
+    ) -> ToolResult<RevHash> {
+        let shown = guest.as_str();
+        let current = vault
+            .guest_rev(owner, &self.projection)
+            .map_err(|error| error.naming(shown))?;
+        if &current != expected {
+            let path = shown.to_owned();
+            return Err(ToolError::Vault(VaultError::StaleRev { path, current }));
+        }
+        let (_, rev) = vault.read(owner).map_err(|error| error.naming(shown))?;
+        Ok(rev)
     }
 
     // The guest's path for owner path `owner`, which the guest can see.

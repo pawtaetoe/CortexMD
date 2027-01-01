@@ -152,15 +152,18 @@ async fn every_tool_is_listed() {
             "gh_read_issue",
             "gh_set_status",
             "gh_update_issue",
+            "kb_bin_note",
             "kb_briefing",
             "kb_capture",
             "kb_create_note",
             "kb_folder_view",
+            "kb_list_bin",
             "kb_log_session",
             "kb_move_note",
             "kb_outline",
             "kb_patch_section",
             "kb_read",
+            "kb_restore_note",
             "kb_review_note",
             "kb_search",
             "kb_tasks",
@@ -838,4 +841,115 @@ fn the_streamable_http_service_mounts_on_an_axum_router() {
     let (_dir, _root, server) = server(&[]);
     let service = streamable_http_service(server, StreamableHttpServerConfig::default());
     let _router: axum::Router = axum::Router::new().route_service("/mcp", service);
+}
+
+#[tokio::test]
+async fn a_binned_note_takes_its_sub_pages_and_comes_back_by_its_bin_id() {
+    let (plan, step) = (note("hybrid", "Plan\n"), note("hybrid", "Step\n"));
+    let referrer = note("human_locked", "See [[plan]]\n");
+    let harness = connect(&[
+        ("plan.md", &plan),
+        ("plan/step.md", &step),
+        ("ref.md", &referrer),
+    ])
+    .await;
+    let rev = harness.rev("plan.md");
+    let binned = harness
+        .call("kb_bin_note", json!({ "path": "plan", "rev_hash": rev }))
+        .await
+        .ok();
+    assert_eq!(binned["binned"], json!(["plan.md", "plan/step.md"]));
+    assert!(!harness.root.join("plan.md").exists());
+    assert!(!harness.root.join("plan/step.md").exists());
+    // A linking note is left alone, so its policy doesn't matter.
+    assert_eq!(harness.file("ref.md"), referrer);
+
+    let listed = harness.call("kb_list_bin", json!({})).await.ok();
+    let pages = listed["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0]["path"], "plan.md");
+    assert_eq!(pages[0]["title"], "Note");
+    assert_eq!(pages[0]["sub_pages"], 1);
+    assert_eq!(pages[0]["bin_id"], binned["bin_id"]);
+    assert!(pages[0]["binned_at"].as_str().unwrap().ends_with('Z'));
+
+    let restore = json!({ "path": "plan", "bin_id": binned["bin_id"] });
+    let restored = harness.call("kb_restore_note", restore.clone()).await.ok();
+    assert_eq!(restored, json!({ "path": "plan.md", "rev_hash": rev }));
+    assert_eq!(harness.file("plan.md"), plan);
+    assert_eq!(harness.file("plan/step.md"), step);
+    let listed = harness.call("kb_list_bin", json!({})).await.ok();
+    assert_eq!(listed["pages"], json!([]));
+    // It left the Bin, so it can't come back twice.
+    let again = harness.call("kb_restore_note", restore).await;
+    assert_eq!(again.error_code(), "PATH_INVALID");
+}
+
+#[tokio::test]
+async fn bin_note_is_refused_whole_for_a_stale_rev_a_locked_page_or_sub_page() {
+    let (open, locked) = (note("hybrid", "Open\n"), note("human_locked", "Mine\n"));
+    let append_only = note("append_only", "Log\n");
+    let harness = connect(&[
+        ("open.md", &open),
+        ("locked.md", &locked),
+        ("log.md", &append_only),
+        ("parent.md", &open),
+        ("parent/mine.md", &locked),
+        ("AGENTS.md", &open),
+    ])
+    .await;
+    let cases = [
+        ("open", harness.rev("locked.md"), "STALE_REV"),
+        ("locked", harness.rev("locked.md"), "POLICY_DENIED"),
+        ("log", harness.rev("log.md"), "POLICY_DENIED"),
+        ("parent", harness.rev("parent.md"), "POLICY_DENIED"),
+        ("AGENTS", harness.rev("AGENTS.md"), "POLICY_DENIED"),
+        ("gone", harness.rev("open.md"), "NOT_FOUND"),
+        ("open", "abc".to_owned(), "PATH_INVALID"),
+    ];
+    for (path, rev, code) in cases {
+        let refused = harness
+            .call("kb_bin_note", json!({ "path": path, "rev_hash": rev }))
+            .await;
+        assert_eq!(refused.error_code(), code, "{path}");
+    }
+    for kept in [
+        "open.md",
+        "locked.md",
+        "log.md",
+        "parent.md",
+        "parent/mine.md",
+        "AGENTS.md",
+    ] {
+        assert!(harness.root.join(kept).exists(), "{kept}");
+    }
+    let listed = harness.call("kb_list_bin", json!({})).await.ok();
+    assert_eq!(listed["pages"], json!([]));
+}
+
+#[tokio::test]
+async fn restore_note_needs_the_page_its_bin_id_names_and_steps_beside_a_taken_name() {
+    let page = note("hybrid", "Old\n");
+    let harness = connect(&[("plan.md", &page)]).await;
+    let rev = harness.rev("plan.md");
+    let binned = harness
+        .call("kb_bin_note", json!({ "path": "plan", "rev_hash": rev }))
+        .await
+        .ok();
+    let wrong = json!({ "path": "other", "bin_id": binned["bin_id"] });
+    let refused = harness.call("kb_restore_note", wrong).await;
+    assert_eq!(refused.error_code(), "PATH_INVALID");
+
+    let taken = json!({ "path": "plan", "title": "Plan", "body": "New" });
+    harness.call("kb_create_note", taken).await.ok();
+    let restored = harness
+        .call(
+            "kb_restore_note",
+            json!({ "path": "plan", "bin_id": binned["bin_id"] }),
+        )
+        .await
+        .ok();
+    assert_eq!(restored["path"], "plan-2.md");
+    assert!(harness.file("plan.md").contains("New"));
+    assert!(harness.file("plan-2.md").contains("Old"));
 }

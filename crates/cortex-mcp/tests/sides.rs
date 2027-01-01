@@ -606,6 +606,14 @@ async fn a_read_only_side_is_read_but_every_write_is_refused() {
             json!({ "path": "@local/diary", "new_path": "@local/journal", "rev_hash": diary_rev }),
         ),
         (
+            "kb_bin_note",
+            json!({ "path": "@local/diary", "rev_hash": diary_rev }),
+        ),
+        (
+            "kb_restore_note",
+            json!({ "path": "@local/diary", "bin_id": 1 }),
+        ),
+        (
             "cal_create_event",
             json!({ "path": "@local/launch", "title": "Launch", "date": "2026-12-08" }),
         ),
@@ -636,4 +644,48 @@ async fn a_read_only_side_is_read_but_every_write_is_refused() {
         )
         .await;
     assert_eq!(created["path"], "ideas.md");
+}
+
+#[tokio::test]
+async fn each_side_has_its_own_bin_and_a_bin_id_only_works_on_its_side() {
+    let page = "---\ntitle: Plan\nwrite_policy: hybrid\n---\nSteps.\n";
+    let harness = connect_space(&[("plan.md", page)], &[("plan.md", page)]).await;
+    let bin = |path: &str, rev: String| json!({ "path": path, "rev_hash": rev });
+    let team = bin("@team/plan", rev(&harness.local, "plan.md"));
+    let binned = harness.ok("kb_bin_note", team).await;
+    assert_eq!(binned["binned"], json!(["@team/plan.md"]));
+    assert!(harness.server.join("plan.md").exists());
+
+    let listed = harness.ok("kb_list_bin", json!({})).await;
+    assert_eq!(listed["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["pages"][0]["path"], "@team/plan.md");
+
+    let elsewhere = json!({ "path": "plan", "bin_id": binned["bin_id"] });
+    let code = harness.error_code("kb_restore_note", elsewhere).await;
+    assert_eq!(code, "PATH_INVALID");
+    let home = json!({ "path": "@team/plan", "bin_id": binned["bin_id"] });
+    let restored = harness.ok("kb_restore_note", home).await;
+    assert_eq!(restored["path"], "@team/plan.md");
+    assert!(harness.local.join("plan.md").exists());
+}
+
+#[tokio::test]
+async fn a_page_shared_with_the_user_stays_but_its_sub_pages_can_be_binned() {
+    let page = "---\ntitle: Acme\nwrite_policy: hybrid\n---\nText.\n";
+    let shared = [("acme.md", page), ("acme/plan.md", page)];
+    let harness = serve(&[], &shared, true, "@shared/acme/").await;
+    let root = json!({
+        "path": "@shared/acme/acme",
+        "rev_hash": rev(&harness.local, "acme.md"),
+    });
+    let code = harness.error_code("kb_bin_note", root).await;
+    assert_eq!(code, "PATH_INVALID");
+    assert!(harness.local.join("acme.md").exists());
+
+    let sub_page = json!({
+        "path": "@shared/acme/acme/plan",
+        "rev_hash": rev(&harness.local, "acme/plan.md"),
+    });
+    let binned = harness.ok("kb_bin_note", sub_page).await;
+    assert_eq!(binned["binned"], json!(["@shared/acme/acme/plan.md"]));
 }

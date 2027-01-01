@@ -38,7 +38,8 @@ const UNLINKED_PAGES: usize = 20;
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
 with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
-or kb_capture, or ask the user. GitHub: call gh_read_issue before gh_update_issue and pass its \
+or kb_capture, or ask the user. kb_bin_note is the only way to remove a page, and \
+kb_restore_note undoes it; bin only what the user asked you to. GitHub: call gh_read_issue before gh_update_issue and pass its \
 updated_at as base_updated_at; writes are queued, so `pending` is success.";
 
 // Who the tools act for: the token's user, as an agent, on this endpoint's device.
@@ -69,7 +70,10 @@ impl CortexMcp {
             github: None,
             clock,
             identity: Arc::new(identity),
-            tool_router: Self::tool_router() + Self::folder_view_router() + Self::github_router(),
+            tool_router: Self::tool_router()
+                + Self::bin_router()
+                + Self::folder_view_router()
+                + Self::github_router(),
         }
     }
 
@@ -877,7 +881,7 @@ impl CortexMcp {
     }
 
     // `on_sides` over every side served.
-    async fn on_every_side<T, E>(
+    pub(crate) async fn on_every_side<T, E>(
         &self,
         work: impl FnOnce(&mut Vault, &Side, Option<&GuestLens>) -> Result<T, E>
         + Clone
@@ -955,7 +959,7 @@ fn slug_path(input: &str) -> &str {
     input.strip_suffix(".md").unwrap_or(input)
 }
 
-fn rev_hash(input: &str) -> ToolResult<RevHash> {
+pub(crate) fn rev_hash(input: &str) -> ToolResult<RevHash> {
     RevHash::parse(input.trim()).ok_or_else(|| {
         ToolError::Invalid(
             "rev_hash must be the 64-hex rev_hash kb_read or kb_outline gave".to_owned(),
@@ -996,16 +1000,8 @@ fn guest_move(
     }
     let target = lens.new_page(side, to.as_str().trim_end_matches(".md"))?;
     let target = VaultPath::parse(&format!("{target}.md"))?;
-    let shown = from.as_str();
-    let current = vault
-        .guest_rev(&owner, &lens.projection)
-        .map_err(|error| error.naming(shown))?;
-    if &current != expected {
-        let path = shown.to_owned();
-        return Err(ToolError::Vault(VaultError::StaleRev { path, current }));
-    }
-    let (_, rev) = vault.read(&owner).map_err(|error| error.naming(shown))?;
+    let rev = lens.current_rev(vault, from, &owner, expected)?;
     vault
         .move_note(&owner, &target, &rev, actor)
-        .map_err(|error| ToolError::Vault(error.naming(shown)))
+        .map_err(|error| ToolError::Vault(error.naming(from.as_str())))
 }

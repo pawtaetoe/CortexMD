@@ -1,6 +1,7 @@
 // MCP tool handlers over `vault-core` (docs/02 §3), mounted unchanged by the server's
 // `/mcp` route and the desktop app's loopback endpoint. Authentication is the mounting
 // side's job.
+mod bin;
 mod builders;
 mod clock;
 mod folder_view;

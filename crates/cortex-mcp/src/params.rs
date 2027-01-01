@@ -152,6 +152,28 @@ pub(crate) struct MoveNoteParams {
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct BinNoteParams {
+    pub path: String,
+    #[schemars(description = "rev_hash from kb_read or kb_outline")]
+    pub rev_hash: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct ListBinParams {
+    #[schemars(description = "Most pages to return (at most 500)")]
+    #[serde(default = "default_task_limit")]
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct RestoreNoteParams {
+    #[schemars(description = "Where the page was, from kb_list_bin or kb_bin_note")]
+    pub path: String,
+    #[schemars(description = "bin_id from kb_list_bin or kb_bin_note")]
+    pub bin_id: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct LogSessionParams {
     #[schemars(description = "Project name: projects/<project>.md must exist")]
     pub project: String,

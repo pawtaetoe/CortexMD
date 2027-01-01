@@ -1352,6 +1352,19 @@ async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
     let (failed, body) = agent.call("kb_create_note", outside).await;
     assert!(failed && body["code"] == "PATH_INVALID", "{body}");
 
+    // At Can edit a sub-page can be renamed, keeping its path; never the shared page itself.
+    for (path, denied) in [("acme", true), ("acme/plan", false)] {
+        let path = format!("@shared/acme/{path}");
+        let (_, read) = agent.call("kb_read", json!({ "path": path })).await;
+        let rename =
+            json!({ "path": path, "title": "Renamed by Bob", "rev_hash": read["rev_hash"] });
+        let (failed, body) = agent.call("kb_rename_note", rename).await;
+        assert_eq!(failed, denied, "{body}");
+    }
+    assert!(!owner_text(&s.server, "work/clients/acme.md").contains("Renamed by Bob"));
+    let plan = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(plan.contains("title: Renamed by Bob\n"), "{plan}");
+
     // At Can edit a sub-page can go to the owner's Bin, never the shared page itself. The Bin
     // stays the owner's: not listed, and nothing put back from it.
     let bin = |path: &str, rev: &Value| json!({ "path": path, "rev_hash": rev });

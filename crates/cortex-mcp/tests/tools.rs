@@ -163,6 +163,7 @@ async fn every_tool_is_listed() {
             "kb_outline",
             "kb_patch_section",
             "kb_read",
+            "kb_rename_note",
             "kb_restore_note",
             "kb_review_note",
             "kb_search",
@@ -841,6 +842,68 @@ fn the_streamable_http_service_mounts_on_an_axum_router() {
     let (_dir, _root, server) = server(&[]);
     let service = streamable_http_service(server, StreamableHttpServerConfig::default());
     let _router: axum::Router = axum::Router::new().route_service("/mcp", service);
+}
+
+#[tokio::test]
+async fn rename_note_changes_only_the_title() {
+    let referrer = note("human_locked", "See [[plan]]\n");
+    let harness = connect(&[
+        (
+            "plan.md",
+            "---\n# keep me\ntitle: Untitled\nwrite_policy: hybrid\ntags: [a]\n---\nSteps\n",
+        ),
+        ("bare.md", "---\nwrite_policy: hybrid\n---\nText\n"),
+        ("ref.md", &referrer),
+    ])
+    .await;
+    let plan = json!({ "path": "plan", "title": "  Baselines: 比較 ", "rev_hash": harness.rev("plan.md") });
+    let renamed = harness.call("kb_rename_note", plan).await.ok();
+    assert_eq!(
+        renamed,
+        json!({ "path": "plan.md", "rev_hash": harness.rev("plan.md") })
+    );
+    assert_eq!(
+        harness.file("plan.md"),
+        "---\n# keep me\ntitle: 'Baselines: 比較'\nwrite_policy: hybrid\ntags: [a]\n---\nSteps\n"
+    );
+    assert_eq!(harness.file("ref.md"), referrer);
+
+    // A page with no title yet gets one.
+    let bare = json!({ "path": "bare", "title": "Named", "rev_hash": harness.rev("bare.md") });
+    harness.call("kb_rename_note", bare).await.ok();
+    assert_eq!(
+        harness.file("bare.md"),
+        "---\nwrite_policy: hybrid\ntitle: Named\n---\nText\n"
+    );
+}
+
+#[tokio::test]
+async fn rename_note_is_refused_for_a_bad_title_a_stale_rev_or_a_policy() {
+    let (open, locked) = (note("hybrid", "Open\n"), note("human_locked", "Mine\n"));
+    let log = note("append_only", "Log\n");
+    let harness = connect(&[("open.md", &open), ("locked.md", &locked), ("log.md", &log)]).await;
+    let cases = [
+        ("open", "", "open.md", "FRONTMATTER_INVALID"),
+        ("open", "  ", "open.md", "FRONTMATTER_INVALID"),
+        (
+            "open",
+            "A\nwrite_policy: agent_managed",
+            "open.md",
+            "FRONTMATTER_INVALID",
+        ),
+        ("open", "New", "locked.md", "STALE_REV"),
+        ("locked", "New", "locked.md", "POLICY_DENIED"),
+        ("log", "New", "log.md", "POLICY_DENIED"),
+        ("gone", "New", "open.md", "NOT_FOUND"),
+    ];
+    for (path, title, rev_of, code) in cases {
+        let arguments = json!({ "path": path, "title": title, "rev_hash": harness.rev(rev_of) });
+        let refused = harness.call("kb_rename_note", arguments).await;
+        assert_eq!(refused.error_code(), code, "{path} {title:?}");
+    }
+    assert_eq!(harness.file("open.md"), open);
+    assert_eq!(harness.file("locked.md"), locked);
+    assert_eq!(harness.file("log.md"), log);
 }
 
 #[tokio::test]

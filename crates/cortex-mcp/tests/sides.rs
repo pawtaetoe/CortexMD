@@ -606,6 +606,10 @@ async fn a_read_only_side_is_read_but_every_write_is_refused() {
             json!({ "path": "@local/diary", "new_path": "@local/journal", "rev_hash": diary_rev }),
         ),
         (
+            "kb_rename_note",
+            json!({ "path": "@local/diary", "title": "Journal", "rev_hash": diary_rev }),
+        ),
+        (
             "kb_bin_note",
             json!({ "path": "@local/diary", "rev_hash": diary_rev }),
         ),
@@ -667,6 +671,35 @@ async fn each_side_has_its_own_bin_and_a_bin_id_only_works_on_its_side() {
     let restored = harness.ok("kb_restore_note", home).await;
     assert_eq!(restored["path"], "@team/plan.md");
     assert!(harness.local.join("plan.md").exists());
+}
+
+#[tokio::test]
+async fn a_page_shared_with_the_user_keeps_its_title_but_its_sub_pages_can_be_renamed() {
+    let page = "---\ntitle: Acme\nwrite_policy: hybrid\n---\nText.\n";
+    let shared = [("acme.md", page), ("acme/plan.md", page)];
+    let harness = serve(&[], &shared, true, "@shared/acme/").await;
+    let root = json!({
+        "path": "@shared/acme/acme",
+        "title": "Mine",
+        "rev_hash": rev(&harness.local, "acme.md"),
+    });
+    let code = harness.error_code("kb_rename_note", root).await;
+    assert_eq!(code, "PATH_INVALID");
+    assert_eq!(
+        fs::read_to_string(harness.local.join("acme.md")).unwrap(),
+        page
+    );
+
+    let sub_page = json!({
+        "path": "@shared/acme/acme/plan",
+        "title": "Plan",
+        "rev_hash": rev(&harness.local, "acme/plan.md"),
+    });
+    harness.ok("kb_rename_note", sub_page).await;
+    assert_eq!(
+        fs::read_to_string(harness.local.join("acme/plan.md")).unwrap(),
+        "---\ntitle: Plan\nwrite_policy: hybrid\n---\nText.\n"
+    );
 }
 
 #[tokio::test]

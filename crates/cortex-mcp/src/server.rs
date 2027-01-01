@@ -23,8 +23,8 @@ use crate::links::{self, Checked};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
-    PatchSectionParams, ReadParams, ReviewModeParam, ReviewParams, SearchParams, SetTaskDoneParams,
-    TaskStatusParam, TasksParams,
+    PatchSectionParams, ReadParams, RenameNoteParams, ReviewModeParam, ReviewParams, SearchParams,
+    SetTaskDoneParams, TaskStatusParam, TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
@@ -35,6 +35,8 @@ const PROJECTS_DIR: &str = "projects";
 const SNIPPET_LINES: usize = 2;
 // Pages one kb_outline unlinked list holds.
 const UNLINKED_PAGES: usize = 20;
+const SHARED_ROOT_NAME: &str =
+    "the shared page itself keeps the title its owner gave it; only its sub-pages can be renamed";
 const INSTRUCTIONS: &str = "CortexMD vault tools. Start with kb_briefing, search before creating, \
 read with kb_outline then kb_read, and pass the rev_hash you read to every edit. Errors are JSON \
 with a `code`: on STALE_REV re-read and retry; on POLICY_DENIED do not retry, use kb_review_note \
@@ -437,6 +439,37 @@ impl CortexMcp {
             }
             Err(error) => Err(error),
         };
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Changes the title a note shows, if rev_hash is still current and the note's write_policy allows. Its path stays, so links to it keep working; kb_move_note changes the path. Returns the new rev_hash."
+    )]
+    async fn kb_rename_note(
+        &self,
+        Parameters(params): Parameters<RenameNoteParams>,
+    ) -> CallToolResult {
+        let result = self
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path, lens| {
+                    let expected = rev_hash(&params.rev_hash)?;
+                    if side.is_shared_root(path.as_str()) {
+                        return Err(ToolError::Invalid(SHARED_ROOT_NAME.to_owned()));
+                    }
+                    let title = &params.title;
+                    let rev = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::Rename { title };
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected)?.0
+                        }
+                        None => vault.rename_note(&path, title, &expected, actor)?,
+                    };
+                    Ok(written(side, &path, &rev))
+                },
+            )
+            .await;
         reply::json(result)
     }
 

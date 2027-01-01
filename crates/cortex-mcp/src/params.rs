@@ -152,6 +152,14 @@ pub(crate) struct MoveNoteParams {
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct RenameNoteParams {
+    pub path: String,
+    #[schemars(description = "The new title, one line of plain text")]
+    pub title: String,
+    pub rev_hash: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub(crate) struct BinNoteParams {
     pub path: String,
     #[schemars(description = "rev_hash from kb_read or kb_outline")]

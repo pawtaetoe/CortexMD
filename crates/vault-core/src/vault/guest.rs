@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use super::agent::moved_event;
+use super::agent::{moved_event, renamed};
 use super::{NoteSlice, Outline, OutlineLink, Vault, slug_of};
 use crate::error::{Result, VaultError};
 use crate::index::extract::NoteFacts;
@@ -45,6 +45,9 @@ pub enum ProjectedEdit<'a> {
     },
     MoveEvent {
         date: &'a str,
+    },
+    Rename {
+        title: &'a str,
     },
 }
 
@@ -320,9 +323,9 @@ impl Vault {
                 ..
             } => AgentOp::PatchAppend { heading },
             ProjectedEdit::Review { .. } => AgentOp::Review,
-            ProjectedEdit::SetTaskDone { .. } | ProjectedEdit::MoveEvent { .. } => {
-                AgentOp::PatchReplace
-            }
+            ProjectedEdit::SetTaskDone { .. }
+            | ProjectedEdit::MoveEvent { .. }
+            | ProjectedEdit::Rename { .. } => AgentOp::PatchReplace,
         };
         let (text, rev) = self
             .read_text(owner)
@@ -370,6 +373,10 @@ impl Vault {
             ProjectedEdit::MoveEvent { date } => {
                 let guest = VaultPath::parse(&shown)?;
                 (moved_event(&guest, &seen, date)?, Vec::new())
+            }
+            ProjectedEdit::Rename { title } => {
+                let guest = VaultPath::parse(&shown)?;
+                (renamed(&guest, &seen, title)?, Vec::new())
             }
         };
         let stored = view.unproject(&edited, &[&text])?;

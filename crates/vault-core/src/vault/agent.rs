@@ -300,6 +300,19 @@ impl Vault {
         self.save(path, edited.as_bytes(), Some(expected), actor)
     }
 
+    // Gives the note read at `expected` a new shown title; its path, and so links to it, stay.
+    pub fn rename_note(
+        &mut self,
+        path: &VaultPath,
+        title: &str,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
+        let edited = renamed(path, &text, title)?;
+        self.save(path, edited.as_bytes(), Some(expected), actor)
+    }
+
     // The project's newest handoffs as (path, body), newest first: notes under `handoffs/`
     // whose `project` property names it.
     fn recent_sessions(&self, project: &str) -> Result<Vec<(String, String)>> {
@@ -369,6 +382,18 @@ pub(super) fn moved_event(path: &VaultPath, text: &str, date: &str) -> Result<St
         edits.push(("end", Some(Value::from(end))));
     }
     with_properties(path, text, &edits)
+}
+
+// Note `text` with `title` as its title, which must be one line with something on it.
+pub(super) fn renamed(path: &VaultPath, text: &str, title: &str) -> Result<String> {
+    let title = title.trim();
+    if title.is_empty() || title.contains(char::is_control) {
+        return Err(VaultError::FrontmatterRejected {
+            path: path.as_str().to_owned(),
+            problem: "would set title to something other than one line of text".to_owned(),
+        });
+    }
+    with_properties(path, text, &[("title", Some(Value::from(title)))])
 }
 
 // `projects/<project>.md` for a kebab-case project name.

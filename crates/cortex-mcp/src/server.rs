@@ -23,8 +23,8 @@ use crate::links::{self, Checked};
 use crate::params::{
     BriefingParams, CalListParams, CaptureParams, CreateEventParams, CreateNoteParams,
     LogSessionParams, MoveEventParams, MoveNoteParams, OutlineParams, PatchMode,
-    PatchSectionParams, ReadParams, RenameNoteParams, ReviewModeParam, ReviewParams, SearchParams,
-    SetTaskDoneParams, TaskStatusParam, TasksParams,
+    PatchSectionParams, ReadParams, RenameNoteParams, ReplaceTextParams, ReviewModeParam,
+    ReviewParams, SearchParams, SetTaskDoneParams, TaskStatusParam, TasksParams,
 };
 use crate::reply::{self, ToolError, ToolResult};
 
@@ -348,6 +348,34 @@ impl CortexMcp {
                         None => {
                             vault.patch_section(&path, heading, content, mode, expected, actor)?
                         }
+                    };
+                    Ok(written(side, &path, &rev))
+                },
+            )
+            .await;
+        reply::json(result)
+    }
+
+    #[tool(
+        description = "Replaces one exact passage of a note's body, anywhere in it, if rev_hash is still current and the note's write_policy allows. Best for small edits, and the only way to edit text above the first heading. Text that isn't there fails with NOT_FOUND, and text found in several places with AMBIGUOUS_QUOTE. Frontmatter is out of reach: use kb_set_properties or kb_rename_note. Returns the new rev_hash."
+    )]
+    async fn kb_replace_text(
+        &self,
+        Parameters(params): Parameters<ReplaceTextParams>,
+    ) -> CallToolResult {
+        let result = self
+            .on_parsed(
+                &params.path,
+                Access::Write,
+                move |vault, actor, side, path, lens| {
+                    let expected = rev_hash(&params.rev_hash)?;
+                    let (old, new) = (&params.old_text, &params.new_text);
+                    let rev = match lens {
+                        Some(lens) => {
+                            let edit = ProjectedEdit::ReplaceText { old, new };
+                            guest_edit(vault, actor, side, &path, lens, &edit, &expected)?.0
+                        }
+                        None => vault.replace_text(&path, old, new, &expected, actor)?,
                     };
                     Ok(written(side, &path, &rev))
                 },

@@ -16,6 +16,7 @@ use crate::index::index_db::{
 use crate::index::links::link_line;
 use crate::notes::actor::Actor;
 use crate::notes::envelope::{Envelope, check_member_keys};
+use crate::notes::passage::replace_passage;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::projection::Projection;
@@ -36,6 +37,10 @@ pub enum ProjectedEdit<'a> {
         heading: &'a str,
         content: &'a str,
         mode: SectionMode,
+    },
+    ReplaceText {
+        old: &'a str,
+        new: &'a str,
     },
     Review {
         mode: ReviewMode,
@@ -328,7 +333,8 @@ impl Vault {
                 ..
             } => AgentOp::PatchAppend { heading },
             ProjectedEdit::Review { .. } => AgentOp::Review,
-            ProjectedEdit::SetTaskDone { .. }
+            ProjectedEdit::ReplaceText { .. }
+            | ProjectedEdit::SetTaskDone { .. }
             | ProjectedEdit::MoveEvent { .. }
             | ProjectedEdit::Rename { .. }
             | ProjectedEdit::SetProperties { .. } => AgentOp::PatchReplace,
@@ -366,6 +372,9 @@ impl Vault {
                         VaultError::NotFound(format!("the heading “{heading}” in {shown}"))
                     })?;
                 (patched, Vec::new())
+            }
+            ProjectedEdit::ReplaceText { old, new } => {
+                (replace_passage(&shown, &seen, old, new)?, Vec::new())
             }
             ProjectedEdit::Review { mode, annotations } => {
                 review::add_review(&shown, &seen, *mode, annotations)?
@@ -608,6 +617,37 @@ mod tests {
             hidden,
             Err(VaultError::AmbiguousQuote { matches: 0, ref path, .. }) if path == "acme.md"
         ));
+    }
+
+    #[test]
+    fn a_guest_replaces_only_text_they_are_sent() {
+        let (_dir, mut vault) = vault_with_acme();
+        let scope = ShareScope::new("work/acme.md");
+        let none = HashMap::new();
+        let view = Projection::new(&scope, b"k", &none);
+        let agent = Actor::new("bob", ActorKind::Agent);
+        let acme = owner("work/acme.md");
+        let rev = vault.guest_rev(&acme, &view).unwrap();
+        let hidden = ProjectedEdit::ReplaceText {
+            old: "see pay",
+            new: "x",
+        };
+        assert!(matches!(
+            vault.guest_edit(&acme, &hidden, &rev, &view, &agent),
+            Err(VaultError::NotFound(message)) if !message.contains("work/")
+        ));
+        let edit = ProjectedEdit::ReplaceText {
+            old: "Ship it.",
+            new: "See [[acme/notes]].",
+        };
+        checked(&mut vault, |vault| {
+            vault.guest_edit(&acme, &edit, &rev, &view, &agent)
+        })
+        .unwrap();
+        assert_eq!(
+            text(&vault, "work/acme.md"),
+            ACME.replace("Ship it.", "See [[work/acme/notes]].")
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ use crate::index::links::link_line;
 use crate::notes::actor::Actor;
 use crate::notes::calendar::{EventDates, days_between, shifted_date};
 use crate::notes::envelope::{Envelope, frontmatter_str};
+use crate::notes::passage::replace_passage;
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
 use crate::notes::property_defs::name_problem;
@@ -167,6 +168,27 @@ impl Vault {
             .flatten()
             .next()
             .ok_or_else(|| VaultError::NotFound(path.as_str().to_owned()))
+    }
+
+    // Replaces the one place the body of the note read at `expected` holds `old`; see
+    // `passage::replace_passage`.
+    pub fn replace_text(
+        &mut self,
+        path: &VaultPath,
+        old: &str,
+        new: &str,
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        if !path.is_note() {
+            return Err(VaultError::PathInvalid {
+                path: path.as_str().to_owned(),
+                reason: "only a note's text can be replaced",
+            });
+        }
+        let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
+        let edited = replace_passage(path.as_str(), &text, old, new)?;
+        self.save(path, edited.as_bytes(), Some(expected), actor)
     }
 
     // Writes the session's handoff note and a dated bullet under the project note's

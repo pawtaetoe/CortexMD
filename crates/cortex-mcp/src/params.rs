@@ -117,6 +117,19 @@ pub(crate) struct PatchSectionParams {
     pub mode: PatchMode,
 }
 
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct ReplaceTextParams {
+    pub path: String,
+    #[schemars(
+        description = "Exact text from kb_read, line breaks included, found once in the body; add words around it if it repeats"
+    )]
+    pub old_text: String,
+    #[schemars(description = "Text to put in its place; empty removes it")]
+    pub new_text: String,
+    #[schemars(description = "rev_hash from kb_read or kb_outline")]
+    pub rev_hash: String,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ReviewModeParam {

@@ -164,6 +164,7 @@ async fn every_tool_is_listed() {
             "kb_patch_section",
             "kb_read",
             "kb_rename_note",
+            "kb_replace_text",
             "kb_restore_note",
             "kb_review_note",
             "kb_search",
@@ -843,6 +844,68 @@ fn the_streamable_http_service_mounts_on_an_axum_router() {
     let (_dir, _root, server) = server(&[]);
     let service = streamable_http_service(server, StreamableHttpServerConfig::default());
     let _router: axum::Router = axum::Router::new().route_service("/mcp", service);
+}
+
+#[tokio::test]
+async fn replace_text_changes_one_passage_above_the_first_heading() {
+    let page = note("hybrid", "[Plan (A)](Plan%20(A.md)\n\n## Later\n\nText\n");
+    let harness = connect(&[("page.md", &page)]).await;
+    let arguments = json!({
+        "path": "page",
+        "old_text": "[Plan (A)](Plan%20(A.md)",
+        "new_text": "[[plan-a|Plan (A)]]",
+        "rev_hash": harness.rev("page.md"),
+    });
+    let reply = harness.call("kb_replace_text", arguments).await.ok();
+    assert_eq!(
+        reply,
+        json!({ "path": "page.md", "rev_hash": harness.rev("page.md") })
+    );
+    assert_eq!(
+        harness.file("page.md"),
+        note("hybrid", "[[plan-a|Plan (A)]]\n\n## Later\n\nText\n")
+    );
+}
+
+#[tokio::test]
+async fn replace_text_is_refused_for_bad_matches_a_stale_rev_or_a_policy() {
+    let (open, locked) = (
+        note("hybrid", "Rain, rain\n"),
+        note("human_locked", "Rain\n"),
+    );
+    let (log, essay) = (note("append_only", "Rain\n"), note("review_only", "Rain\n"));
+    let harness = connect(&[
+        ("open.md", &open),
+        ("locked.md", &locked),
+        ("log.md", &log),
+        ("essay.md", &essay),
+    ])
+    .await;
+    let cases = [
+        ("open", "Snow", "open.md", "NOT_FOUND"),
+        ("open", "", "open.md", "NOT_FOUND"),
+        ("open", "write_policy: hybrid", "open.md", "NOT_FOUND"),
+        ("open", "ain", "open.md", "AMBIGUOUS_QUOTE"),
+        ("open", "Rain", "locked.md", "STALE_REV"),
+        ("locked", "Rain", "locked.md", "POLICY_DENIED"),
+        ("log", "Rain", "log.md", "POLICY_DENIED"),
+        ("essay", "Rain", "essay.md", "POLICY_DENIED"),
+        ("gone", "Rain", "open.md", "NOT_FOUND"),
+        ("open.views.yaml", "Rain", "open.md", "PATH_INVALID"),
+    ];
+    for (path, old, rev_of, code) in cases {
+        let arguments = json!({ "path": path, "old_text": old, "new_text": "Sun", "rev_hash": harness.rev(rev_of) });
+        let refused = harness.call("kb_replace_text", arguments).await;
+        assert_eq!(refused.error_code(), code, "{path} {old:?}");
+    }
+    for (path, text) in [
+        ("open.md", &open),
+        ("locked.md", &locked),
+        ("log.md", &log),
+        ("essay.md", &essay),
+    ] {
+        assert_eq!(&harness.file(path), text);
+    }
 }
 
 #[tokio::test]

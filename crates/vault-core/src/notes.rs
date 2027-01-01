@@ -11,6 +11,7 @@ pub(crate) mod linking;
 pub(crate) mod mentions;
 pub(crate) mod merge;
 pub(crate) mod network_drive;
+pub(crate) mod passage;
 pub(crate) mod path;
 pub(crate) mod policy;
 pub(crate) mod portable;

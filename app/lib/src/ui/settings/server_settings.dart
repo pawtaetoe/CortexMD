@@ -14,6 +14,7 @@ import '../kit/copy_button.dart';
 import '../confirm.dart';
 import '../join_sheet.dart';
 import '../kit/motion.dart';
+import '../layout.dart';
 import '../left_edits.dart';
 import '../kit/app_switch.dart';
 import '../kit/popup.dart';
@@ -27,12 +28,14 @@ part 'agent_tokens_section.dart';
 part 'server_account.dart';
 
 class ServerSettings extends StatefulWidget {
-  const ServerSettings({super.key, required this.workspace, this.signIn});
+  const ServerSettings({super.key, required this.workspace, this.signIn, this.onState});
 
   final Workspace workspace;
   // Fires when something asks for the sign-in form while this device is already signed in, as
   // when the server stopped taking its sign-in.
   final Listenable? signIn;
+  // Called with the server's state each time it is read or changed here.
+  final ValueChanged<ServerState>? onState;
 
   @override
   State<ServerSettings> createState() => _ServerSettingsState();
@@ -109,6 +112,7 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
       _state = state;
       _address.text = state.url ?? _address.text;
     });
+    widget.onState?.call(state);
     _openSignIn();
   }
 

@@ -247,6 +247,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChangeDiff dco_decode_change_diff(dynamic raw);
 
   @protected
+  ClaudeConnected dco_decode_claude_connected(dynamic raw);
+
+  @protected
   CodeDiffLine dco_decode_code_diff_line(dynamic raw);
 
   @protected
@@ -1275,6 +1278,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChangeDiff sse_decode_change_diff(SseDeserializer deserializer);
+
+  @protected
+  ClaudeConnected sse_decode_claude_connected(SseDeserializer deserializer);
 
   @protected
   CodeDiffLine sse_decode_code_diff_line(SseDeserializer deserializer);
@@ -2316,6 +2322,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_change_diff(ChangeDiff self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_claude_connected(ClaudeConnected self, SseSerializer serializer);
 
   @protected
   void sse_encode_code_diff_line(CodeDiffLine self, SseSerializer serializer);

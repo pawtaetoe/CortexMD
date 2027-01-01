@@ -44,6 +44,8 @@ class _SettingsViewState extends State<SettingsView> {
   final _about = GlobalKey();
   // Tells the Server section to open its sign-in form, once the view has scrolled to it.
   final _signIn = ValueNotifier<int>(0);
+  // Tells Advanced that the Server section read or changed the sign-in.
+  final _serverSeen = ValueNotifier<int>(0);
 
   // The part scrolled to, kept at the top for a moment while what is above it finishes
   // loading and grows.
@@ -67,6 +69,7 @@ class _SettingsViewState extends State<SettingsView> {
     _workspace.settingsPart.removeListener(_land);
     _holdTimer?.cancel();
     _signIn.dispose();
+    _serverSeen.dispose();
     super.dispose();
   }
 
@@ -217,7 +220,11 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         KeyedSubtree(
           key: _server,
-          child: ServerSettings(workspace: workspace, signIn: _signIn),
+          child: ServerSettings(
+            workspace: workspace,
+            signIn: _signIn,
+            onState: (_) => _serverSeen.value++,
+          ),
         ),
         PeersSection(workspace: workspace),
         SpellingSection(spelling: workspace.spelling),
@@ -242,7 +249,7 @@ class _SettingsViewState extends State<SettingsView> {
               ),
             ],
           ),
-        AdvancedSettings(workspace: workspace),
+        AdvancedSettings(workspace: workspace, serverSeen: _serverSeen),
         SettingsSection(
           key: _about,
           title: 'About',

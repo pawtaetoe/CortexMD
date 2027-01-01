@@ -1,11 +1,12 @@
-// Settings → Advanced → Agent access (docs/02 §6; React's AgentAccessSettings): the local
-// MCP endpoint agents on this device, such as Claude Code, use to read and edit notes: its
-// switch, port and status, the client config to copy, and replacing its token. Desktop only,
-// as a phone runs no endpoint.
+// Settings → Advanced → Agent access (docs/02 §6; React's AgentAccessSettings). Desktop only:
+// - Connect Claude Code, which gives it the signed-in server.
+// - Other agents: the local MCP endpoint's switch, port and status, the client config to copy,
+//   and replacing its token.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
+import '../../core/host_name.dart';
 import '../../rust/api/agents.dart';
 import '../../state/workspace.dart';
 import '../confirm.dart';
@@ -16,11 +17,23 @@ import 'settings_parts.dart';
 
 const _minPort = 1024;
 const _maxPort = 65535;
+const _connectedDone = 'Connected. Start a new Claude Code session to use it.';
+const _connectedOldKept =
+    'Connected. Start a new Claude Code session to use it. Its earlier token still works: revoke '
+    'it under Agent tokens on the server it came from.';
 
 class AgentAccessSection extends StatefulWidget {
-  const AgentAccessSection({super.key, required this.workspace});
+  const AgentAccessSection({
+    super.key,
+    required this.workspace,
+    required this.signedIn,
+    this.onConnected,
+  });
 
   final Workspace workspace;
+  // Whether this device is signed in to a server; null when that isn't known.
+  final bool? signedIn;
+  final VoidCallback? onConnected;
 
   @override
   State<AgentAccessSection> createState() => _AgentAccessSectionState();
@@ -33,6 +46,9 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
   // What the last action did, or why it failed; the line keeps its room either way.
   String? _note;
   var _noteFailed = false;
+  var _connecting = false;
+  String? _connectNote;
+  String? _connectFailure;
 
   Backend get _backend => widget.workspace.backend;
 
@@ -79,6 +95,25 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     }
   }
 
+  Future<void> _connect() async {
+    if (_connecting) return;
+    setState(() {
+      _connecting = true;
+      _connectNote = null;
+      _connectFailure = null;
+    });
+    try {
+      final connected = await _backend.connectClaudeCode(hostName());
+      if (!mounted) return;
+      setState(() => _connectNote = connected.oldTokenKept ? _connectedOldKept : _connectedDone);
+      widget.onConnected?.call();
+    } on Object catch (error) {
+      if (mounted) setState(() => _connectFailure = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
   int? get _typedPort {
     final port = int.tryParse(_port.text.trim());
     return port != null && port >= _minPort && port <= _maxPort ? port : null;
@@ -116,8 +151,30 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     final access = loaded;
     return SettingsSection(
       title: 'Agent access',
-      note: 'Lets agents on this device, such as Claude Code, read and edit your notes.',
+      note: 'Lets agents, such as Claude Code, read and edit your notes.',
       children: [
+        SettingsRow(
+          label: 'Claude Code',
+          detail: widget.signedIn == false
+              ? 'Sign in to a server in Settings → Server to connect Claude Code.'
+              : 'Connects it to your server for all your projects. It reaches your Synced pages, '
+                    'even while CortexMD is closed. After a password change, connect it again.',
+          child: LabelButton(
+            'Connect Claude Code',
+            tone: ButtonTone.primary,
+            busy: _connecting,
+            onPressed: widget.signedIn == false ? null : _connect,
+          ),
+        ),
+        if (_connectFailure case final failure?) FailureLine(failure) else _NoteLine(_connectNote),
+        const SizedBox(height: Space.md),
+        Semantics(header: true, child: const SettingsHeading('Other agents')),
+        const SizedBox(height: Space.xs),
+        Text(
+          'For agents on this computer, while CortexMD is open.',
+          style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
+        ),
+        const SizedBox(height: Space.sm),
         ...loadState(context),
         if (access != null) ...[
           SettingsRow(
@@ -180,23 +237,33 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
               style: TextStyle(fontSize: Font.small, height: 1.5, color: palette.attention),
             ),
           ],
-          // Always there, so a note coming or going never shifts the section.
-          Padding(
-            padding: const EdgeInsets.only(top: Space.sm),
-            child: Semantics(
-              liveRegion: true,
-              // Empty, it keeps the height of one line.
-              child: Text(
-                _note ?? '',
-                style: TextStyle(
-                  fontSize: Font.small,
-                  color: _noteFailed ? palette.error : palette.muted,
-                ),
-              ),
-            ),
-          ),
+          _NoteLine(_note, failed: _noteFailed),
         ],
       ],
+    );
+  }
+}
+
+// Always there, so a note coming or going never shifts the section.
+class _NoteLine extends StatelessWidget {
+  const _NoteLine(this.words, {this.failed = false});
+
+  final String? words;
+  final bool failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.sm),
+      child: Semantics(
+        liveRegion: true,
+        // Empty, it keeps the height of one line.
+        child: Text(
+          words ?? '',
+          style: TextStyle(fontSize: Font.small, color: failed ? palette.error : palette.muted),
+        ),
+      ),
     );
   }
 }

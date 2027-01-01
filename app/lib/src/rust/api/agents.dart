@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `fmt`, `fmt`
 
 class AgentAccess {
   final bool enabled;
@@ -34,4 +34,20 @@ class AgentAccess {
           port == other.port &&
           status == other.status &&
           tokenSaved == other.tokenSaved;
+}
+
+class ClaudeConnected {
+  final bool oldTokenKept;
+
+  const ClaudeConnected({required this.oldTokenKept});
+
+  @override
+  int get hashCode => oldTokenKept.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ClaudeConnected &&
+          runtimeType == other.runtimeType &&
+          oldTokenKept == other.oldTokenKept;
 }

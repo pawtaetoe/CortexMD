@@ -9,7 +9,7 @@ license.workspace = true
 [features]
 # Desktop only (docs/03 §5): the loopback MCP endpoint for agents and the watcher for other
 # apps' edits, as no other app edits a phone's private vault.
-desktop = ["dep:axum", "dep:notify-debouncer-mini"]
+desktop = ["dep:axum", "dep:notify-debouncer-mini", "tokio/process"]
 # The OS credential store (keyring 4 has no Android store by default). On iOS the Keychain's
 # protected data store, which keyring's own `Entry` doesn't pick there.
 keyring = ["dep:keyring", "dep:keyring-core", "dep:apple-native-keyring-store"]

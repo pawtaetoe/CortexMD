@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use app_core::App;
 
-use crate::api::agents::AgentAccess;
+use crate::api::agents::{AgentAccess, ClaudeConnected};
 use crate::api::app::BridgeError;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -35,6 +35,13 @@ mod platform {
 
     pub(crate) async fn mcp_config(app: Arc<App>) -> Result<String, BridgeError> {
         on_runtime(async move { Ok(app.agent_mcp_config().await?) }).await
+    }
+
+    pub(crate) async fn connect_claude_code(
+        app: Arc<App>,
+        device_name: String,
+    ) -> Result<ClaudeConnected, BridgeError> {
+        on_runtime(async move { typed(app.connect_claude_code(device_name).await?) }).await
     }
 }
 
@@ -74,6 +81,13 @@ mod platform {
     }
 
     pub(crate) async fn mcp_config(_app: Arc<App>) -> Result<String, BridgeError> {
+        Err(not_on_phone())
+    }
+
+    pub(crate) async fn connect_claude_code(
+        _app: Arc<App>,
+        _device_name: String,
+    ) -> Result<ClaudeConnected, BridgeError> {
         Err(not_on_phone())
     }
 }

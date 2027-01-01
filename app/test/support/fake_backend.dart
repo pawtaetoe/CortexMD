@@ -2035,6 +2035,19 @@ class FakeBackend implements Backend {
   @override
   Future<String> agentMcpConfig() async => '{"mcpServers":{"cortexmd":{}}}';
 
+  // How connecting Claude Code goes: why it fails, whether an old token stays, and a hold on it.
+  BridgeError? claudeFails;
+  var claudeTokenKept = false;
+  Completer<void>? claudeGate;
+
+  @override
+  Future<ClaudeConnected> connectClaudeCode(String deviceName) async {
+    await claudeGate?.future;
+    if (claudeFails case final failure?) throw failure;
+    await createAgentToken('Claude Code on $deviceName');
+    return ClaudeConnected(oldTokenKept: claudeTokenKept);
+  }
+
   // What this device said it edits, in order; others editing by space slug.
   final editingSaid = <String?>[];
   final presence = <String, List<PageEditing>>{};

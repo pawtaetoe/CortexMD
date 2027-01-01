@@ -76,7 +76,9 @@ class _AgentTokensSectionState extends State<AgentTokensSection>
     final made = _made;
     return SettingsSection(
       title: 'Agent tokens',
-      note: 'Tokens let agents read and write your Synced pages through the server.',
+      note:
+          'Tokens let agents read and write your Synced pages through the server, even while '
+          'CortexMD is closed.${onComputer(context) ? ' Connect Claude Code makes its own here.' : ''}',
       children: [
         if (made != null) _MadeToken(made: made, onDone: () => setState(() => _made = null)),
         ...loadState(context),

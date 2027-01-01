@@ -112,12 +112,12 @@ impl CommandError {
         Self::new(self.code, message)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "desktop"))]
     pub(crate) fn code(&self) -> ErrorCode {
         self.code
     }

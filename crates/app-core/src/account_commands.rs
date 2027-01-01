@@ -130,9 +130,9 @@ pub struct AgentToken {
 #[serde(rename_all = "camelCase")]
 pub struct NewAgentToken {
     #[serde(deserialize_with = "crate::peers::id_text")]
-    id: String,
+    pub(crate) id: String,
     name: String,
-    token: String,
+    pub(crate) token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -248,6 +248,28 @@ pub(crate) async fn revoke_device(link: &ServerLink, device_id: &str) -> Command
     Ok(this_device)
 }
 
+pub(crate) async fn create_agent_token(
+    link: &ServerLink,
+    session: &Session,
+    name: &str,
+) -> CommandResult<NewAgentToken> {
+    let name = checked_name(name, "Name the token after the agent that will use it.")?;
+    let body = serde_json::json!({ "name": name });
+    link.api()
+        .post(session, "/api/v1/agent-tokens", &body)
+        .await
+        .map_err(failed)
+}
+
+pub(crate) async fn revoke_agent_token(
+    link: &ServerLink,
+    session: &Session,
+    id: &str,
+) -> CommandResult<()> {
+    let path = format!("/api/v1/agent-tokens/{}", segment(id));
+    link.api().delete(session, &path).await.map_err(failed)
+}
+
 // Makes a full user with an invite; resolves to the link to copy and whether it was emailed.
 pub(crate) async fn invite_person(
     link: &ServerLink,
@@ -315,23 +337,13 @@ impl App {
     }
 
     pub async fn server_create_agent_token(&self, name: String) -> CommandResult<NewAgentToken> {
-        let name = checked_name(&name, "Name the token after the agent that will use it.")?;
         let session = session(&self.server).await?;
-        let body = serde_json::json!({ "name": name });
-        let api = self.server.api();
-        api.post(&session, "/api/v1/agent-tokens", &body)
-            .await
-            .map_err(failed)
+        create_agent_token(&self.server, &session, &name).await
     }
 
     pub async fn server_revoke_agent_token(&self, id: String) -> CommandResult<()> {
         let session = session(&self.server).await?;
-        let path = format!("/api/v1/agent-tokens/{}", segment(&id));
-        self.server
-            .api()
-            .delete(&session, &path)
-            .await
-            .map_err(failed)
+        revoke_agent_token(&self.server, &session, &id).await
     }
 
     pub async fn server_people(&self) -> CommandResult<Vec<Person>> {

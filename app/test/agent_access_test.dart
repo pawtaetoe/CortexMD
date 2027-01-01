@@ -1,7 +1,12 @@
 // Settings → Advanced → Agent access (docs/02 §6): the local endpoint's switch, port and
-// status, Copy the setup text and Replace token….
+// status, Copy the setup text and Replace token…; and Connect Claude Code.
+import 'dart:async';
+
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
+import 'package:cortexmd/src/rust/api/app.dart';
+import 'package:cortexmd/src/ui/kit/buttons.dart';
+import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/agent_access_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
@@ -37,7 +42,85 @@ Future<void> _openAgentAccess(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+LabelButton _connectButton(WidgetTester tester) =>
+    tester.widget(find.widgetWithText(LabelButton, 'Connect Claude Code'));
+
 void main() {
+  testWidgets('Connect Claude Code connects once at a time and lists its token', (tester) async {
+    final backend = FakeBackend(paired: true)..claudeGate = Completer<void>();
+    await pumpShell(tester, backend: backend);
+    await _openAgentAccess(tester);
+    await tester.ensureVisible(find.text('Connect Claude Code'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Connect Claude Code'));
+    await tester.pump();
+    expect(_connectButton(tester).busy, isTrue);
+
+    backend.claudeGate!.complete();
+    await tester.pumpAndSettle();
+    expect(_connectButton(tester).busy, isFalse);
+    expect(find.text('Connected. Start a new Claude Code session to use it.'), findsOneWidget);
+    expect(backend.tokens, hasLength(1));
+    expect(find.textContaining('Claude Code on ', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('an earlier token that still works is said after connecting', (tester) async {
+    final backend = FakeBackend(paired: true)..claudeTokenKept = true;
+    await pumpShell(tester, backend: backend);
+    await _openAgentAccess(tester);
+    await _tapShown(tester, find.text('Connect Claude Code'));
+    expect(find.textContaining('Its earlier token still works'), findsOneWidget);
+  });
+
+  testWidgets('why connecting failed shows, and trying again clears it', (tester) async {
+    final backend = FakeBackend(paired: true)
+      ..claudeFails = const BridgeError(code: 'NOT_FOUND', message: 'Claude Code isn’t installed.');
+    await pumpShell(tester, backend: backend);
+    await _openAgentAccess(tester);
+    await _tapShown(tester, find.text('Connect Claude Code'));
+    expect(find.text('Claude Code isn’t installed.'), findsOneWidget);
+    expect(backend.tokens, isEmpty);
+
+    backend.claudeFails = null;
+    await _tapShown(tester, find.text('Connect Claude Code'));
+    expect(find.text('Claude Code isn’t installed.'), findsNothing);
+    expect(find.textContaining('Connected.'), findsOneWidget);
+  });
+
+  testWidgets('signed out, the button is off and says why', (tester) async {
+    await pumpShell(tester);
+    await _openAgentAccess(tester);
+    const why = 'Sign in to a server in Settings → Server to connect Claude Code.';
+    expect(find.text(why), findsOneWidget);
+    expect(_connectButton(tester).onPressed, isNull);
+  });
+
+  testWidgets('signing in elsewhere in Settings turns the button on', (tester) async {
+    tester.view.physicalSize = const Size(1400, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final seen = ValueNotifier(0);
+    addTearDown(seen.dispose);
+    final backend = await pumpShell(tester);
+    final workspace = shellWorkspace(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AdvancedSettings(workspace: workspace, serverSeen: seen),
+          ),
+        ),
+      ),
+    );
+    await _tapShown(tester, find.text('Advanced'));
+    expect(_connectButton(tester).onPressed, isNull);
+
+    backend.paired = true;
+    seen.value++;
+    await tester.pumpAndSettle();
+    expect(_connectButton(tester).onPressed, isNotNull);
+  });
+
   testWidgets('Advanced shows the endpoint running, and turning it off says Off', (tester) async {
     final backend = await pumpShell(tester);
     await _openAgentAccess(tester);

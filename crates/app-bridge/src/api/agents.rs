@@ -1,6 +1,6 @@
 // Settings → Advanced → Agent access (docs/02 §6; React's AgentAccessSettings): the local
 // MCP endpoint agents on this device use, its switch, port and status, the client config to
-// copy, and a new token.
+// copy, and a new token; and connecting Claude Code to the signed-in server.
 
 use std::sync::Arc;
 
@@ -18,6 +18,13 @@ pub struct AgentAccess {
     pub port: u16,
     pub status: String,
     pub token_saved: bool,
+}
+
+// `old_token_kept`: the token an earlier press made still works, as it couldn't be revoked.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeConnected {
+    pub old_token_kept: bool,
 }
 
 impl CortexApp {
@@ -41,6 +48,14 @@ impl CortexApp {
     // The MCP client config, with the endpoint's address and token, to paste into an agent.
     pub async fn agent_mcp_config(&self) -> Result<String, BridgeError> {
         endpoint::mcp_config(Arc::clone(&self.app)).await
+    }
+
+    // Gives Claude Code the signed-in server's `/mcp` with a new agent token named for this device.
+    pub async fn connect_claude_code(
+        &self,
+        device_name: String,
+    ) -> Result<ClaudeConnected, BridgeError> {
+        endpoint::connect_claude_code(Arc::clone(&self.app), device_name).await
     }
 }
 

@@ -17,6 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent_guard::{Guard, guard};
 use crate::agent_token::AgentToken;
+use crate::claude_cli::SERVER_NAME;
+use crate::claude_connect::ClaudeToken;
 use crate::secret_store::SecretStore;
 use crate::vault_place::write_data;
 
@@ -28,10 +30,12 @@ pub const MIN_PORT: u16 = 1024;
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
 // Kept on the device, in the app's data folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentSettings {
     pub enabled: bool,
     pub port: u16,
+    #[serde(default)]
+    pub claude_token: Option<ClaudeToken>,
 }
 
 impl Default for AgentSettings {
@@ -39,6 +43,7 @@ impl Default for AgentSettings {
         Self {
             enabled: true,
             port: DEFAULT_PORT,
+            claude_token: None,
         }
     }
 }
@@ -125,6 +130,8 @@ pub struct AgentAccess {
     store: Arc<dyn SecretStore>,
     // Held while the endpoint starts or stops, so changes from Settings never overlap.
     endpoint: Arc<Mutex<Endpoint>>,
+    // Held while Claude Code is being connected, so two presses never overlap.
+    pub(crate) connecting: Mutex<()>,
 }
 
 impl AgentAccess {
@@ -140,6 +147,7 @@ impl AgentAccess {
                 status: EndpointStatus::Off,
                 running: None,
             })),
+            connecting: Mutex::new(()),
         }
     }
 
@@ -198,10 +206,20 @@ impl AgentAccess {
         mcp_config(port, &self.token.value())
     }
 
+    pub(crate) async fn claude_token(&self) -> Option<ClaudeToken> {
+        self.endpoint.lock().await.settings.claude_token.clone()
+    }
+
+    pub(crate) async fn set_claude_token(&self, token: ClaudeToken) -> io::Result<()> {
+        let mut endpoint = self.endpoint.lock().await;
+        endpoint.settings.claude_token = Some(token);
+        endpoint.settings.save(&self.data_dir)
+    }
+
     // Saves the changed settings and restarts the endpoint to match them.
     async fn change(&self, edit: impl FnOnce(&mut AgentSettings)) -> io::Result<AgentInfo> {
         let mut endpoint = self.endpoint.lock().await;
-        let mut settings = endpoint.settings;
+        let mut settings = endpoint.settings.clone();
         edit(&mut settings);
         settings.save(&self.data_dir)?;
         endpoint.settings = settings;
@@ -213,7 +231,7 @@ impl AgentAccess {
         if let Some(running) = endpoint.running.take() {
             running.stop().await;
         }
-        let AgentSettings { enabled, port } = endpoint.settings;
+        let AgentSettings { enabled, port, .. } = endpoint.settings;
         endpoint.status = if !enabled {
             EndpointStatus::Off
         } else {
@@ -278,18 +296,23 @@ pub fn router(mcp: CortexMcp, port: u16, token: AgentToken, stop: CancellationTo
 fn mcp_config(port: u16, token: &str) -> String {
     serde_json::json!({
         "mcpServers": {
-            "cortexmd": {
-                "type": "http",
-                "url": format!("http://127.0.0.1:{port}/mcp"),
-                "headers": { "Authorization": format!("Bearer {token}") },
-            },
+            (SERVER_NAME): mcp_server(&format!("http://127.0.0.1:{port}/mcp"), token),
         },
     })
     .to_string()
 }
 
+// One MCP server over HTTP, as clients' configs describe it.
+pub(crate) fn mcp_server(url: &str, token: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "http",
+        "url": url,
+        "headers": { "Authorization": format!("Bearer {token}") },
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex as StdMutex;
 
     use axum::body::Body;
@@ -658,11 +681,16 @@ mod tests {
 
     fn access(data_dir: &Path, port: u16) -> AgentAccess {
         AgentSettings {
-            enabled: true,
             port,
+            ..AgentSettings::default()
         }
         .save(data_dir)
         .unwrap();
+        idle_access(data_dir)
+    }
+
+    // Agent access as saved in `data_dir`, with no vault and its endpoint not started.
+    pub(crate) fn idle_access(data_dir: &Path) -> AgentAccess {
         let service = VaultService::start(None).unwrap();
         let (mcp, _) = tools(&service, &service);
         AgentAccess::new(
@@ -748,7 +776,19 @@ mod tests {
             AgentSettings {
                 enabled: true,
                 port: 47700,
+                claude_token: None,
             },
+        );
+        // A file from before Claude Code could be connected still loads.
+        std::fs::write(
+            dir.path().join(SETTINGS_FILE),
+            "{\"enabled\":false,\"port\":5000}",
+        )
+        .unwrap();
+        let old = AgentSettings::load(dir.path());
+        assert_eq!(
+            (old.enabled, old.port, old.claude_token),
+            (false, 5000, None)
         );
         std::fs::write(dir.path().join(SETTINGS_FILE), "{\"enabled\":false").unwrap();
         assert_eq!(AgentSettings::load(dir.path()), AgentSettings::default());

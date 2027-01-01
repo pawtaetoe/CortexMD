@@ -18,9 +18,11 @@ import 'server_settings.dart';
 import 'settings_parts.dart';
 
 class AdvancedSettings extends StatefulWidget {
-  const AdvancedSettings({super.key, required this.workspace});
+  const AdvancedSettings({super.key, required this.workspace, this.serverSeen});
 
   final Workspace workspace;
+  // Fires when the sign-in to a server may have changed elsewhere in Settings.
+  final Listenable? serverSeen;
 
   @override
   State<AdvancedSettings> createState() => _AdvancedSettingsState();
@@ -28,10 +30,29 @@ class AdvancedSettings extends StatefulWidget {
 
 class _AdvancedSettingsState extends State<AdvancedSettings> {
   var _open = false;
-  // Whether this device is signed in to a server, read on opening, for the agent tokens.
-  var _paired = false;
+  // Whether this device is signed in to a server, read on opening, for the agent sections;
+  // null until known.
+  bool? _paired;
+  // Connecting Claude Code makes a token, so the tokens are listed afresh.
+  var _connected = 0;
   // Why that read failed; the agent tokens section then says so, with Try again.
   String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.serverSeen?.addListener(_serverSeen);
+  }
+
+  @override
+  void dispose() {
+    widget.serverSeen?.removeListener(_serverSeen);
+    super.dispose();
+  }
+
+  void _serverSeen() {
+    if (_open) _readServer();
+  }
 
   Future<void> _toggle() async {
     setState(() => _open = !_open);
@@ -44,7 +65,12 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
       final ServerState state = await widget.workspace.backend.serverState();
       if (mounted) setState(() => _paired = state.enabled && state.signedIn);
     } on Object catch (error) {
-      if (mounted) setState(() => _failure = failureWords(error));
+      if (mounted) {
+        setState(() {
+          _paired = null;
+          _failure = failureWords(error);
+        });
+      }
     }
   }
 
@@ -92,7 +118,12 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
         children: [
           GitHubSettingsSection(workspace: workspace),
           // A phone runs no endpoint for agents.
-          if (onComputer(context)) AgentAccessSection(workspace: workspace),
+          if (onComputer(context))
+            AgentAccessSection(
+              workspace: workspace,
+              signedIn: _paired,
+              onConnected: () => setState(() => _connected++),
+            ),
           if (_failure case final failure?)
             SettingsSection(
               title: 'Agent tokens',
@@ -103,8 +134,8 @@ class _AdvancedSettingsState extends State<AdvancedSettings> {
                 ),
               ],
             )
-          else if (_paired)
-            AgentTokensSection(workspace: workspace),
+          else if (_paired ?? false)
+            AgentTokensSection(key: ValueKey(_connected), workspace: workspace),
         ],
       ),
     );

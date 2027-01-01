@@ -68,6 +68,9 @@ abstract interface class ServerBackend {
   Future<AgentAccess> newAgentToken();
 
   Future<String> agentMcpConfig();
+
+  // Gives Claude Code the signed-in server with a new agent token named for this device.
+  Future<ClaudeConnected> connectClaudeCode(String deviceName);
 }
 
 mixin _RustServer implements Backend {
@@ -157,4 +160,8 @@ mixin _RustServer implements Backend {
 
   @override
   Future<String> agentMcpConfig() => _app.agentMcpConfig();
+
+  @override
+  Future<ClaudeConnected> connectClaudeCode(String deviceName) =>
+      _app.connectClaudeCode(deviceName: deviceName);
 }

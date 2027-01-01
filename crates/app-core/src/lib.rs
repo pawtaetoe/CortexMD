@@ -20,6 +20,10 @@ mod agent_token;
 mod app;
 pub mod calendar_commands;
 pub mod capture;
+#[cfg(feature = "desktop")]
+mod claude_cli;
+#[cfg(feature = "desktop")]
+pub mod claude_connect;
 pub mod commands;
 mod comment_queue;
 pub mod events;

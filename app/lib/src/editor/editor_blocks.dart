@@ -71,6 +71,25 @@ extension EditorBlocks on EditorController {
     if (range != null) Clipboard.setData(ClipboardData(text: linesMarkdown(range.$1, range.$2)));
   }
 
+  // A click below the page's blocks: typing goes on in its last line when that is an empty
+  // paragraph outside any list or quote, else in a new one after it.
+  void typeBelow() {
+    final last = _doc[_doc.length - 1];
+    if (!editable) {
+      final text = _doc.textLineFrom(_doc.length - 1, -1);
+      if (text >= 0) moveCaret(DocPosition(_doc[text].id, _doc[text].length));
+      return;
+    }
+    if (last.kind == LineKind.paragraph && last.path.isEmpty && last.text.isEmpty) {
+      moveCaret(DocPosition(last.id, 0));
+      return;
+    }
+    final added = _doc.newLine(LineKind.paragraph, const []);
+    final edit = Edit(_doc)..splice(_doc.length, 0, [added]);
+    _commit(edit, EditKind.other, _here, DocSelection.collapsed(DocPosition(added.id, 0)));
+    reveal(added.id);
+  }
+
   // Enter: back to typing, at the end of the last block reached; after a table or other block
   // kept whole, at the start of the text below it.
   void typeAfterBlocks() {

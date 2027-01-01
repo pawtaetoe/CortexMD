@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../ui/kit/app_icons.dart';
@@ -37,7 +38,7 @@ const _edge = 56.0;
 // A phone's margin above the header's save line; elsewhere the page's header bar is there.
 const _phoneTop = 36.0;
 const _fastest = 18.0;
-// The space under the last line that a click puts the caret at its end from.
+// The space kept under the last line, where a click starts a new one.
 const _belowLines = 120.0;
 
 class EditorView extends StatefulWidget {
@@ -70,6 +71,8 @@ class _EditorViewState extends State<EditorView> {
   late final _moves = Listenable.merge([_scroll, _beside]);
   final _rows = <int, Widget>{};
   final _heights = RowHeights();
+  // The last item of the page's list.
+  final _end = GlobalKey();
   var _generation = 0;
   // The lines the rows were last built from.
   late ShownLines _built = _editor.shownLines;
@@ -213,11 +216,11 @@ class _EditorViewState extends State<EditorView> {
     return false;
   }
 
-  // A click below the last line puts the caret at the end of the last text line.
-  void _clickBelow() {
-    final doc = _editor.document;
-    final last = doc.textLineFrom(doc.length - 1, -1);
-    if (last >= 0) _editor.moveCaret(DocPosition(doc[last].id, doc[last].length));
+  // Whether `position` is under all the page holds, its footer too. A click there types below
+  // the lines, as one right under them does.
+  bool _underAll(Offset position) {
+    final end = _end.currentContext?.findRenderObject() as RenderBox?;
+    return end != null && end.attached && end.globalToLocal(position).dy >= end.size.height;
   }
 
   late final Widget _header = _Gutters(child: widget.header);
@@ -232,8 +235,8 @@ class _EditorViewState extends State<EditorView> {
         ),
       GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: _clickBelow,
-        child: const SizedBox(height: _belowLines),
+        onTap: _editor.typeBelow,
+        child: SizedBox(key: widget.footer == null ? _end : null, height: _belowLines),
       ),
     ],
   );
@@ -241,6 +244,7 @@ class _EditorViewState extends State<EditorView> {
   late final Widget? _footer = widget.footer == null
       ? null
       : MeasuredRow(
+          key: _end,
           onHeight: (height) => _heights.footer = height,
           child: _Gutters(child: widget.footer!),
         );
@@ -342,7 +346,20 @@ class _EditorViewState extends State<EditorView> {
         );
       },
     );
-    list = NotificationListener<ScrollNotification>(onNotification: _scrolled, child: list);
+    list = NotificationListener<ScrollNotification>(
+      onNotification: _scrolled,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        excludeFromSemantics: true,
+        gestures: {
+          _TapWhere: GestureRecognizerFactoryWithHandlers<_TapWhere>(
+            () => _TapWhere(_underAll),
+            (tap) => tap.onTap = _editor.typeBelow,
+          ),
+        },
+        child: list,
+      ),
+    );
     // Blocks selected with Esc hold the focus here, around the rows, for their keys. Tab goes
     // through the whole list, then to the comments over it.
     list = FocusArea(
@@ -380,6 +397,18 @@ class _EditorViewState extends State<EditorView> {
       ),
     );
   }
+}
+
+// Taps only where `allows` says; elsewhere it stays out of the way, so drags on the page's
+// blocks don't wait to be told from a tap.
+class _TapWhere extends TapGestureRecognizer {
+  _TapWhere(this.allows);
+
+  final bool Function(Offset position) allows;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      allows(event.position) && super.isPointerAllowed(event);
 }
 
 // The header or footer in line with the rows' text, past their gutters.

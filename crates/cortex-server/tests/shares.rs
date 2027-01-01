@@ -1365,6 +1365,22 @@ async fn an_invitees_agent_sees_the_shared_page_as_they_do() {
     let plan = owner_text(&s.server, "work/clients/acme/plan.md");
     assert!(plan.contains("title: Renamed by Bob\n"), "{plan}");
 
+    // A guest's agent sets tags and the page's own properties, not the keys only members set.
+    for (properties, refused) in [
+        (json!({ "write_policy": "agent_managed" }), true),
+        (json!({ "id": "0123456789ab" }), true),
+        (json!({ "tags": ["bob"], "stage": "idea" }), false),
+    ] {
+        let path = "@shared/acme/acme/plan";
+        let (_, read) = agent.call("kb_read", json!({ "path": path })).await;
+        let set = json!({ "path": path, "properties": properties, "rev_hash": read["rev_hash"] });
+        let (failed, body) = agent.call("kb_set_properties", set).await;
+        assert_eq!(failed, refused, "{properties}: {body}");
+    }
+    let plan = owner_text(&s.server, "work/clients/acme/plan.md");
+    assert!(plan.contains("stage: idea\n"), "{plan}");
+    assert!(plan.contains("- bob\n"), "{plan}");
+
     // At Can edit a sub-page can go to the owner's Bin, never the shared page itself. The Bin
     // stays the owner's: not listed, and nothing put back from it.
     let bin = |path: &str, rev: &Value| json!({ "path": path, "rev_hash": rev });

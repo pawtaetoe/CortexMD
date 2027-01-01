@@ -75,6 +75,7 @@ impl CortexMcp {
             tool_router: Self::tool_router()
                 + Self::bin_router()
                 + Self::folder_view_router()
+                + Self::properties_router()
                 + Self::github_router(),
         }
     }
@@ -1001,7 +1002,7 @@ pub(crate) fn rev_hash(input: &str) -> ToolResult<RevHash> {
 }
 
 // `edit` on guest note `guest`'s projected text, where the guest may edit.
-fn guest_edit(
+pub(crate) fn guest_edit(
     vault: &mut Vault,
     actor: &Actor,
     side: &Side,

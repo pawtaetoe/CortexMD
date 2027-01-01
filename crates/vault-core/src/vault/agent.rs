@@ -16,10 +16,14 @@ use crate::notes::calendar::{EventDates, days_between, shifted_date};
 use crate::notes::envelope::{Envelope, frontmatter_str};
 use crate::notes::path::VaultPath;
 use crate::notes::policy::{AgentOp, WritePolicy, authorize};
+use crate::notes::property_defs::name_problem;
 use crate::notes::schema::check_frontmatter;
 use crate::notes::section::{self, Heading, SectionMode, slice_lines};
 use crate::store::hash::RevHash;
 use crate::store::writer::Change;
+
+// The built-in properties agents may change.
+const AGENT_KEYS: [&str; 2] = ["tags", "status"];
 
 // Where project notes and session handoffs live (docs/02 §3).
 const PROJECTS_DIR: &str = "projects";
@@ -313,6 +317,20 @@ impl Vault {
         self.save(path, edited.as_bytes(), Some(expected), actor)
     }
 
+    // Sets (`Some`) or removes (`None`) the properties an agent may change on the note read at
+    // `expected`.
+    pub fn set_properties(
+        &mut self,
+        path: &VaultPath,
+        edits: &[(&str, Option<Value>)],
+        expected: &RevHash,
+        actor: &Actor,
+    ) -> Result<RevHash> {
+        let text = self.read_for_edit(path, AgentOp::PatchReplace, expected, actor)?;
+        let edited = with_agent_properties(path, &text, edits)?;
+        self.save(path, edited.as_bytes(), Some(expected), actor)
+    }
+
     // The project's newest handoffs as (path, body), newest first: notes under `handoffs/`
     // whose `project` property names it.
     fn recent_sessions(&self, project: &str) -> Result<Vec<(String, String)>> {
@@ -394,6 +412,47 @@ pub(super) fn renamed(path: &VaultPath, text: &str, title: &str) -> Result<Strin
         });
     }
     with_properties(path, text, &[("title", Some(Value::from(title)))])
+}
+
+// Note `text` with `edits` made, each to a key agents may change:
+// - `tags`, `status`, or a name CortexMD gives no meaning of its own.
+// - A value is text, a number, a yes or no, or a list of those.
+pub(super) fn with_agent_properties(
+    path: &VaultPath,
+    text: &str,
+    edits: &[(&str, Option<Value>)],
+) -> Result<String> {
+    let rejected = |problem: String| VaultError::FrontmatterRejected {
+        path: path.as_str().to_owned(),
+        problem,
+    };
+    if edits.is_empty() {
+        return Err(rejected("were given no property to change".to_owned()));
+    }
+    for (key, value) in edits {
+        let own = key.trim() == *key
+            && !key.contains(char::is_control)
+            && name_problem(key, &[]).is_none();
+        if !own && !AGENT_KEYS.contains(key) {
+            return Err(rejected(format!(
+                "would set {key:?}, which isn't a property agents can change"
+            )));
+        }
+        let fits = value.as_ref().is_none_or(|value| match value {
+            Value::Sequence(items) => items.iter().all(is_plain),
+            value => is_plain(value),
+        });
+        if !fits {
+            return Err(rejected(format!(
+                "would set `{key}` to something other than text, a number, true or false, or a list of those"
+            )));
+        }
+    }
+    with_properties(path, text, edits)
+}
+
+fn is_plain(value: &Value) -> bool {
+    value.is_string() || value.is_number() || value.is_bool()
 }
 
 // `projects/<project>.md` for a kebab-case project name.

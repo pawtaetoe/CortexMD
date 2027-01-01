@@ -610,6 +610,10 @@ async fn a_read_only_side_is_read_but_every_write_is_refused() {
             json!({ "path": "@local/diary", "title": "Journal", "rev_hash": diary_rev }),
         ),
         (
+            "kb_set_properties",
+            json!({ "path": "@local/diary", "properties": { "tags": ["a"] }, "rev_hash": diary_rev }),
+        ),
+        (
             "kb_bin_note",
             json!({ "path": "@local/diary", "rev_hash": diary_rev }),
         ),

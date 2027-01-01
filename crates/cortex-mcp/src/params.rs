@@ -1,6 +1,9 @@
 // Tool arguments as agents send them (docs/02 §3); descriptions become the input schema.
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Value;
 
 pub(crate) const DEFAULT_BRIEFING_TOKENS: usize = 2500;
 pub(crate) const DEFAULT_SEARCH_LIMIT: usize = 8;
@@ -156,6 +159,16 @@ pub(crate) struct RenameNoteParams {
     pub path: String,
     #[schemars(description = "The new title, one line of plain text")]
     pub title: String,
+    pub rev_hash: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
+pub(crate) struct SetPropertiesParams {
+    pub path: String,
+    #[schemars(
+        description = "Each property's new value by its name; null removes it. One left out stays"
+    )]
+    pub properties: BTreeMap<String, Value>,
     pub rev_hash: String,
 }
 

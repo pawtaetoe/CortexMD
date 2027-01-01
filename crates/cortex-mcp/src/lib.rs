@@ -11,6 +11,7 @@ mod guest;
 mod host;
 pub mod links;
 mod params;
+mod properties;
 mod reply;
 mod server;
 

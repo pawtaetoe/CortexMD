@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use super::agent::{moved_event, renamed};
+use serde_norway::Value;
+
+use super::agent::{moved_event, renamed, with_agent_properties};
 use super::{NoteSlice, Outline, OutlineLink, Vault, slug_of};
 use crate::error::{Result, VaultError};
 use crate::index::extract::NoteFacts;
@@ -48,6 +50,9 @@ pub enum ProjectedEdit<'a> {
     },
     Rename {
         title: &'a str,
+    },
+    SetProperties {
+        edits: &'a [(&'a str, Option<Value>)],
     },
 }
 
@@ -325,7 +330,8 @@ impl Vault {
             ProjectedEdit::Review { .. } => AgentOp::Review,
             ProjectedEdit::SetTaskDone { .. }
             | ProjectedEdit::MoveEvent { .. }
-            | ProjectedEdit::Rename { .. } => AgentOp::PatchReplace,
+            | ProjectedEdit::Rename { .. }
+            | ProjectedEdit::SetProperties { .. } => AgentOp::PatchReplace,
         };
         let (text, rev) = self
             .read_text(owner)
@@ -377,6 +383,10 @@ impl Vault {
             ProjectedEdit::Rename { title } => {
                 let guest = VaultPath::parse(&shown)?;
                 (renamed(&guest, &seen, title)?, Vec::new())
+            }
+            ProjectedEdit::SetProperties { edits } => {
+                let guest = VaultPath::parse(&shown)?;
+                (with_agent_properties(&guest, &seen, edits)?, Vec::new())
             }
         };
         let stored = view.unproject(&edited, &[&text])?;

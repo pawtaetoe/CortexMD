@@ -167,6 +167,7 @@ async fn every_tool_is_listed() {
             "kb_restore_note",
             "kb_review_note",
             "kb_search",
+            "kb_set_properties",
             "kb_tasks",
         ],
     );
@@ -900,6 +901,80 @@ async fn rename_note_is_refused_for_a_bad_title_a_stale_rev_or_a_policy() {
         let arguments = json!({ "path": path, "title": title, "rev_hash": harness.rev(rev_of) });
         let refused = harness.call("kb_rename_note", arguments).await;
         assert_eq!(refused.error_code(), code, "{path} {title:?}");
+    }
+    assert_eq!(harness.file("open.md"), open);
+    assert_eq!(harness.file("locked.md"), locked);
+    assert_eq!(harness.file("log.md"), log);
+}
+
+#[tokio::test]
+async fn set_properties_changes_only_the_keys_it_names() {
+    let harness = connect(&[(
+        "trip.md",
+        "---\ntitle: Trip\n# keep me\nwrite_policy: hybrid\ntags:\n- old\nstage: idea\n---\nText\n",
+    )])
+    .await;
+    let properties = json!({
+        "tags": ["travel", "日本"],
+        "status": "done",
+        "stage": null,
+        "cost": 1200,
+        "booked": true,
+    });
+    let arguments =
+        json!({ "path": "trip", "properties": properties, "rev_hash": harness.rev("trip.md") });
+    let reply = harness.call("kb_set_properties", arguments).await.ok();
+    assert_eq!(
+        reply,
+        json!({ "path": "trip.md", "rev_hash": harness.rev("trip.md") })
+    );
+    assert_eq!(
+        harness.file("trip.md"),
+        "---\ntitle: Trip\n# keep me\nwrite_policy: hybrid\ntags:\n- travel\n- 日本\nbooked: true\ncost: 1200\nstatus: done\n---\nText\n"
+    );
+}
+
+#[tokio::test]
+async fn set_properties_refuses_the_users_own_keys_bad_values_and_locked_notes() {
+    let (open, locked) = (note("hybrid", "Open\n"), note("human_locked", "Mine\n"));
+    let log = note("append_only", "Log\n");
+    let harness = connect(&[("open.md", &open), ("locked.md", &locked), ("log.md", &log)]).await;
+    let refused = [
+        json!({}),
+        json!({ "write_policy": "agent_managed" }),
+        json!({ "Write_Policy": "agent_managed" }),
+        json!({ " write_policy": "agent_managed" }),
+        json!({ "author": "human" }),
+        json!({ "id": "0123456789ab" }),
+        json!({ "title": "Other" }),
+        json!({ "date": "2027-01-01" }),
+        json!({ "write_policy": null }),
+        json!({ "": "x" }),
+        json!({ "a\nwrite_policy": "agent_managed" }),
+        json!({ "stage": { "nested": 1 } }),
+        json!({ "stage": [["nested"]] }),
+        json!({ "status": "finished" }),
+        json!({ "tags": "travel" }),
+        json!({ "tags": [1] }),
+        // One bad key refuses the good ones too.
+        json!({ "stage": "idea", "author": "human" }),
+    ];
+    for properties in refused {
+        let arguments =
+            json!({ "path": "open", "properties": properties, "rev_hash": harness.rev("open.md") });
+        let reply = harness.call("kb_set_properties", arguments).await;
+        assert_eq!(reply.error_code(), "FRONTMATTER_INVALID", "{properties}");
+    }
+    let cases = [
+        ("open", "locked.md", "STALE_REV"),
+        ("locked", "locked.md", "POLICY_DENIED"),
+        ("log", "log.md", "POLICY_DENIED"),
+        ("gone", "open.md", "NOT_FOUND"),
+    ];
+    for (path, rev_of, code) in cases {
+        let arguments = json!({ "path": path, "properties": { "stage": "idea" }, "rev_hash": harness.rev(rev_of) });
+        let reply = harness.call("kb_set_properties", arguments).await;
+        assert_eq!(reply.error_code(), code, "{path}");
     }
     assert_eq!(harness.file("open.md"), open);
     assert_eq!(harness.file("locked.md"), locked);

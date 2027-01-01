@@ -16,6 +16,7 @@ import 'line_shape.dart';
 import 'line_text_controller.dart';
 import '../rust/api/app.dart';
 import '../rust/api/review.dart';
+import '../state/sub_pages.dart';
 import '../state/tabs_state.dart';
 import '../ui/keys.dart';
 import '../ui/kit/key_areas.dart';
@@ -115,6 +116,8 @@ class EditorController {
   VoidCallback? chooseFiles;
   // The page's web images, set by the page; none in a page embedded in another.
   WebImages? webImages;
+  // The page's own sub-pages, whose links alone on a line show as rows; set by the page.
+  SubPages? subPages;
   PageReview? _review;
   String? _hoveredThread;
   SpellLines? _spell;

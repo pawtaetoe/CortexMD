@@ -21,7 +21,7 @@ Tokens, light / dark:
 ## Shape and depth
 - Radius 3 for marks, tags, checkboxes and inline code; 6 for controls, rows, menus and code blocks; 12 for dialogs, sheets and panels. Checkboxes are square. Tags are a thin Outline with no fill.
 - Depth is drawn with Rule lines. Only floating things (menus, dialogs, sheets, the capture button) have a shadow, and they keep a Rule edge too. Focus is a 2 px Ink ring with a 2 px gap on every control, never blue, never dashed.
-- The current item is shown by shape, not hue: an Ink bar and semi-bold text on a tab or bottom-bar item, Selected fill and semi-bold on a sidebar row. Links are Ink with a solid underline.
+- The current item is shown by shape, not hue: an Ink bar and semi-bold text on a tab or bottom-bar item, Selected fill and semi-bold on a sidebar row. Links are Ink with a solid underline. A page's own sub-page, linked alone on a line or listed after the text, is a row instead: its icon and medium-weight title at body size, no underline.
 - Every line that is not an agent's is solid: drop targets, placeholders and empty states too. Spelling marks are a wavy Danger line.
 
 ## Icons

@@ -4,13 +4,16 @@
 // is laid out by RaTeX and opens its TeX for editing when clicked.
 import 'package:flutter/material.dart';
 
+import '../../state/sub_pages.dart';
 import '../../ui/kit/hands.dart';
+import '../../ui/kit/page_row.dart';
 import '../../ui/kit/pressable.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../line_text_controller.dart';
 import '../model/inline.dart';
+import '../model/linked_pages.dart';
 import '../review.dart';
 import 'inline_edges.dart';
 import 'math_view.dart';
@@ -124,7 +127,7 @@ class NoteInlineLook implements InlineLook {
       'wikilink' => WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
-        child: _PageLinkChip(attrs: attrs, style: style),
+        child: _PageLinkChip(attrs: attrs, style: style, lineId: lineId),
       ),
       'inlineMath' => WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
@@ -142,10 +145,12 @@ class NoteInlineLook implements InlineLook {
 }
 
 class _PageLinkChip extends StatelessWidget {
-  const _PageLinkChip({required this.attrs, required this.style});
+  const _PageLinkChip({required this.attrs, required this.style, required this.lineId});
 
   final Map<Object?, Object?> attrs;
   final TextStyle style;
+  // The line it stands in; null in a table or a suggestion.
+  final int? lineId;
 
   @override
   Widget build(BuildContext context) {
@@ -164,6 +169,31 @@ class _PageLinkChip extends StatelessWidget {
     }
     final label = (attrs['alias'] as String?) ?? target;
     final editor = EditorScope.maybeOf(context);
+    final subPages = editor?.subPages;
+    final line = lineId == null ? null : editor?.document.byId(lineId!);
+    if (subPages != null && line != null && holdsOnlyAtom(line) && subPages.holds(target)) {
+      return ValueListenableBuilder<SubPagesView>(
+        valueListenable: subPages.view,
+        builder: (context, view, _) {
+          final page = view.linkedBy(target);
+          // A sub-page that is gone stays a plain link.
+          if (page == null && view.complete) return _link(context, editor, label);
+          return PageRow(
+            title: page?.title ?? label,
+            icon: page?.icon,
+            style: style,
+            inLine: true,
+            onPressed: () => editor!.openLink(attrs),
+            onMiddleClick: () => editor!.openLink(attrs, middle: true),
+          );
+        },
+      );
+    }
+    return _link(context, editor, label);
+  }
+
+  Widget _link(BuildContext context, EditorController? editor, String label) {
+    final palette = Palette.of(context);
     return Semantics(
       link: true,
       child: Pressable(

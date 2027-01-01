@@ -1,10 +1,11 @@
-// The sub-pages an empty page lists under its line (docs/03 §4), by title. Read only while
-// wanted, as a page with text doesn't list them, and again when one of them changes.
+// A page's own sub-pages by title (docs/03 §4), for the rows its links to them show as and the
+// rows after its text. Read as the page opens, and again when one of them changes.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
 import '../core/backend.dart';
+import '../editor/model/linked_pages.dart';
 import '../folder/folder_rows.dart';
 import 'page_paths.dart';
 
@@ -13,13 +14,20 @@ const _changesQuiet = Duration(milliseconds: 400);
 
 @immutable
 class SubPagesView {
-  const SubPagesView({this.pages = const [], this.more = false, this.failure});
+  SubPagesView({this.loading = false, this.pages = const [], this.more = false, this.failure});
 
+  final bool loading;
   final List<FolderRow> pages;
   // The page holds more than one read lists.
   final bool more;
   // Why the last read failed, in words.
   final String? failure;
+  late final _byKey = {for (final page in pages) linkKey(plainPath(page.path)): page};
+
+  FolderRow? linkedBy(String target) => _byKey[linkKey(target)];
+
+  // Whether every sub-page is listed, so one not found is gone.
+  bool get complete => !loading && !more && failure == null;
 }
 
 class SubPages {
@@ -29,10 +37,9 @@ class SubPages {
 
   final Backend backend;
   final String path;
-  final view = ValueNotifier(const SubPagesView());
+  final view = ValueNotifier(SubPagesView(loading: true));
   StreamSubscription<List<String>>? _changes;
   Timer? _soon;
-  var _wanted = false;
   var _reads = 0;
   var _disposed = false;
 
@@ -43,16 +50,15 @@ class SubPages {
     view.dispose();
   }
 
-  // Whether the list shows; it is read each time it starts to.
-  set wanted(bool wanted) {
-    if (wanted == _wanted) return;
-    _wanted = wanted;
-    _soon?.cancel();
-    if (wanted) unawaited(load());
+  // Whether a link to `target` names a page right inside this one, found or not.
+  bool holds(String target) {
+    final inside = '${linkKey(plainPath(path))}/';
+    final key = linkKey(target);
+    return key.startsWith(inside) && !key.substring(inside.length).contains('/');
   }
 
   void _changed(List<String> paths) {
-    if (!_wanted || !paths.any((changed) => isWithin(changed, path))) return;
+    if (!paths.any((changed) => isWithin(changed, path) && changed != path)) return;
     _soon?.cancel();
     _soon = Timer(_changesQuiet, load);
   }

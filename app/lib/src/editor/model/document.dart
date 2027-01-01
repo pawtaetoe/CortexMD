@@ -39,9 +39,6 @@ class EditorDocument {
 
   Line operator [](int index) => lines[index];
 
-  // Whether the page is one line of text with nothing in it.
-  bool get isBlank => length == 1 && lines.single.isText && lines.single.text.isEmpty;
-
   // A line with an id of its own.
   Line newLine(LineKind kind, List<Frame> path, {Map<String, Object?>? attrs, Inline? inline}) =>
       Line(id: _nextId++, kind: kind, path: path, attrs: attrs, inline: inline);

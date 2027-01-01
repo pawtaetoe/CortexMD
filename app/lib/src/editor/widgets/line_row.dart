@@ -295,29 +295,35 @@ class LineBody extends StatelessWidget {
           review: editor.review,
           line: () => handle.controller!.committed,
           repaint: handle.controller,
-          child: EditableText(
-            key: handle.editableKey,
-            controller: handle.controller!,
-            focusNode: handle.focusNode!,
-            readOnly: !editor.editable,
-            style: _style(context, palette),
-            cursorColor: palette.text,
-            backgroundCursorColor: palette.faint,
-            selectionColor: palette.selected,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            rendererIgnoresPointer: true,
-            showSelectionHandles: false,
-            autocorrect: false,
-            enableSuggestions: false,
-            contentInsertionConfiguration: editor.insertContent == null
-                ? null
-                : ContentInsertionConfiguration(
-                    onContentInserted: editor.insertContent!,
-                    allowedMimeTypes: insertableImages,
-                  ),
-            onTapOutside: (_) {},
+          // A line that is one chip (a sub-page's row) grows to it; text keeps even lines.
+          child: ValueSelector<TextEditingValue, bool>(
+            listenable: handle.controller!,
+            select: (value) => value.text == atomChar,
+            builder: (context, chip, _) => EditableText(
+              key: handle.editableKey,
+              controller: handle.controller!,
+              focusNode: handle.focusNode!,
+              readOnly: !editor.editable,
+              style: _style(context, palette),
+              strutStyle: chip ? StrutStyle.disabled : null,
+              cursorColor: palette.text,
+              backgroundCursorColor: palette.faint,
+              selectionColor: palette.selected,
+              maxLines: null,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              rendererIgnoresPointer: true,
+              showSelectionHandles: false,
+              autocorrect: false,
+              enableSuggestions: false,
+              contentInsertionConfiguration: editor.insertContent == null
+                  ? null
+                  : ContentInsertionConfiguration(
+                      onContentInserted: editor.insertContent!,
+                      allowedMimeTypes: insertableImages,
+                    ),
+              onTapOutside: (_) {},
+            ),
           ),
         ),
       ),

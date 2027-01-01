@@ -252,8 +252,11 @@ class _PageBodyState extends State<PageBody> {
       vaultChanges: widget.vaultChanges,
     );
     _subPages = SubPages(backend: backend, path: doc.path, vaultChanges: widget.vaultChanges);
+    unawaited(_subPages.load());
+    _editor.subPages = _subPages;
     _hands = Hands(backend, doc.path);
-    void openHere(String path, String title) => widget.onOpenPage?.call(path, title, clickIntent());
+    void openHere(String path, String title, {bool middle = false}) =>
+        widget.onOpenPage?.call(path, title, clickIntent(middle: middle));
     _view = EditorView(
       editor: _editor,
       files: _files,

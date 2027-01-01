@@ -53,7 +53,7 @@ class EditorView extends StatefulWidget {
 
   final EditorController editor;
   final Widget header;
-  // Right under the last line (an empty page's sub-pages), over the space a click lands in.
+  // Right under the last line (the sub-pages it doesn't link), over the space a click lands in.
   final Widget? underLines;
   // Below the page's lines (Linked from, Mentioned in), built once it scrolls near.
   final Widget? footer;

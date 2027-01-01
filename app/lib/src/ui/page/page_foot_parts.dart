@@ -1,5 +1,5 @@
-// What the lists under a page's text share (docs/03 §4): Sub-pages, Linked from and Pages that
-// mention it each have a heading with a count, titles that open their page, and Try again.
+// What the lists under a page's text share (docs/03 §4): Linked from and Pages that mention
+// it each have a heading with a count, titles that open their page, and Try again.
 import 'package:flutter/material.dart';
 
 import '../kit/app_icons.dart';
@@ -63,29 +63,17 @@ class FootHeading extends StatelessWidget {
 
 // A page's title that opens it.
 class FootPageTitle extends StatelessWidget {
-  const FootPageTitle({
-    super.key,
-    required this.path,
-    required this.title,
-    required this.onOpen,
-    this.icon,
-    this.wraps = false,
-  });
+  const FootPageTitle({super.key, required this.path, required this.title, required this.onOpen});
 
   final String path;
   final String title;
   final void Function(String path, String title)? onOpen;
-  // The page's own icon; the plain page icon without one.
-  final String? icon;
-  // Whether a long title takes more lines instead of being cut off.
-  final bool wraps;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final shown = title.isEmpty ? 'Untitled' : title;
     final onOpen = this.onOpen;
-    final icon = this.icon;
     return Pressable(
       label: 'Open $shown',
       onPressed: onOpen == null ? null : () => onOpen(path, shown),
@@ -93,18 +81,13 @@ class FootPageTitle extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon == null)
-            Icon(AppIcons.page, size: 15, color: palette.muted)
-          else
-            ExcludeSemantics(
-              child: Text(icon, style: const TextStyle(fontSize: Font.ui)),
-            ),
+          Icon(AppIcons.page, size: 15, color: palette.muted),
           const SizedBox(width: Space.xs),
           Flexible(
             child: Text(
               shown,
-              maxLines: wraps ? null : 1,
-              overflow: wraps ? null : TextOverflow.ellipsis,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
             ),
           ),

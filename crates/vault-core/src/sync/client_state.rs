@@ -273,6 +273,14 @@ pub(crate) fn last_move(conn: &Connection) -> Result<i64> {
     Ok(id)
 }
 
+// Whether a move queued after `id` starts or ends at `path`.
+pub(crate) fn moved_after(conn: &Connection, id: i64, path: &str) -> Result<bool> {
+    let mut statement = conn.prepare_cached(
+        "SELECT 1 FROM sync_moves WHERE id > ?1 AND (from_path = ?2 OR to_path = ?2)",
+    )?;
+    Ok(statement.exists((id, path))?)
+}
+
 // Unqueues the moves queued after `id`.
 pub(crate) fn drop_moves_after(tx: &Transaction, id: i64) -> Result<()> {
     tx.execute("DELETE FROM sync_moves WHERE id > ?1", [id])?;

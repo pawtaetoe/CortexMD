@@ -675,12 +675,13 @@ impl SyncVault for Stepped<'_> {
     }
 }
 
-// The server, asked only while no step holds the vault; the first file fetched arms
-// `typing` for the next step.
+// The server, asked only while no step holds the vault; the first file fetched, or the
+// manifest with `at_manifest`, arms `typing` for the next step.
 struct Watching<'a> {
     inner: DirectTransport<'a>,
     holding: &'a Cell<bool>,
     typing: RefCell<Option<Typing>>,
+    at_manifest: bool,
     armed: &'a RefCell<Option<Typing>>,
 }
 
@@ -690,6 +691,12 @@ impl Watching<'_> {
             !self.holding.get(),
             "the server was asked while the vault was held"
         );
+    }
+
+    fn arm(&self) {
+        if let Some(typing) = self.typing.borrow_mut().take() {
+            *self.armed.borrow_mut() = Some(typing);
+        }
     }
 }
 
@@ -701,14 +708,15 @@ impl SyncTransport for Watching<'_> {
         newest: &[Base],
     ) -> Result<Manifest, RemoteError> {
         self.asked();
+        if self.at_manifest {
+            self.arm();
+        }
         self.inner.manifest(since, epoch, newest)
     }
 
     fn get_file(&self, path: &VaultPath) -> Result<RemoteFile, RemoteError> {
         self.asked();
-        if let Some(typing) = self.typing.borrow_mut().take() {
-            *self.armed.borrow_mut() = Some(typing);
-        }
+        self.arm();
         self.inner.get_file(path)
     }
 
@@ -736,11 +744,21 @@ impl SyncTransport for Watching<'_> {
 // One round on device `n` through `Stepped` and `Watching`, with `typing` armed; the
 // number of steps it took.
 fn stepped_round(cluster: &mut Cluster, n: usize, typing: Option<Typing>) -> (SyncReport, usize) {
+    stepped_round_at(cluster, n, typing, false)
+}
+
+fn stepped_round_at(
+    cluster: &mut Cluster,
+    n: usize,
+    typing: Option<Typing>,
+    at_manifest: bool,
+) -> (SyncReport, usize) {
     let (holding, steps, armed) = (Cell::new(false), Cell::new(0), RefCell::new(None));
     let transport = Watching {
         inner: DirectTransport::new(&cluster.server, USER),
         holding: &holding,
         typing: RefCell::new(typing),
+        at_manifest,
         armed: &armed,
     };
     let device = &mut cluster.devices[n];
@@ -804,6 +822,53 @@ fn a_save_and_a_move_between_steps_sync_on_the_next_round() {
     let server = cluster.server_files();
     assert_eq!(server["plan.md"], b"# Plan\nA\nb\nC\n");
     assert_eq!(server.keys().collect::<Vec<_>>(), ["moved.md", "plan.md"]);
+}
+
+// Moves `import/travel` with its sub-page out of `import`, as dragging it does; the sub-page's
+// link to itself is rewritten, so its text changes too.
+fn drag_travel_out() -> Typing {
+    Box::new(|vault| {
+        let current = rev(vault, "import/travel.md");
+        let (from, to) = (path("import/travel.md"), path("travel.md"));
+        vault.move_note(&from, &to, &current, &human()).unwrap();
+    })
+}
+
+fn with_travel() -> Cluster {
+    let mut cluster = Cluster::new(2);
+    put(cluster.device(0), "import/travel.md", "# Travel\n");
+    let trip = "# Trip\n\n[[import/travel/trip]]\n";
+    put(cluster.device(0), "import/travel/trip.md", trip);
+    cluster.settle();
+    cluster
+}
+
+fn assert_travel_moved(cluster: &mut Cluster) {
+    cluster.settle();
+    cluster.assert_converged();
+    let server = cluster.server_files();
+    let pages = server.keys().collect::<Vec<_>>();
+    assert_eq!(pages, ["travel.md", "travel/trip.md"]);
+}
+
+#[test]
+fn a_page_moved_while_a_round_runs_doesnt_come_back_where_it_was() {
+    let mut cluster = with_travel();
+    stepped_round_at(&mut cluster, 0, Some(drag_travel_out()), true);
+    assert_travel_moved(&mut cluster);
+}
+
+#[test]
+fn a_page_moved_while_its_edit_arrives_goes_to_its_new_place_with_it() {
+    let mut cluster = with_travel();
+    let edited = "# Trip\nedited\n\n[[import/travel/trip]]\n";
+    put(cluster.device(1), "import/travel/trip.md", edited);
+    cluster.sync(1);
+    let (report, _) = stepped_round_at(&mut cluster, 0, Some(drag_travel_out()), true);
+    assert!(report.pulled.is_empty(), "{:?}", report.pulled);
+    assert_travel_moved(&mut cluster);
+    let trip = text(cluster.device(0), "travel/trip.md").unwrap();
+    assert!(trip.contains("edited"), "{trip}");
 }
 
 // Answers every manifest as a server that needs a newer client.

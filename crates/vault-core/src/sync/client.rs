@@ -193,6 +193,7 @@ pub fn sync_once(
         to_rebase: Vec::new(),
         held: BTreeSet::new(),
         unsettled: false,
+        last_move: 0,
     };
     round.send_moves()?;
     let Latest {
@@ -327,6 +328,9 @@ enum Action {
     // The server went back and may never have had this base, which the file here still is.
     SendAgain(Base),
     Remove(RevHash),
+    // Moved here since this round sent its moves: the next round sends the move first, or
+    // the server would keep the page at both paths.
+    Later,
 }
 
 struct Round<'a> {
@@ -344,6 +348,8 @@ struct Round<'a> {
     held: BTreeSet<String>,
     // A `SendAgain` that failed: the next round must still know that the server went back.
     unsettled: bool,
+    // The newest move queued when this round sent its moves.
+    last_move: i64,
 }
 
 impl Round<'_> {
@@ -357,8 +363,14 @@ impl Round<'_> {
     // Moves made here, oldest first, before any file is pushed. A refused move is dropped:
     // its note then syncs at its new path as a create or edit (docs/02 §4, Renames).
     fn send_moves(&mut self) -> Result<(), SyncError> {
-        let mut pending = self
-            .on_vault(|vault| Ok(client_state::pending_moves(vault.writer()?.state().conn())?))?;
+        let (mut pending, last_move) = self.on_vault(|vault| {
+            let conn = vault.writer()?.state().conn();
+            Ok((
+                client_state::pending_moves(conn)?,
+                client_state::last_move(conn)?,
+            ))
+        })?;
+        self.last_move = last_move;
         while !pending.is_empty() {
             let mut moved = pending.remove(0);
             let paths = (VaultPath::parse(&moved.from), VaultPath::parse(&moved.to));
@@ -601,10 +613,20 @@ impl Round<'_> {
         listed: bool,
         ask: bool,
     ) -> Result<(), SyncError> {
-        let (at, went_back) = (path.clone(), self.report.went_back);
-        let action = self.on_vault(move |vault| decide(vault, &at, remote, listed, went_back))?;
+        let (at, went_back, last_move) = (path.clone(), self.report.went_back, self.last_move);
+        let action = self.on_vault(move |vault| {
+            let conn = vault.writer()?.state().conn();
+            match client_state::moved_after(conn, last_move, at.as_str())? {
+                true => Ok(Action::Later),
+                false => decide(vault, &at, remote, listed, went_back),
+            }
+        })?;
         match action {
             Action::Settled => Ok(()),
+            Action::Later => {
+                self.report.skipped.push(path.as_str().to_owned());
+                Ok(())
+            }
             Action::Push { base, behind } => self.push(&path, base.as_ref(), behind),
             Action::PushDelete(base) => self.push_delete(&path, &base),
             Action::Pull(local) => self.pull(&path, local),

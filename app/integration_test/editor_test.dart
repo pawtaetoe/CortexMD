@@ -821,6 +821,12 @@ void main() {
         scrollable: lines.first,
       );
       await tester.pump(_settle);
+      // It stays open for the second theme.
+      if (find.text('Link all').evaluate().isEmpty) {
+        await _shoot(boundary, '$shots/editor-mentioned-in-folded.png');
+        await tester.tap(find.text('Pages that mention it'));
+        await tester.pump(_settle);
+      }
       await _shoot(boundary, '$shots/editor-mentioned-in-$name.png');
       await tester.scrollUntilVisible(
         find.text('What goes in this spring.'),

@@ -4,6 +4,8 @@ import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/page_links.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
+import 'package:cortexmd/src/state/page_links.dart';
+import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/page/page_links_footer.dart';
@@ -29,6 +31,13 @@ Future<FakeBackend> openJournal(WidgetTester tester, FakeBackend backend) async 
   return backend;
 }
 
+// Opens or closes Pages that mention it.
+Future<void> toggleMentions(WidgetTester tester) async {
+  await tester.ensureVisible(find.text('Pages that mention it'));
+  await tester.tap(find.text('Pages that mention it'));
+  await tester.pumpAndSettle();
+}
+
 Finder inFoot(Finder matching) =>
     find.descendant(of: find.byType(PageLinksFooter), matching: matching);
 
@@ -46,6 +55,7 @@ void main() {
         ], more: 2),
       ];
     await openJournal(tester, backend);
+    await toggleMentions(tester);
 
     expect(inFoot(find.text('Linked from')), findsOneWidget);
     expect(inFoot(find.text('Projects')), findsOneWidget);
@@ -69,6 +79,104 @@ void main() {
     await tester.tap(inFoot(find.text('Projects')));
     await tester.pumpAndSettle();
     expect(find.text('Body of Projects.'), findsOneWidget);
+  });
+
+  testWidgets('mentions are folded at first, and Link all shows only with them', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final backend = FakeBackend()
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
+        page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
+      ];
+    await openJournal(tester, backend);
+
+    void expectOpen(bool open) {
+      final shown = open ? findsOneWidget : findsNothing;
+      expect(inFoot(find.text('Reading list')), shown);
+      expect(find.text('Link all'), shown);
+      expect(find.text('Link it'), open ? findsNWidgets(2) : findsNothing);
+      expect(
+        tester.getSemantics(find.text('Pages that mention it')),
+        isSemantics(isButton: true, isHeader: true, hasExpandedState: true, isExpanded: open),
+      );
+    }
+
+    expect(inFoot(find.text('2')), findsOneWidget);
+    expectOpen(false);
+    await toggleMentions(tester);
+    expectOpen(true);
+    await toggleMentions(tester);
+    expectOpen(false);
+    semantics.dispose();
+  });
+
+  testWidgets('open mentions stay open when read again, and fold when the page is opened anew', (
+    tester,
+  ) async {
+    final backend = FakeBackend()
+      ..mentioning['Journal.md'] = [
+        page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
+      ];
+    await openJournal(tester, backend);
+    await toggleMentions(tester);
+
+    backend.mentioning['Journal.md']!.add(
+      page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
+    );
+    await tester.widget<PageLinksFooter>(find.byType(PageLinksFooter)).links.load();
+    await tester.pumpAndSettle();
+    expect(find.text('Link it'), findsNWidgets(2));
+
+    await tester.tap(inFoot(find.text('Projects')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Journal').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Pages that mention it'), findsOneWidget);
+    expect(find.text('Link it'), findsNothing);
+  });
+
+  testWidgets('the folded line and its list fit a small phone at twice the text size', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final links = PageLinks(
+      backend: FakeBackend()
+        ..mentioning['Journal.md'] = [
+          page('Reading list.md', 'Reading list', [
+            mention(16, 'Note it in the ', 'journal', ' tonight.'),
+          ]),
+        ],
+      path: 'Journal.md',
+      title: ValueNotifier('Journal'),
+    );
+    addTearDown(links.dispose);
+    tester.view
+      ..physicalSize = const Size(320, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: PageLinksFooter(links: links, editable: true)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final line = find.ancestor(
+      of: find.text('Pages that mention it'),
+      matching: find.byType(Pressable),
+    );
+    expect(tester.getSize(line).height, greaterThanOrEqualTo(44));
+    expect(tester.takeException(), isNull);
+    await toggleMentions(tester);
+    for (final words in ['Link all', 'Link it']) {
+      await tester.ensureVisible(find.text(words));
+      await tester.pumpAndSettle();
+      expect(find.text(words).hitTestable(), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('with none, the foot shows nothing', (tester) async {
@@ -98,6 +206,7 @@ void main() {
         page('Reading list.md', 'Reading list', [mention(16, 'Note it in the ', 'journal', '.')]),
       ];
     await openJournal(tester, backend);
+    await toggleMentions(tester);
 
     final counts = BuildCounts()..start();
     await tester.tap(find.text('Link it'));
@@ -122,6 +231,7 @@ void main() {
         page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
       ];
     await openJournal(tester, backend);
+    await toggleMentions(tester);
 
     await tester.tap(find.text('Link all'));
     await tester.pumpAndSettle();
@@ -149,6 +259,7 @@ void main() {
         page('Projects.md', 'Projects', [mention(4, 'My ', 'Journal', ' page.')]),
       ];
     await openJournal(tester, backend);
+    await toggleMentions(tester);
 
     await tester.tap(find.text('Link all'));
     await tester.pumpAndSettle();
@@ -174,6 +285,7 @@ void main() {
         page('Reading list.md', 'Reading list', [mention(16, 'In the ', 'journal', '.')]),
       ];
     await openJournal(tester, backend);
+    await toggleMentions(tester);
 
     expect(find.text('In the journal.', findRichText: true), findsOneWidget);
     expect(find.text('Link it'), findsNothing);

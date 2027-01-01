@@ -4,20 +4,42 @@ import 'package:flutter/material.dart';
 
 import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
+import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
 class FootHeading extends StatelessWidget {
-  const FootHeading({
+  const FootHeading({super.key, required this.title, required this.count});
+
+  final String title;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: Space.sm),
+    child: Semantics(
+      header: true,
+      child: _HeadingWords(title: title, count: '$count'),
+    ),
+  );
+}
+
+// A heading that folds its list, with a caret that turns; `action` shows beside it.
+class FootFoldHeading extends StatelessWidget {
+  const FootFoldHeading({
     super.key,
     required this.title,
     required this.count,
+    required this.open,
+    required this.onToggle,
     this.more = false,
     this.action,
   });
 
   final String title;
   final int count;
+  final bool open;
+  final VoidCallback onToggle;
   // More than `count` match.
   final bool more;
   final Widget? action;
@@ -25,38 +47,68 @@ class FootHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final action = this.action;
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
-      child: Row(
+      // The action goes under the heading where the two don't fit side by side.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: Space.sm,
         children: [
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: Font.ui,
-                        fontWeight: FontWeight.w600,
-                        color: palette.text,
-                      ),
-                    ),
+          Semantics(
+            header: true,
+            expanded: open,
+            child: Pressable(
+              onPressed: onToggle,
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xs),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedRotation(
+                    turns: open ? 0.25 : 0,
+                    duration: Motion.colourFor(context),
+                    curve: Motion.curve,
+                    child: Icon(AppIcons.collapsed, size: 14, color: palette.faint),
                   ),
-                ),
-                const SizedBox(width: Space.sm),
-                Text(
-                  more ? '$count+' : '$count',
-                  style: TextStyle(fontSize: Font.small, color: palette.faint),
-                ),
-              ],
+                  const SizedBox(width: Space.xs),
+                  Flexible(
+                    child: _HeadingWords(title: title, count: more ? '$count+' : '$count'),
+                  ),
+                ],
+              ),
             ),
           ),
           ?action,
         ],
       ),
+    );
+  }
+}
+
+class _HeadingWords extends StatelessWidget {
+  const _HeadingWords({required this.title, required this.count});
+
+  final String title;
+  final String count;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            title,
+            style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w600, color: palette.text),
+          ),
+        ),
+        const SizedBox(width: Space.sm),
+        Text(
+          count,
+          style: TextStyle(fontSize: Font.small, color: palette.faint),
+        ),
+      ],
     );
   }
 }

@@ -785,23 +785,8 @@ class FakeBackend implements Backend {
   Future<LinkedChange> linkMention(String page, String rev, int start, String target) async {
     _maybeFail();
     linkedMentions.add((page, rev, start, target));
-    final pages = mentioning[target] ?? [];
-    final at = pages.indexWhere((each) => each.path == page);
-    if (at >= 0) {
-      final old = pages[at];
-      final left = old.mentions.where((mention) => mention.start != start).toList();
-      if (left.isEmpty) {
-        pages.removeAt(at);
-      } else {
-        pages[at] = MentioningPage(
-          path: old.path,
-          title: old.title,
-          rev: '$rev+',
-          mentions: left,
-          more: old.more,
-        );
-      }
-    }
+    // A page that links here is no longer listed as mentioning it.
+    mentioning[target]?.removeWhere((each) => each.path == page);
     return LinkedChange(path: page, before: rev, after: '$rev+');
   }
 

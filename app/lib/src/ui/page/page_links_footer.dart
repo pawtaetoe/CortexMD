@@ -1,6 +1,7 @@
 // The foot of a page (docs/03 §4): Linked from, the pages linking here with the line that
-// links, then Pages that mention it, the pages naming this one without a link, each sentence
-// with the name picked out, Link it on each and Link all over them. Read when it first shows.
+// links, then Pages that mention it, folded at first: the pages naming this one without a link,
+// each sentence with the name picked out, Link it on each and Link all over them. Read when it
+// first shows.
 // A part with no pages doesn't show, and a page with neither shows nothing.
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../rust/api/page_links.dart';
 import '../../state/page_links.dart';
 import '../kit/buttons.dart';
 import '../confirm.dart';
+import '../kit/motion.dart';
 import '../kit/tokens.dart';
 import 'page_foot_parts.dart';
 
@@ -68,42 +70,60 @@ class _PageLinksFooterState extends State<PageLinksFooter> {
                     ],
                     if (view.linking.isNotEmpty && view.mentioning.isNotEmpty)
                       const SizedBox(height: Space.xl),
-                    if (view.mentioning.isNotEmpty) ...[
-                      FootHeading(
-                        title: 'Pages that mention it',
-                        count: view.mentioning.length,
-                        more: view.next != null,
-                        action: widget.editable
-                            ? LabelButton(
-                                'Link all',
-                                busy: view.busy.isNotEmpty,
-                                onPressed: view.busy.isEmpty
-                                    ? () => widget.links.linkAll(_ask)
-                                    : null,
-                              )
-                            : null,
+                    if (view.mentioning.isNotEmpty)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: widget.links.mentionsOpen,
+                        builder: (context, open, _) => _mentions(view, open: open),
                       ),
-                      for (final page in view.mentioning)
-                        _MentionCard(
-                          key: ValueKey(page.path),
-                          page: page,
-                          busy: view.busy.contains(page.path),
-                          editable: widget.editable,
-                          onOpen: widget.onOpenPage,
-                          onLink: (mention) => widget.links.linkOne(page, mention),
-                        ),
-                      if (view.next != null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: LabelButton('Show more pages', onPressed: widget.links.showMore),
-                        ),
-                    ],
                   ],
                 ),
         );
       },
     );
   }
+
+  // Link all shows only with the list, so nobody changes pages they haven't seen named.
+  Widget _mentions(PageLinksView view, {required bool open}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      FootFoldHeading(
+        title: 'Pages that mention it',
+        count: view.mentioning.length,
+        more: view.next != null,
+        open: open,
+        onToggle: () => widget.links.mentionsOpen.value = !open,
+        action: open && widget.editable
+            ? LabelButton(
+                'Link all',
+                busy: view.busy.isNotEmpty,
+                onPressed: view.busy.isEmpty ? () => widget.links.linkAll(_ask) : null,
+              )
+            : null,
+      ),
+      Reveal(
+        open: open,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final page in view.mentioning)
+              _MentionCard(
+                key: ValueKey(page.path),
+                page: page,
+                busy: view.busy.contains(page.path),
+                editable: widget.editable,
+                onOpen: widget.onOpenPage,
+                onLink: (mention) => widget.links.linkOne(page, mention),
+              ),
+            if (view.next != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: LabelButton('Show more pages', onPressed: widget.links.showMore),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 class _LinkingRow extends StatelessWidget {

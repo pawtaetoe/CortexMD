@@ -66,7 +66,7 @@ const _budgets = {
   'Folder open, list': 100.0,
   'Share dialog open': 50.0,
   // A page opened, then its foot's lists read from the index, as a page switch reads a page.
-  'Mentioned in shown, every page naming it': 100.0,
+  'Mentioned in read, every page naming it': 100.0,
   'Page with 2 embeds open': 100.0,
   // Full text through app-core's index, results drawn; the typing pause left out.
   'Sidebar search, results shown': 50.0,
@@ -313,12 +313,13 @@ void main() {
       await rest();
     }
 
-    // Mentioned in and embeds: each page opened from another, until its foot or embeds show.
-    bool footListed(String path) => tester
+    // Mentioned in and embeds: each page opened from another, until its foot is read (a name on
+    // every page gets no list) or its embeds show.
+    bool footRead(String path) => tester
         .widgetList<PageLinksFooter>(find.byType(PageLinksFooter))
-        .any((foot) => foot.links.path == path && foot.links.view.value.mentioning.isNotEmpty);
+        .any((foot) => foot.links.path == path && !foot.links.view.value.loading);
     for (final (label, path, shown) in [
-      ('Mentioned in shown, every page naming it', 'Words.md', () => footListed('Words.md')),
+      ('Mentioned in read, every page naming it', 'Words.md', () => footRead('Words.md')),
       (
         'Page with 2 embeds open',
         'Embeds.md',

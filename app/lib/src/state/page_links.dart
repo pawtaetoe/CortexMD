@@ -71,6 +71,9 @@ class PageLinks {
   final ValueListenable<String> title;
   final Notices? notices;
   final view = ValueNotifier(const PageLinksView());
+  // Whether Mentioned in is unfolded, until the page closes; kept here as the foot is rebuilt
+  // each time it scrolls into view.
+  final mentionsOpen = ValueNotifier(false);
   StreamSubscription<List<String>>? _changes;
   Timer? _soon;
   var _reads = 0;
@@ -79,6 +82,7 @@ class PageLinks {
     _changes?.cancel();
     _soon?.cancel();
     view.dispose();
+    mentionsOpen.dispose();
   }
 
   // Reads both lists afresh; the newest read wins.

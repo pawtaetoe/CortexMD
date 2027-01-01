@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use cortex_sync_client::install_tls;
+use cortex_sync_client::blocking_client_builder;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::ACCEPT;
 use serde_json::Value;
@@ -22,8 +22,7 @@ pub struct HttpApi {
 
 impl HttpApi {
     pub fn new(token: &str) -> Result<Self, NetworkError> {
-        install_tls();
-        let client = Client::builder()
+        let client = blocking_client_builder()
             .timeout(TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(USER_AGENT)

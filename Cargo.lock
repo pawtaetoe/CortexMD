@@ -1029,6 +1029,7 @@ dependencies = [
  "serde",
  "url",
  "vault-core",
+ "webpki-root-certs",
 ]
 
 [[package]]

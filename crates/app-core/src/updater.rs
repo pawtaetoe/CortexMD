@@ -219,8 +219,7 @@ impl Default for Updater {
 
 impl Updater {
     pub(crate) fn with(config: UpdateConfig) -> Self {
-        cortex_sync_client::install_tls();
-        let http = reqwest::Client::builder()
+        let http = cortex_sync_client::client_builder()
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)

@@ -1,8 +1,9 @@
 // `SyncTransport` over the server's `/api/v1/vaults/{vault_id}/sync` routes (docs/02 §4).
 // Its own crate, so `vault-core` and the server never build an HTTP client.
 
+mod tls;
+
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Once;
 use std::time::Duration;
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -13,6 +14,8 @@ use vault_core::{
     BASE_HASH_HEADER, Base, CONTENT_SHA256_HEADER, ErrorCode, Manifest, MoveRequest, PushReply,
     Pushed, RemoteError, RemoteFile, RevHash, SEQ_HEADER, SyncTransport, VaultPath,
 };
+
+pub use tls::{blocking_client_builder, client_builder};
 
 // Long enough for a 110 MB upload on a slow link.
 const TIMEOUT: Duration = Duration::from_secs(600);
@@ -52,8 +55,7 @@ impl HttpTransport {
             })?
             .pop_if_empty()
             .extend(["api", "v1", "vaults", vault_id, "sync", ""]);
-        install_tls();
-        let client = Client::builder()
+        let client = blocking_client_builder()
             .timeout(TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .build()
@@ -250,19 +252,6 @@ fn private_v6(ip: Ipv6Addr) -> bool {
         Some(v4) => private_v4(v4),
         None => ip.is_loopback() || ip.segments()[0] & 0xfe00 == 0xfc00,
     }
-}
-
-static CRYPTO: Once = Once::new();
-
-// Installs ring as rustls's process-wide provider, which reqwest takes; call before
-// building any client. ring is the only one built in, as aws-lc-rs needs a C toolchain on
-// Windows; rustls marks it deprecated for lacking post-quantum key exchange, which a
-// personal server can do without for now.
-pub fn install_tls() {
-    #[allow(deprecated)]
-    CRYPTO.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use cortex_sync_client::install_tls;
+use cortex_sync_client::client_builder;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,8 +44,7 @@ pub struct ServerApi {
 
 impl ServerApi {
     pub fn new() -> Self {
-        install_tls();
-        let http = reqwest::Client::builder()
+        let http = client_builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .expect("the HTTP client's TLS setup is built in");

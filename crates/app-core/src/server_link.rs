@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cortex_sync_client::{HttpTransport, install_tls, is_private_tunnel};
+use cortex_sync_client::{HttpTransport, client_builder, is_private_tunnel};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -248,13 +248,12 @@ pub struct ServerClient {
 
 impl ServerClient {
     pub fn new() -> Self {
-        install_tls();
         let built = "the HTTP client's TLS setup is built in";
-        let http = reqwest::Client::builder()
+        let http = client_builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .expect(built);
-        let stream = reqwest::Client::builder()
+        let stream = client_builder()
             .connect_timeout(REQUEST_TIMEOUT)
             .build()
             .expect(built);

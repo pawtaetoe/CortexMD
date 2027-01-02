@@ -132,12 +132,7 @@ class _MonthGridState extends State<MonthGrid> {
           ],
         ),
         Expanded(
-          child: Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: palette.border),
-              borderRadius: BorderRadius.circular(Space.radius),
-            ),
-            clipBehavior: Clip.antiAlias,
+          child: ClipRect(
             child: LayoutBuilder(
               builder: (context, room) {
                 final weeks = _weekRows(context, days, anchor, room.maxWidth / 7);
@@ -178,8 +173,6 @@ class _MonthGridState extends State<MonthGrid> {
                       calendar: _calendar,
                       onNewEvent: widget.onNewEvent,
                       onOpen: widget.onOpen,
-                      lastColumn: weekday(day) == (_calendar.weekStart + 6) % 7,
-                      lastRow: week == MonthGrid._weekCount - 1,
                       showTimes: showTimes,
                       adds: adds,
                     ),
@@ -202,8 +195,6 @@ class MonthDay extends StatelessWidget {
     required this.calendar,
     required this.onNewEvent,
     required this.onOpen,
-    required this.lastColumn,
-    required this.lastRow,
     required this.showTimes,
     required this.adds,
   });
@@ -215,8 +206,6 @@ class MonthDay extends StatelessWidget {
   final CalendarState calendar;
   final ValueChanged<String> onNewEvent;
   final EventTap onOpen;
-  final bool lastColumn;
-  final bool lastRow;
   // Whether the day is wide enough for its events' times, and for the + beside its number.
   final bool showTimes;
   final bool adds;
@@ -236,7 +225,7 @@ class MonthDay extends StatelessWidget {
   static double chipRoom(TextScaler scaler) => EventChip.heightOf(scaler) + Space.xxs;
   static double moreRoom(TextScaler scaler) => scaler.scale(_moreSize) * _moreLine + Space.xxs;
 
-  // The day's padding at both sides, with its hairline.
+  // The day's padding at both sides, with the line over its week.
   static const around = 2 * Space.xs + 1;
 
   static const _moreSize = Font.small;
@@ -248,11 +237,7 @@ class MonthDay extends StatelessWidget {
     final count = events.length;
     return Container(
       decoration: BoxDecoration(
-        color: inMonth ? null : palette.sidebar,
-        border: Border(
-          right: lastColumn ? BorderSide.none : BorderSide(color: palette.border),
-          bottom: lastRow ? BorderSide.none : BorderSide(color: palette.border),
-        ),
+        border: Border(top: BorderSide(color: palette.border)),
       ),
       child: DayCell(
         day: day,

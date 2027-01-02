@@ -126,9 +126,11 @@ class _Column extends StatelessWidget {
         margin: const EdgeInsets.only(right: Space.md),
         padding: const EdgeInsets.all(Space.sm),
         decoration: BoxDecoration(
-          color: candidates.isEmpty ? palette.sidebar : palette.hover,
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: candidates.isEmpty ? palette.border : palette.focus),
+          color: palette.codeFill,
+          borderRadius: BorderRadius.circular(Space.radiusLg),
+          border: Border.all(
+            color: candidates.isEmpty ? palette.focus.withAlpha(0) : palette.focus,
+          ),
         ),
         child: Semantics(
           container: true,
@@ -240,10 +242,9 @@ class _Card extends StatelessWidget {
       width: _columnWidth - 2 * Space.sm,
       padding: EdgeInsets.fromLTRB(inset, math.max(Space.xxs, inset - level), Space.xxs, inset),
       decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: lifted ? palette.focus : palette.border),
-        boxShadow: lifted ? Elevation.raised(palette) : null,
+        color: palette.lifted,
+        borderRadius: BorderRadius.circular(Space.radiusCard),
+        boxShadow: lifted ? Elevation.raised(palette) : Elevation.lift(palette),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

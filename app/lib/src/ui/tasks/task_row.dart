@@ -151,9 +151,9 @@ class _TaskBody extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.fromLTRB(Space.xxs, Space.xs, Space.xs, Space.xs),
         decoration: BoxDecoration(
-          color: palette.raised,
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
+          color: palette.lifted,
+          borderRadius: BorderRadius.circular(Space.radiusCard),
+          boxShadow: Elevation.lift(palette),
         ),
         child: row,
       ),

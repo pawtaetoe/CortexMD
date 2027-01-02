@@ -1068,6 +1068,7 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel(RegExp('^Date of Native app')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Clear'));
     await tester.tap(find.text('Clear'));
     await tester.pumpAndSettle();
     expect(backend.properties['Projects/Native app.md']!.containsKey('date'), isFalse);

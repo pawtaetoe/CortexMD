@@ -22,7 +22,6 @@ import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/share_sheet.dart';
 import 'package:cortexmd/src/ui/shell.dart';
-import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/spaces/space_dialogs.dart';
 import 'package:cortexmd/src/ui/tasks/new_task_dialog.dart';
 import 'package:flutter/gestures.dart';
@@ -264,15 +263,18 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('in the sidebar’s search and an incoming share’s', (tester) async {
+    testWidgets('in the search panel and an incoming share’s', (tester) async {
       final semantics = tester.ensureSemantics();
       await pumpShell(tester);
+      shellWorkspace(tester).palette.show();
+      await tester.pumpAndSettle();
       await _expectHeard(
         tester,
-        find.descendant(of: find.byType(Sidebar), matching: find.byType(TextField)),
-        'Search pages',
+        find.descendant(of: find.byType(CommandPalette), matching: find.byType(TextField)),
+        'Search pages and commands',
         'plan',
       );
+      shellWorkspace(tester).palette.hide();
       await tester.pumpAndSettle();
 
       unawaited(

@@ -143,7 +143,7 @@ class PageChip extends StatelessWidget {
       ],
     );
     final shape = BoxDecoration(
-      color: palette.codeFill,
+      color: palette.chip,
       borderRadius: BorderRadius.circular(Space.radius),
     );
     if (path == null) {
@@ -160,7 +160,7 @@ class PageChip extends StatelessWidget {
     return Pressable(
       onPressed: () => onOpen(path, title),
       label: 'Open $title',
-      fill: palette.codeFill,
+      fill: palette.chip,
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       child: ExcludeSemantics(child: chip),
     );

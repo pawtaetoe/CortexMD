@@ -196,7 +196,8 @@ void main() {
       final grid = tester.getRect(find.byType(MonthGrid));
       final cell = tester.getRect(_day(day));
       expect(cell.top, greaterThanOrEqualTo(grid.top), reason: day);
-      expect(cell.bottom, lessThanOrEqualTo(grid.bottom), reason: day);
+      // Rounding aside.
+      expect(cell.bottom, lessThanOrEqualTo(grid.bottom + 0.01), reason: day);
     }
     expect(tester.getRect(name), nameAt);
   });

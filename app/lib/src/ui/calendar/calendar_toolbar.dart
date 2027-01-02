@@ -29,7 +29,7 @@ class CalendarToolbar extends StatelessWidget {
 
   // The width the title, stepper, views and the new button fit side by side in, at the normal
   // text size.
-  static const _inlineWidth = 780.0;
+  static const _inlineWidth = 860.0;
 
   String _title(BuildContext context) {
     final day = calendar.day.value;

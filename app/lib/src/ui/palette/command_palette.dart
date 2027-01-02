@@ -12,7 +12,6 @@ import '../keys.dart';
 import '../kit/app_icon_button.dart';
 import '../kit/app_icons.dart';
 import '../kit/chosen_row.dart';
-import '../kit/field_border.dart';
 import '../layout.dart';
 import '../kit/key_cap.dart';
 import '../kit/match_text.dart';
@@ -21,7 +20,8 @@ import '../kit/selector.dart';
 import '../title_morph.dart';
 import '../kit/tokens.dart';
 
-const _panelWidth = 576.0;
+const _panelWidth = 620.0;
+const _fieldName = 'Search pages and commands';
 const _resultExtent = 52.0;
 const _headingExtent = 28.0;
 // A line's height as a share of its text size.
@@ -189,23 +189,27 @@ class _CommandPaletteState extends State<CommandPalette> {
   Widget _field(Palette colours, {Widget? leading}) => Focus(
     onKeyEvent: _key,
     skipTraversal: true,
-    // Room for the ring inside the panel, which clips.
+    // No ring: the caret is always here while the panel is open.
     child: Padding(
-      padding: const EdgeInsets.all(Space.xs),
-      child: TextField(
-        controller: _query,
-        focusNode: _focus,
-        onChanged: _palette.search,
-        textInputAction: TextInputAction.search,
-        style: TextStyle(fontSize: Font.body, color: colours.text),
-        decoration: InputDecoration(
-          hintText: 'Search pages and commands',
-          hintStyle: TextStyle(color: colours.faint),
-          border: quietBorder(colours),
-          prefixIcon: leading,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: Space.lg - Space.xs,
-            vertical: 14 - Space.xs,
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
+      // The hint is no name for a screen reader once words are typed, so the field has its own.
+      child: Semantics(
+        label: _fieldName,
+        child: TextField(
+          controller: _query,
+          focusNode: _focus,
+          onChanged: _palette.search,
+          textInputAction: TextInputAction.search,
+          style: TextStyle(fontSize: Font.body, color: colours.text),
+          decoration: InputDecoration(
+            hintText: _fieldName,
+            hintStyle: TextStyle(color: colours.faint),
+            border: InputBorder.none,
+            prefixIcon: leading ?? Icon(AppIcons.search, size: 20, color: colours.muted),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: Space.lg - Space.xs,
+              vertical: 14 - Space.xs,
+            ),
           ),
         ),
       ),
@@ -499,7 +503,7 @@ class _Heading extends StatelessWidget {
         style: TextStyle(
           fontSize: Font.small,
           fontWeight: FontWeight.w500,
-          color: Palette.of(context).muted,
+          color: Palette.of(context).faint,
         ),
       ),
     ),
@@ -590,7 +594,7 @@ class ResultRow extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: Space.snug),
                 child: Row(
                   children: [
-                    Icon(icon, size: 16, color: colours.muted),
+                    Icon(icon, size: 18, color: colours.muted),
                     const SizedBox(width: Space.md),
                     Expanded(
                       child: Column(

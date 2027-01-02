@@ -70,12 +70,7 @@ class WeekColumns extends StatelessWidget {
           ),
       ],
     );
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: palette.border),
-        borderRadius: BorderRadius.circular(Space.radius),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return ClipRect(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

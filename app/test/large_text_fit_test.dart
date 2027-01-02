@@ -1,8 +1,11 @@
 // Words and choices that outgrow a low or narrow screen at larger text sizes scroll or wrap
 // rather than being cut.
+import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
 import 'package:cortexmd/src/state/sidebar_state.dart';
+import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -47,6 +50,32 @@ void main() {
     await tester.tap(find.text('Dark').hitTestable());
     expect(chosen, ['Dark']);
   }, variant: android);
+
+  // The test font is wider than Figtree, so the strips stack sooner here than in the app.
+  for (final (width, scale, beside) in [
+    (320.0, 1.0, false),
+    (600.0, 1.0, true),
+    (390.0, 2.0, false),
+  ]) {
+    testWidgets('the strips reach both margins at $width wide, text x$scale', (tester) async {
+      _scale(tester, scale);
+      await pumpShell(tester, size: Size(width, 800));
+      final workspace = shellWorkspace(tester)..openTasks();
+      await tester.pumpAndSettle();
+      final layout = tester.getRect(find.byType(ChoiceStrip<TasksLayout>));
+      final status = tester.getRect(find.byType(ChoiceStrip<TaskStatusChoice>));
+      expect(layout.left, Space.lg);
+      expect(status.right, moreOrLessEquals(width - Space.lg));
+      expect(layout.top == status.top, beside);
+
+      workspace.openCalendar();
+      await tester.pumpAndSettle();
+      final modes = tester.getRect(find.byType(ChoiceStrip<CalendarMode>));
+      expect(modes.left, Space.lg);
+      expect(modes.right, moreOrLessEquals(width - Space.lg, epsilon: 0.1));
+      expect(tester.takeException(), isNull);
+    }, variant: android);
+  }
 
   testWidgets('tasks that can’t be read say so with Try again in reach, sideways', (tester) async {
     await pumpShell(tester, backend: _NoTasks(), size: const Size(740, 360));

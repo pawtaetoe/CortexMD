@@ -1,5 +1,7 @@
 // A row of choices, one chosen (Appearance's theme and font, the Bin's side, the page menu's
 // width and text size): the chosen one a sheet of paper on the strip, which slides to the next.
+import 'dart:math';
+
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
@@ -43,6 +45,38 @@ class ChoiceStrip<T> extends StatefulWidget {
   // strip's own padding.
   static double compactWidth(Iterable<double> names) =>
       names.fold(2 * _pad, (sum, name) => sum + name + 2 * _compactSide);
+
+  double get _side => compact ? _compactSide : Space.md;
+
+  // How wide each choice is with its name on one line, as bold as when chosen.
+  Map<T, double> _cellWidths(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.merge(_nameStyle(context, chosen: true));
+    final widths = <T, double>{};
+    for (final value in values) {
+      final name = TextPainter(
+        text: TextSpan(text: nameOf(value), style: style),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+        maxLines: 1,
+      )..layout();
+      widths[value] = name.width.ceilToDouble() + 2 * _side;
+      name.dispose();
+    }
+    return widths;
+  }
+
+  // The least width that keeps the names on one line.
+  double leastWidth(BuildContext context) =>
+      _cellWidths(context).values.fold(2 * _pad, (sum, width) => sum + width);
+
+  static TextStyle _nameStyle(BuildContext context, {required bool chosen}) {
+    final palette = Palette.of(context);
+    return TextStyle(
+      fontSize: Font.uiFor(context),
+      fontWeight: chosen ? FontWeight.w600 : FontWeight.w400,
+      color: chosen ? palette.text : palette.muted,
+    );
+  }
 
   @override
   State<ChoiceStrip<T>> createState() => _ChoiceStripState<T>();
@@ -90,32 +124,12 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
 
   // How wide each choice is to fill `room`; null where the names need more than one line.
   Map<T, double>? _filling(BuildContext context, double room) {
-    final style = DefaultTextStyle.of(context).style.merge(_nameStyle(context, chosen: true));
-    final widths = <T, double>{};
-    for (final value in widget.values) {
-      final name = TextPainter(
-        text: TextSpan(text: widget.nameOf(value), style: style),
-        textScaler: MediaQuery.textScalerOf(context),
-        textDirection: Directionality.of(context),
-        maxLines: 1,
-      )..layout();
-      widths[value] = name.width.ceilToDouble() + 2 * _side;
-      name.dispose();
-    }
+    final widths = widget._cellWidths(context);
     final used = widths.values.fold(2 * ChoiceStrip._pad, (sum, width) => sum + width);
-    final spare = ((room - used) / widths.length).floorToDouble();
-    return spare < 0 ? null : widths.map((value, width) => MapEntry(value, width + spare));
-  }
-
-  double get _side => widget.compact ? ChoiceStrip._compactSide : Space.md;
-
-  TextStyle _nameStyle(BuildContext context, {required bool chosen}) {
-    final palette = Palette.of(context);
-    return TextStyle(
-      fontSize: Font.uiFor(context),
-      fontWeight: chosen ? FontWeight.w600 : FontWeight.w400,
-      color: chosen ? palette.text : palette.muted,
-    );
+    if (room < used) return null;
+    // A hair less than all of it, so rounding never pushes the last choice to a second line.
+    final spare = max(0.0, (room - used) / widths.length - 0.01);
+    return widths.map((value, width) => MapEntry(value, width + spare));
   }
 
   @override
@@ -156,7 +170,7 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
                       label: spokenOf?.call(value),
                       hoverFill: value == widget.chosen ? Palette.clear : null,
                       padding: EdgeInsets.symmetric(
-                        horizontal: widths == null ? _side : 0,
+                        horizontal: widths == null ? widget._side : 0,
                         vertical: widget.compact ? 3 : 5,
                       ),
                       child: ExcludeSemantics(
@@ -166,7 +180,7 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
                           child: Text(
                             widget.nameOf(value),
                             textAlign: widths == null ? null : TextAlign.center,
-                            style: _nameStyle(context, chosen: value == widget.chosen),
+                            style: ChoiceStrip._nameStyle(context, chosen: value == widget.chosen),
                           ),
                         ),
                       ),

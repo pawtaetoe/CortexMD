@@ -99,6 +99,7 @@ class CalendarToolbar extends StatelessWidget {
             onChosen: calendar.setMode,
             // Larger text makes the strip wider than a phone, so stacked it scrolls.
             scrolls: stacked,
+            fills: phone,
           );
           final newEvent = onNew == null
               ? null

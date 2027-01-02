@@ -171,7 +171,6 @@ class _Filters extends StatelessWidget {
     return ListenableBuilder(
       // The page and tag menus offer what the last read found; a tick changes neither.
       listenable: Listenable.merge([tasks.layout, tasks.filter, tasks.shown]),
-      // Wraps to more lines on a phone.
       builder: (context, _) {
         final chosen = tasks.filter.value;
         final shown = tasks.shown.value;
@@ -179,82 +178,129 @@ class _Filters extends StatelessWidget {
         final tags = shown is TasksLoaded ? shown.tags : const <String>[];
         final page = chosen.page;
         final tag = chosen.tag;
-        return Wrap(
+        final phone = isPhone(context);
+        final strips = [
+          ChoiceStrip<TasksLayout>(
+            label: 'Show as',
+            values: TasksLayout.values,
+            nameOf: (each) => each == TasksLayout.list ? 'List' : 'Board',
+            chosen: tasks.layout.value,
+            onChosen: tasks.showLayout,
+            fills: phone,
+          ),
+          ChoiceStrip<TaskStatusChoice>(
+            label: 'Which tasks',
+            values: TaskStatusChoice.values,
+            nameOf: (each) => switch (each) {
+              TaskStatusChoice.open => 'To do',
+              TaskStatusChoice.done => 'Done',
+              TaskStatusChoice.all => 'All',
+            },
+            chosen: chosen.status,
+            onChosen: (status) => tasks.narrow(chosen.copyWith(status: status)),
+            fills: phone,
+          ),
+        ];
+        final menus = [
+          _MenuButton(
+            icon: AppIcons.dueDate,
+            words: _dueName(chosen.due),
+            label: 'Due: ${_dueName(chosen.due)}',
+            entries: () => [
+              for (final due in DueChoice.values)
+                MenuEntry(
+                  _dueName(due),
+                  () => tasks.narrow(chosen.copyWith(due: due)),
+                  checked: due == chosen.due,
+                ),
+            ],
+          ),
+          _MenuButton(
+            icon: AppIcons.page,
+            words: page == null ? 'Any page' : pages[page] ?? page,
+            label: page == null ? 'Filter by page' : 'Page: ${pages[page] ?? page}',
+            entries: () => [
+              MenuEntry(
+                'Any page',
+                () => tasks.narrow(chosen.copyWith(page: () => null)),
+                checked: page == null,
+              ),
+              for (final MapEntry(key: path, value: title) in pages.entries)
+                MenuEntry(
+                  title,
+                  () => tasks.narrow(chosen.copyWith(page: () => path)),
+                  checked: path == page,
+                ),
+            ],
+          ),
+          if (tags.isNotEmpty || tag != null)
+            _MenuButton(
+              icon: AppIcons.tag,
+              words: tag == null ? 'Any tag' : '#$tag',
+              label: tag == null ? 'Filter by tag' : 'Tag: $tag',
+              entries: () => [
+                MenuEntry(
+                  'Any tag',
+                  () => tasks.narrow(chosen.copyWith(tag: () => null)),
+                  checked: tag == null,
+                ),
+                for (final each in tags)
+                  MenuEntry(
+                    '#$each',
+                    () => tasks.narrow(chosen.copyWith(tag: () => each)),
+                    checked: each == tag,
+                  ),
+              ],
+            ),
+        ];
+        Widget wrapped(List<Widget> children) => Wrap(
           spacing: Space.md,
           runSpacing: Space.sm,
           crossAxisAlignment: WrapCrossAlignment.center,
+          children: children,
+        );
+        if (!phone) return wrapped([...strips, ...menus]);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ChoiceStrip<TasksLayout>(
-              label: 'Show as',
-              values: TasksLayout.values,
-              nameOf: (each) => each == TasksLayout.list ? 'List' : 'Board',
-              chosen: tasks.layout.value,
-              onChosen: tasks.showLayout,
-            ),
-            ChoiceStrip<TaskStatusChoice>(
-              label: 'Which tasks',
-              values: TaskStatusChoice.values,
-              nameOf: (each) => switch (each) {
-                TaskStatusChoice.open => 'To do',
-                TaskStatusChoice.done => 'Done',
-                TaskStatusChoice.all => 'All',
-              },
-              chosen: chosen.status,
-              onChosen: (status) => tasks.narrow(chosen.copyWith(status: status)),
-            ),
-            _MenuButton(
-              icon: AppIcons.dueDate,
-              words: _dueName(chosen.due),
-              label: 'Due: ${_dueName(chosen.due)}',
-              entries: () => [
-                for (final due in DueChoice.values)
-                  MenuEntry(
-                    _dueName(due),
-                    () => tasks.narrow(chosen.copyWith(due: due)),
-                    checked: due == chosen.due,
-                  ),
-              ],
-            ),
-            _MenuButton(
-              icon: AppIcons.page,
-              words: page == null ? 'Any page' : pages[page] ?? page,
-              label: page == null ? 'Filter by page' : 'Page: ${pages[page] ?? page}',
-              entries: () => [
-                MenuEntry(
-                  'Any page',
-                  () => tasks.narrow(chosen.copyWith(page: () => null)),
-                  checked: page == null,
-                ),
-                for (final MapEntry(key: path, value: title) in pages.entries)
-                  MenuEntry(
-                    title,
-                    () => tasks.narrow(chosen.copyWith(page: () => path)),
-                    checked: path == page,
-                  ),
-              ],
-            ),
-            if (tags.isNotEmpty || tag != null)
-              _MenuButton(
-                icon: AppIcons.tag,
-                words: tag == null ? 'Any tag' : '#$tag',
-                label: tag == null ? 'Filter by tag' : 'Tag: $tag',
-                entries: () => [
-                  MenuEntry(
-                    'Any tag',
-                    () => tasks.narrow(chosen.copyWith(tag: () => null)),
-                    checked: tag == null,
-                  ),
-                  for (final each in tags)
-                    MenuEntry(
-                      '#$each',
-                      () => tasks.narrow(chosen.copyWith(tag: () => each)),
-                      checked: each == tag,
-                    ),
-                ],
-              ),
+            _SharedRow(strips: strips),
+            const SizedBox(height: Space.sm),
+            wrapped(menus),
           ],
         );
       },
     );
   }
+}
+
+// Strips side by side across the whole width, each choice given the same extra room; one under
+// the other where their names don't fit on one line.
+class _SharedRow extends StatelessWidget {
+  const _SharedRow({required this.strips});
+
+  final List<ChoiceStrip<Object>> strips;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final least = [for (final strip in strips) strip.leastWidth(context)];
+      final gaps = Space.md * (strips.length - 1);
+      final spare = box.maxWidth - least.fold(gaps, (sum, width) => sum + width);
+      if (spare < 0) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: Space.sm,
+          children: strips,
+        );
+      }
+      final choices = strips.fold(0, (sum, strip) => sum + strip.values.length);
+      return Row(
+        spacing: Space.md,
+        children: [
+          for (final (index, strip) in strips.indexed)
+            SizedBox(width: least[index] + spare * strip.values.length / choices, child: strip),
+        ],
+      );
+    },
+  );
 }

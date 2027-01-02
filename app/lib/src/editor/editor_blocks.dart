@@ -85,6 +85,8 @@ extension EditorBlocks on EditorController {
     final empty = last.kind == LineKind.paragraph && last.path.isEmpty && last.text.isEmpty;
     if (empty && listed.isEmpty) {
       moveCaret(DocPosition(last.id, 0));
+      // Android's Back puts the keyboard away but leaves the focus, which then asks for none.
+      _handles[last.id]?.editableKey.currentState?.requestKeyboard();
       return;
     }
     final json = listed.isEmpty ? null : jsonToSave;

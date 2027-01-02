@@ -13,11 +13,7 @@ void main() {
           .toList(),
     );
 
-    expect(await licensed('Open Font License'), [
-      'Atkinson Hyperlegible Next',
-      'Atkinson Hyperlegible Mono',
-      'Inter',
-    ]);
+    expect(await licensed('Open Font License'), ['Figtree', 'Atkinson Hyperlegible Mono', 'Inter']);
     expect(await licensed('Permission is hereby granted'), contains(AppIcons.family));
   });
 }

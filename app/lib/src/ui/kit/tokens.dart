@@ -1,4 +1,5 @@
-// The app's look, as docs/design.md sets it: ink is people, blueprint is agents.
+// The app's look, as docs/design.md sets it: a sheet of paper on a tinted desk; ink is
+// people, blueprint is agents.
 import 'package:flutter/widgets.dart';
 
 import '../layout.dart';
@@ -18,6 +19,8 @@ class Palette {
     required this.raised,
     required this.hover,
     required this.selected,
+    required this.lifted,
+    required this.chip,
     required this.border,
     required this.fieldLine,
     required this.text,
@@ -50,11 +53,17 @@ class Palette {
   // A warning, always with an icon and words.
   Color get warn => attention;
 
+  // The sheet.
   final Color page;
+  // The desk: the sidebar, the tabs and a phone's bottom bar.
   final Color sidebar;
   final Color raised;
   final Color hover;
   final Color selected;
+  // The current row on the desk and the chosen part of a strip, with `Elevation.lift`.
+  final Color lifted;
+  // Tags, strips of choices and quiet buttons.
+  final Color chip;
   final Color border;
   // A text field's outline, 3:1 or more so a field shows beside its fill.
   final Color fieldLine;
@@ -82,23 +91,25 @@ class Palette {
 
   static const light = Palette(
     page: Color(0xFFFFFFFF),
-    sidebar: Color(0xFFF3F4F4),
+    sidebar: Color(0xFFE8EEEA),
     raised: Color(0xFFFFFFFF),
-    hover: Color(0xFFE9EBEC),
-    selected: Color(0xFFE0E3E5),
-    border: Color(0xFFDFE2E4),
-    fieldLine: Color(0xFF767D84),
-    text: Color(0xFF15181A),
-    muted: Color(0xFF4E555B),
-    faint: Color(0xFF5C646A),
-    accent: Color(0xFF15181A),
-    accentText: Color(0xFF15181A),
-    focus: Color(0xFF15181A),
-    link: Color(0xFF15181A),
-    linkLine: Color(0xFF15181A),
-    codeFill: Color(0xFFF3F4F4),
-    quoteRail: Color(0xFFDFE2E4),
-    backdrop: Color(0x4D15181A),
+    hover: Color(0xFFF0F4F1),
+    selected: Color(0xFFDFE7E2),
+    lifted: Color(0xFFFFFFFF),
+    chip: Color(0xFFE8EEEA),
+    border: Color(0xFFE1E8E3),
+    fieldLine: Color(0xFF6E7B73),
+    text: Color(0xFF18211C),
+    muted: Color(0xFF4C5851),
+    faint: Color(0xFF5B6760),
+    accent: Color(0xFF18211C),
+    accentText: Color(0xFF18211C),
+    focus: Color(0xFF18211C),
+    link: Color(0xFF18211C),
+    linkLine: Color(0xFF18211C),
+    codeFill: Color(0xFFF2F6F3),
+    quoteRail: Color(0xFFCBD6CF),
+    backdrop: Color(0x4018211C),
     error: Color(0xFFB3261E),
     ok: Color(0xFF1C7046),
     attention: Color(0xFF8A5200),
@@ -107,23 +118,25 @@ class Palette {
   );
 
   static const dark = Palette(
-    page: Color(0xFF17191B),
-    sidebar: Color(0xFF101213),
-    raised: Color(0xFF1F2225),
-    hover: Color(0xFF202326),
-    selected: Color(0xFF2B2F33),
-    border: Color(0xFF2D3134),
-    fieldLine: Color(0xFF737B82),
-    text: Color(0xFFECEEF0),
-    muted: Color(0xFFB6BCC1),
-    faint: Color(0xFF939BA2),
-    accent: Color(0xFFECEEF0),
-    accentText: Color(0xFFECEEF0),
-    focus: Color(0xFFECEEF0),
-    link: Color(0xFFECEEF0),
-    linkLine: Color(0xFFECEEF0),
-    codeFill: Color(0xFF1F2225),
-    quoteRail: Color(0xFF2D3134),
+    page: Color(0xFF1A1F1C),
+    sidebar: Color(0xFF0F1311),
+    raised: Color(0xFF232926),
+    hover: Color(0xFF2A312D),
+    selected: Color(0xFF323A35),
+    lifted: Color(0xFF323A35),
+    chip: Color(0xFF2A312D),
+    border: Color(0xFF323A35),
+    fieldLine: Color(0xFF7B8780),
+    text: Color(0xFFE8EEEA),
+    muted: Color(0xFFAFBAB3),
+    faint: Color(0xFF98A49D),
+    accent: Color(0xFFE8EEEA),
+    accentText: Color(0xFFE8EEEA),
+    focus: Color(0xFFE8EEEA),
+    link: Color(0xFFE8EEEA),
+    linkLine: Color(0xFFE8EEEA),
+    codeFill: Color(0xFF202622),
+    quoteRail: Color(0xFF424C46),
     backdrop: Color(0x80000000),
     error: Color(0xFFFF9086),
     ok: Color(0xFF74D3A0),
@@ -173,8 +186,8 @@ abstract final class CalendarColours {
   static const _light = {
     'red': Color(0xFFDC2626),
     'orange': Color(0xFFEA580C),
-    'amber': Color(0xFFD27306),
-    'green': Color(0xFF16A24A),
+    'amber': Color(0xFFC56B05),
+    'green': Color(0xFF14984A),
     'teal': Color(0xFF007A41),
     'blue': Color(0xFF1D4ED8),
     'violet': Color(0xFF7C3AED),
@@ -200,7 +213,7 @@ abstract final class CalendarColours {
   }
 }
 
-// Shadows, for floating things only: `raised` for menus and dragged rows; `overlay` for
+// Shadows: `lift` for paper lying on the desk or a card on it; `raised` for menus and dragged rows; `overlay` for
 // dialogs, sheets and notices. Darker in dark mode, where a light one wouldn't show.
 abstract final class Elevation {
   static const _raisedLight = [
@@ -215,6 +228,18 @@ abstract final class Elevation {
   static const _overlayDark = [
     BoxShadow(color: Color(0x80000000), blurRadius: 32, offset: Offset(0, 12)),
   ];
+
+  static const _liftLight = [
+    BoxShadow(color: Color(0x141A2A20), blurRadius: 3, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0D1A2A20), blurRadius: 14, offset: Offset(0, 4)),
+  ];
+  static const _liftDark = [
+    BoxShadow(color: Color(0x59000000), blurRadius: 3, offset: Offset(0, 1)),
+  ];
+
+  // The sheet, cards, and what is current on the desk.
+  static List<BoxShadow> lift(Palette palette) =>
+      identical(palette, Palette.dark) ? _liftDark : _liftLight;
 
   static List<BoxShadow> raised(Palette palette) =>
       identical(palette, Palette.dark) ? _raisedDark : _raisedLight;
@@ -235,23 +260,27 @@ abstract final class Space {
   static const xl = 24.0;
   static const xxl = 32.0;
   // Marks, tags, checkboxes and inline code.
-  static const radiusMark = 3.0;
-  // Controls, rows, menus and code blocks.
-  static const radius = 6.0;
-  // Dialogs, sheets and panels.
+  static const radiusMark = 5.0;
+  // Controls, rows, menu items and code blocks.
+  static const radius = 8.0;
+  // Cards and strips of choices, the padding inside them wider than a control's radius.
+  static const radiusCard = 10.0;
+  // The sheet, menus, dialogs and panels.
   static const radiusLg = 12.0;
-  // Sidebar width: 21.6 rem, narrower only in windows under 1280 px, never below 14.4 rem.
-  static const sidebarMax = 345.6;
+  // Sidebar width, narrower only in windows under 1280 px, never below 14.4 rem.
+  static const sidebarMax = 252.0;
   static const sidebarMin = 230.4;
   // Medium note width, the default (docs/03 §4, Note Width).
   static const noteWidth = 864.0;
-  static const tabHeight = 40.0;
+  static const tabHeight = 44.0;
+  // The desk showing beside the sheet.
+  static const deskEdge = 8.0;
   static const rowHeight = 30.0;
 }
 
 abstract final class Font {
-  static const family = 'Atkinson Hyperlegible Next';
-  // For what Atkinson lacks: Cyrillic, Greek, arrows.
+  static const family = 'Figtree';
+  // For what Figtree lacks: Cyrillic, Greek, arrows.
   static const familyFallback = ['Inter'];
   static const mono = 'Atkinson Hyperlegible Mono';
   // A system mono first, so code keeps its columns.
@@ -261,11 +290,11 @@ abstract final class Font {
   static const ui = 14.0;
   static const small = 12.0;
   static const body = 16.0;
-  static const bodyHeight = 1.65;
+  static const bodyHeight = 1.7;
   // A panel's or dialog's heading.
   static const heading = body + 2;
   // A note's title.
-  static const title = 34.0;
+  static const title = 36.0;
 
   // A note's title, as the page, a folder and its loading state show it.
   static TextStyle titleStyle(Color color) => TextStyle(

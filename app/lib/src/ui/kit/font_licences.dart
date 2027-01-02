@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'app_icons.dart';
 
 const _licences = {
-  'Atkinson Hyperlegible Next': 'fonts/AtkinsonHyperlegibleNext-OFL.txt',
+  'Figtree': 'fonts/Figtree-OFL.txt',
   'Atkinson Hyperlegible Mono': 'fonts/AtkinsonHyperlegibleMono-OFL.txt',
   'Inter': 'fonts/Inter-LICENSE.txt',
   AppIcons.family: AppIcons.licence,

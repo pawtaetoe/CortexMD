@@ -7,10 +7,11 @@ import 'package:flutter/services.dart';
 
 const _faces = {
   Font.family: [
-    'AtkinsonHyperlegibleNext-Regular',
-    'AtkinsonHyperlegibleNext-Italic',
-    'AtkinsonHyperlegibleNext-SemiBold',
-    'AtkinsonHyperlegibleNext-Bold',
+    'Figtree-Regular',
+    'Figtree-Italic',
+    'Figtree-Medium',
+    'Figtree-SemiBold',
+    'Figtree-Bold',
   ],
   Font.mono: ['AtkinsonHyperlegibleMono-Regular', 'AtkinsonHyperlegibleMono-Bold'],
   'Inter': ['Inter-Regular', 'Inter-Medium', 'Inter-SemiBold'],

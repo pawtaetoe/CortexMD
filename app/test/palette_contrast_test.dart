@@ -18,11 +18,12 @@ void main() {
         'raised': p.raised,
         'hover': p.hover,
         'selected': p.selected,
+        'lifted': p.lifted,
         'code': p.codeFill,
         'wash': p.agentWash,
       };
       const plain = ['paper', 'graphite', 'raised'];
-      const filled = [...plain, 'hover', 'selected', 'code'];
+      const filled = [...plain, 'hover', 'selected', 'lifted', 'code'];
       final pairs = <(String, Color, List<String>, double)>[
         ('ink', p.text, [...filled, 'wash'], _text),
         ('pencil', p.muted, [...filled, 'wash'], _text),

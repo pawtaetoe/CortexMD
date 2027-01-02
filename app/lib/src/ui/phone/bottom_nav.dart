@@ -1,5 +1,5 @@
 // The phone's bottom bar (docs/03 §5), on the desk: four places, each an icon over its name,
-// with New in the middle, at least 60 px tall above the gesture bar. Each place listens to
+// the open one's on a pill of paper, with New in the middle, at least 60 px tall above the gesture bar. Each place listens to
 // whether it is the current one, so a switch rebuilds the two whose mark moved.
 import 'dart:math' as math;
 
@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
 import '../kit/app_icons.dart';
+import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
@@ -22,7 +23,7 @@ const _labelGap = Space.xxs;
 // The name's line as a share of its size, with the bar's room above and below the lot.
 const _labelLine = 1.25;
 const _barPad = Space.xs;
-// New's ink pill, and its icon.
+// The pill round an icon (paper for the open place, ink for New), and New's icon.
 const _pillWidth = 52.0;
 const _pillIcon = 20.0;
 
@@ -170,7 +171,7 @@ class NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     selected: current,
-    // The ink and weight show the current place, so Pressable's own fill stays off.
+    // The paper pill shows the current place, so Pressable's own fill stays off.
     child: Pressable(
       onPressed: onTap,
       label: place.label,
@@ -294,10 +295,22 @@ class _Face extends StatelessWidget {
     final palette = Palette.of(context);
     final colour = current ? palette.accentText : palette.muted;
     final scaler = MediaQuery.textScalerOf(context);
+    final height = scaler.scale(_iconBoxHeight);
     return _Stacked(
+      // The size stays outside, so a larger text size is never animated.
       icon: SizedBox(
-        height: scaler.scale(_iconBoxHeight),
-        child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
+        width: scaler.scale(_pillWidth),
+        height: height,
+        child: AnimatedContainer(
+          duration: Motion.switchFor(context),
+          curve: Motion.curve,
+          decoration: BoxDecoration(
+            color: current ? palette.lifted : palette.lifted.withAlpha(0),
+            borderRadius: BorderRadius.circular(height / 2),
+            boxShadow: current ? Elevation.lift(palette) : null,
+          ),
+          child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
+        ),
       ),
       label: label,
       labelSize: labelSize,

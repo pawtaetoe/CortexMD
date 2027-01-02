@@ -51,7 +51,29 @@ List<int> _watchExits(WidgetTester tester) {
   return exits;
 }
 
+// The places whose icon is on a pill of paper.
+List<Destination> _lifted(WidgetTester tester) => [
+  for (final item in tester.widgetList<NavItem>(find.byType(NavItem)))
+    if (tester
+            .widget<AnimatedContainer>(
+              // The last is the icon's; the press fill is round it.
+              find
+                  .descendant(of: find.byWidget(item), matching: find.byType(AnimatedContainer))
+                  .last,
+            )
+            .decoration
+        case BoxDecoration(boxShadow: _?))
+      item.place,
+];
+
 void main() {
+  testWidgets('the open place alone is on a pill of paper', (tester) async {
+    await pumpShell(tester, size: _phones.values.first);
+    expect(_lifted(tester), [Destination.pages]);
+    await _go(tester, 'Tasks');
+    expect(_lifted(tester), [Destination.tasks]);
+  });
+
   for (final MapEntry(key: name, value: size) in _phones.entries) {
     group('on a $name phone', () {
       testWidgets('the page list and the bottom bar replace the sidebar and tabs', (tester) async {

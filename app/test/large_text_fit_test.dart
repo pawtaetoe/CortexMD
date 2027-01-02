@@ -2,6 +2,7 @@
 // rather than being cut.
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/tasks.dart';
+import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/sidebar_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
@@ -73,6 +74,20 @@ void main() {
       final modes = tester.getRect(find.byType(ChoiceStrip<CalendarMode>));
       expect(modes.left, Space.lg);
       expect(modes.right, moreOrLessEquals(width - Space.lg, epsilon: 0.1));
+
+      // Board hides which issues, and leaves List and Board where they were.
+      workspace.openIssues('local', false);
+      await tester.pumpAndSettle();
+      final show = find.byType(ChoiceStrip<IssuesMode>);
+      final shown = tester.getRect(show);
+      final which = tester.getRect(find.byType(ChoiceStrip<String>));
+      expect(shown.right, moreOrLessEquals(width - Space.lg, epsilon: 0.1));
+      expect(which.right, moreOrLessEquals(width - Space.lg, epsilon: 0.1));
+      expect(which.top, greaterThanOrEqualTo(shown.bottom));
+      await tester.tap(find.descendant(of: show, matching: find.text('Board')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChoiceStrip<String>), findsNothing);
+      expect(tester.getRect(show), shown);
       expect(tester.takeException(), isNull);
     }, variant: android);
   }

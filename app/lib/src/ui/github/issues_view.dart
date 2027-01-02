@@ -120,9 +120,10 @@ class _Filters extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final phone = isPhone(context);
     return ValueListenableBuilder<IssuesMode>(
       valueListenable: issues.mode,
-      // Wraps to a second line on a phone.
+      // On a phone each strip fills a line of its own, so Board leaves the first as wide.
       builder: (context, mode, _) => Wrap(
         spacing: Space.md,
         runSpacing: Space.sm,
@@ -135,6 +136,7 @@ class _Filters extends StatelessWidget {
             chosen: mode,
             onChosen: issues.showMode,
             scrolls: true,
+            fills: phone,
           ),
           if (mode == IssuesMode.board) _ProjectPicker(issues: issues),
           if (mode == IssuesMode.list) ...[
@@ -151,6 +153,7 @@ class _Filters extends StatelessWidget {
                 chosen: state,
                 onChosen: issues.showState,
                 scrolls: true,
+                fills: phone,
               ),
             ),
             ValueListenableBuilder<String?>(

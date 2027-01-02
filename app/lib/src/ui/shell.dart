@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../editor/page_blocks.dart';
@@ -166,7 +167,7 @@ class Shell extends StatelessWidget {
         // Holds the focus for the keys above; nothing for Tab to stop at.
         skipTraversal: true,
         child: ColoredBox(
-          color: palette.page,
+          color: isPhone(context) ? palette.page : palette.sidebar,
           child: ShareListener(
             workspace: workspace,
             child: isPhone(context)
@@ -216,17 +217,19 @@ class Shell extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: KeyArea(
-                            part: KeyPart.view,
-                            label: 'Main view',
-                            child: FocusArea(child: MainArea(workspace: workspace)),
+                    child: _Sheet(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: KeyArea(
+                              part: KeyPart.view,
+                              label: 'Main view',
+                              child: FocusArea(child: MainArea(workspace: workspace)),
+                            ),
                           ),
-                        ),
-                        Positioned.fill(child: HistoryLayer(workspace: workspace)),
-                      ],
+                          Positioned.fill(child: HistoryLayer(workspace: workspace)),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -261,8 +264,33 @@ class Shell extends StatelessWidget {
   }
 }
 
-// The sidebar and the line after it, sliding shut to the left or open again (instant under
-// reduced motion). Shut, it leaves the tree, and the focus it held goes to the window.
+// The page's sheet of paper, lying on the desk with its foot below the window.
+class _Sheet extends StatelessWidget {
+  const _Sheet({required this.child});
+
+  final Widget child;
+
+  static const _corners = BorderRadius.vertical(top: Radius.circular(Space.radiusLg));
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(right: Space.deskEdge),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.page,
+          borderRadius: _corners,
+          boxShadow: Elevation.lift(palette),
+        ),
+        child: ClipRRect(borderRadius: _corners, child: child),
+      ),
+    );
+  }
+}
+
+// The sidebar, sliding shut to the left or open again on a spring, which a second press turns
+// round where it is (instant under reduced motion). Shut, the desk shows a thin edge in its place. Shut, it leaves the tree, and the focus it held goes to the window.
 class SidebarPane extends StatefulWidget {
   const SidebarPane({super.key, required this.shown, required this.width, required this.child});
 
@@ -274,7 +302,9 @@ class SidebarPane extends StatefulWidget {
   State<SidebarPane> createState() => _SidebarPaneState();
 }
 
-class _SidebarPaneState extends State<SidebarPane> {
+class _SidebarPaneState extends State<SidebarPane> with SingleTickerProviderStateMixin {
+  // 1 is open; listened to by the pane alone.
+  late final _open = AnimationController.unbounded(vsync: this, value: widget.shown.value ? 1 : 0);
   final _inside = FocusNode(debugLabel: 'Sidebar', skipTraversal: true);
 
   @override
@@ -294,6 +324,7 @@ class _SidebarPaneState extends State<SidebarPane> {
   @override
   void dispose() {
     widget.shown.removeListener(_toggled);
+    _open.dispose();
     _inside.dispose();
     super.dispose();
   }
@@ -301,23 +332,36 @@ class _SidebarPaneState extends State<SidebarPane> {
   // Hiding the sidebar with the focus in it hands the focus to the window, so the window's
   // shortcuts still reach it.
   void _toggled() {
-    if (!widget.shown.value && _inside.hasFocus) Focus.maybeOf(context)?.requestFocus();
+    final shown = widget.shown.value;
+    if (!shown && _inside.hasFocus) Focus.maybeOf(context)?.requestFocus();
+    final to = shown ? 1.0 : 0.0;
+    Motion.reduced(context)
+        ? _open.value = to
+        : _open.animateWith(
+            SpringSimulation(Motion.spring, _open.value, to, _open.velocity, snapToEnd: true),
+          );
     setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final shown = widget.shown.value;
-    final palette = Palette.of(context);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(end: shown ? 1 : 0),
-      duration: Motion.switchFor(context),
-      curve: Motion.curve,
-      builder: (context, open, child) => open == 0
-          ? const SizedBox.shrink()
-          : ClipRect(
+    return AnimatedBuilder(
+      animation: _open,
+      builder: (context, child) {
+        final open = _open.value.clamp(0.0, 1.0);
+        final edge = SizedBox(width: Space.deskEdge * (1 - open));
+        if (open == 0) return edge;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRect(
               child: Align(alignment: Alignment.centerRight, widthFactor: open, child: child),
             ),
+            edge,
+          ],
+        );
+      },
       child: ExcludeFocus(
         excluding: !shown,
         child: ExcludeSemantics(
@@ -325,17 +369,7 @@ class _SidebarPaneState extends State<SidebarPane> {
           child: Focus(
             focusNode: _inside,
             canRequestFocus: false,
-            child: SizedBox(
-              width: widget.width + 1,
-              height: double.infinity,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: widget.child),
-                  VerticalDivider(width: 1, thickness: 1, color: palette.border),
-                ],
-              ),
-            ),
+            child: SizedBox(width: widget.width, height: double.infinity, child: widget.child),
           ),
         ),
       ),
@@ -522,7 +556,7 @@ class _PageBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => FocusArea(
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.md, 0),
+      padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.md, 0),
       child: Row(
         children: [
           Expanded(

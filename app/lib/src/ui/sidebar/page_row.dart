@@ -14,6 +14,7 @@ class PageRow extends StatefulWidget {
     required this.writable,
     required this.onMenu,
     required this.onAddInside,
+    required this.currentPath,
     required this.builder,
   });
 
@@ -23,10 +24,11 @@ class PageRow extends StatefulWidget {
   final bool writable;
   final RowMenu onMenu;
   final void Function(String parent) onAddInside;
-  // The row, given a wrapper adding the buttons after its title and the menu opener a
-  // long press calls.
+  final ValueListenable<String?> currentPath;
+  // The row, given a wrapper adding the buttons after its title, then `end`, all on the row's
+  // one fill, and the menu opener a long press calls.
   final Widget Function(
-    Widget Function(Widget main) withActions,
+    Widget Function(Widget main, {Widget? end}) withActions,
     void Function(BuildContext anchor) menu,
   )
   builder;
@@ -70,29 +72,25 @@ class _PageRowState extends State<PageRow> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = Palette.of(context);
+    final phone = isPhone(context);
     final actions = _RowActions(
       title: widget.title,
       shown: widget.touch ? null : _hovered,
       onMenu: _open,
       onAddInside: widget.writable && !widget.touch ? () => widget.onAddInside(widget.path) : null,
     );
-    // The title and buttons, lit like a hovered row while the menu is open.
-    Widget withActions(Widget main) => ValueListenableBuilder<bool>(
-      valueListenable: _menuOpen,
+    // A sheet on the desk while its page is open, lit under the pointer or an open menu.
+    Widget withActions(Widget main, {Widget? end}) => _RowFill(
+      path: widget.path,
+      currentPath: widget.currentPath,
+      lit: _hovered,
       child: Row(
         crossAxisAlignment: widget.touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
         children: [
           Expanded(child: main),
-          actions,
+          if (!phone) actions,
+          ?end,
         ],
-      ),
-      builder: (context, open, child) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: open ? palette.hover : null,
-          borderRadius: BorderRadius.circular(Space.radius),
-        ),
-        child: child,
       ),
     );
     Widget row = widget.builder(withActions, _open);
@@ -100,6 +98,14 @@ class _PageRowState extends State<PageRow> {
     // is the visible way).
     if (widget.touch && !widget.writable) {
       row = GestureDetector(onLongPress: _menu, child: row);
+    }
+    if (phone) {
+      row = Semantics(
+        customSemanticsActions: {
+          CustomSemanticsAction(label: 'Options for ${widget.title}'): _menu,
+        },
+        child: row,
+      );
     }
     return CallbackShortcuts(
       bindings: {
@@ -114,6 +120,48 @@ class _PageRowState extends State<PageRow> {
           onSecondaryTapUp: (details) => _menu(at: details.globalPosition),
           // Tab goes from the name to the row's own buttons, not to the next name.
           child: FocusArea(child: row),
+        ),
+      ),
+    );
+  }
+}
+
+class _RowFill extends StatelessWidget {
+  const _RowFill({
+    required this.path,
+    required this.currentPath,
+    required this.lit,
+    required this.child,
+  });
+
+  final String path;
+  final ValueListenable<String?> currentPath;
+  final ValueListenable<bool> lit;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return ValueSelector<String?, bool>(
+      listenable: currentPath,
+      select: (current) => current == path,
+      child: child,
+      builder: (context, open, child) => ValueListenableBuilder<bool>(
+        valueListenable: lit,
+        child: child,
+        builder: (context, lit, child) => AnimatedContainer(
+          duration: Motion.colourFor(context),
+          curve: Motion.curve,
+          decoration: BoxDecoration(
+            color: open
+                ? palette.lifted
+                : lit
+                ? palette.hover
+                : palette.hover.withAlpha(0),
+            borderRadius: BorderRadius.circular(Space.radius),
+            boxShadow: open ? Elevation.lift(palette) : null,
+          ),
+          child: child,
         ),
       ),
     );
@@ -163,7 +211,7 @@ class _RowActionsState extends State<_RowActions> {
               onPressed: () => widget.onMenu(anchor),
               label: 'Options for ${widget.title}',
               padding: EdgeInsets.all(touch ? Space.md : 3),
-              child: Icon(AppIcons.more, size: touch ? 20 : 15, color: palette.muted),
+              child: Icon(AppIcons.more, size: touch ? 20 : 16, color: palette.muted),
             ),
           ),
           if (widget.onAddInside != null)
@@ -171,7 +219,7 @@ class _RowActionsState extends State<_RowActions> {
               onPressed: widget.onAddInside,
               label: 'Add a page inside ${widget.title}',
               padding: const EdgeInsets.all(3),
-              child: Icon(AppIcons.newPage, size: 15, color: palette.muted),
+              child: Icon(AppIcons.newPage, size: 16, color: palette.muted),
             ),
         ],
       ),

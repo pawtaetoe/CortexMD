@@ -160,16 +160,6 @@ void main() {
     expect(tabs.tabs.value.last.target.value, const PageTarget('Reading list.md', 'Reading list'));
   });
 
-  testWidgets('the section hides while searching', (tester) async {
-    await _withPins(tester, ['Journal.md']);
-    await tester.enterText(find.byType(TextField).first, 'Read');
-    await tester.pumpAndSettle();
-    expect(find.text('Pinned'), findsNothing);
-    await tester.enterText(find.byType(TextField).first, '');
-    await tester.pumpAndSettle();
-    expect(find.text('Pinned'), findsOneWidget);
-  });
-
   testWidgets('Alt+↓ and Alt+↑ move the focused pin, past unshown ones too', (tester) async {
     final fake = await _withPins(tester, ['Journal.md', 'Gone.md', 'Reading list.md']);
     Focus.of(tester.element(_pinned('Journal'))).requestFocus();

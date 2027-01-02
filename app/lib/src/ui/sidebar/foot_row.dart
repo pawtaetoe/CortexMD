@@ -1,5 +1,5 @@
 // One pressable sidebar row of an icon and a label, marked as current while its view shows
-// (React's `aria-current="page"`): the foot's buttons and the GitHub group's rows.
+// (React's `aria-current="page"`): the sidebar's views and the GitHub group's rows.
 import 'package:flutter/material.dart';
 
 import '../kit/pressable.dart';
@@ -27,9 +27,10 @@ class FootRow extends StatelessWidget {
     return Pressable(
       onPressed: onPressed,
       selected: open,
+      lifted: true,
       child: Row(
         children: [
-          Icon(icon, size: 16, color: open ? palette.text : palette.muted),
+          Icon(icon, size: 18, color: open ? palette.text : palette.muted),
           const SizedBox(width: Space.sm),
           Flexible(
             child: Text(
@@ -38,7 +39,7 @@ class FootRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: Font.ui,
-                color: palette.text,
+                color: open ? palette.text : palette.muted,
                 fontWeight: open ? FontWeight.w600 : FontWeight.w400,
               ),
             ),

@@ -2,7 +2,6 @@
 import 'package:cortexmd/src/core/device_store.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/appearance.dart';
-import 'package:cortexmd/src/state/sidebar_search.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
@@ -62,14 +61,12 @@ void main() {
     expect(find.text('Journal'), findsNWidgets(3));
   });
 
-  testWidgets('the search box lists the pages whose text matches', (tester) async {
+  testWidgets('Search in the sidebar opens the search panel', (tester) async {
     await pumpShell(tester);
-    await tester.enterText(find.widgetWithText(TextField, 'Search pages · Ctrl+K'), 'spike');
-    await tester.pump(searchDelay);
+    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('Search')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Editor spike'), findsOneWidget);
-    expect(find.text('Journal'), findsNothing);
+    expect(find.byType(CommandPalette), findsOneWidget);
   });
 
   testWidgets('the palette finds a page and Enter opens it', (tester) async {
@@ -119,7 +116,9 @@ void main() {
     tester,
   ) async {
     final backend = await pumpShell(tester);
-    await tester.tap(find.descendant(of: find.byType(Sidebar), matching: find.text('New page')));
+    await tester.tap(
+      find.descendant(of: find.byType(Sidebar), matching: find.bySemanticsLabel('New page')),
+    );
     await tester.pumpAndSettle();
 
     expect(backend.created, 1);
@@ -285,8 +284,8 @@ void main() {
 
     await press(tester, LogicalKeyboardKey.backslash);
     expect(find.byType(Sidebar), findsNothing);
-    // The tabs take the room it left.
-    expect(tester.getTopLeft(find.byType(TabStrip)).dx, 0);
+    // The tabs take the room it left, but for the desk's edge beside the sheet.
+    expect(tester.getTopLeft(find.byType(TabStrip)).dx, Space.deskEdge);
 
     await tester.pumpWidget(const SizedBox());
     await pumpShell(tester, backend: FakeBackend(device: device));
@@ -307,17 +306,38 @@ void main() {
     expect(find.byType(Sidebar), findsOneWidget);
   });
 
-  testWidgets('hiding the sidebar while typing in its search box keeps the shortcuts working', (
+  testWidgets('hiding the sidebar with the focus in it keeps the shortcuts working', (
     tester,
   ) async {
     await pumpShell(tester);
-    await tester.tap(find.widgetWithText(TextField, 'Search pages · Ctrl+K'));
+    Focus.of(
+      tester.element(find.descendant(of: find.byType(Sidebar), matching: find.text('Tasks'))),
+    ).requestFocus();
     await tester.pumpAndSettle();
 
     await press(tester, LogicalKeyboardKey.backslash);
     expect(find.byType(Sidebar), findsNothing);
     await press(tester, LogicalKeyboardKey.backslash);
     expect(find.byType(Sidebar), findsOneWidget);
+  });
+
+  testWidgets('a second press turns the sidebar round where it is', (tester) async {
+    await pumpShell(tester);
+    double left() => tester.getTopLeft(find.byType(MainArea)).dx;
+    final open = left();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final part = left();
+    expect(part, lessThan(open));
+    expect(part, greaterThan(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(left(), closeTo(part, 1));
+    await tester.pumpAndSettle();
+    expect(left(), open);
   });
 
   testWidgets('Ctrl+= makes the text larger, kept as Settings\' size for the next launch', (
@@ -424,7 +444,7 @@ void main() {
     await pumpShell(tester, backend: backend);
     await tester.tap(find.text('Journal'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('History'));
+    await tester.tap(find.bySemanticsLabel('History'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Replaced by you'));

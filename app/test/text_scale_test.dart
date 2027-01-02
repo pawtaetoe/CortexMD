@@ -7,7 +7,6 @@ import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:cortexmd/src/ui/tabs/tab_strip.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,29 +56,15 @@ void main() {
       await pumpShell(tester, size: const Size(640, 480));
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.desktop());
-
-    testWidgets('the search box is a named text field', (tester) async {
-      final semantics = tester.ensureSemantics();
-      await pumpShell(tester);
-      final box = find.descendant(of: find.byType(Sidebar), matching: find.byType(TextField));
-      // Typed in, as an empty box says its hint after its name.
-      await tester.enterText(box, 'plan');
-      await tester.pumpAndSettle();
-      expect(
-        tester.getSemantics(box),
-        isSemantics(isTextField: true, label: 'Search pages', value: 'plan'),
-      );
-      semantics.dispose();
-    });
   });
 
   group('tab strip', () {
-    testWidgets('is 40 px at the normal size', (tester) async {
+    testWidgets('is 44 px at the normal size', (tester) async {
       await pumpShell(tester);
-      expect(tester.getSize(find.byType(TabStrip)).height, 40);
+      expect(tester.getSize(find.byType(TabStrip)).height, 44);
     });
 
-    // 12 px text at 2x is 24; a line of it is 28.8, with 10 px above and below and 4 under.
+    // 14 px text at 2x is 28; a line of it is 33.6, with 10 px above and below and 4 under.
     testWidgets('grows with the text, with many tabs open, and nothing overflows', (tester) async {
       _scaleText(tester, 2);
       await pumpShell(tester);
@@ -89,7 +74,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(tester.getSize(find.byType(TabStrip)).height, closeTo(52.8, 0.01));
+      expect(tester.getSize(find.byType(TabStrip)).height, closeTo(57.6, 0.01));
     });
   });
 

@@ -10,6 +10,20 @@ import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
+// Each template by title, which names a page made from it; its side too where there are several.
+List<MenuItem> templateEntries(Workspace workspace) => [
+  if (workspace.templates.isNotEmpty) const MenuHeading('From a template'),
+  for (final (path, title) in workspace.templates)
+    MenuEntry(
+      title,
+      () => workspace.nameFromTemplate!(path, title),
+      icon: AppIcons.template,
+      hint: workspace.serverShown
+          ? (workspace.sidebar.section(sideOf(path))?.name ?? 'This device')
+          : null,
+    ),
+];
+
 class NewPageMenuButton extends StatelessWidget {
   const NewPageMenuButton({super.key, required this.workspace});
 
@@ -39,25 +53,8 @@ class NewPageMenuButton extends StatelessWidget {
     );
   }
 
-  List<MenuItem> _entries() {
-    final name = workspace.nameFromTemplate!;
-    return [
-      MenuEntry(
-        'Blank page',
-        () => workspace.newPage(),
-        icon: AppIcons.newPage,
-        keys: keyLabel('N'),
-      ),
-      const MenuHeading('From a template'),
-      for (final (path, title) in workspace.templates)
-        MenuEntry(
-          title,
-          () => name(path, title),
-          icon: AppIcons.template,
-          hint: workspace.serverShown
-              ? (workspace.sidebar.section(sideOf(path))?.name ?? 'This device')
-              : null,
-        ),
-    ];
-  }
+  List<MenuItem> _entries() => [
+    MenuEntry('Blank page', () => workspace.newPage(), icon: AppIcons.newPage, keys: keyLabel('N')),
+    ...templateEntries(workspace),
+  ];
 }

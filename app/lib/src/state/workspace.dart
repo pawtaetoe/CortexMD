@@ -57,7 +57,6 @@ import 'runs_state.dart';
 import 'section_scope.dart';
 import 'settings_part.dart';
 import 'sync_watch.dart';
-import 'sidebar_search.dart';
 import 'sidebar_state.dart';
 import 'spelling.dart';
 import 'tabs_state.dart';
@@ -95,7 +94,6 @@ abstract class _WorkspaceCore {
     tabs.listedTitle = sidebar.titleOf;
     tabs.currentPath.addListener(_revealOpenPage);
     // Made now, so it hears the first words typed.
-    pageSearch = SidebarSearch(backend, sidebar.filter);
     palette = PaletteState(
       backend,
       commands: _commands,
@@ -106,8 +104,6 @@ abstract class _WorkspaceCore {
 
   final Backend backend;
   final SidebarState sidebar;
-  // The sidebar's full-text search over what its search box holds.
-  late final SidebarSearch pageSearch;
   final Appearance appearance;
   final Spelling spelling;
   final Recents recents;
@@ -297,7 +293,6 @@ abstract class _WorkspaceCore {
     calendar.dispose();
     spelling.dispose();
     tasks.dispose();
-    pageSearch.dispose();
     _vaultChanges.close();
     pages.dispose();
   }

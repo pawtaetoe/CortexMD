@@ -268,7 +268,7 @@ void main() {
     testWidgets('a tokenless device sees one line, and no rows', (tester) async {
       final fake = _withTeam(repos: ['octo/team']);
       fake.github.token = 'none';
-      await pumpShell(tester, backend: fake);
+      await pumpShell(tester, backend: fake, size: const Size(1440, 1200));
       for (final section in ['local', 'space:team']) {
         expect(_inGroup(section, tokenlessLine), findsOneWidget, reason: section);
         expect(_inGroup(section, 'Issues'), findsNothing);

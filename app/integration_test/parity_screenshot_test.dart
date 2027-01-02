@@ -10,7 +10,6 @@ import 'dart:ui' as ui;
 
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/state/appearance.dart';
-import 'package:cortexmd/src/state/sidebar_search.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -122,13 +121,6 @@ void main() {
       await workspace.openPage('Garden.md', 'Garden');
       await tester.pump(_settle);
       await _shoot(boundary, '$out/page-art-$name.png');
-
-      workspace.sidebar.search('body of');
-      await tester.pump(searchDelay);
-      await tester.pump(_settle);
-      await _shoot(boundary, '$out/search-$name.png');
-      workspace.sidebar.search('');
-      await tester.pump(_settle);
 
       unawaited(workspace.nameFromTemplate!('Templates/Meeting notes.md', 'Meeting notes'));
       await tester.pump(_settle);

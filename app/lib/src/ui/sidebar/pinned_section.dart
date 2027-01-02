@@ -165,11 +165,9 @@ class PinnedRow extends StatelessWidget {
       onMenu: (anchor, path, {at}) =>
           showMenuFrom(anchor, pageMenu(anchor, workspace, path), at: at),
       onAddInside: (_) {},
-      builder: (withActions, menu) => Padding(
-        padding: const EdgeInsets.only(left: Space.xs),
-        child: withActions(
-          _Reordering(workspace: workspace, path: path, title: title, onHeld: menu, child: body),
-        ),
+      currentPath: workspace.tabs.currentPath,
+      builder: (withActions, menu) => withActions(
+        _Reordering(workspace: workspace, path: path, title: title, onHeld: menu, child: body),
       ),
     );
     return SizedBox(
@@ -209,42 +207,40 @@ class PinnedBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Pressable(
-      onPressed: onPressed,
-      onMiddleClick: onMiddleClick,
+    return Semantics(
       selected: open,
-      // The row's own height centres the text; room above and below it never squeezes it.
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 20,
-            child: icon != null
-                ? Text(icon!, style: const TextStyle(fontSize: 13))
-                : Icon(AppIcons.pinned, size: 14, color: palette.faint),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: MorphSource(
-                path: path,
-                fontSize: Font.ui,
-                child: Text(
-                  title.isEmpty ? 'Untitled' : title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: Font.ui,
-                    color: palette.text,
-                    fontWeight: open ? FontWeight.w600 : FontWeight.w400,
+      child: Pressable(
+        onPressed: onPressed,
+        onMiddleClick: onMiddleClick,
+        hoverFill: Palette.clear,
+        // The row's own height centres the text; room above and below it never squeezes it.
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+        child: Row(
+          children: [
+            RowIcon(icon, plain: AppIcons.pinned),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: MorphSource(
+                  path: path,
+                  fontSize: Font.ui,
+                  child: Text(
+                    title.isEmpty ? 'Untitled' : title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Font.ui,
+                      color: open ? palette.text : palette.muted,
+                      fontWeight: open ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          AgentCount(agentThreads),
-        ],
+            AgentCount(agentThreads),
+          ],
+        ),
       ),
     );
   }

@@ -10,9 +10,7 @@ import 'package:cortexmd/src/ui/page/page_links_footer.dart';
 import 'package:cortexmd/src/state/calendar_list.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/page_views.dart';
-import 'package:cortexmd/src/state/sidebar_search.dart';
 import 'package:cortexmd/src/ui/page/template_dialog.dart';
-import 'package:cortexmd/src/ui/sidebar/search_results.dart';
 import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/calendar/calendar_view.dart';
@@ -332,23 +330,6 @@ void main() {
         await rest();
       }
     }
-
-    // Sidebar search: two queries in turn, each searched in full and its results drawn.
-    workspace.pageSearch.delay = Duration.zero;
-    for (var round = 0; round < _rounds; round++) {
-      final before = workspace.pageSearch.results.value;
-      await timer.time(
-        'Sidebar search, results shown',
-        () => sidebar.search(round.isEven ? 'sync' : 'select'),
-        () =>
-            workspace.pageSearch.results.value != before &&
-            workspace.pageSearch.results.value.status == SearchStatus.ready &&
-            find.byType(SearchResultRow).evaluate().isNotEmpty,
-      );
-      await rest();
-    }
-    sidebar.search('');
-    await rest();
 
     // Collapse all, with a page unfolded before each round.
     for (var round = 0; round < _rounds; round++) {

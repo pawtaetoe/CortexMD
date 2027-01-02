@@ -1,6 +1,6 @@
-// The phone's bottom bar (docs/03 §5): five places, each an icon over its name, at least 56 px
-// tall above the gesture bar, and the Capture button floating above it. Each item listens to
-// whether it is the current one, so a switch rebuilds the two items whose mark moved.
+// The phone's bottom bar (docs/03 §5), on the desk: four places, each an icon over its name,
+// with New in the middle, at least 60 px tall above the gesture bar. Each place listens to
+// whether it is the current one, so a switch rebuilds the two whose mark moved.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -9,24 +9,27 @@ import 'package:flutter/material.dart';
 import '../../state/phone_nav.dart';
 import '../../state/workspace.dart' show readOnlyVaultHint;
 import '../kit/app_icons.dart';
-import '../kit/motion.dart';
 import '../kit/pressable.dart';
 import '../kit/selector.dart';
 import '../kit/tokens.dart';
 
 // The bar's parts: the least it takes, each icon's box, the icon, and the gap between them
 // and the name. The box and icon grow with the reader's text size.
-const bottomBarHeight = 56.0;
+const bottomBarHeight = 60.0;
 const _iconBoxHeight = 28.0;
-// The current place's ink bar.
-const _currentBarHeight = 3.0;
 const _iconSize = 22.0;
 const _labelGap = Space.xxs;
 // The name's line as a share of its size, with the bar's room above and below the lot.
 const _labelLine = 1.25;
 const _barPad = Space.xs;
-// Capture's icon.
-const _captureIcon = 28.0;
+// New's ink pill, and its icon.
+const _pillWidth = 52.0;
+const _pillIcon = 20.0;
+
+// What sits either side of New; Settings and the Bin are on the Pages screen.
+const _before = [Destination.pages, Destination.search];
+const _after = [Destination.calendar, Destination.tasks];
+const _newLabel = 'New';
 
 // The bar's height: its least, or what the icon and name take at the reader's text size.
 double _barHeight(BuildContext context) {
@@ -48,9 +51,21 @@ IconData _icon(Destination place, bool current) => switch (place) {
 };
 
 class BottomNav extends StatelessWidget {
-  const BottomNav({super.key, required this.nav, required this.onReselect});
+  const BottomNav({
+    super.key,
+    required this.nav,
+    required this.onReselect,
+    required this.onNew,
+    required this.onReadOnly,
+    required this.readOnly,
+  });
 
   final PhoneNav nav;
+  // Opens what can be made, from New.
+  final ValueChanged<BuildContext> onNew;
+  // Says why New is off, when pressed in a read-only vault.
+  final VoidCallback onReadOnly;
+  final ValueListenable<bool> readOnly;
   // A tap on the place already shown (Pages opens its list).
   final ValueChanged<Destination> onReselect;
 
@@ -65,9 +80,12 @@ class BottomNav extends StatelessWidget {
     final style = DefaultTextStyle.of(context).style
         .copyWith(fontSize: Font.small, fontWeight: FontWeight.w600);
     var widest = 0.0;
-    for (final place in Destination.values) {
+    for (final name in [
+      for (final place in [..._before, ..._after]) place.label,
+      _newLabel,
+    ]) {
       painter
-        ..text = TextSpan(text: place.label, style: style)
+        ..text = TextSpan(text: name, style: style)
         ..layout();
       widest = math.max(widest, painter.width);
     }
@@ -78,12 +96,14 @@ class BottomNav extends StatelessWidget {
   Widget _place(Destination place, double nameSize) => Expanded(
     child: ValueSelector<Destination, bool>(
       listenable: nav.current,
-      select: (current) => current == place,
+      // Settings opens from the Pages screen.
+      select: (current) =>
+          current == place || (place == Destination.pages && current == Destination.settings),
       builder: (context, current, _) => NavItem(
         place: place,
         nameSize: nameSize,
         current: current,
-        onTap: () => current ? onReselect(place) : nav.go(place),
+        onTap: () => nav.current.value == place ? onReselect(place) : nav.go(place),
       ),
     ),
   );
@@ -95,19 +115,34 @@ class BottomNav extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       label: 'Places',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: palette.sidebar,
-          border: Border(top: BorderSide(color: palette.border)),
-        ),
+      child: ColoredBox(
+        color: palette.sidebar,
         child: SafeArea(
           top: false,
           child: SizedBox(
             height: _barHeight(context),
             child: LayoutBuilder(
               builder: (context, room) {
-                final size = _nameSize(context, room.maxWidth / Destination.values.length);
-                return Row(children: [for (final place in Destination.values) _place(place, size)]);
+                final size = _nameSize(
+                  context,
+                  room.maxWidth / (_before.length + _after.length + 1),
+                );
+                return Row(
+                  children: [
+                    for (final place in _before) _place(place, size),
+                    Expanded(
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: readOnly,
+                        builder: (context, off, _) => NewButton(
+                          nameSize: size,
+                          readOnly: off,
+                          onPressed: off ? (_) => onReadOnly() : onNew,
+                        ),
+                      ),
+                    ),
+                    for (final place in _after) _place(place, size),
+                  ],
+                );
               },
             ),
           ),
@@ -135,7 +170,7 @@ class NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     selected: current,
-    // The bar and weight show the current place, so Pressable's own fill stays off.
+    // The ink and weight show the current place, so Pressable's own fill stays off.
     child: Pressable(
       onPressed: onTap,
       label: place.label,
@@ -152,87 +187,93 @@ class NavItem extends StatelessWidget {
   );
 }
 
-// Capture: an action, not a place, so it floats above the bar rather than sitting among the
-// places. It shows on Pages, the Calendar and Tasks, fading in and out as they come and go,
-// but not over an open History, whose rows it would cover.
-const _capturePlaces = {Destination.pages, Destination.calendar, Destination.tasks};
-
-class CaptureButton extends StatelessWidget {
-  const CaptureButton({
+// New: an action, not a place, so it is an ink pill among them. In a read-only vault it is faint
+// with no fill, and stays pressable, so a press is answered rather than lost.
+class NewButton extends StatelessWidget {
+  const NewButton({
     super.key,
-    required this.nav,
-    required this.history,
-    required this.onCapture,
-    required this.onReadOnly,
+    required this.nameSize,
     required this.readOnly,
+    required this.onPressed,
   });
 
-  final PhoneNav nav;
-  // The page whose History is open, or null.
-  final ValueListenable<String?> history;
-  // Opens the quick capture sheet.
-  final VoidCallback onCapture;
-  // Says why Capture is off, when pressed in a read-only vault.
-  final VoidCallback onReadOnly;
-  final ValueListenable<bool> readOnly;
-
-  @override
-  Widget build(BuildContext context) => ValueSelector<String?, bool>(
-    listenable: history,
-    select: (page) => page != null,
-    builder: (context, covered, _) => ValueSelector<Destination, bool>(
-      listenable: nav.current,
-      select: _capturePlaces.contains,
-      builder: (context, offered, _) => AnimatedSwitcher(
-        duration: Motion.switchFor(context),
-        switchInCurve: Motion.curve,
-        switchOutCurve: Motion.curve,
-        child: offered && !covered
-            ? ValueListenableBuilder<bool>(
-                key: const ValueKey('capture'),
-                valueListenable: readOnly,
-                builder: (context, readOnly, _) =>
-                    _CaptureFace(readOnly: readOnly, onTap: readOnly ? onReadOnly : onCapture),
-              )
-            : const SizedBox.shrink(),
-      ),
-    ),
-  );
-}
-
-// Faint with no fill, and saying why when pressed, while the vault is read-only. It stays pressable, so
-// a press is answered rather than lost.
-class _CaptureFace extends StatelessWidget {
-  const _CaptureFace({required this.readOnly, required this.onTap});
-
+  final double nameSize;
   final bool readOnly;
-  final VoidCallback onTap;
+  final ValueChanged<BuildContext> onPressed;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final height = scaler.scale(_iconBoxHeight);
     return Semantics(
-      // The tooltip already names why it is off.
-      hint: readOnly ? null : 'Add a line to today’s page',
-      child: FloatingActionButton(
-        onPressed: onTap,
-        heroTag: null,
-        tooltip: readOnly ? readOnlyVaultHint : 'Quick capture',
-        // Off, it takes the bar's own colour: it floats over the page, so not see-through.
-        backgroundColor: readOnly ? palette.raised : palette.accentFill,
-        foregroundColor: readOnly ? palette.faint : palette.onAccent,
-        elevation: readOnly ? 0 : 2,
-        focusElevation: 2,
-        hoverElevation: 2,
-        highlightElevation: 2,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Space.radiusLg),
-          side: BorderSide(color: palette.border),
+      hint: readOnly ? readOnlyVaultHint : null,
+      child: Pressable(
+        onPressed: () => onPressed(context),
+        label: _newLabel,
+        padding: EdgeInsets.zero,
+        child: ExcludeSemantics(
+          child: _Stacked(
+            icon: Container(
+              width: scaler.scale(_pillWidth),
+              height: height,
+              decoration: BoxDecoration(
+                color: readOnly ? null : palette.accentFill,
+                borderRadius: BorderRadius.circular(height / 2),
+              ),
+              child: Icon(
+                AppIcons.edit,
+                size: scaler.scale(_pillIcon),
+                color: readOnly ? palette.faint : palette.onAccent,
+              ),
+            ),
+            label: _newLabel,
+            labelSize: nameSize,
+            strong: !readOnly,
+            colour: readOnly ? palette.faint : palette.text,
+          ),
         ),
-        child: const Icon(AppIcons.capture, size: _captureIcon),
       ),
     );
   }
+}
+
+// An icon over its name, centred in the bar's height.
+class _Stacked extends StatelessWidget {
+  const _Stacked({
+    required this.icon,
+    required this.label,
+    required this.labelSize,
+    required this.strong,
+    required this.colour,
+  });
+
+  final Widget icon;
+  final String label;
+  final double labelSize;
+  final bool strong;
+  final Color colour;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.expand(
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        icon,
+        const SizedBox(height: _labelGap),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: labelSize,
+            fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+            color: colour,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Face extends StatelessWidget {
@@ -253,42 +294,15 @@ class _Face extends StatelessWidget {
     final palette = Palette.of(context);
     final colour = current ? palette.accentText : palette.muted;
     final scaler = MediaQuery.textScalerOf(context);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SizedBox(
-              height: scaler.scale(_iconBoxHeight),
-              child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
-            ),
-            const SizedBox(height: _labelGap),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: labelSize,
-                fontWeight: current ? FontWeight.w600 : FontWeight.w400,
-                color: colour,
-              ),
-            ),
-          ],
-        ),
-        // An ink bar over the current place.
-        Positioned(
-          top: 0,
-          left: Space.tight,
-          right: Space.tight,
-          height: _currentBarHeight,
-          child: AnimatedContainer(
-            duration: Motion.reduced(context) ? Duration.zero : Motion.colour,
-            curve: Motion.curve,
-            color: current ? palette.accent : palette.accent.withAlpha(0),
-          ),
-        ),
-      ],
+    return _Stacked(
+      icon: SizedBox(
+        height: scaler.scale(_iconBoxHeight),
+        child: Icon(icon, size: scaler.scale(_iconSize), color: colour),
+      ),
+      label: label,
+      labelSize: labelSize,
+      strong: current,
+      colour: colour,
     );
   }
 }

@@ -251,7 +251,7 @@ class PagesHeading extends StatelessWidget {
       section: section,
       builder: (context, over) => Container(
         // Grows with larger text rather than cutting it.
-        constraints: const BoxConstraints(minHeight: 26),
+        constraints: const BoxConstraints(minHeight: 28),
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: Space.sm),
         decoration: BoxDecoration(
@@ -268,8 +268,8 @@ class PagesHeading extends StatelessWidget {
                   'Pages',
                   style: TextStyle(
                     fontSize: Font.small,
-                    fontWeight: FontWeight.w600,
-                    color: palette.muted,
+                    fontWeight: FontWeight.w500,
+                    color: palette.faint,
                   ),
                 ),
               ),
@@ -372,9 +372,8 @@ class _Badge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       decoration: BoxDecoration(
-        color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
+        color: palette.page,
+        borderRadius: BorderRadius.circular(Space.radiusMark),
       ),
       child: Text(
         words,

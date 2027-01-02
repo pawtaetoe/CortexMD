@@ -1,5 +1,5 @@
 // Labelled buttons over Pressable: a primary one in the accent, a destructive one in red, and
-// a quiet one outlined, with no fill. While `busy`, a button is off, spins beside its words
+// a quiet one in the chip fill. While `busy`, a button is off, spins beside its words
 // and says it is working. LabelButton's text centres vertically in its minimum height.
 import 'package:flutter/material.dart';
 
@@ -44,21 +44,11 @@ class LabelButton extends StatelessWidget {
     final palette = Palette.of(context);
     final enabled = onPressed != null && !busy;
     // Off, every tone is faint with no fill; a disabled Pressable takes no hover.
-    final (Color? fill, Color hover, Color text, Color edge) = switch (tone) {
-      _ when !enabled => (null, palette.hover, palette.faint, palette.faint),
-      ButtonTone.primary => (
-        palette.accentFill,
-        palette.accentHover,
-        palette.onAccent,
-        palette.accentFill,
-      ),
-      ButtonTone.destructive => (
-        palette.errorFill,
-        palette.errorHover,
-        palette.onAccent,
-        palette.errorFill,
-      ),
-      ButtonTone.quiet => (null, palette.hover, palette.text, palette.outline),
+    final (Color? fill, Color hover, Color text) = switch (tone) {
+      _ when !enabled => (null, palette.hover, palette.faint),
+      ButtonTone.primary => (palette.accentFill, palette.accentHover, palette.onAccent),
+      ButtonTone.destructive => (palette.errorFill, palette.errorHover, palette.onAccent),
+      ButtonTone.quiet => (palette.chip, palette.selected, palette.text),
     };
     Widget said(String words) => Text(
       words,
@@ -93,10 +83,6 @@ class LabelButton extends StatelessWidget {
         // A finger's height on a phone.
         constraints: BoxConstraints(minHeight: isPhone(context) ? touchTarget : 32),
         padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.tight),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: edge),
-        ),
         child: Center(
           widthFactor: 1,
           heightFactor: 1,

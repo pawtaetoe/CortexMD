@@ -67,7 +67,10 @@ void main() {
         // A 1 px edge strokes down its middle, so 4.5 px in.
         ..rrect(
           color: Palette.light.outline,
-          rrect: RRect.fromRectAndRadius(rect.deflate(4.5), const Radius.circular(5.5)),
+          rrect: RRect.fromRectAndRadius(
+            rect.deflate(4.5),
+            const Radius.circular(Space.radius - 0.5),
+          ),
         ),
     );
   });

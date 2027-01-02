@@ -210,37 +210,9 @@ class TabFace extends StatelessWidget {
         child: Stack(
           children: [
             Positioned.fill(
-              child: AnimatedContainer(
-                duration: Motion.colour,
-                margin: const EdgeInsets.only(right: Space.xxs),
-                decoration: BoxDecoration(
-                  color: active ? palette.page : palette.sidebar,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
-                  border: active
-                      ? Border(
-                          left: BorderSide(color: palette.border),
-                          right: BorderSide(color: palette.border),
-                          top: BorderSide(color: palette.border),
-                        )
-                      : null,
-                ),
-              ),
-            ),
-            if (active)
-              Positioned(
-                left: Space.sm,
-                right: Space.sm + 2,
-                top: 0,
-                child: Container(
-                  height: 2,
-                  decoration: BoxDecoration(
-                    color: palette.accent,
-                    borderRadius: BorderRadius.circular(1),
-                  ),
-                ),
-              ),
-            Positioned.fill(
-              right: 2,
+              top: Space.xs,
+              right: Space.xxs,
+              bottom: Space.xs,
               child: Pressable(
                 onPressed: onSelect,
                 onMiddleClick: onClose,
@@ -251,9 +223,13 @@ class TabFace extends StatelessWidget {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 16,
+                      width: 18,
                       child: emoji == null
-                          ? Icon(tabIcon(target), size: 14, color: palette.muted)
+                          ? Icon(
+                              tabIcon(target),
+                              size: 16,
+                              color: active ? palette.text : palette.faint,
+                            )
                           : Text(
                               emoji!,
                               textAlign: TextAlign.center,
@@ -261,16 +237,17 @@ class TabFace extends StatelessWidget {
                             ),
                     ),
                     const SizedBox(width: 6),
-                    Expanded(
+                    Flexible(
                       child: CutText(
                         title,
                         style: TextStyle(
-                          fontSize: Font.small,
+                          fontSize: Font.ui,
                           color: active ? palette.text : palette.muted,
                           fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                         ),
                       ),
                     ),
+                    const SizedBox(width: Space.xxs),
                     // Out of the Tab order: Delete on the tab, or the close key, closes it.
                     Opacity(
                       opacity: showClose ? 1 : 0,

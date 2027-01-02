@@ -1,6 +1,7 @@
-// The sidebar (docs/03 §4 item 0): New page, the full-text search, the page trees (Server,
-// Shared with me and Spaces above Local while a server is open, each folding on its own),
-// and Settings at the foot, with the Bin there too when only Local shows.
+// The sidebar (docs/03 §4 item 0), on the desk: the notes folder and New page, Search, Calendar
+// and Tasks, the page trees (Server, Shared with me and Spaces above Local while a server is
+// open, each folding on its own), and the Bin and Settings at the foot. On a phone, whose
+// bottom bar has the views, it is the Pages screen: a header over the trees.
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,7 @@ import '../keys.dart';
 import '../kit/app_icons.dart';
 import '../layout.dart';
 import '../kit/focus_area.dart';
+import '../kit/app_icon_button.dart';
 import '../kit/motion.dart';
 import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
@@ -28,7 +30,6 @@ import '../vaults/vault_panel.dart';
 import 'foot_row.dart';
 import 'github_group.dart';
 import 'pinned_section.dart';
-import 'search_results.dart';
 import 'section_heading.dart';
 import 'tree_row.dart';
 
@@ -41,55 +42,47 @@ class Sidebar extends StatelessWidget {
   final Workspace workspace;
   // Opens a page, its title morphing from the row, or in a new tab as the click asked.
   final PageOpener onOpen;
-  // On a phone the bottom bar has the Calendar, Tasks and Settings.
+  // The phone's Pages screen, on paper.
   final bool phone;
 
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final sidebar = workspace.sidebar;
     final current = workspace.tabs.current;
     return Semantics(
       container: true,
       explicitChildNodes: true,
       label: phone ? 'Pages' : 'Sidebar',
       child: ColoredBox(
-        color: palette.sidebar,
+        color: phone ? palette.page : palette.sidebar,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(Space.md, Space.lg, Space.md, Space.md),
+          padding: EdgeInsets.fromLTRB(Space.snug, Space.sm, Space.snug, phone ? 0 : Space.md),
           child: _KeepsRoom(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _Header(
-                  vault: workspace.vaultName,
-                  // A phone's vault is the app's own folder; there is no other to open.
-                  onVault: phone ? null : () => showVaultPanel(context, workspace),
-                  onNewPage: () => workspace.newPage(),
-                  templates: NewPageMenuButton(workspace: workspace),
-                ),
-                const SizedBox(height: Space.md),
-                _SearchField(onChanged: sidebar.search, phone: phone),
-                const SizedBox(height: Space.md),
-                // The search's results take the trees' place while the box holds words.
-                Expanded(
-                  child: ValueSelector<String, bool>(
-                    listenable: sidebar.filter,
-                    select: (query) => query.trim().isNotEmpty,
-                    builder: (context, searching, _) => searching
-                        ? SearchResultsList(
-                            workspace: workspace,
-                            onOpen: onOpen,
-                            touch: isTouch(context),
-                            skeleton: const _TreeSkeleton(),
-                          )
-                        : _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
+                if (phone)
+                  _PhoneHeader(workspace: workspace)
+                else ...[
+                  _Header(
+                    vault: workspace.vaultName,
+                    onVault: () => showVaultPanel(context, workspace),
+                    onNewPage: () => workspace.newPage(),
+                    templates: NewPageMenuButton(workspace: workspace),
                   ),
-                ),
-                Divider(height: Space.lg, thickness: 1, color: palette.border),
-                _Foot(
-                  children: [
-                    if (!phone) ...[
+                  const SizedBox(height: Space.xs),
+                  _Views(
+                    children: [
+                      Tooltip(
+                        message: 'Search (${keyLabel('K')})',
+                        excludeFromSemantics: true,
+                        child: FootRow(
+                          icon: AppIcons.search,
+                          label: 'Search',
+                          open: false,
+                          onPressed: workspace.palette.show,
+                        ),
+                      ),
                       FootButton(
                         icon: AppIcons.calendar,
                         label: 'Calendar',
@@ -105,15 +98,24 @@ class Sidebar extends StatelessWidget {
                         shows: (target) => target is TasksTarget,
                       ),
                     ],
-                    // One Bin for every side; its view switches between them.
-                    FootButton(
-                      icon: AppIcons.bin,
-                      label: 'Bin',
-                      onPressed: () => workspace.openBin(),
-                      current: current,
-                      shows: (target) => target is BinTarget,
-                    ),
-                    if (!phone)
+                  ),
+                  const SizedBox(height: Space.md),
+                ],
+                Expanded(
+                  child: _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
+                ),
+                if (!phone) ...[
+                  const SizedBox(height: Space.sm),
+                  _Views(
+                    children: [
+                      // One Bin for every side; its view switches between them.
+                      FootButton(
+                        icon: AppIcons.bin,
+                        label: 'Bin',
+                        onPressed: () => workspace.openBin(),
+                        current: current,
+                        shows: (target) => target is BinTarget,
+                      ),
                       FootButton(
                         icon: AppIcons.settings,
                         label: 'Settings',
@@ -121,8 +123,9 @@ class Sidebar extends StatelessWidget {
                         current: current,
                         shows: (target) => target is SettingsTarget,
                       ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -132,8 +135,8 @@ class Sidebar extends StatelessWidget {
   }
 }
 
-// Keeps the height the header, the search, a row of the tree and the foot need, scrolling when
-// a keyboard over a short window leaves less.
+// Keeps the height the header, the views, a row of the tree and the foot need, scrolling when
+// a short window leaves less.
 class _KeepsRoom extends StatelessWidget {
   const _KeepsRoom({required this.child});
 
@@ -141,12 +144,9 @@ class _KeepsRoom extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const rows = 4;
-    // The gaps between them, and the line over the foot.
-    const gaps = 2 * Space.md + Space.lg + Space.xxl;
-    // Large text wraps the search hint onto more lines.
-    final hint = ems(context, 1) > Font.ui ? ems(context, 3) : 0.0;
-    final least = rows * math.max(minHit(context), ems(context, 2)) + gaps + hint;
+    const rows = 7;
+    const gaps = Space.sm + 2 * Space.md + Space.xl;
+    final least = rows * math.max(minHit(context), ems(context, 2.2)) + gaps;
     return LayoutBuilder(
       builder: (context, box) => SingleChildScrollView(
         primary: false,
@@ -156,24 +156,109 @@ class _KeepsRoom extends StatelessWidget {
   }
 }
 
-// Share of the window's height the foot may take before it scrolls.
-const _footShare = 0.4;
+// Share of the window's height a group of views may take before it scrolls.
+const _viewsShare = 0.3;
 
-// The foot's buttons; in a short window with large text they scroll rather than overflow.
-class _Foot extends StatelessWidget {
-  const _Foot({required this.children});
+// The views over or under the tree; in a short window with large text they scroll rather than
+// overflow.
+class _Views extends StatelessWidget {
+  const _Views({required this.children});
 
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _footShare),
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _viewsShare),
     child: FocusArea(
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),
     ),
   );
+}
+
+// The notes folder's initial on an ink disc.
+class _VaultDisc extends StatelessWidget {
+  const _VaultDisc(this.vault, {required this.size});
+
+  final String vault;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: palette.text, shape: BoxShape.circle),
+      child: Text(
+        vault.characters.firstOrNull?.toUpperCase() ?? '',
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          fontSize: size / 2,
+          height: 1,
+          fontWeight: FontWeight.w700,
+          color: palette.onAccent,
+        ),
+      ),
+    );
+  }
+}
+
+// A phone's: the folder's name, then the Bin and Settings, which its bottom bar leaves out. A
+// phone's folder is the app's own, so there is no other to switch to.
+class _PhoneHeader extends StatelessWidget {
+  const _PhoneHeader({required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final vault = workspace.vaultName;
+    // Over a page the list is in a drawer, which closes as it leads elsewhere.
+    void leave(VoidCallback open) {
+      Scaffold.maybeOf(context)?.closeDrawer();
+      open();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(left: Space.sm, bottom: Space.sm),
+      child: Row(
+        children: [
+          ExcludeSemantics(child: _VaultDisc(vault, size: 28)),
+          const SizedBox(width: Space.snug),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                vault,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: palette.text,
+                ),
+              ),
+            ),
+          ),
+          AppIconButton(
+            label: 'Bin',
+            onPressed: () => leave(workspace.openBin),
+            icon: AppIcons.bin,
+          ),
+          AppIconButton(
+            label: 'Settings',
+            onPressed: () => leave(workspace.openSettings),
+            icon: AppIcons.settings,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _Header extends StatelessWidget {
@@ -184,9 +269,9 @@ class _Header extends StatelessWidget {
     required this.templates,
   });
 
-  // The open vault's name; pressing it opens the vault switcher, where there is one.
+  // The open folder's name; pressing it opens the folder switcher.
   final String vault;
-  final VoidCallback? onVault;
+  final VoidCallback onVault;
   final VoidCallback onNewPage;
   // The ▾ beside New page, which lists the templates.
   final Widget templates;
@@ -194,116 +279,57 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final name = Text(
-      vault,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: Font.ui,
-        fontWeight: FontWeight.w600,
-        letterSpacing: -0.2,
-        color: palette.text,
-      ),
-    );
-    final onVault = this.onVault;
-    final newPage = Pressable(
-      onPressed: onNewPage,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(AppIcons.newPage, size: 16, color: palette.muted),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              'New page',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: Font.ui, color: palette.text),
-            ),
-          ),
-        ],
-      ),
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) => Row(
-        children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: onVault == null
-                  ? Padding(
-                      padding: const EdgeInsets.only(left: Space.sm),
-                      child: name,
-                    )
-                  : Pressable(
-                      onPressed: onVault,
-                      label: 'Notes folder: $vault. Switch notes folder',
-                      child: ExcludeSemantics(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(child: name),
-                            const SizedBox(width: 2),
-                            Icon(AppIcons.switcher, size: 14, color: palette.muted),
-                          ],
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Pressable(
+              onPressed: onVault,
+              label: 'Notes folder: $vault. Switch notes folder',
+              child: ExcludeSemantics(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _VaultDisc(vault, size: 22),
+                    const SizedBox(width: Space.sm),
+                    Flexible(
+                      child: Text(
+                        vault,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          fontWeight: FontWeight.w600,
+                          color: palette.text,
                         ),
                       ),
                     ),
+                    const SizedBox(width: Space.xs),
+                    Icon(AppIcons.switcher, size: 14, color: palette.faint),
+                  ],
+                ),
+              ),
             ),
           ),
-          // At most half the row, so large text shortens it rather than overflowing.
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(child: newPage),
-                templates,
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SearchField extends StatelessWidget {
-  const _SearchField({required this.onChanged, required this.phone});
-
-  final ValueChanged<String> onChanged;
-  // A phone has no shortcut to name.
-  final bool phone;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = Palette.of(context);
-    final large = MediaQuery.textScalerOf(context).scale(Font.ui) > Font.ui;
-    // The hint is no name for a screen reader once words are typed, so the box has its own.
-    return Semantics(
-      label: 'Search pages',
-      child: TextField(
-        onChanged: onChanged,
-        style: TextStyle(fontSize: Font.ui, color: palette.text),
-        decoration: InputDecoration(
-          isDense: true,
-          // Searches what pages say, not only their titles.
-          // Large text drops the shortcut, and wraps rather than cutting off.
-          hintText: phone || large ? 'Search pages' : 'Search pages · ${keyLabel('K')}',
-          hintStyle: TextStyle(color: palette.faint),
-          hintMaxLines: large ? 3 : 1,
-          prefixIcon: Icon(AppIcons.search, size: 16, color: palette.faint),
-          prefixIconConstraints: const BoxConstraints(minWidth: 32),
-          filled: true,
-          fillColor: palette.raised,
-          contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
         ),
-      ),
+        Tooltip(
+          message: 'New page (${keyLabel('N')})',
+          excludeFromSemantics: true,
+          child: Pressable(
+            onPressed: onNewPage,
+            label: 'New page',
+            padding: const EdgeInsets.all(7),
+            child: Icon(AppIcons.newFile, size: 18, color: palette.muted),
+          ),
+        ),
+        templates,
+      ],
     );
   }
 }
 
-// A view at the sidebar's foot, marked current while the active tab shows it (React's
+// A view the sidebar leads to, marked current while the active tab shows it (React's
 // `aria-current="page"`). Only its own mark listens to the tab, so a switch rebuilds the
 // two buttons whose mark moved.
 class FootButton extends StatelessWidget {

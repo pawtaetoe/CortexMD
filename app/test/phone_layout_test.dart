@@ -59,8 +59,8 @@ void main() {
         expect(find.byType(PhoneShell), findsOneWidget);
         expect(find.byType(TabStrip), findsNothing);
         expect(find.byType(BottomNav), findsOneWidget);
-        for (final place in Destination.values) {
-          expect(_place(place.label), findsOneWidget);
+        for (final name in const ['Pages', 'Search', 'New', 'Calendar', 'Tasks']) {
+          expect(_place(name), findsOneWidget);
         }
         // With nothing open, the page list is Pages' view.
         expect(find.bySemanticsLabel('Pages').evaluate(), isNotEmpty);
@@ -113,8 +113,14 @@ void main() {
         await _go(tester, 'Tasks');
         expect(find.byType(TasksView), findsOneWidget);
         expect(_current(tester), Destination.tasks);
-        await _go(tester, 'Settings');
+        // Settings is at the top of the page list, which Pages opens in a drawer.
+        await _go(tester, 'Pages');
+        await _go(tester, 'Pages');
+        await tester.tap(find.bySemanticsLabel('Settings'));
+        await tester.pumpAndSettle();
+        expect(find.byType(Drawer), findsNothing);
         expect(find.byType(SettingsView), findsOneWidget);
+        expect(tester.takeException(), isNull);
 
         await _go(tester, 'Pages');
         expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
@@ -186,7 +192,8 @@ void main() {
 
       testWidgets('Back leaves Search, then the other places, for Pages', (tester) async {
         await pumpShell(tester, size: size);
-        await _go(tester, 'Settings');
+        await tester.tap(find.bySemanticsLabel('Settings'));
+        await tester.pumpAndSettle();
         await _go(tester, 'Search');
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();

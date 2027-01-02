@@ -1,14 +1,11 @@
-// Quick capture on the phone, a button floating above the bottom bar on Pages, the Calendar
-// and Tasks: a line saved to today's inbox page, which then opens; Save off until something
+// Quick capture on the phone, under New in the middle of the bottom bar: a line saved to today's inbox page, which then opens; Save off until something
 // is typed and saying Saving… meanwhile; a failure kept in the sheet with the text; off in a
 // read-only vault; and typing rebuilding only Save.
 import 'dart:async';
 
 import 'package:cortexmd/src/editor/widgets/threads_panel.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
-import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/workspace.dart' show readOnlyVaultHint;
-import 'package:cortexmd/src/ui/history/history_sheet.dart';
 import 'package:cortexmd/src/ui/phone/bottom_nav.dart';
 import 'package:cortexmd/src/ui/phone/capture_sheet.dart';
 import 'package:cortexmd/src/ui/phone/phone_shell.dart';
@@ -24,7 +21,15 @@ import 'support/shell_harness.dart';
 
 const _phone = Size(390, 844);
 
-Finder get _captureItem => find.byType(FloatingActionButton);
+Finder get _new => find.byType(NewButton);
+Finder get _bar => find.byType(BottomNav);
+
+// New, then Quick capture in what it offers.
+Future<void> _pressCapture(WidgetTester tester) async {
+  await tester.tap(_new);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Quick capture'));
+}
 
 Finder get _field =>
     find.descendant(of: find.byType(CaptureSheet), matching: find.byType(TextField));
@@ -39,79 +44,37 @@ Future<void> _type(WidgetTester tester, String text) async {
 Future<FakeBackend> _openSheet(WidgetTester tester) async {
   final backend = FakeBackend();
   await pumpShell(tester, backend: backend, size: _phone);
-  await tester.tap(_captureItem);
+  await _pressCapture(tester);
   await tester.pumpAndSettle();
   return backend;
 }
 
 void main() {
-  testWidgets('Capture floats above the bar, a finger tall, and is not one of its places', (
+  testWidgets('New is in the middle of the bar, a finger tall, and is not one of its places', (
     tester,
   ) async {
     await pumpShell(tester, size: _phone);
-    expect(find.descendant(of: find.byType(BottomNav), matching: _captureItem), findsNothing);
-    expect(find.byType(NavItem), findsNWidgets(5));
-    final capture = tester.getRect(_captureItem);
-    expect(capture.bottom, lessThanOrEqualTo(tester.getTopLeft(find.byType(BottomNav)).dy));
-    expect(capture.right, lessThanOrEqualTo(_phone.width));
-    expect(capture.height, greaterThanOrEqualTo(48));
-    expect(capture.width, greaterThanOrEqualTo(48));
+    expect(find.descendant(of: _bar, matching: _new), findsOneWidget);
+    expect(find.byType(NavItem), findsNWidgets(4));
+    final button = tester.getRect(_new);
+    expect(button.center.dx, closeTo(_phone.width / 2, 1));
+    expect(button.height, greaterThanOrEqualTo(48));
+    expect(button.width, greaterThanOrEqualTo(48));
   });
 
-  testWidgets('Capture shows on Pages, the Calendar and Tasks, and not on Search or Settings', (
-    tester,
-  ) async {
-    await pumpShell(tester, size: _phone);
-    final nav = shellWorkspace(tester).phoneNav;
-    final shown = <Destination, bool>{};
-    for (final place in Destination.values) {
-      nav.go(place);
-      await tester.pumpAndSettle();
-      shown[place] = _captureItem.evaluate().isNotEmpty;
-    }
-    expect(shown, {
-      Destination.pages: true,
-      Destination.search: false,
-      Destination.calendar: true,
-      Destination.tasks: true,
-      Destination.settings: false,
-    });
+  testWidgets('New makes a page at once, with a quick capture beside it', (tester) async {
+    final backend = await pumpShell(tester, size: _phone);
+    final before = backend.pages['local']!.length;
+    await tester.tap(_new);
+    await tester.pumpAndSettle();
+    expect(find.text('Quick capture'), findsOneWidget);
+    await tester.tap(find.text('New page'));
+    await tester.pumpAndSettle();
+    expect(backend.pages['local'], hasLength(before + 1));
+    expect(find.byType(CaptureSheet), findsNothing);
   });
 
-  testWidgets('Capture steps aside while History is open over the page', (tester) async {
-    await pumpShell(tester, size: _phone);
-    final workspace = shellWorkspace(tester);
-    workspace.openPage('Journal.md', 'Journal');
-    await tester.pumpAndSettle();
-    expect(_captureItem, findsOneWidget);
-    workspace.openHistory();
-    await tester.pumpAndSettle();
-    expect(find.byType(HistorySheet), findsOneWidget);
-    expect(_captureItem, findsNothing);
-    workspace.history.value = null;
-    await tester.pumpAndSettle();
-    expect(_captureItem, findsOneWidget);
-  });
-
-  for (final place in [Destination.calendar, Destination.tasks]) {
-    testWidgets('Capture shows on ${place.label} after leaving Pages with History open', (
-      tester,
-    ) async {
-      await pumpShell(tester, size: _phone);
-      final workspace = shellWorkspace(tester)..openPage('Journal.md', 'Journal');
-      await tester.pumpAndSettle();
-      workspace.openHistory();
-      await tester.pumpAndSettle();
-      expect(_captureItem, findsNothing);
-      await tester.tap(find.widgetWithText(NavItem, place.label));
-      await tester.pumpAndSettle();
-      expect(workspace.phoneNav.current.value, place);
-      expect(find.byType(HistorySheet), findsNothing);
-      expect(_captureItem, findsOneWidget);
-    });
-  }
-
-  testWidgets('the last comment scrolls clear of Capture', (tester) async {
+  testWidgets('the last comment scrolls clear of the bar', (tester) async {
     final backend = FakeBackend()
       ..reviews['Journal.md'] = 'review'
       ..threads['review'] = [
@@ -135,10 +98,10 @@ void main() {
     await tester.fling(list, const Offset(0, -6000), 4000);
     await tester.pumpAndSettle();
     final last = find.byWidgetPredicate((each) => each is ThreadCard && each.thread.id == 'c12');
-    expect(tester.getRect(last).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
+    expect(tester.getRect(last).bottom, lessThanOrEqualTo(tester.getRect(_bar).top));
   });
 
-  testWidgets('at 200% text Capture covers none of the comments sheet', (tester) async {
+  testWidgets('at 200% text the bar covers none of the comments sheet', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final backend = FakeBackend()
@@ -162,22 +125,12 @@ void main() {
       of: find.byType(ThreadsPanel),
       matching: find.byType(SingleChildScrollView),
     );
-    // Nothing the list can show, at any scroll, lies under the button.
-    expect(tester.getRect(list).bottom, lessThanOrEqualTo(tester.getRect(_captureItem).top));
+    // Nothing the list can show, at any scroll, lies under the bar.
+    expect(tester.getRect(list).bottom, lessThanOrEqualTo(tester.getRect(_bar).top));
     expect(find.text('Accept change'), findsWidgets);
   });
 
-  testWidgets('Capture steps aside while the keyboard is up', (tester) async {
-    await pumpShell(tester, size: _phone);
-    tester.view.viewInsets = FakeViewPadding(bottom: _phone.height / 3);
-    addTearDown(tester.view.resetViewInsets);
-    await tester.pumpAndSettle();
-    expect(_captureItem, findsNothing);
-  });
-
-  testWidgets('the bar and Capture sink out as the keyboard comes, and rise as it goes', (
-    tester,
-  ) async {
+  testWidgets('the bar sinks out as the keyboard comes, and rises as it goes', (tester) async {
     await pumpShell(tester, size: _phone);
     final rest = tester.getTopLeft(find.byType(BottomNav)).dy;
     tester.view.viewInsets = FakeViewPadding(bottom: _phone.height / 3);
@@ -240,7 +193,7 @@ void main() {
   testWidgets('it says Saving… while the line goes in', (tester) async {
     final backend = FakeBackend()..captureGate = Completer<void>();
     await pumpShell(tester, backend: backend, size: _phone);
-    await tester.tap(_captureItem);
+    await _pressCapture(tester);
     await tester.pumpAndSettle();
     await _type(tester, 'Call the plumber');
     await tester.tap(find.text('Save'));
@@ -283,7 +236,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final backend = FakeBackend()..captureFails = 'The disk is full.';
       await pumpShell(tester, backend: backend, size: size);
-      await tester.tap(_captureItem);
+      await _pressCapture(tester);
       tester.view.viewInsets = const FakeViewPadding(bottom: 180);
       await tester.pumpAndSettle();
       await _type(tester, 'Call the plumber');
@@ -315,18 +268,17 @@ void main() {
     expect(backend.captures, isEmpty);
   });
 
-  testWidgets('in a read-only vault Capture is faint, and a press says why', (tester) async {
+  testWidgets('in a read-only vault New is faint, and a press says why', (tester) async {
     await pumpShell(tester, size: _phone);
     shellWorkspace(tester).vaultReadOnly.value = true;
     await tester.pump();
-    final fab = tester.widget<FloatingActionButton>(_captureItem);
-    expect(fab.onPressed, isNotNull);
-    expect((fab.backgroundColor, fab.foregroundColor), (Palette.light.raised, Palette.light.faint));
-    expect(find.byTooltip(readOnlyVaultHint), findsOneWidget);
+    expect(tester.widget<NewButton>(_new).readOnly, isTrue);
+    final icon = find.descendant(of: _new, matching: find.byType(Icon));
+    expect(tester.widget<Icon>(icon).color, Palette.light.faint);
     expect(find.text(readOnlyVaultHint), findsNothing);
-    await tester.tap(_captureItem);
+    await tester.tap(_new);
     await tester.pumpAndSettle();
-    expect(find.byType(CaptureSheet), findsNothing);
+    expect(find.text('Quick capture'), findsNothing);
     expect(find.text(readOnlyVaultHint), findsOneWidget);
   });
 
@@ -365,7 +317,8 @@ void main() {
 
     testWidgets('a finger catches it while it opens, and it stays with the finger', (tester) async {
       await pumpShell(tester, size: _phone);
-      await tester.tap(_captureItem);
+      unawaited(showCaptureSheet(tester.element(_bar), shellWorkspace(tester)));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 40));
       await tester.pump(const Duration(milliseconds: 40));
 
@@ -400,7 +353,7 @@ void main() {
     testWidgets('opening the sheet rebuilds no place or view', (tester) async {
       await pumpShell(tester, size: _phone);
       final counts = BuildCounts()..start();
-      await tester.tap(_captureItem);
+      await _pressCapture(tester);
       await tester.pumpAndSettle();
       expect(counts.of(NavItem), 0);
       expect(counts.of(MainArea), 0);

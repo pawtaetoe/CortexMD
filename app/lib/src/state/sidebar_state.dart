@@ -1,5 +1,5 @@
 // The sidebar's sections (docs/03 §4): each side's rows as they show, given which pages are
-// unfolded and which sections are folded, and what the search box holds. Each section has its
+// unfolded and which sections are folded. Each section has its
 // own listenables, so a change in one rebuilds only it.
 import 'package:flutter/foundation.dart';
 
@@ -135,7 +135,6 @@ class SidebarState {
   // The sections shown, in order: Server, Shared with me, Spaces, then Local.
   final sections = ValueNotifier<List<Section>>(const []);
   final status = ValueNotifier<TreesStatus>(TreesStatus.loading);
-  final filter = ValueNotifier<String>('');
   // Counts the trees shown, for what reads them (the breadcrumbs).
   final treesShown = ValueNotifier<int>(0);
   // Bumped each time the trees change, so rows slide once per change; rows first built a
@@ -341,9 +340,6 @@ class SidebarState {
     (foldedOf(id) as ValueNotifier<bool>).value = folded;
     _refreshMoving(id);
   }
-
-  // What the search box holds; its results show in place of the trees.
-  void search(String query) => filter.value = query;
 
   // A section's rows after a fold here, sliding from where they showed.
   void _refreshMoving(String id) {

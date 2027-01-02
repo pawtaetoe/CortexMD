@@ -61,42 +61,30 @@ class PageTools extends StatelessWidget {
                   ),
                 ),
         ),
-        Pressable(
-          onPressed: workspace.openHistory,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(AppIcons.history, size: 15, color: palette.muted),
-              const SizedBox(width: 4),
-              Text(
-                'History',
-                style: TextStyle(fontSize: Font.ui - 1, color: palette.muted),
-              ),
-            ],
-          ),
-        ),
         if (canShare(path))
           Pressable(
             onPressed: () => showShareDialog(context, workspace, path),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(AppIcons.share, size: 15, color: palette.muted),
-                const SizedBox(width: 4),
-                Text(
-                  'Share',
-                  style: TextStyle(fontSize: Font.ui - 1, color: palette.muted),
-                ),
-              ],
+            child: Text(
+              'Share',
+              style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
             ),
           ),
-        const SizedBox(width: 2),
+        Tooltip(
+          message: 'History',
+          excludeFromSemantics: true,
+          child: Pressable(
+            onPressed: workspace.openHistory,
+            label: 'History',
+            padding: const EdgeInsets.all(7),
+            child: Icon(AppIcons.history, size: 18, color: palette.muted),
+          ),
+        ),
         Builder(
           builder: (button) => Pressable(
             onPressed: () => showMenuFrom(button, pageMenu(button, workspace, path)),
             label: 'Page menu',
-            padding: const EdgeInsets.all(Space.tight),
-            child: Icon(AppIcons.more, size: 16, color: palette.muted),
+            padding: const EdgeInsets.all(7),
+            child: Icon(AppIcons.more, size: 18, color: palette.muted),
           ),
         ),
       ],

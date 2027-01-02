@@ -195,7 +195,7 @@ double _menuWidth(BuildContext context, List<MenuItem?> entries) {
 }
 
 const _menuMinWidth = 220.0;
-const _menuIcon = 15.0;
+const _menuIcon = 17.0;
 
 class _Menu extends StatelessWidget {
   const _Menu({required this.anchor, required this.fromStart, required this.entries});
@@ -229,7 +229,7 @@ class _Menu extends StatelessWidget {
             padding: const EdgeInsets.all(Space.xs),
             decoration: BoxDecoration(
               color: palette.raised,
-              borderRadius: BorderRadius.circular(Space.radius),
+              borderRadius: BorderRadius.circular(Space.radiusLg),
               border: Border.all(color: palette.border),
               boxShadow: Elevation.raised(palette),
             ),
@@ -359,7 +359,13 @@ class _MenuBodyState extends State<_MenuBody> {
           children: [
             for (final (at, entry) in widget.entries.indexed)
               switch (entry) {
-                null => Divider(height: 9, thickness: 1, color: palette.border),
+                null => Divider(
+                  height: 11,
+                  thickness: 1,
+                  indent: Space.sm,
+                  endIndent: Space.sm,
+                  color: palette.border,
+                ),
                 MenuEntry() => _MenuRow(entry: entry, focusNode: _nodes[at]!),
                 MenuChoices() => entry._row(),
                 MenuNote() => MenuNoteRows(note: entry),

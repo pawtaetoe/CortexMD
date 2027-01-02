@@ -20,6 +20,7 @@ class Pressable extends StatefulWidget {
     required this.child,
     this.label,
     this.selected = false,
+    this.lifted = false,
     this.fill,
     this.hoverFill,
     this.padding = const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.tight),
@@ -35,6 +36,8 @@ class Pressable extends StatefulWidget {
   // What screen readers say when the child shows no text.
   final String? label;
   final bool selected;
+  // Selected, it lies on the desk as a sheet of paper rather than taking a tint.
+  final bool lifted;
   // The resting fill; none by default.
   final Color? fill;
   // The fill under the pointer; the soft hover fill by default.
@@ -63,7 +66,10 @@ class _PressableState extends State<Pressable> {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    final fill = widget.selected
+    final sheet = widget.selected && widget.lifted;
+    final fill = sheet
+        ? palette.lifted
+        : widget.selected
         ? palette.selected
         : _hovered && widget.onPressed != null
         ? widget.hoverFill ?? palette.hover
@@ -105,6 +111,7 @@ class _PressableState extends State<Pressable> {
                   decoration: BoxDecoration(
                     color: fill,
                     borderRadius: BorderRadius.circular(widget.radius),
+                    boxShadow: sheet ? Elevation.lift(palette) : null,
                   ),
                   child: widget.child,
                 ),

@@ -30,7 +30,7 @@ import 'support/fake_backend.dart';
 import 'support/shell_harness.dart';
 
 Future<void> _openShare(WidgetTester tester) async {
-  await tester.tap(find.text('Team notes'));
+  shellWorkspace(tester).openPage('server:Team notes.md', 'Team notes');
   await tester.pumpAndSettle();
   await tester.tap(find.bySemanticsLabel('Page menu'));
   await tester.pumpAndSettle();
@@ -169,8 +169,8 @@ void main() {
     await tester.tap(find.text('Team notes'));
     await tester.pumpAndSettle();
     final share = find.widgetWithText(Pressable, 'Share');
-    final history = find.widgetWithText(Pressable, 'History');
-    expect(tester.getTopLeft(share).dx, greaterThan(tester.getTopLeft(history).dx));
+    final history = find.bySemanticsLabel('History');
+    expect(tester.getTopLeft(share).dx, lessThan(tester.getTopLeft(history).dx));
     await tester.tap(share);
     await tester.pumpAndSettle();
     expect(find.byType(ShareDialog), findsOneWidget);

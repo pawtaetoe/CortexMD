@@ -4,6 +4,7 @@ import 'package:cortexmd/src/editor/widgets/block_handle.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/editor/widgets/math_view.dart';
 import 'package:cortexmd/src/state/appearance.dart';
+import 'package:cortexmd/src/ui/kit/tokens.dart' show Font;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -36,7 +37,7 @@ void main() {
         ),
       );
 
-      expect(tester.getSize(line).height, closeTo(size.pixels * 1.65, 0.5));
+      expect(tester.getSize(line).height, closeTo(size.pixels * Font.bodyHeight, 0.5));
       // The text engine's line metrics land within a quarter pixel of the nominal height.
       expect(tester.getCenter(handle).dy, closeTo(tester.getCenter(line).dy, 0.25));
     });

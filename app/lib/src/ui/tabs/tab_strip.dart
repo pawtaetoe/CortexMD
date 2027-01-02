@@ -1,5 +1,5 @@
-// Tabs across the top of the main area (docs/03 §4 item 10): the active one white, bold,
-// joined to the page and topped by an accent bar; × on hover and on the active tab; "+"
+// Tabs across the top of the main area (docs/03 §4 item 10): words on
+// the desk, the active one in ink and semi-bold; × on hover and on the active tab; "+"
 // opens a New tab. A tab drags to a new place, a bar marking where it lands, or moves with
 // Alt+←/→; the tabs slide into place (FLIP). Each chip listens to its own tab, and to
 // whether it is active, and is kept across reorders, so a move rebuilds no tab's face.
@@ -35,12 +35,12 @@ import '../kit/wheel_scroll.dart';
 part 'tab_chip.dart';
 
 // A tab's width with room to spare, and the narrowest it gets before the strip scrolls.
-const tabWidth = 200.0;
+const tabWidth = 180.0;
 const minTabWidth = 132.0;
 
 // What the drop slot after the tabs and each button at the end take.
 const _endDrop = Space.lg;
-const _endButton = 34.0;
+const _endButton = 36.0;
 
 // A tab's room above and below its title, and the title's line as a share of its size.
 const _tabPad = Space.snug;
@@ -49,7 +49,7 @@ const _tabLine = 1.2;
 // The strip's height: one line of the reader's text size with room around it, never under
 // 40 px. A tab and its drop marks take their heights from it.
 double tabHeightOf(BuildContext context) {
-  final text = MediaQuery.textScalerOf(context).scale(Font.small);
+  final text = MediaQuery.textScalerOf(context).scale(Font.ui);
   return math.max(Space.tabHeight, text * _tabLine + 2 * _tabPad + Space.xs);
 }
 
@@ -257,10 +257,7 @@ class _TabStripState extends State<TabStrip> {
       explicitChildNodes: true,
       child: Container(
         height: tabHeightOf(context),
-        decoration: BoxDecoration(
-          color: palette.sidebar,
-          border: Border(bottom: BorderSide(color: palette.border)),
-        ),
+        color: palette.sidebar,
         padding: const EdgeInsets.only(left: Space.sm),
         child: ValueListenableBuilder<List<TabEntry>>(
           valueListenable: _tabs.tabs,
@@ -276,7 +273,6 @@ class _TabStripState extends State<TabStrip> {
               // Whole pixels, so the tabs' sum never passes the room and scrolls a hair.
               _width = (room / list.length).floorToDouble().clamp(minTabWidth, tabWidth);
               return Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (sidebar != null) _SidebarButton(sidebar: sidebar),
                   SizedBox(
@@ -391,15 +387,15 @@ class _EndButton extends StatelessWidget {
     return SizedBox(
       width: _endButton,
       child: Padding(
-        padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
+        padding: const EdgeInsets.only(left: Space.xs),
         child: Tooltip(
           message: tooltip ?? label,
           excludeFromSemantics: true,
           child: Pressable(
             onPressed: () => onPressed(context),
             label: label,
-            padding: const EdgeInsets.all(5),
-            child: Icon(icon, size: 16, color: palette.muted),
+            padding: const EdgeInsets.all(Space.tight),
+            child: Icon(icon, size: 18, color: palette.muted),
           ),
         ),
       ),

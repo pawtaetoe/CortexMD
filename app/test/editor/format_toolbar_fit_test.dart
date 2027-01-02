@@ -49,7 +49,7 @@ Future<EditorController> _select(
   await tester.pumpAndSettle();
   // At a large text size the page's title fills a low window.
   if (find.byType(LineRow).evaluate().isEmpty) {
-    await tester.dragFrom(size.bottomRight(const Offset(-200, -80)), const Offset(0, -200));
+    await tester.dragFrom(size.bottomRight(const Offset(-200, -80)), const Offset(0, -240));
     await tester.pumpAndSettle();
   }
   final editor = tester.widget<LineRow>(find.byType(LineRow).first).editor;

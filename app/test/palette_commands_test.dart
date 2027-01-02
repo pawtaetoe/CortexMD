@@ -76,10 +76,10 @@ void main() {
 
   testWidgets('the sidebar search names Ctrl+K, and a phone’s does not', (tester) async {
     await pumpShell(tester);
-    expect(find.widgetWithText(TextField, 'Search pages · Ctrl+K'), findsOneWidget);
+    expect(find.byTooltip('Search (Ctrl+K)'), findsOneWidget);
 
     await pumpShell(tester, size: const Size(390, 844));
-    expect(find.widgetWithText(TextField, 'Search pages · Ctrl+K'), findsNothing);
+    expect(find.byTooltip('Search (Ctrl+K)'), findsNothing);
   });
 
   group('New task and New event', () {

@@ -270,7 +270,8 @@ void main() {
       if (title.evaluate().isNotEmpty && _inLines(title).evaluate().isNotEmpty) {
         expect(
           tester.getRect(find.byType(LineRow).first).bottom,
-          greaterThanOrEqualTo(shown.bottom),
+          // Rounding aside.
+          greaterThanOrEqualTo(shown.bottom - 0.01),
         );
       }
     }

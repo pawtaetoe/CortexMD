@@ -1,8 +1,8 @@
-// The phone layout (docs/03 §5, Phone Layout): one view at a time over a bottom bar of
-// Pages, Search, Calendar, Tasks and Settings, inside the screen's safe area, with Capture
-// floating above it. Pages has a top bar whose button opens the page tree in a drawer, or
+// The phone layout (docs/03 §5, Phone Layout): one view at a time on a sheet over a
+// bottom bar of Pages, Search, New, Calendar and Tasks; Settings and the Bin open from the
+// Pages screen. Pages has a top bar whose button opens the page tree in a drawer, or
 // goes back once the page has somewhere to go back to; with nothing open the tree is the view
-// itself. The bottom bar and Capture step aside while the keyboard is up, and Back walks out
+// itself. The bottom bar steps aside while the keyboard is up, and Back walks out
 // of Search, the drawer, the other places and the pages opened one from another before it
 // leaves the app from the page list.
 import 'package:flutter/material.dart';
@@ -21,6 +21,7 @@ import '../kit/app_icon_button.dart';
 import '../kit/motion.dart';
 import '../kit/notice_room.dart';
 import '../page/breadcrumbs.dart';
+import '../page/new_page_menu.dart';
 import '../page/page_menu.dart';
 import '../palette/command_palette.dart';
 import '../kit/popup.dart';
@@ -35,6 +36,7 @@ import 'capture_sheet.dart';
 
 // The drawer's width: most of the screen, as Material's navigation drawer.
 const _drawerWidth = 320.0;
+const _sheetCorner = Radius.circular(18);
 
 class PhoneShell extends StatefulWidget {
   const PhoneShell({super.key, required this.workspace, required this.onOpen});
@@ -77,6 +79,21 @@ class _PhoneShellState extends State<PhoneShell> {
     if (place == Destination.pages) _openDrawer();
   }
 
+  // What New makes: a page, a line on today's page, or a page from a template.
+  List<MenuItem?> _makes() {
+    final workspace = widget.workspace;
+    return [
+      MenuEntry('New page', () => workspace.newPage(), icon: AppIcons.newFile),
+      MenuEntry(
+        'Quick capture',
+        () => showCaptureSheet(context, workspace),
+        icon: AppIcons.capture,
+        hint: 'Adds a line to today’s page',
+      ),
+      if (workspace.nameFromTemplate != null) ...templateEntries(workspace),
+    ];
+  }
+
   void _back() {
     final scaffold = _scaffold.currentState;
     if (scaffold?.isDrawerOpen ?? false) {
@@ -108,18 +125,19 @@ class _PhoneShellState extends State<PhoneShell> {
       },
       child: Scaffold(
         key: _scaffold,
-        backgroundColor: palette.page,
+        backgroundColor: palette.sidebar,
         drawer: Drawer(
           width: _drawerWidth,
-          backgroundColor: palette.sidebar,
-          shape: const RoundedRectangleBorder(),
+          backgroundColor: palette.page,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadiusDirectional.horizontal(end: _sheetCorner),
+          ),
           child: SafeArea(
             right: false,
             child: Sidebar(workspace: workspace, onOpen: _openFromDrawer, phone: true),
           ),
         ),
-        body: SafeArea(
-          bottom: false,
+        body: _PhoneSheet(
           child: Stack(
             children: [
               Column(
@@ -158,21 +176,43 @@ class _PhoneShellState extends State<PhoneShell> {
             ],
           ),
         ),
-        floatingActionButton: _AboveKeyboard(
-          child: CaptureButton(
-            nav: _nav,
-            history: workspace.history,
-            onCapture: () => showCaptureSheet(context, workspace),
-            onReadOnly: () => workspace.notices.say(readOnlyVaultHint),
-            readOnly: workspace.vaultReadOnly,
-          ),
-        ),
         // The notices rise above the bar, as it keeps its room.
         bottomNavigationBar: NoticeRoom(
           child: _AboveKeyboard(
-            child: BottomNav(nav: _nav, onReselect: _reselected),
+            child: BottomNav(
+              nav: _nav,
+              onReselect: _reselected,
+              onNew: (button) => showMenuFrom(button, _makes()),
+              onReadOnly: () => workspace.notices.say(readOnlyVaultHint),
+              readOnly: workspace.vaultReadOnly,
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// The sheet of paper the phone's view is on, from the top of the screen down to the bar.
+class _PhoneSheet extends StatelessWidget {
+  const _PhoneSheet({required this.child});
+
+  final Widget child;
+
+  static const _corners = BorderRadius.vertical(bottom: _sheetCorner);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.page,
+        borderRadius: _corners,
+        boxShadow: Elevation.lift(palette),
+      ),
+      child: ClipRRect(
+        borderRadius: _corners,
+        child: SafeArea(bottom: false, child: child),
       ),
     );
   }
@@ -222,15 +262,16 @@ class _PagesBar extends StatelessWidget {
       valueListenable: workspace.tabs.current,
       builder: (context, target, _) {
         // With nothing open the tree is the view, and needs no bar above it.
-        if (destinationOf(target) != Destination.pages || target is NewTabTarget) {
+        final pages = const {
+          Destination.pages,
+          Destination.settings,
+        }.contains(destinationOf(target));
+        if (!pages || target is NewTabTarget) {
           return const SizedBox.shrink();
         }
         final path = target is PageTarget ? target.path : null;
-        return Container(
+        return Padding(
           padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: palette.border)),
-          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -272,11 +313,13 @@ class _PagesBar extends StatelessWidget {
           duration: Motion.switchFor(context),
           switchInCurve: Motion.curve,
           switchOutCurve: Motion.curve,
-          child: canGoBack
+          child: canGoBack || target is SettingsTarget
               ? AppIconButton(
                   key: const ValueKey('back'),
                   label: 'Back',
-                  onPressed: workspace.goBack,
+                  onPressed: canGoBack
+                      ? workspace.goBack
+                      : () => workspace.phoneNav.go(Destination.pages),
                   icon: AppIcons.back,
                 )
               : AppIconButton(
@@ -336,6 +379,7 @@ class _PagesBar extends StatelessWidget {
     PageTarget(:final path, :final title) =>
       workspace.sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title),
     BinTarget() => 'Bin',
+    SettingsTarget() => 'Settings',
     ChangesTarget(:final name) => 'Changes in $name',
     AdminTarget() => 'Manage repository',
     IssuesTarget() => 'Issues',

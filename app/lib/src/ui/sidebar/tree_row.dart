@@ -1,4 +1,4 @@
-// One sidebar row: a caret for a page with sub-pages, its icon and title. Only its mark
+// One sidebar row: its icon and title, and a caret at the end for a page with sub-pages. Only its mark
 // listens to the open page, so a page switch rebuilds the two rows whose mark moved. A page
 // drags onto another to move inside it; rows that moved slide to their places (FLIP). A page's
 // row opens its page menu from its ⋯, a right-click or, on touch, a long press.
@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../rust/api/sharing.dart';
@@ -31,7 +32,7 @@ import 'agent_count.dart';
 part 'page_row.dart';
 part 'row_drag.dart';
 
-const _indent = 14.0;
+const _indent = 18.0;
 // As wide as the smallest hit area, so the caret is easy to hit.
 const _caretWidth = minHitDesktop;
 // A row's room above and below its text, and the text's line as a share of its size.
@@ -133,7 +134,7 @@ class TreeRowTile extends StatelessWidget {
               ],
             ),
     );
-    final padding = EdgeInsets.only(left: shown.depth * _indent);
+    final padding = EdgeInsetsDirectional.only(start: shown.depth * _indent);
     // A touch row takes a tap anywhere in its height.
     final align = touch ? CrossAxisAlignment.stretch : CrossAxisAlignment.center;
     return FlipSlide(
@@ -146,8 +147,8 @@ class TreeRowTile extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: align,
                 children: [
-                  caret,
                   Expanded(child: body),
+                  caret,
                 ],
               ),
             )
@@ -158,31 +159,23 @@ class TreeRowTile extends StatelessWidget {
               writable: writable,
               onMenu: onMenu,
               onAddInside: onAddInside,
-              builder: (withActions, menu) => Padding(
-                padding: padding,
-                child: Row(
-                  crossAxisAlignment: align,
-                  children: [
-                    caret,
-                    Expanded(
-                      child: withActions(
-                        writable
-                            ? _Dragging(
-                                path: path,
-                                title: row.title,
-                                onDrop: onDrop,
-                                onHeld: menu,
-                                // A folded page unfolds once a drag rests on it.
-                                onRest: hasChildren && !shown.expanded
-                                    ? () => onToggle(row.key)
-                                    : null,
-                                child: body,
-                              )
-                            : body,
-                      ),
-                    ),
-                  ],
+              currentPath: currentPath,
+              builder: (withActions, menu) => withActions(
+                Padding(
+                  padding: padding,
+                  child: writable
+                      ? _Dragging(
+                          path: path,
+                          title: row.title,
+                          onDrop: onDrop,
+                          onHeld: menu,
+                          // A folded page unfolds once a drag rests on it.
+                          onRest: hasChildren && !shown.expanded ? () => onToggle(row.key) : null,
+                          child: body,
+                        )
+                      : body,
                 ),
+                end: caret,
               ),
             ),
     );
@@ -217,39 +210,68 @@ class RowBody extends StatelessWidget {
       row.title,
       style: TextStyle(
         fontSize: Font.ui,
-        color: folder ? palette.muted : palette.text,
+        color: open ? palette.text : palette.muted,
         fontWeight: open ? FontWeight.w600 : FontWeight.w400,
       ),
     );
-    return Pressable(
-      onPressed: onPressed,
-      onMiddleClick: onMiddleClick,
+    final icon = row.icon;
+    // The row's own fill says which is open; a folder, which has none, lights up here.
+    return Semantics(
       selected: open,
-      padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xs),
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                if (row.icon != null) ...[
-                  Text(row.icon!, style: const TextStyle(fontSize: 13)),
-                  const SizedBox(width: 6),
+      child: Pressable(
+        onPressed: onPressed,
+        onMiddleClick: onMiddleClick,
+        hoverFill: folder ? null : Palette.clear,
+        padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+        child: Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  if (!folder) ...[
+                    RowIcon(icon, plain: AppIcons.page),
+                    const SizedBox(width: Space.sm),
+                  ],
+                  Flexible(
+                    child: folder
+                        ? title
+                        : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
+                  ),
+                  if (row.conflict != null) const _ConflictMark(),
+                  ?mark,
                 ],
-                Flexible(
-                  child: folder
-                      ? title
-                      : MorphSource(path: row.path!, fontSize: Font.ui, child: title),
-                ),
-                if (row.conflict != null) const _ConflictMark(),
-                ?mark,
-              ],
+              ),
             ),
-          ),
-          AgentCount(row.agentThreads),
-        ],
+            AgentCount(row.agentThreads),
+          ],
+        ),
       ),
     );
   }
+}
+
+// A row's emoji, or its plain icon.
+class RowIcon extends StatelessWidget {
+  const RowIcon(this.emoji, {super.key, required this.plain});
+
+  final String? emoji;
+  final IconData plain;
+
+  static const _size = 18.0;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: MediaQuery.textScalerOf(context).scale(_size),
+    child: emoji == null
+        ? Icon(plain, size: _size, color: Palette.of(context).faint)
+        : Text(
+            emoji!,
+            textAlign: TextAlign.center,
+            softWrap: false,
+            overflow: TextOverflow.visible,
+            style: const TextStyle(fontSize: 14),
+          ),
+  );
 }
 
 // A conflict copy: edits kept apart when they overlapped with changes made elsewhere.

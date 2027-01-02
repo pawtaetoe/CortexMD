@@ -349,7 +349,7 @@ void main() {
             PageVersion(hash: 'v$at', replacedAt: 1765180800 - at * 3600, actor: 'human'),
         ];
       await openPage(tester, _lines(3), backend: backend);
-      await _enterOn(tester, find.text(_history));
+      await _enterOn(tester, find.byIcon(AppIcons.history));
     }
 
     testDesktop('takes the focus, keeps Tab in sight, and gives the focus back', (tester) async {
@@ -422,7 +422,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await openReviewed(tester);
       expect(find.bySemanticsLabel('Close comments'), findsNothing);
-      Focus.of(tester.element(find.text(_history))).requestFocus();
+      Focus.of(tester.element(find.byIcon(AppIcons.history))).requestFocus();
       await tester.pump();
       for (var at = 0; at < 60; at++) {
         await _tab(tester);

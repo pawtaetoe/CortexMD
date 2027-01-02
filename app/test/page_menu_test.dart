@@ -237,7 +237,10 @@ void main() {
 
     testWidgets('a phone leaves out Open in new tab', (tester) async {
       await pumpShell(tester, size: const Size(390, 844));
-      await _rowMenu(tester, 'Journal');
+      // A row has no ⋯ there; a long press opens its menu.
+      expect(find.bySemanticsLabel('Options for Journal'), findsNothing);
+      await tester.longPress(_row('Journal'));
+      await tester.pumpAndSettle();
       final entries = _entries(tester);
       expect(entries, isNot(contains('Open in new tab')));
       expect(entries.take(2), ['Share…', 'Pin to sidebar']);
@@ -276,7 +279,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(lit(), isTrue);
-      await tester.tapAt(const Offset(1400, 880));
+      await tester.tapAt(const Offset(1400, 880), kind: PointerDeviceKind.mouse);
       await tester.pumpAndSettle();
       expect(find.text('Move to Bin'), findsNothing);
       expect(lit(), isFalse);
@@ -595,7 +598,7 @@ void main() {
     testWidgets('History opens the page with its history beside it', (tester) async {
       await pumpShell(tester);
       await _open(tester, 'Journal');
-      await tester.tap(find.text('History'));
+      await tester.tap(find.bySemanticsLabel('History'));
       await tester.pumpAndSettle();
       expect(shellWorkspace(tester).tabs.currentPath.value, 'Journal.md');
       expect(shellWorkspace(tester).history.value, 'Journal.md');

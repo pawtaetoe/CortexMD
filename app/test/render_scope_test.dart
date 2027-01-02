@@ -114,7 +114,8 @@ void main() {
   });
 
   testWidgets('folding a section rebuilds that section alone', (tester) async {
-    await pumpShell(tester, backend: FakeBackend(paired: true));
+    // Tall enough that the fold brings no new row into view.
+    await pumpShell(tester, backend: FakeBackend(paired: true), size: const Size(1440, 1200));
 
     final counts = BuildCounts()..start();
     await tester.tap(find.bySemanticsLabel('Fold Synced'));

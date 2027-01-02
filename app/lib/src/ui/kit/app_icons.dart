@@ -246,6 +246,8 @@ abstract final class AppIcons {
   // calendar-plus
   static const IconData newEvent = IconData(0xebba, fontFamily: family);
   // file-plus
+  static const IconData newFile = IconData(0xeaa0, fontFamily: family);
+  // file-plus
   static const IconData newFromTemplate = IconData(0xeaa0, fontFamily: family);
   // plus
   static const IconData newPage = IconData(0xeb0b, fontFamily: family);

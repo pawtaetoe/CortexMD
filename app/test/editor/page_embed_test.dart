@@ -136,7 +136,7 @@ void main() {
           'Projects.md',
           'Projects',
           // Past the cap, yet short enough that the line below stays on screen.
-          doc([for (var line = 1; line <= 12; line++) p('Line $line')]),
+          doc([for (var line = 1; line <= 11; line++) p('Line $line')]),
         );
       await openPage(tester, doc([embed('Projects'), p('after')]), backend: backend);
       final was = tester.getTopLeft(find.text('after')).dy;

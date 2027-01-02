@@ -1,32 +1,25 @@
 // The read-only lock's own controls: the sidebar's lock beside a GitHub group's heading, and
-// Settings → Advanced → GitHub's repository rows with their two switches and Link a
+// Settings → GitHub's repository rows with their two switches and Link a
 // repository….
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
-import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
+import 'package:cortexmd/src/ui/settings/github_settings.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 Finder _lock(String section) => find.byKey(ValueKey('github-lock-$section'));
 
-// Settings → Advanced, open and scrolled to `text`.
-Future<void> _openAdvanced(WidgetTester tester, String text) async {
-  await tester.tap(find.text('Settings'));
-  await tester.pumpAndSettle();
-  final settings = find
-      .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-      .first;
-  await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
-  await tester.tap(find.text('Advanced'));
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(find.text(text), 300, scrollable: settings);
+// Settings → GitHub, scrolled to `text`.
+Future<void> _openGitHub(WidgetTester tester, String text) async {
+  await openSettingsPage(tester, 'GitHub');
+  await tester.ensureVisible(find.text(text));
   await tester.pumpAndSettle();
 }
 
@@ -101,7 +94,7 @@ void main() {
   group('Settings → GitHub repositories', () {
     testWidgets('each row says where it is linked and has two labelled switches', (tester) async {
       await pumpShell(tester);
-      await _openAdvanced(tester, 'Linked in: This device');
+      await _openGitHub(tester, 'Linked in: This device');
       expect(find.text('octo/notes'), findsWidgets);
       expect(find.text('Always editable'), findsOneWidget);
       expect(find.text('Agents can write'), findsOneWidget);
@@ -114,7 +107,7 @@ void main() {
       tester,
     ) async {
       final fake = await pumpShell(tester);
-      await _openAdvanced(tester, 'Linked in: This device');
+      await _openGitHub(tester, 'Linked in: This device');
 
       await tester.tap(_switchOf('octo/notes', 'Always editable'));
       await tester.pumpAndSettle();
@@ -147,7 +140,7 @@ void main() {
           ),
         );
       await pumpShell(tester, backend: fake);
-      await _openAdvanced(tester, 'Link a repository…');
+      await _openGitHub(tester, 'Link a repository…');
 
       await tester.tap(find.text('Link a repository…'));
       await tester.pumpAndSettle();
@@ -171,12 +164,12 @@ void main() {
       tester,
     ) async {
       await pumpShell(tester);
-      await _openAdvanced(tester, 'Link a repository…');
+      await _openGitHub(tester, 'Link a repository…');
       await tester.tap(find.text('Link a repository…'));
       await tester.pumpAndSettle();
       expect(find.text('Link to'), findsNothing);
       expect(find.byType(PanelCard), findsOneWidget);
-      expect(find.byType(AdvancedSettings), findsOneWidget);
+      expect(find.byType(GitHubSettingsSection), findsOneWidget);
     });
   });
 }

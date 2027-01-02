@@ -1,15 +1,13 @@
-// Join links, the account's sections, Share with, Settings → Advanced, Import from Notion and the
+// Join links, the account's sections, Share with, Settings' connections, Import from Notion and the
 // sidebar's shared marks, over fakes.
 import 'dart:async';
 
 import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
-import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/kit/notice_layer.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
-import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
@@ -22,6 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 const _invite = 'cortexmd://join?server=https%3A%2F%2Fcortex.example.com&code=INVITE-1';
@@ -32,25 +31,9 @@ Finder _field(String label) => find.descendant(
   matching: find.byType(TextField),
 );
 
-Future<void> _openSettings(WidgetTester tester) async {
-  await tester.tap(find.text('Settings'));
-  await tester.pumpAndSettle();
-}
-
 Future<void> _scrollTo(WidgetTester tester, Finder target) async {
-  await tester.scrollUntilVisible(
-    target,
-    300,
-    scrollable: find
-        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-        .first,
-  );
+  await tester.ensureVisible(target);
   await tester.pumpAndSettle();
-}
-
-Future<void> _openAdvanced(WidgetTester tester) async {
-  await _scrollTo(tester, find.text('Advanced'));
-  await _tapShown(tester, find.text('Advanced'));
 }
 
 Future<void> _tapShown(WidgetTester tester, Finder target) async {
@@ -148,7 +131,7 @@ void main() {
         ..paired = false
         ..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'Account');
 
       await tester.enterText(_field('Server address'), _invite);
       await tester.pump();
@@ -164,7 +147,7 @@ void main() {
         ..paired = false
         ..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'Account');
       await _tapShown(tester, find.text('Continue'));
 
       await tester.enterText(
@@ -186,11 +169,8 @@ void main() {
     testWidgets('the display name edits in place, keeping it on a refusal', (tester) async {
       final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
-      final account = find.ancestor(
-        of: find.text('Account'),
-        matching: find.byType(SettingsSection),
-      );
+      await openSettingsPage(tester, 'Account');
+      final account = find.byType(SettingsSection);
       await _scrollTo(tester, find.descendant(of: account, matching: find.text('Edit')));
       await _tapShown(tester, find.descendant(of: account, matching: find.text('Edit')));
 
@@ -221,8 +201,8 @@ void main() {
         tester,
         backend: FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com',
       );
-      await _openSettings(tester);
-      await _scrollTo(tester, find.text('Laptop (this device)'));
+      await openSettingsPage(tester, 'Devices');
+      expect(find.text('Laptop (this device)'), findsOneWidget);
       expect(find.text('Phone'), findsOneWidget);
       expect(find.text('Add a device…'), findsOneWidget);
     });
@@ -232,7 +212,7 @@ void main() {
     ) async {
       final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'People');
       await _scrollTo(tester, find.text('Invite'));
 
       final people = find.ancestor(of: find.text('Invite'), matching: find.byType(SettingsSection));
@@ -261,21 +241,21 @@ void main() {
     });
   });
 
-  group('Share with', () {
-    testWidgets('is named so, and its Remove, which Undo takes back, isn’t red', (tester) async {
+  group('People you share with', () {
+    testWidgets('are named so, and their Remove, which Undo takes back, isn’t red', (tester) async {
       await pumpShell(tester);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'People');
       final remove = find.widgetWithText(LabelButton, 'Remove person');
       await _scrollTo(tester, remove);
       final section = find.ancestor(of: remove, matching: find.byType(SettingsSection));
-      expect(tester.widget<SettingsSection>(section).title, 'Share with');
+      expect(tester.widget<SettingsSection>(section).title, 'People you share with');
       expect(tester.widget<LabelButton>(remove).tone, ButtonTone.quiet);
     });
 
     testWidgets('adds, edits and removes a peer', (tester) async {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'People');
       await _scrollTo(tester, find.text('Add a person'));
       expect(find.text('Kept on this device, as no server is set up.'), findsOneWidget);
       expect(find.text('grace@example.com, GitHub grace-h'), findsOneWidget);
@@ -311,7 +291,7 @@ void main() {
     ) async {
       final fake = FakeBackend();
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'People');
       await _scrollTo(tester, find.text('Add a person'));
       await _tapShown(tester, find.text('Remove person').first);
       expect(fake.people.peerList.map((peer) => peer.name), isEmpty);
@@ -330,7 +310,7 @@ void main() {
       final fake = FakeBackend();
       fake.github.token = 'none';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'People');
       await _scrollTo(tester, find.text('Add a person'));
       expect(find.text('GitHub username (optional)'), findsNothing);
       expect(find.textContaining('GitHub grace-h'), findsNothing);
@@ -339,55 +319,14 @@ void main() {
     });
   });
 
-  group('Settings → Advanced', () {
-    testWidgets('starts folded, and opens on GitHub', (tester) async {
-      await pumpShell(tester);
-      await _openSettings(tester);
-      await _scrollTo(tester, find.text('Advanced'));
-      expect(find.text('Save token'), findsNothing);
-      expect(find.text('Agent tokens'), findsNothing);
-
-      await _openAdvanced(tester);
-      expect(
-        find.descendant(of: find.byType(AdvancedSettings), matching: find.text('GitHub')),
-        findsOneWidget,
-      );
-      expect(find.byType(IssuesView), findsNothing);
-    });
-
-    testWidgets('the heading is a heading screen readers hear as folded, then open', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      await pumpShell(tester);
-      await _openSettings(tester);
-      await _scrollTo(tester, find.text('Advanced'));
-
-      final heading = find.bySemanticsLabel(RegExp('^Advanced'));
-      // The title is not read a second time as its own node.
-      expect(heading, findsOneWidget);
-      expect(
-        tester.getSemantics(heading),
-        isSemantics(isHeader: true, isButton: true, hasExpandedState: true, isExpanded: false),
-      );
-
-      await _openAdvanced(tester);
-      expect(
-        tester.getSemantics(find.bySemanticsLabel(RegExp('^Advanced'))),
-        isSemantics(isHeader: true, isButton: true, hasExpandedState: true, isExpanded: true),
-      );
-      semantics.dispose();
-    });
-
-    testWidgets('when the server can’t be read, Agent tokens says so and Try again reads it', (
+  group('Settings’ connections', () {
+    testWidgets('when the server can’t be read, Agents says so and Try again reads it', (
       tester,
     ) async {
       final fake = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
       fake.serverStateFails = true;
-      await _openAdvanced(tester);
-      await _scrollTo(tester, find.text('Agent tokens'));
+      await openSettingsPage(tester, 'Agents');
       expect(
         find.textContaining('Couldn’t check whether this device is signed in to a server.'),
         findsOneWidget,
@@ -396,7 +335,7 @@ void main() {
       fake.serverStateFails = false;
       await _tapShown(tester, find.text('Try again'));
       expect(find.textContaining('Couldn’t check whether'), findsNothing);
-      expect(find.text('Agent tokens'), findsOneWidget);
+      await openSettingsPage(tester, 'Agents', then: 'Agent tokens');
       expect(find.textContaining('Tokens let agents'), findsOneWidget);
     });
 
@@ -404,7 +343,7 @@ void main() {
       final fake = FakeBackend()..serverUrl = 'https://cortex.example.com';
       await pumpShell(tester, backend: fake);
       fake.serverStateFails = true;
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'Account');
       expect(find.textContaining('Couldn’t read the server settings.'), findsOneWidget);
       expect(_field('Server address'), findsNothing);
 
@@ -431,8 +370,7 @@ void main() {
       final fake = FakeBackend();
       fake.github.token = 'none';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
-      await _openAdvanced(tester);
+      await openSettingsPage(tester, 'GitHub');
       await _scrollTo(tester, find.text('Save token'));
 
       final token = _field('Token');
@@ -452,8 +390,7 @@ void main() {
       final fake = FakeBackend();
       fake.github.token = 'none';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
-      await _openAdvanced(tester);
+      await openSettingsPage(tester, 'GitHub');
       await _scrollTo(tester, find.text('Make a token on GitHub'));
       expect(find.textContaining('read and write access to Issues, Pull requests'), findsOneWidget);
 
@@ -476,8 +413,7 @@ void main() {
     testWidgets('lets agents write to a linked repository', (tester) async {
       final fake = FakeBackend()..github.repos = ['octo/notes', 'octo/site'];
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
-      await _openAdvanced(tester);
+      await openSettingsPage(tester, 'GitHub');
       await _scrollTo(tester, find.text('octo/site'));
 
       // The Agents can write switch on octo/site's card.

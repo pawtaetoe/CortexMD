@@ -7,7 +7,6 @@ import 'package:cortexmd/src/core/incoming_shares.dart';
 import 'package:cortexmd/src/folder/property_types.dart';
 import 'package:cortexmd/src/rust/api/people.dart';
 import 'package:cortexmd/src/rust/api/spaces.dart';
-import 'package:cortexmd/src/state/tabs_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
 import 'package:cortexmd/src/ui/github/diff_comments.dart';
@@ -33,6 +32,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'shell_test.dart' show openPalette, sidebarRow;
 import 'support/contrast.dart';
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 const _team = SpaceInfo(
@@ -217,8 +217,7 @@ void main() {
     testWidgets('in Settings, the server’s address', (tester) async {
       final semantics = tester.ensureSemantics();
       await pumpShell(tester);
-      shellWorkspace(tester).tabs.open(const SettingsTarget());
-      await tester.pumpAndSettle();
+      await openSettingsPage(tester, 'Account');
       final field = find.descendant(
         of: find.ancestor(of: find.text('Server address'), matching: find.byType(Column)).first,
         matching: find.byType(TextField),

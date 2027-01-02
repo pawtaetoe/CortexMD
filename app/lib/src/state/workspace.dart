@@ -194,7 +194,9 @@ abstract class _WorkspaceCore {
   Future<void> Function(String path)? pickMoveTarget;
   // Asks the title of a page made from a template, as the shell shows it.
   Future<void> Function(String template, String title)? nameFromTemplate;
-  // The part of Settings to land on, until the Settings view takes it.
+  // The open page of Settings; null is its list, beside which a wide window shows Look.
+  final settingsPage = ValueNotifier<SettingsPage?>(null);
+  // What to do once Settings shows, until its view takes it.
   final settingsPart = ValueNotifier<SettingsPart?>(null);
   // Ask for a new task or event, or share a page, as the shell shows them.
   Future<void> Function()? addTask;
@@ -549,8 +551,9 @@ abstract class _WorkspaceCore {
 
   void openChanges(SpaceInfo space) => tabs.openView(ChangesTarget(space.slug, space.name));
 
-  // Opens Settings, scrolled to `part` when asked; the view takes the request once it shows.
+  // Opens Settings at the page of `part`, or as it was left; a phone then starts at its list.
   void openSettings([SettingsPart? part]) {
+    if (part != null || phoneNav.shown) settingsPage.value = part?.page;
     settingsPart.value = part;
     tabs.openView(const SettingsTarget());
   }

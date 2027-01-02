@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../../core/github_calls.dart';
 import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
@@ -310,7 +311,7 @@ class IssuesListing extends StatelessWidget {
             IssuesSetup(:final words, :final inSettings) => EmptyNotice(
               words: words,
               action: inSettings ? 'Open Settings' : null,
-              onAction: workspace.openSettings,
+              onAction: () => workspace.openSettings(SettingsPart.github),
             ),
             IssuesFailed(:final words) => EmptyNotice(
               words: words,

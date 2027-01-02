@@ -28,7 +28,7 @@ import '../kit/tokens.dart';
 import 'foot_row.dart';
 import 'tree_row.dart';
 
-const tokenlessLine = 'Add a GitHub token in Settings → Advanced to bring in issues.';
+const tokenlessLine = 'Add a GitHub token in Settings → GitHub to bring in issues.';
 
 class GitHubGroup extends StatefulWidget {
   const GitHubGroup({

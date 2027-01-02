@@ -293,6 +293,8 @@ abstract final class Font {
   static const bodyHeight = 1.7;
   // A panel's or dialog's heading.
   static const heading = body + 2;
+  // The heading of a page of Settings.
+  static const settingsTitle = 22.0;
   // A note's title.
   static const title = 36.0;
 

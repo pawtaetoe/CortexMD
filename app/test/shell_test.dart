@@ -6,7 +6,6 @@ import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/palette/command_palette.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
 import 'package:cortexmd/src/ui/sidebar/tree_row.dart';
@@ -17,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 Future<void> press(WidgetTester tester, LogicalKeyboardKey key, {bool shift = false}) async {
@@ -97,7 +97,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Theme'), findsOneWidget);
   });
 
   testWidgets('the palette says when nothing matches, and Esc closes it', (tester) async {
@@ -142,14 +142,7 @@ void main() {
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Appearance'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('CortexMD 0.0.0-test'),
-      400,
-      scrollable: find
-          .descendant(of: find.byType(MainArea), matching: find.byType(Scrollable))
-          .first,
-    );
+    await openSettingsPage(tester, 'About');
     expect(find.text('CortexMD 0.0.0-test'), findsOneWidget);
     // The foot button and the Bin tab, beside the Settings tab.
     expect(find.text('Bin'), findsNWidgets(2));
@@ -271,7 +264,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await pumpShell(tester, backend: FakeBackend(device: device));
-    expect(find.text('Appearance'), findsOneWidget);
+    expect(find.text('Theme'), findsOneWidget);
     expect(find.byType(TabFace), findsNWidgets(2));
   });
 
@@ -465,11 +458,9 @@ void main() {
 
   // Types `url` as the server's address and presses Continue.
   Future<void> continueTo(WidgetTester tester, String url) async {
-    await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
+    await openSettingsPage(tester, 'Account');
     expect(find.text('Use a server'), findsNothing);
     await tester.enterText(field('Server address'), url);
-    // Below Appearance's rows, out of a 900 px window.
     await tester.ensureVisible(find.text('Continue'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
@@ -519,7 +510,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(backend.signIns.single.$1, 'https://cortex.example.com');
     expect(backend.signIns.single.$2, 'ada@example.com');
-    expect(find.text('Connected as ada'), findsOneWidget);
+    expect(find.text('Sign out…'), findsOneWidget);
     expect(sidebarRow('Roadmap'), findsOneWidget);
     expect(find.text('Sign in to cortex.example.com'), findsNothing);
   });
@@ -545,31 +536,21 @@ void main() {
     await tester.tap(find.text('Create account'));
     await tester.pumpAndSettle();
     expect(backend.needsAdmin, isFalse);
-    expect(find.text('Connected as ada'), findsOneWidget);
+    expect(find.text('Sign out…'), findsOneWidget);
   });
 
   testWidgets('Settings shows a new agent token once', (tester) async {
     final backend = FakeBackend(paired: true)..serverUrl = 'https://cortex.example.com';
     await pumpShell(tester, backend: backend);
-    await tester.tap(find.text('Settings'));
-    await tester.pumpAndSettle();
-    expect(find.text('Connected as ada'), findsOneWidget);
     expect(sidebarRow('Roadmap'), findsOneWidget);
+    await openSettingsPage(tester, 'Account');
     expect(find.text('ada@example.com'), findsOneWidget);
+    await openSettingsPage(tester, 'Account', then: 'Server');
+    expect(find.text('Connected as ada'), findsOneWidget);
+    await openSettingsPage(tester, 'Devices');
     expect(find.text('Laptop (this device)'), findsOneWidget);
-    expect(find.text('Agent tokens'), findsNothing);
 
-    // Agent tokens are under Settings → Advanced, folded until opened.
-    final settings = find
-        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-        .first;
-    await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
-    await tester.ensureVisible(find.text('Advanced'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Advanced'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Create token'), 300, scrollable: settings);
-    await tester.pumpAndSettle();
+    await openSettingsPage(tester, 'Agents', then: 'Agent tokens');
     await tester.enterText(field('New token’s name'), 'Helper');
     await tester.tap(find.text('Create token'));
     await tester.pumpAndSettle();
@@ -588,11 +569,11 @@ void main() {
 
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();
-    final context = tester.element(find.text('Appearance'));
+    final context = tester.element(find.text('Page width'));
     expect(Palette.of(context), same(Palette.dark));
 
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
-    expect(Palette.of(tester.element(find.text('Appearance'))), same(Palette.light));
+    expect(Palette.of(tester.element(find.text('Page width'))), same(Palette.light));
   });
 }

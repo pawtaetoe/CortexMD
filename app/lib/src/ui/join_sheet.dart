@@ -169,7 +169,7 @@ class _JoinSheetState extends State<JoinSheet> with RunsBusy<JoinSheet> {
       setState(
         () => failure =
             'That link isn’t from Add a device. Paste it as the server address in Settings → '
-            'Server instead.',
+            'Account instead.',
       );
     } on Object catch (error) {
       setState(() => failure = failureWords(error));
@@ -214,7 +214,7 @@ class _JoinSheetState extends State<JoinSheet> with RunsBusy<JoinSheet> {
       return _sheet(
         heading: 'Sign in with a code',
         about:
-            'On a device that’s already signed in, open Settings → Server → Devices and choose '
+            'On a device that’s already signed in, open Settings → Devices and choose '
             'Add a device. Enter the server address and code it shows.',
         leaving: leaving,
         fields: [

@@ -10,11 +10,11 @@ import 'dart:ui' as ui;
 import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/rust/api/sharing.dart';
 import 'package:cortexmd/src/state/appearance.dart';
+import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/state/page_views.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/app.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/share/share_dialog.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/rendering.dart';
@@ -224,7 +224,7 @@ void main() {
     }
   }, skip: out == null);
 
-  testWidgets('screenshots of Tasks and Settings → Advanced', (tester) async {
+  testWidgets('screenshots of Tasks and Settings', (tester) async {
     final backend = FakeBackend()..taskItems.addAll(sampleTasks());
     final boundary = GlobalKey();
     tester.view
@@ -266,24 +266,11 @@ void main() {
 
       workspace.openSettings();
       await tester.pump(_settle);
-      final advanced = find.text('Advanced');
-      await tester.scrollUntilVisible(
-        advanced,
-        300,
-        scrollable: find
-            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-            .first,
-      );
-      await tester.ensureVisible(advanced);
-      await tester.pump(_settle);
-      await _shoot(boundary, '$out/settings-advanced-closed-$name.png');
-      await tester.tap(advanced);
-      await tester.pump(_settle);
-      await tester.ensureVisible(find.text('Link a repository…'));
-      await tester.pump(_settle);
-      await _shoot(boundary, '$out/settings-advanced-open-$name.png');
-      await tester.tap(advanced);
-      await tester.pump(_settle);
+      for (final page in SettingsPage.values) {
+        workspace.settingsPage.value = page;
+        await tester.pump(_settle);
+        await _shoot(boundary, '$out/settings-${page.name}-$name.png');
+      }
     }
   }, skip: out == null);
 }

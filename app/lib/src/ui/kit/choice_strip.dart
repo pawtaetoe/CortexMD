@@ -18,6 +18,7 @@ class ChoiceStrip<T> extends StatefulWidget {
     this.spokenOf,
     this.compact = false,
     this.scrolls = false,
+    this.fills = false,
   });
 
   // What the choice is, for screen readers.
@@ -32,6 +33,8 @@ class ChoiceStrip<T> extends StatefulWidget {
   final bool compact;
   // Scrolls sideways where the choices are wider than the room, the chosen one kept in view.
   final bool scrolls;
+  // Takes the whole width, shared out evenly round the names, where they fit on one line.
+  final bool fills;
 
   static const _pad = 3.0;
   static const _compactSide = Space.sm;
@@ -47,7 +50,7 @@ class ChoiceStrip<T> extends StatefulWidget {
 
 class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProviderStateMixin {
   late final _slide = AnimationController.unbounded(vsync: this, value: 1);
-  final _strip = GlobalKey();
+  final _choices = GlobalKey();
   final _cells = <T, GlobalKey>{};
   // Where the sheet set off from; null when it lies on the chosen one.
   Rect? _from;
@@ -73,7 +76,7 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
   }
 
   Rect? _cellOf(T value) {
-    final strip = _strip.currentContext?.findRenderObject();
+    final strip = _choices.currentContext?.findRenderObject();
     final cell = _cells[value]?.currentContext?.findRenderObject();
     if (strip is! RenderBox || cell is! RenderBox || !cell.hasSize) return null;
     return cell.localToGlobal(Offset.zero, ancestor: strip) & cell.size;
@@ -85,10 +88,44 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
     return to == null || _from == null ? to : Rect.lerp(_from, to, _slide.value);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  // How wide each choice is to fill `room`; null where the names need more than one line.
+  Map<T, double>? _filling(BuildContext context, double room) {
+    final style = DefaultTextStyle.of(context).style.merge(_nameStyle(context, chosen: true));
+    final widths = <T, double>{};
+    for (final value in widget.values) {
+      final name = TextPainter(
+        text: TextSpan(text: widget.nameOf(value), style: style),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+        maxLines: 1,
+      )..layout();
+      widths[value] = name.width.ceilToDouble() + 2 * _side;
+      name.dispose();
+    }
+    final used = widths.values.fold(2 * ChoiceStrip._pad, (sum, width) => sum + width);
+    final spare = ((room - used) / widths.length).floorToDouble();
+    return spare < 0 ? null : widths.map((value, width) => MapEntry(value, width + spare));
+  }
+
+  double get _side => widget.compact ? ChoiceStrip._compactSide : Space.md;
+
+  TextStyle _nameStyle(BuildContext context, {required bool chosen}) {
     final palette = Palette.of(context);
-    final compact = widget.compact;
+    return TextStyle(
+      fontSize: Font.uiFor(context),
+      fontWeight: chosen ? FontWeight.w600 : FontWeight.w400,
+      color: chosen ? palette.text : palette.muted,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.fills
+      ? LayoutBuilder(builder: (context, box) => _strip(context, _filling(context, box.maxWidth)))
+      : _strip(context, null);
+
+  // With `widths`, each choice is as wide as that, its name in the middle.
+  Widget _strip(BuildContext context, Map<T, double>? widths) {
+    final palette = Palette.of(context);
     final spokenOf = widget.spokenOf;
     final strip = Semantics(
       label: widget.label,
@@ -101,7 +138,7 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
           borderRadius: BorderRadius.circular(Space.radiusCard),
         ),
         child: CustomPaint(
-          key: _strip,
+          key: _choices,
           painter: _SheetPainter(_slide, palette, () => _sheetAt(widget.chosen)),
           // On to a second line where larger text leaves too little room.
           child: Wrap(
@@ -119,17 +156,17 @@ class _ChoiceStripState<T> extends State<ChoiceStrip<T>> with SingleTickerProvid
                       label: spokenOf?.call(value),
                       hoverFill: value == widget.chosen ? Palette.clear : null,
                       padding: EdgeInsets.symmetric(
-                        horizontal: compact ? ChoiceStrip._compactSide : Space.md,
-                        vertical: compact ? 3 : 5,
+                        horizontal: widths == null ? _side : 0,
+                        vertical: widget.compact ? 3 : 5,
                       ),
                       child: ExcludeSemantics(
                         excluding: spokenOf != null,
-                        child: Text(
-                          widget.nameOf(value),
-                          style: TextStyle(
-                            fontSize: Font.uiFor(context),
-                            fontWeight: value == widget.chosen ? FontWeight.w600 : FontWeight.w400,
-                            color: value == widget.chosen ? palette.text : palette.muted,
+                        child: SizedBox(
+                          width: widths?[value],
+                          child: Text(
+                            widget.nameOf(value),
+                            textAlign: widths == null ? null : TextAlign.center,
+                            style: _nameStyle(context, chosen: value == widget.chosen),
                           ),
                         ),
                       ),

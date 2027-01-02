@@ -55,7 +55,7 @@ class SectionScope {
     if (!linked.contains(repo.value)) repo.value = single ? linked.firstOrNull : null;
     if (settings.token == 'none') {
       return ScopeSetup(
-        'Add a GitHub token in Settings → Advanced to bring in $what.',
+        'Add a GitHub token in Settings → GitHub to bring in $what.',
         inSettings: true,
       );
     }

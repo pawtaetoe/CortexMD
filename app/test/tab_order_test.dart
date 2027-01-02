@@ -171,7 +171,7 @@ void main() {
       await pumpShell(tester);
       shellWorkspace(tester).tabs.open(const SettingsTarget());
       await tester.pumpAndSettle();
-      Focus.of(tester.element(find.text('System'))).requestFocus();
+      Focus.of(tester.element(find.text('Dark'))).requestFocus();
       await tester.pump();
       for (final back in [false, true]) {
         final reached = <String?>[];
@@ -181,7 +181,15 @@ void main() {
           expect(reached.length, lessThan(60), reason: 'goes round inside Settings');
           await _tab(tester, back: back);
         }
-        expect(reached, containsAll(['System', 'Advanced']));
+        // The list comes before the page beside it.
+        expect(
+          reached,
+          containsAll([
+            'Dark',
+            'Large text',
+            if (back) ...['Account', 'GitHub'],
+          ]),
+        );
         // Back in from the far end.
         await _tab(tester, back: !back);
       }

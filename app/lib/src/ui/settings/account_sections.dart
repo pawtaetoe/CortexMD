@@ -1,5 +1,5 @@
-// The account's parts beside Settings → Server (docs/03 §4, docs/06 §3): Forgot password,
-// which emails a reset link, and People for the server's admin. An invite link shows once to
+// The account's parts beside the sign-in (docs/03 §4, docs/06 §3): Forgot password, which
+// emails a reset link, and a server's people for its admin. An invite link shows once to
 // copy and is never logged.
 import 'package:flutter/material.dart';
 
@@ -207,7 +207,7 @@ class _PeopleSectionState extends State<PeopleSection>
     final palette = Palette.of(context);
     final invite = _invite;
     return SettingsSection(
-      title: 'People',
+      title: 'People on this server',
       note:
           'Everyone with an account on this server. Guests see only what’s shared with them. '
           '${loaded == null || loaded.$1.canEmail ? 'Invites go by email, with a link to copy too.' : 'This server can’t send email, so send each invite link yourself.'}',
@@ -220,7 +220,6 @@ class _PeopleSectionState extends State<PeopleSection>
             decoration: BoxDecoration(
               color: palette.codeFill,
               borderRadius: BorderRadius.circular(Space.radius),
-              border: Border.all(color: palette.accent),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,28 +255,30 @@ class _PeopleSectionState extends State<PeopleSection>
             ),
           ),
         if (loaded != null)
-          for (final person in loaded.$2)
-            SettingsRow(
-              label: [
-                person.name,
-                if (person.admin) '(Admin)',
-                if (person.guest) '(Guest)',
-              ].join(' '),
-              detail: person.invitePending
-                  ? '${person.email}, invite not yet used'
-                  : '${person.email}, ${person.devices == 1 ? '1 device' : '${person.devices} devices'}',
-              child: Builder(
-                builder: (anchor) => LabelButton(
-                  'More…',
-                  onPressed: () => showMenuFrom(anchor, [
-                    MenuEntry('Send new invite', () => _reinvite(person)),
-                    if (person.guest) MenuEntry('Make full user', () => _promote(person)),
-                    null,
-                    MenuEntry('Remove…', () => _remove(person), destructive: true),
-                  ]),
+          SettingsRows([
+            for (final person in loaded.$2)
+              SettingsRow(
+                label: [
+                  person.name,
+                  if (person.admin) '(Admin)',
+                  if (person.guest) '(Guest)',
+                ].join(' '),
+                detail: person.invitePending
+                    ? '${person.email}, invite not yet used'
+                    : '${person.email}, ${person.devices == 1 ? '1 device' : '${person.devices} devices'}',
+                child: Builder(
+                  builder: (anchor) => LabelButton(
+                    'More…',
+                    onPressed: () => showMenuFrom(anchor, [
+                      MenuEntry('Send new invite', () => _reinvite(person)),
+                      if (person.guest) MenuEntry('Make full user', () => _promote(person)),
+                      null,
+                      MenuEntry('Remove…', () => _remove(person), destructive: true),
+                    ]),
+                  ),
                 ),
               ),
-            ),
+          ]),
         const SizedBox(height: Space.md),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,

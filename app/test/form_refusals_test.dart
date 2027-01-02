@@ -30,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/bare_host.dart';
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 import 'support/sweep.dart';
 
@@ -57,28 +58,9 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-Finder get _settingsList =>
-    find.descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable)).first;
+Future<void> _openGitHub(WidgetTester tester) => openSettingsPage(tester, 'GitHub');
 
-Future<void> _openGitHub(WidgetTester tester) async {
-  shellWorkspace(tester).tabs.open(const SettingsTarget());
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: _settingsList);
-  await _tap(tester, find.text('Advanced'));
-  await tester.scrollUntilVisible(
-    find.byType(GitHubSettingsSection),
-    300,
-    scrollable: _settingsList,
-  );
-  await tester.pumpAndSettle();
-}
-
-Future<void> _openPeople(WidgetTester tester) async {
-  shellWorkspace(tester).tabs.open(const SettingsTarget());
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(find.text('Add a person'), 300, scrollable: _settingsList);
-  await tester.pumpAndSettle();
-}
+Future<void> _openPeople(WidgetTester tester) => openSettingsPage(tester, 'People');
 
 // Sweeps one section of Settings alone, in the room that Settings gives it beside the sidebar.
 Future<void> _sweepSection(
@@ -278,7 +260,7 @@ void main() {
       shellWorkspace(tester).openAdmin(_repo);
       await tester.pumpAndSettle();
       expect(
-        find.text('Add an admin token in Settings → Advanced to manage repositories.'),
+        find.text('Add an admin token in Settings → GitHub to manage repositories.'),
         findsOneWidget,
       );
     });

@@ -10,6 +10,7 @@ import 'package:cortexmd/src/calendar/calendar_dates.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/review.dart';
 import 'package:cortexmd/src/state/appearance.dart';
+import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/state/issues_state.dart';
 import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/app.dart';
@@ -172,11 +173,9 @@ void main() {
       _clearNotices(workspace);
 
       workspace.openSettings();
+      workspace.settingsPage.value = SettingsPage.account;
       await tester.pump(_settle);
-      final account = find.ancestor(
-        of: find.text('Account'),
-        matching: find.byType(SettingsSection),
-      );
+      final account = find.byType(SettingsSection);
       final edit = find.descendant(of: account, matching: find.text('Edit'));
       await tester.ensureVisible(edit);
       await tester.pump(_settle);

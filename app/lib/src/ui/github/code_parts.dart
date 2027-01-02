@@ -7,6 +7,7 @@ import '../../core/backend.dart';
 import '../../rust/api/github_live.dart';
 import '../../state/code_state.dart';
 import '../../state/section_scope.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
 import '../kit/motion.dart';
@@ -73,7 +74,7 @@ class CodeGate extends StatelessWidget {
               ShownSetup(:final words, :final inSettings) => EmptyNotice(
                 words: words,
                 action: inSettings ? 'Open Settings' : null,
-                onAction: workspace.openSettings,
+                onAction: () => workspace.openSettings(SettingsPart.github),
               ),
               ShownFailed(:final words) => EmptyNotice(
                 words: words,

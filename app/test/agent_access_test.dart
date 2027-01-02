@@ -6,7 +6,6 @@ import 'package:cortexmd/src/ui/kit/app_switch.dart';
 import 'package:cortexmd/src/rust/api/agents.dart';
 import 'package:cortexmd/src/rust/api/app.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
-import 'package:cortexmd/src/ui/settings/advanced_settings.dart';
 import 'package:cortexmd/src/ui/settings/agent_access_settings.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
@@ -16,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 Finder _portField() => find.descendant(
@@ -30,17 +30,10 @@ Future<void> _tapShown(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _openAgentAccess(WidgetTester tester) async {
-  await tester.tap(find.text('Settings'));
-  await tester.pumpAndSettle();
-  final settings = find
-      .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-      .first;
-  await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
-  await _tapShown(tester, find.text('Advanced'));
-  await tester.scrollUntilVisible(find.text('Copy the setup text'), 300, scrollable: settings);
-  await tester.pumpAndSettle();
-}
+Future<void> _openAgents(WidgetTester tester) => openSettingsPage(tester, 'Agents');
+
+Future<void> _openAgentAccess(WidgetTester tester) =>
+    openSettingsPage(tester, 'Agents', then: 'Agents on this computer');
 
 LabelButton _connectButton(WidgetTester tester) =>
     tester.widget(find.widgetWithText(LabelButton, 'Connect Claude Code'));
@@ -49,7 +42,7 @@ void main() {
   testWidgets('Connect Claude Code connects once at a time and lists its token', (tester) async {
     final backend = FakeBackend(paired: true)..claudeGate = Completer<void>();
     await pumpShell(tester, backend: backend);
-    await _openAgentAccess(tester);
+    await _openAgents(tester);
     await tester.ensureVisible(find.text('Connect Claude Code'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Connect Claude Code'));
@@ -61,13 +54,14 @@ void main() {
     expect(_connectButton(tester).busy, isFalse);
     expect(find.text('Connected. Start a new Claude Code session to use it.'), findsOneWidget);
     expect(backend.tokens, hasLength(1));
-    expect(find.textContaining('Claude Code on ', skipOffstage: false), findsOneWidget);
+    await openSettingsPage(tester, 'Agents', then: 'Agent tokens');
+    expect(find.textContaining('Claude Code on '), findsOneWidget);
   });
 
   testWidgets('an earlier token that still works is said after connecting', (tester) async {
     final backend = FakeBackend(paired: true)..claudeTokenKept = true;
     await pumpShell(tester, backend: backend);
-    await _openAgentAccess(tester);
+    await _openAgents(tester);
     await _tapShown(tester, find.text('Connect Claude Code'));
     expect(find.textContaining('Its earlier token still works'), findsOneWidget);
   });
@@ -76,7 +70,7 @@ void main() {
     final backend = FakeBackend(paired: true)
       ..claudeFails = const BridgeError(code: 'NOT_FOUND', message: 'Claude Code isn’t installed.');
     await pumpShell(tester, backend: backend);
-    await _openAgentAccess(tester);
+    await _openAgents(tester);
     await _tapShown(tester, find.text('Connect Claude Code'));
     expect(find.text('Claude Code isn’t installed.'), findsOneWidget);
     expect(backend.tokens, isEmpty);
@@ -89,39 +83,13 @@ void main() {
 
   testWidgets('signed out, the button is off and says why', (tester) async {
     await pumpShell(tester);
-    await _openAgentAccess(tester);
-    const why = 'Sign in to a server in Settings → Server to connect Claude Code.';
+    await _openAgents(tester);
+    const why = 'Sign in to a server under Account to connect Claude Code.';
     expect(find.text(why), findsOneWidget);
     expect(_connectButton(tester).onPressed, isNull);
   });
 
-  testWidgets('signing in elsewhere in Settings turns the button on', (tester) async {
-    tester.view.physicalSize = const Size(1400, 6000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final seen = ValueNotifier(0);
-    addTearDown(seen.dispose);
-    final backend = await pumpShell(tester);
-    final workspace = shellWorkspace(tester);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: AdvancedSettings(workspace: workspace, serverSeen: seen),
-          ),
-        ),
-      ),
-    );
-    await _tapShown(tester, find.text('Advanced'));
-    expect(_connectButton(tester).onPressed, isNull);
-
-    backend.paired = true;
-    seen.value++;
-    await tester.pumpAndSettle();
-    expect(_connectButton(tester).onPressed, isNotNull);
-  });
-
-  testWidgets('Advanced shows the endpoint running, and turning it off says Off', (tester) async {
+  testWidgets('the page shows the endpoint running, and turning it off says Off', (tester) async {
     final backend = await pumpShell(tester);
     await _openAgentAccess(tester);
     expect(find.text('Running on port 7457'), findsOneWidget);
@@ -133,7 +101,7 @@ void main() {
     // Only the section redraws, not Settings around it or the sidebar.
     expect(counts.of(Sidebar), 0);
     expect(counts.of(SettingsView), 0);
-    expect(counts.of(AgentAccessSection), 1);
+    expect(counts.of(LocalAgentsSection), 1);
   });
 
   testWidgets('a port outside 1024–65535 is refused; a good one applies', (tester) async {

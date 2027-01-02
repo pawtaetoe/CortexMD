@@ -8,11 +8,11 @@ import 'dart:ui' as ui;
 import 'package:cortexmd/src/core/incoming_shares.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/state/appearance.dart';
+import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/tasks_state.dart';
 import 'package:cortexmd/src/ui/app.dart';
 import 'package:cortexmd/src/ui/calendar/new_event_dialog.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/share_sheet.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/foundation.dart';
@@ -109,21 +109,12 @@ void main() {
       nav.go(Destination.settings);
       await tester.pump(_settle);
       await _shoot(boundary, '$out/phone-settings-$name.png');
-      final settings = find
-          .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-          .first;
-      await tester.scrollUntilVisible(find.text('Advanced'), 300, scrollable: settings);
-      await tester.ensureVisible(find.text('Advanced'));
-      await tester.pump(_settle);
-      await tester.tap(find.text('Advanced'));
-      await tester.pump(_settle);
-      await tester.scrollUntilVisible(find.text('Repositories'), 300, scrollable: settings);
-      await tester.pump(_settle);
-      await _shoot(boundary, '$out/phone-settings-advanced-$name.png');
-      await tester.ensureVisible(find.text('Advanced'));
-      await tester.pump(_settle);
-      await tester.tap(find.text('Advanced'));
-      await tester.pump(_settle);
+      for (final page in SettingsPage.values) {
+        workspace.settingsPage.value = page;
+        await tester.pump(_settle);
+        await _shoot(boundary, '$out/phone-settings-${page.name}-$name.png');
+      }
+      workspace.settingsPage.value = null;
       nav.go(Destination.calendar);
       await tester.pump(_settle);
 

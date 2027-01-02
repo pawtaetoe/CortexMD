@@ -8,11 +8,11 @@ import 'package:cortexmd/src/rust/api/updates.dart';
 import 'package:cortexmd/src/state/notices.dart';
 import 'package:cortexmd/src/state/updates.dart';
 import 'package:cortexmd/src/ui/app.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 const _page = 'https://github.com/pawtaetoe/CortexMD/releases/tag/v9.0.0';
@@ -37,16 +37,7 @@ Future<FakeBackend> _pumpApp(WidgetTester tester, FakeBackend backend) async {
 UpdateController _updates(WidgetTester tester) => shellWorkspace(tester).updates!;
 
 Future<void> _openAbout(WidgetTester tester) async {
-  await tester.tap(find.text('Settings'));
-  await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(
-    find.text('Check for updates automatically'),
-    300,
-    scrollable: find
-        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-        .first,
-  );
-  await tester.pumpAndSettle();
+  await openSettingsPage(tester, 'Updates and about');
 }
 
 void main() {
@@ -304,8 +295,7 @@ void main() {
 
     testWidgets('a phone or test app without updates shows none of it', (tester) async {
       await pumpShell(tester);
-      await tester.tap(find.text('Settings'));
-      await tester.pumpAndSettle();
+      await openSettingsPage(tester, 'About');
       expect(find.text('Check for updates', skipOffstage: false), findsNothing);
     });
   });

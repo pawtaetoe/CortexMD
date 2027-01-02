@@ -221,7 +221,6 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
     final palette = Palette.of(context);
     final loaded = this.loaded;
     return SettingsSection(
-      title: 'GitHub',
       note:
           'Bring issues from your repositories into CortexMD. Pages link to them, and edits '
           'reach GitHub the next time it syncs.',
@@ -233,12 +232,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
             detail: _tokenWords(loaded.$1.token),
             child: loaded.$1.token == 'none'
                 ? const SizedBox.shrink()
-                : LabelButton(
-                    'Remove…',
-                    tone: ButtonTone.destructive,
-                    busy: _busy,
-                    onPressed: _removeToken,
-                  ),
+                : LabelButton('Remove…', busy: _busy, onPressed: _removeToken),
           ),
           SettingsRow(
             label: 'Need a token?',
@@ -269,7 +263,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
               spacing: Space.sm,
               runSpacing: Space.sm,
               children: [
-                Semantics(header: true, child: const SettingsHeading('Repositories')),
+                const SettingsSectionTitle('Repositories'),
                 Builder(
                   builder: (button) =>
                       LabelButton('Link a repository…', onPressed: () => _linkRepository(button)),
@@ -316,12 +310,7 @@ class _GitHubSettingsSectionState extends State<GitHubSettingsSection>
                 : '${_tokenWords(loaded.$2.token)}${loaded.$2.login == null ? '' : ', as ${loaded.$2.login}'}',
             child: loaded.$2.token == 'none'
                 ? const SizedBox.shrink()
-                : LabelButton(
-                    'Remove…',
-                    tone: ButtonTone.destructive,
-                    busy: _busy,
-                    onPressed: _removeAdminToken,
-                  ),
+                : LabelButton('Remove…', busy: _busy, onPressed: _removeAdminToken),
           ),
           _TokenRow(
             controller: _adminToken,

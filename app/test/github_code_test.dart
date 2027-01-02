@@ -153,7 +153,7 @@ void main() {
       final fake = FakeBackend()..github.token = 'none';
       await _openCode(tester, backend: fake);
       expect(
-        _inCode('Add a GitHub token in Settings → Advanced to bring in branches.'),
+        _inCode('Add a GitHub token in Settings → GitHub to bring in branches.'),
         findsOneWidget,
       );
       expect(find.byType(FilesView), findsNothing);

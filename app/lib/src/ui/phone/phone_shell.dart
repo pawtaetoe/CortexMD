@@ -28,6 +28,7 @@ import '../kit/popup.dart';
 import '../presence_marks.dart';
 import '../kit/pressable.dart';
 import '../share/share_dialog.dart';
+import '../settings/settings_list.dart';
 import '../shell.dart';
 import '../sidebar/sidebar.dart';
 import '../kit/tokens.dart';
@@ -102,6 +103,8 @@ class _PhoneShellState extends State<PhoneShell> {
       widget.workspace.palette.hide();
     } else if (widget.workspace.history.value != null) {
       widget.workspace.history.value = null;
+    } else if (_nav.current.value == Destination.settings) {
+      _leaveSettings(widget.workspace);
     } else if (_nav.current.value != Destination.pages) {
       _nav.go(Destination.pages);
     } else if (widget.workspace.tabs.current.value is NewTabTarget) {
@@ -191,6 +194,12 @@ class _PhoneShellState extends State<PhoneShell> {
       ),
     );
   }
+}
+
+// Up from a page of Settings to the one it opened from or the list, then out to Pages.
+void _leaveSettings(Workspace workspace) {
+  final page = workspace.settingsPage;
+  page.value == null ? workspace.phoneNav.go(Destination.pages) : page.value = page.value?.parent;
 }
 
 // The sheet of paper the phone's view is on, from the top of the screen down to the bar.
@@ -317,9 +326,9 @@ class _PagesBar extends StatelessWidget {
               ? AppIconButton(
                   key: const ValueKey('back'),
                   label: 'Back',
-                  onPressed: canGoBack
-                      ? workspace.goBack
-                      : () => workspace.phoneNav.go(Destination.pages),
+                  onPressed: target is SettingsTarget
+                      ? () => _leaveSettings(workspace)
+                      : workspace.goBack,
                   icon: AppIcons.back,
                 )
               : AppIconButton(
@@ -339,14 +348,17 @@ class _PagesBar extends StatelessWidget {
                 child: ParentCrumb(workspace: workspace, path: path),
               ),
             Flexible(
-              child: Text(
-                _barTitle(target),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.body,
-                  fontWeight: FontWeight.w600,
-                  color: palette.text,
+              child: ValueListenableBuilder(
+                valueListenable: workspace.settingsPage,
+                builder: (context, _, _) => Text(
+                  _barTitle(target),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.body,
+                    fontWeight: FontWeight.w600,
+                    color: palette.text,
+                  ),
                 ),
               ),
             ),
@@ -379,7 +391,10 @@ class _PagesBar extends StatelessWidget {
     PageTarget(:final path, :final title) =>
       workspace.sidebar.titleOf(path) ?? (title.isEmpty ? 'Untitled' : title),
     BinTarget() => 'Bin',
-    SettingsTarget() => 'Settings',
+    SettingsTarget() => switch (workspace.settingsPage.value) {
+      null => 'Settings',
+      final page => settingsPageName(workspace, page),
+    },
     ChangesTarget(:final name) => 'Changes in $name',
     AdminTarget() => 'Manage repository',
     IssuesTarget() => 'Issues',

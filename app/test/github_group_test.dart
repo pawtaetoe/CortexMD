@@ -10,7 +10,6 @@ import 'package:cortexmd/src/state/workspace.dart';
 import 'package:cortexmd/src/ui/github/issues_view.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/sidebar/foot_row.dart';
 import 'package:cortexmd/src/ui/sidebar/github_group.dart';
 import 'package:cortexmd/src/ui/sidebar/sidebar.dart';
@@ -20,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 SpaceInfo _team({String role = 'owner', List<String> repos = const [], bool archived = false}) =>
@@ -686,28 +686,11 @@ void main() {
     });
   });
 
-  group('Settings → Advanced → GitHub', () {
+  group('Settings → GitHub', () {
     testWidgets('lists each repository with the sections that link it, read-only', (tester) async {
       final fake = _withTeam(repos: ['octo/notes', 'octo/team']);
       await pumpShell(tester, backend: fake);
-      shellWorkspace(tester).openSettings();
-      await _settle(tester);
-      await tester.scrollUntilVisible(
-        find.text('Advanced'),
-        300,
-        scrollable: find
-            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-            .first,
-      );
-      await tester.tap(find.text('Advanced'));
-      await _settle(tester);
-      await tester.scrollUntilVisible(
-        find.text('Admin token'),
-        300,
-        scrollable: find
-            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-            .first,
-      );
+      await openSettingsPage(tester, 'GitHub');
 
       expect(find.text('Linked in: This device, Team'), findsOneWidget);
       expect(find.text('Add a repository'), findsNothing);

@@ -63,12 +63,13 @@ void main() {
       fake.github.token = 'none';
       await _openIssues(tester, backend: fake);
       expect(
-        _inIssues('Add a GitHub token in Settings → Advanced to bring in issues.'),
+        _inIssues('Add a GitHub token in Settings → GitHub to bring in issues.'),
         findsOneWidget,
       );
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
       expect(find.byType(SettingsView), findsOneWidget);
+      expect(find.text('Make a token on GitHub'), findsOneWidget);
     });
 
     testWidgets('with no repositories linked it says where to link one', (tester) async {

@@ -1,5 +1,5 @@
-// When sync stops, the notice's action opens Settings at the part that fixes it: scrolled
-// to it, and for a sign-in the password field ready to type in.
+// When sync stops, the notice's action opens the page of Settings that fixes it, and
+// for a sign-in the password field ready to type in.
 import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/ui/sidebar/sync_mark.dart';
 import 'package:cortexmd/src/state/settings_part.dart';
@@ -27,13 +27,7 @@ Future<FakeBackend> _stopped(WidgetTester tester, SyncStatus status, {String use
 Finder _heading(String title) =>
     find.descendant(of: find.byType(SettingsView), matching: find.text(title));
 
-// How far Settings is scrolled.
-double _scrolled(WidgetTester tester) => tester
-    .state<ScrollableState>(
-      find.descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable)).first,
-    )
-    .position
-    .pixels;
+SettingsPage? _page(WidgetTester tester) => shellWorkspace(tester).settingsPage.value;
 
 // The text field that has the focus.
 EditableText _focused(WidgetTester tester) => tester.widget<EditableText>(
@@ -53,14 +47,12 @@ void main() {
   });
 
   group('a refused sign-in', () {
-    testWidgets('Sign in again scrolls to Server with the sign-in form open', (tester) async {
+    testWidgets('Sign in again opens Server with the sign-in form open', (tester) async {
       await _stopped(tester, _refused);
       await tester.tap(find.text('Sign in again'));
       await tester.pumpAndSettle();
 
-      expect(_scrolled(tester), greaterThan(0));
-      // The Server heading is at the top, with the form under it.
-      expect(tester.getTopLeft(_heading('Server')).dy, lessThan(200));
+      expect(_page(tester), SettingsPage.server);
       expect(_heading('Sign in to cortex.example.com'), findsOneWidget);
     });
 
@@ -104,15 +96,15 @@ void main() {
       expect(_heading('Sign in to cortex.example.com'), findsNothing);
     });
 
-    testWidgets('with Settings already open it scrolls there too', (tester) async {
+    testWidgets('with Settings already open it goes there too', (tester) async {
       await _stopped(tester, _refused);
       shellWorkspace(tester).openSettings();
       await tester.pumpAndSettle();
-      expect(_scrolled(tester), 0);
+      expect(_page(tester), isNull);
 
       shellWorkspace(tester).openSettings(SettingsPart.signIn);
       await tester.pumpAndSettle();
-      expect(_scrolled(tester), greaterThan(0));
+      expect(_page(tester), SettingsPage.server);
       expect(_heading('Sign in to cortex.example.com'), findsOneWidget);
     });
   });
@@ -132,8 +124,8 @@ void main() {
     await tester.tap(find.text('See the update'));
     await tester.pumpAndSettle();
 
-    expect(_scrolled(tester), greaterThan(0));
-    expect(tester.getTopLeft(_heading('About')).dy, lessThan(900));
+    expect(_page(tester), SettingsPage.about);
+    expect(_heading('Updates'), findsOneWidget);
     expect(_heading('Sign in to cortex.example.com'), findsNothing);
   });
 
@@ -152,15 +144,15 @@ void main() {
     await tester.tap(find.byType(SyncFace));
     await tester.pumpAndSettle();
 
-    expect(tester.getTopLeft(_heading('Server')).dy, lessThan(200));
+    expect(_page(tester), SettingsPage.server);
     expect(find.textContaining('Sign in to'), findsNothing);
   });
 
-  testWidgets('Settings from elsewhere opens at the top', (tester) async {
+  testWidgets('Settings from elsewhere opens with no page asked for', (tester) async {
     await _stopped(tester, _refused);
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
 
-    expect(_scrolled(tester), 0);
+    expect(_page(tester), isNull);
   });
 }

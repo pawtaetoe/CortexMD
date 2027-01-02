@@ -367,6 +367,22 @@ abstract final class AppIcons {
   static const IconData settings = IconData(0xeb20, fontFamily: family);
   // settings
   static const IconData settingsCurrent = IconData(0xeb20, fontFamily: family);
+  // user
+  static const IconData settingsAccount = IconData(0xeb4d, fontFamily: family);
+  // message
+  static const IconData settingsAgents = IconData(0xeaef, fontFamily: family);
+  // devices
+  static const IconData settingsDevices = IconData(0xeb87, fontFamily: family);
+  // brand-github
+  static const IconData settingsGitHub = IconData(0xec1c, fontFamily: family);
+  // file-import
+  static const IconData settingsImport = IconData(0xedea, fontFamily: family);
+  // palette
+  static const IconData settingsLook = IconData(0xeb01, fontFamily: family);
+  // users
+  static const IconData settingsPeople = IconData(0xebf2, fontFamily: family);
+  // pencil
+  static const IconData settingsWriting = IconData(0xeb04, fontFamily: family);
   // share-2
   static const IconData share = IconData(0xf799, fontFamily: family);
   // users

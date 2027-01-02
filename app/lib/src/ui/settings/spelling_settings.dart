@@ -1,4 +1,4 @@
-// Settings → Spelling: Check spelling on or off, and the dictionary's language (the
+// Settings → Writing: Check spelling on or off, and the dictionary's language (the
 // system's unless chosen). A phone's own spell checker follows its keyboard, so a phone
 // shows the switch only.
 import 'package:flutter/material.dart';
@@ -19,7 +19,6 @@ class SpellingSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsSection(
-      title: 'Spelling',
       children: [
         ValueListenableBuilder<bool>(
           valueListenable: spelling.enabled,

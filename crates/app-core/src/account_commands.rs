@@ -19,7 +19,7 @@ const MAX_DISPLAY_NAME_LEN: usize = 64;
 const DISPLAY_NAME_RULE: &str = "Use up to 64 characters, on one line.";
 
 pub(crate) const REFUSED: &str =
-    "The server no longer accepts this device. Sign in again in Settings → Server.";
+    "The server no longer accepts this device. Sign in again in Settings → Account.";
 const NOT_PAIRED: &str = "Turn on Server and sign in first.";
 const ADMIN_ONLY: &str = "Only the server’s admin can do that.";
 const UNEXPECTED: &str =

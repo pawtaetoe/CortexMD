@@ -1,9 +1,11 @@
-// The pieces Settings' sections share: a section with its heading and note, a labelled row,
+// The pieces Settings' pages share: a section with its heading and note, rows with lines between
+// them, a labelled row, one that opens another page,
 // a text field and a password field, a row of fields that adds something, a line saying what
 // failed, and a mixin reading what a section shows.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import '../../core/backend.dart';
 import '../../state/notices.dart';
@@ -19,9 +21,10 @@ import '../kit/skeleton.dart';
 import '../kit/tokens.dart';
 
 class SettingsSection extends StatelessWidget {
-  const SettingsSection({super.key, required this.title, this.note, required this.children});
+  const SettingsSection({super.key, this.title, this.note, required this.children});
 
-  final String title;
+  // None for a page's first section, which the page's own heading names.
+  final String? title;
   // What the section is for, under its heading.
   final String? note;
   final List<Widget> children;
@@ -29,24 +32,23 @@ class SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
-    return Container(
-      margin: const EdgeInsets.only(bottom: Space.xl),
-      padding: const EdgeInsets.only(top: Space.lg),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: palette.border)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.xxl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(header: true, child: SettingsHeading(title)),
+          if (title case final title?) ...[
+            const SizedBox(height: Space.md),
+            SettingsSectionTitle(title),
+          ],
           if (note != null) ...[
-            const SizedBox(height: Space.xs),
+            if (title != null) const SizedBox(height: Space.xs),
             Text(
               note!,
               style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
             ),
           ],
-          const SizedBox(height: Space.md),
+          if (title != null || note != null) const SizedBox(height: Space.sm),
           ...children,
         ],
       ),
@@ -54,7 +56,134 @@ class SettingsSection extends StatelessWidget {
   }
 }
 
-// The small Pencil heading over a group of rows.
+// The name of a part of a page.
+class SettingsSectionTitle extends StatelessWidget {
+  const SettingsSectionTitle(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: Font.body,
+        fontWeight: FontWeight.w600,
+        color: Palette.of(context).text,
+      ),
+    ),
+  );
+}
+
+// Rows one under the other with a line between each two.
+class SettingsRows extends StatelessWidget {
+  const SettingsRows(this.rows, {super.key});
+
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final line = ColoredBox(
+      color: Palette.of(context).border,
+      child: const SizedBox(height: 1, width: double.infinity),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (at, row) in rows.indexed) ...[
+          if (at > 0) line,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: Space.xs),
+            child: row,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// A row that opens another page: its name, what it is set to now and an arrow. Its fill under
+// the pointer reaches past the words, which stay in line with the rows round it.
+class SettingsLink extends StatelessWidget {
+  const SettingsLink({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.detail,
+    this.value,
+  });
+
+  static const _past = Space.sm;
+
+  final String label;
+  final VoidCallback onPressed;
+  final IconData? icon;
+  final String? detail;
+  final String? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final size = Font.uiFor(context);
+    Widget row(double room) => Pressable(
+      onPressed: onPressed,
+      padding: const EdgeInsets.symmetric(horizontal: _past, vertical: Space.sm),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 20, color: palette.muted),
+            const SizedBox(width: Space.md),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: size,
+                    fontWeight: icon == null ? FontWeight.w500 : FontWeight.w400,
+                    color: palette.text,
+                  ),
+                ),
+                if (detail case final detail?)
+                  Text(
+                    detail,
+                    style: TextStyle(fontSize: Font.small, color: palette.muted),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: Space.md),
+          if (value case final value?)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: room / 2),
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: Font.ui, color: palette.muted),
+              ),
+            ),
+          const SizedBox(width: Space.xs),
+          Icon(AppIcons.collapsed, size: 16, color: palette.faint),
+        ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) => OverflowBox(
+        fit: OverflowBoxFit.deferToChild,
+        minWidth: box.maxWidth + 2 * _past,
+        maxWidth: box.maxWidth + 2 * _past,
+        child: row(box.maxWidth),
+      ),
+    );
+  }
+}
+
+// The small heading over a group of rows.
 class SettingsHeading extends StatelessWidget {
   const SettingsHeading(this.title, {super.key});
 
@@ -90,7 +219,7 @@ class SettingsRow extends StatelessWidget {
       children: [
         Text(
           label,
-          style: TextStyle(fontSize: Font.ui, color: palette.text),
+          style: TextStyle(fontSize: Font.ui, fontWeight: FontWeight.w500, color: palette.text),
         ),
         if (detail != null)
           Text(

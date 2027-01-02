@@ -16,7 +16,6 @@ import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/page/note_view.dart';
 import 'package:cortexmd/src/ui/kit/pressable.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:cortexmd/src/ui/shell.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
@@ -25,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/editor_harness.dart';
 import '../support/fake_backend.dart';
 import '../support/fake_spell.dart';
+import '../support/settings_harness.dart';
 import '../support/shell_harness.dart';
 import '../support/tiptap.dart';
 
@@ -309,17 +309,8 @@ void main() {
 
   testWidgets('Settings names each dictionary\'s language in words', (tester) async {
     await pumpShell(tester);
-    tester.widget<Shell>(find.byType(Shell)).workspace.openSettings();
-    await tester.pumpAndSettle();
+    await openSettingsPage(tester, 'Writing');
     final picker = find.text('System (English (US))');
-    await tester.scrollUntilVisible(
-      picker,
-      300,
-      scrollable: find
-          .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-          .first,
-    );
-    await tester.pumpAndSettle();
 
     await tester.tap(picker);
     await tester.pumpAndSettle();
@@ -336,16 +327,7 @@ void main() {
       final backend = FakeBackend()
         ..spell.languagesFailure = const BridgeError(code: 'INTERNAL', message: unreadable);
       await pumpShell(tester, backend: backend);
-      tester.widget<Shell>(find.byType(Shell)).workspace.openSettings();
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text(said),
-        300,
-        scrollable: find
-            .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-            .first,
-      );
-      await tester.pumpAndSettle();
+      await openSettingsPage(tester, 'Writing');
     }
 
     testWidgets('a failed dictionary listing still shows after the checker opens', (tester) async {
@@ -368,17 +350,9 @@ void main() {
 
   testWidgets('Settings picks the language from a menu that ticks the one in use', (tester) async {
     await pumpShell(tester);
-    final workspace = tester.widget<Shell>(find.byType(Shell)).workspace..openSettings();
-    await tester.pumpAndSettle();
+    final workspace = shellWorkspace(tester);
+    await openSettingsPage(tester, 'Writing');
     final picker = find.widgetWithText(LabelButton, 'System (English (US))');
-    await tester.scrollUntilVisible(
-      picker,
-      300,
-      scrollable: find
-          .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-          .first,
-    );
-    await tester.pumpAndSettle();
     expect(find.descendant(of: picker, matching: find.byIcon(AppIcons.dropdown)), findsOneWidget);
 
     await tester.tap(picker);

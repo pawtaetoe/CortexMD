@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../core/presence.dart';
 import '../../rust/api/github_admin.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
@@ -132,9 +133,9 @@ class _AdminViewState extends State<AdminView> with Loads<AdminView, AdminSettin
             ? const SizedBox.shrink()
             : admin.token == 'none'
             ? _Gate(
-                words: 'Add an admin token in Settings → Advanced to manage repositories.',
+                words: 'Add an admin token in Settings → GitHub to manage repositories.',
                 action: 'Open Settings',
-                onAction: widget.workspace.openSettings,
+                onAction: () => widget.workspace.openSettings(SettingsPart.github),
               )
             : admin.locked
             ? _Gate(

@@ -4,6 +4,7 @@ import 'package:cortexmd/src/rust/api/settings.dart';
 import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/left_edits.dart';
+import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/ui/settings/server_sign_in.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/shell.dart';
@@ -53,13 +54,18 @@ Future<void> _tapShown(WidgetTester tester, Finder target) async {
   await _pass(tester);
 }
 
+Future<void> _openServer(WidgetTester tester) async {
+  shellWorkspace(tester).openSettings(SettingsPart.server);
+  await _pass(tester);
+}
+
 // Signed out at the old server; the next to sign in, with a password, is asked about `edits`.
 Future<FakeBackend> _signIn(WidgetTester tester, LeftEdits? edits) async {
   final fake = FakeBackend()
     ..serverUrl = _old
     ..leaving = edits;
   await pumpShell(tester, backend: fake);
-  await _tapShown(tester, find.text('Settings'));
+  await _openServer(tester);
   await _tapShown(tester, find.text('Continue'));
   final form = find.byType(ServerSignIn);
   final email = find.descendant(of: form, matching: _field('Email'));
@@ -75,7 +81,7 @@ Future<FakeBackend> _newAddress(WidgetTester tester) async {
     ..serverUrl = _old
     ..leaving = _edits(nextUrl: _new, nextUser: null);
   await pumpShell(tester, backend: fake);
-  await _tapShown(tester, find.text('Settings'));
+  await _openServer(tester);
   await tester.enterText(_field('Server address'), _new);
   await _tapShown(tester, find.text('Save'));
   return fake;

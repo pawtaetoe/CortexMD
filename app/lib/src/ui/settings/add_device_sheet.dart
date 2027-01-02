@@ -1,4 +1,4 @@
-// Settings → Server → Devices → Add a device (docs/06 §3): a one-time link, and the server and
+// Settings → Devices → Add a device (docs/06 §3): a one-time link, and the server and
 // code to type where a link can't be opened, that sign another of the user's devices in
 // without a password. Made when the sheet opens, shown only here and never logged.
 import 'dart:async';
@@ -119,7 +119,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceShe
               Text('Or type the code there', style: step),
               const SizedBox(height: Space.xs),
               Text(
-                'In CortexMD on the new device, open Settings → Server and choose Sign in with '
+                'In CortexMD on the new device, open Settings → Account and choose Sign in with '
                 'a code. Enter:',
                 style: words,
               ),

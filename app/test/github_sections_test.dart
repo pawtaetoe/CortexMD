@@ -135,7 +135,7 @@ void main() {
       final fake = FakeBackend()..github.token = 'none';
       await _openPulls(tester, backend: fake);
       expect(
-        _in(PullsView, 'Add a GitHub token in Settings → Advanced to bring in pull requests.'),
+        _in(PullsView, 'Add a GitHub token in Settings → GitHub to bring in pull requests.'),
         findsOneWidget,
       );
       expect(_in(PullsView, 'Open Settings'), findsOneWidget);

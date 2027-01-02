@@ -1,7 +1,7 @@
-// Settings → Share with (docs/06 §11): the people the user works with, offered first when sharing
+// Settings → People, its first part (docs/06 §11): the people the user works with, offered first when sharing
 // a page or assigning an issue. Kept on the server once one is set up, else on this device.
 // Adding or removing a person changes nobody's access. A GitHub username shows only once a
-// GitHub token is set in Advanced, as issues are the only thing it helps with.
+// GitHub token is set, as issues are the only thing it helps with.
 import 'package:flutter/material.dart';
 
 import '../../core/backend.dart';
@@ -118,7 +118,7 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
     final palette = Palette.of(context);
     final list = loaded;
     return SettingsSection(
-      title: 'Share with',
+      title: 'People you share with',
       note:
           'People you work with, offered first when you share a page'
           '${_githubOn ? ' or assign an issue' : ''}. '
@@ -141,22 +141,24 @@ class _PeersSectionState extends State<PeersSection> with Loads<PeersSection, Pe
               'No one yet.',
               style: TextStyle(fontSize: Font.ui, color: palette.muted),
             ),
-          for (final peer in list.peers)
-            SettingsRow(
-              label: peer.name,
-              detail: [
-                peer.email,
-                if (_githubOn && peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
-              ].join(', '),
-              child: Wrap(
-                spacing: Space.sm,
-                runSpacing: Space.sm,
-                children: [
-                  LabelButton('Edit…', onPressed: () => _edit(peer)),
-                  LabelButton('Remove person', onPressed: () => _remove(peer)),
-                ],
+          SettingsRows([
+            for (final peer in list.peers)
+              SettingsRow(
+                label: peer.name,
+                detail: [
+                  peer.email,
+                  if (_githubOn && peer.githubLogin != null) 'GitHub ${peer.githubLogin}',
+                ].join(', '),
+                child: Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
+                  children: [
+                    LabelButton('Edit…', onPressed: () => _edit(peer)),
+                    LabelButton('Remove person', onPressed: () => _remove(peer)),
+                  ],
+                ),
               ),
-            ),
+          ]),
         ],
         AddRow(
           children: [

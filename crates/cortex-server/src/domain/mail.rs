@@ -109,7 +109,7 @@ impl Mail {
             You're invited to the CortexMD server at {server}. Open this link on a device \
             with CortexMD to join and choose your password:\n\n\
             {link}\n\n\
-            If it doesn't open CortexMD, paste it into the address field in Settings → Server.\n\n\
+            If it doesn't open CortexMD, paste it into the address field in Settings → Account.\n\n\
             The link works once, within 7 days.\n",
             name = user.display_name,
             server = self.server_url,

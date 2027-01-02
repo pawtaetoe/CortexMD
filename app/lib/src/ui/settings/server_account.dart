@@ -1,15 +1,17 @@
 part of 'server_settings.dart';
 
-class _AccountSection extends StatefulWidget {
-  const _AccountSection({required this.backend});
+class _AccountRows extends StatefulWidget {
+  const _AccountRows({required this.backend, required this.after});
 
   final Backend backend;
+  // The rows under the account's own, there whether or not it can be read.
+  final List<Widget> after;
 
   @override
-  State<_AccountSection> createState() => _AccountSectionState();
+  State<_AccountRows> createState() => _AccountRowsState();
 }
 
-class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSection, Account> {
+class _AccountRowsState extends State<_AccountRows> with Loads<_AccountRows, Account> {
   // The name being typed; null while it shows read-only.
   TextEditingController? _editing;
   // Keeps the field focused after a refusal, so the name can be fixed or Esc'd.
@@ -134,32 +136,42 @@ class _AccountSectionState extends State<_AccountSection> with Loads<_AccountSec
         : account.guest
         ? 'Guest'
         : 'Member';
-    return SettingsSection(
-      title: 'Account',
-      children: [
-        ...loadState(context),
-        if (account != null) ...[
-          _nameRow(account),
-          SettingsRow(label: 'Email', child: SettingsValue(account.email)),
-          SettingsRow(label: 'Role', child: SettingsValue(role)),
-        ],
-      ],
-    );
+    return SettingsRows([
+      if (account != null) ...[
+        _nameRow(account),
+        SettingsRow(label: 'Email', child: SettingsValue(account.email)),
+        SettingsRow(label: 'Role', child: SettingsValue(role)),
+      ] else
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: loadState(context)),
+      ...widget.after,
+    ]);
   }
 }
 
-class _DevicesSection extends StatefulWidget {
-  const _DevicesSection({required this.workspace, required this.onSignedOut});
+class DevicesSettings extends StatelessWidget {
+  const DevicesSettings({super.key, required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  Widget build(BuildContext context) => WhenSignedIn(
+    workspace: workspace,
+    toDo: 'see your devices',
+    builder: (_, reread) => _Devices(workspace: workspace, onSignedOut: reread),
+  );
+}
+
+class _Devices extends StatefulWidget {
+  const _Devices({required this.workspace, required this.onSignedOut});
 
   final Workspace workspace;
   final VoidCallback onSignedOut;
 
   @override
-  State<_DevicesSection> createState() => _DevicesSectionState();
+  State<_Devices> createState() => _DevicesState();
 }
 
-class _DevicesSectionState extends State<_DevicesSection>
-    with Loads<_DevicesSection, List<DeviceEntry>> {
+class _DevicesState extends State<_Devices> with Loads<_Devices, List<DeviceEntry>> {
   String? _revoking;
 
   @override
@@ -204,25 +216,26 @@ class _DevicesSectionState extends State<_DevicesSection>
   Widget build(BuildContext context) {
     final devices = loaded;
     return SettingsSection(
-      title: 'Devices',
       note:
           'The devices signed in to your account. Add a device gives a link that signs a new '
           'one in, with no address or password to type. Revoke one you no longer use.',
       children: [
         ...loadState(context),
         if (devices != null)
-          for (final device in devices)
-            SettingsRow(
-              label: device.current ? '${device.name} (this device)' : device.name,
-              detail: device.lastSeenAt != null
-                  ? 'Last seen ${dateOf(context, device.lastSeenAt!)}'
-                  : 'Added ${dateOf(context, device.createdAt)}',
-              child: LabelButton(
-                device.current ? 'Sign out…' : 'Revoke…',
-                busy: _revoking == device.deviceId,
-                onPressed: () => _revoke(device),
+          SettingsRows([
+            for (final device in devices)
+              SettingsRow(
+                label: device.current ? '${device.name} (this device)' : device.name,
+                detail: device.lastSeenAt != null
+                    ? 'Last seen ${dateOf(context, device.lastSeenAt!)}'
+                    : 'Added ${dateOf(context, device.createdAt)}',
+                child: LabelButton(
+                  device.current ? 'Sign out…' : 'Revoke…',
+                  busy: _revoking == device.deviceId,
+                  onPressed: () => _revoke(device),
+                ),
               ),
-            ),
+          ]),
         if (devices != null) ...[
           const SizedBox(height: Space.sm),
           Align(

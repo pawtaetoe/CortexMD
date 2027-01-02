@@ -4,12 +4,12 @@ import 'package:cortexmd/src/ui/join_sheet.dart';
 import 'package:cortexmd/src/ui/kit/popup.dart';
 import 'package:cortexmd/src/ui/settings/add_device_sheet.dart';
 import 'package:cortexmd/src/ui/settings/settings_parts.dart';
-import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
+import 'support/settings_harness.dart';
 import 'support/shell_harness.dart';
 
 const _server = 'https://cortex.example.com';
@@ -32,22 +32,6 @@ Future<void> _tapShown(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _openSettings(WidgetTester tester) async {
-  await tester.tap(find.text('Settings'));
-  await tester.pumpAndSettle();
-}
-
-Future<void> _scrollTo(WidgetTester tester, Finder target) async {
-  await tester.scrollUntilVisible(
-    target,
-    300,
-    scrollable: find
-        .descendant(of: find.byType(SettingsView), matching: find.byType(Scrollable))
-        .first,
-  );
-  await tester.pumpAndSettle();
-}
-
 // Copies made while the test runs.
 List<String> _recordCopies(WidgetTester tester) {
   final copied = <String>[];
@@ -66,8 +50,7 @@ void main() {
       final fake = FakeBackend(paired: true)..serverUrl = _server;
       await pumpShell(tester, backend: fake);
       final copied = _recordCopies(tester);
-      await _openSettings(tester);
-      await _scrollTo(tester, find.text('Add a device…'));
+      await openSettingsPage(tester, 'Devices');
       await _tapShown(tester, find.text('Add a device…'));
 
       expect(find.byType(AddDeviceSheet), findsOneWidget);
@@ -90,8 +73,7 @@ void main() {
       int inSeconds(int seconds) => DateTime.now().millisecondsSinceEpoch ~/ 1000 + seconds;
       final fake = FakeBackend(paired: true)..deviceCodeEnds = inSeconds(3);
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
-      await _scrollTo(tester, find.text('Add a device…'));
+      await openSettingsPage(tester, 'Devices');
       await _tapShown(tester, find.text('Add a device…'));
       expect(find.text('K7QDM-2XPWB'), findsOneWidget);
 
@@ -189,7 +171,7 @@ void main() {
         ..paired = false
         ..serverUrl = '';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'Account');
       await _tapShown(tester, find.text('Sign in with a code…'));
 
       final sheet = find.byType(JoinSheet);
@@ -223,7 +205,7 @@ void main() {
         ..paired = false
         ..serverUrl = '';
       await pumpShell(tester, backend: fake);
-      await _openSettings(tester);
+      await openSettingsPage(tester, 'Account');
       await _tapShown(tester, find.text('Sign in with a code…'));
 
       final panel = find.byType(JoinSheet);

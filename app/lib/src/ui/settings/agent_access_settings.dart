@@ -1,7 +1,7 @@
-// Settings → Advanced → Agent access (docs/02 §6; React's AgentAccessSettings). Desktop only:
+// Settings → Agents on a computer (docs/02 §6):
 // - Connect Claude Code, which gives it the signed-in server.
-// - Other agents: the local MCP endpoint's switch, port and status, the client config to copy,
-//   and replacing its token.
+// - Agents on this computer: the local MCP endpoint's switch, port and status, the client config
+//   to copy, and replacing its token.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -22,33 +22,81 @@ const _connectedOldKept =
     'Connected. Start a new Claude Code session to use it. Its earlier token still works: revoke '
     'it under Agent tokens on the server it came from.';
 
-class AgentAccessSection extends StatefulWidget {
-  const AgentAccessSection({
-    super.key,
-    required this.workspace,
-    required this.signedIn,
-    this.onConnected,
-  });
+class ClaudeCodeRow extends StatefulWidget {
+  const ClaudeCodeRow({super.key, required this.workspace, required this.signedIn});
 
   final Workspace workspace;
   // Whether this device is signed in to a server; null when that isn't known.
   final bool? signedIn;
-  final VoidCallback? onConnected;
 
   @override
-  State<AgentAccessSection> createState() => _AgentAccessSectionState();
+  State<ClaudeCodeRow> createState() => _ClaudeCodeRowState();
 }
 
-class _AgentAccessSectionState extends State<AgentAccessSection>
-    with Loads<AgentAccessSection, AgentAccess> {
+class _ClaudeCodeRowState extends State<ClaudeCodeRow> {
+  var _connecting = false;
+  String? _note;
+  String? _failure;
+
+  Future<void> _connect() async {
+    if (_connecting) return;
+    setState(() {
+      _connecting = true;
+      _note = null;
+      _failure = null;
+    });
+    try {
+      final connected = await widget.workspace.backend.connectClaudeCode(hostName());
+      if (!mounted) return;
+      setState(() => _note = connected.oldTokenKept ? _connectedOldKept : _connectedDone);
+    } on Object catch (error) {
+      if (mounted) setState(() => _failure = failureWords(error));
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingsRow(
+        label: 'Claude Code',
+        detail: widget.signedIn == false
+            ? 'Sign in to a server under Account to connect Claude Code.'
+            : 'Connects it to your server for all your projects. It reaches your Synced pages, '
+                  'even while CortexMD is closed. After a password change, connect it again.',
+        child: LabelButton(
+          'Connect Claude Code',
+          tone: ButtonTone.primary,
+          busy: _connecting,
+          onPressed: widget.signedIn == false ? null : _connect,
+        ),
+      ),
+      if (_failure case final failure?)
+        FailureLine(failure)
+      else if (_note case final note?)
+        _NoteLine(note),
+    ],
+  );
+}
+
+class LocalAgentsSection extends StatefulWidget {
+  const LocalAgentsSection({super.key, required this.workspace});
+
+  final Workspace workspace;
+
+  @override
+  State<LocalAgentsSection> createState() => _LocalAgentsSectionState();
+}
+
+class _LocalAgentsSectionState extends State<LocalAgentsSection>
+    with Loads<LocalAgentsSection, AgentAccess> {
   final _port = TextEditingController();
   var _busy = false;
   // What the last action did, or why it failed; the line keeps its room either way.
   String? _note;
   var _noteFailed = false;
-  var _connecting = false;
-  String? _connectNote;
-  String? _connectFailure;
 
   Backend get _backend => widget.workspace.backend;
 
@@ -95,25 +143,6 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     }
   }
 
-  Future<void> _connect() async {
-    if (_connecting) return;
-    setState(() {
-      _connecting = true;
-      _connectNote = null;
-      _connectFailure = null;
-    });
-    try {
-      final connected = await _backend.connectClaudeCode(hostName());
-      if (!mounted) return;
-      setState(() => _connectNote = connected.oldTokenKept ? _connectedOldKept : _connectedDone);
-      widget.onConnected?.call();
-    } on Object catch (error) {
-      if (mounted) setState(() => _connectFailure = failureWords(error));
-    } finally {
-      if (mounted) setState(() => _connecting = false);
-    }
-  }
-
   int? get _typedPort {
     final port = int.tryParse(_port.text.trim());
     return port != null && port >= _minPort && port <= _maxPort ? port : null;
@@ -150,31 +179,8 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
     final palette = Palette.of(context);
     final access = loaded;
     return SettingsSection(
-      title: 'Agent access',
-      note: 'Lets agents, such as Claude Code, read and edit your notes.',
+      note: 'For any agent on this computer that can use a local address, while CortexMD is open.',
       children: [
-        SettingsRow(
-          label: 'Claude Code',
-          detail: widget.signedIn == false
-              ? 'Sign in to a server in Settings → Server to connect Claude Code.'
-              : 'Connects it to your server for all your projects. It reaches your Synced pages, '
-                    'even while CortexMD is closed. After a password change, connect it again.',
-          child: LabelButton(
-            'Connect Claude Code',
-            tone: ButtonTone.primary,
-            busy: _connecting,
-            onPressed: widget.signedIn == false ? null : _connect,
-          ),
-        ),
-        if (_connectFailure case final failure?) FailureLine(failure) else _NoteLine(_connectNote),
-        const SizedBox(height: Space.md),
-        Semantics(header: true, child: const SettingsHeading('Other agents')),
-        const SizedBox(height: Space.xs),
-        Text(
-          'For agents on this computer, while CortexMD is open.',
-          style: TextStyle(fontSize: Font.ui, height: 1.5, color: palette.muted),
-        ),
-        const SizedBox(height: Space.sm),
         ...loadState(context),
         if (access != null) ...[
           SettingsRow(
@@ -193,8 +199,10 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.end,
+                    spacing: Space.sm,
+                    runSpacing: Space.sm,
                     children: [
                       SizedBox(
                         width: 140,
@@ -205,7 +213,6 @@ class _AgentAccessSectionState extends State<AgentAccessSection>
                           onSubmitted: (_) => _applyPort(),
                         ),
                       ),
-                      const SizedBox(width: Space.sm),
                       LabelButton(
                         'Apply',
                         onPressed: _busy || port == null || port == access.port ? null : _applyPort,

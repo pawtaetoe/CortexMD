@@ -1,4 +1,4 @@
-// Settings → Server's second step (docs/03 §4, docs/06 §3): once the address answers, sign in
+// Settings → Account's second step (docs/03 §4, docs/06 §3): once the address answers, sign in
 // with email and password, with Forgot password; or, while the server has no users yet,
 // create its admin account. Passwords go to the server only, and are never logged or kept.
 import 'package:flutter/material.dart';

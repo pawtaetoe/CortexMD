@@ -1,13 +1,14 @@
-// Settings' Server sections (docs/06, docs/05 §6) over app-core's server commands: the
-// address, then signing in with a password (or creating the admin of a new server), then,
-// once signed in, the account and its devices. Agent tokens are here too, shown under
-// Settings → Advanced; a new one shows once, until Done, and is never logged or kept.
+// Settings → Account and its Server page (docs/06, docs/05 §6) over app-core's server commands:
+// the address, then signing in with a password (or creating the admin of a new server), then,
+// once signed in, the account; the server then has a page of its own. Devices and agent tokens
+// are here too; a new token shows once, until Done, and is never logged or kept.
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
+import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
 import '../kit/copy_button.dart';
@@ -19,23 +20,23 @@ import '../left_edits.dart';
 import '../kit/app_switch.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
-import 'account_sections.dart';
 import 'add_device_sheet.dart';
 import 'server_sign_in.dart';
 import 'settings_parts.dart';
+import 'signed_in.dart';
 
 part 'agent_tokens_section.dart';
 part 'server_account.dart';
 
 class ServerSettings extends StatefulWidget {
-  const ServerSettings({super.key, required this.workspace, this.signIn, this.onState});
+  const ServerSettings({super.key, required this.workspace, this.ownPage = false, this.signIn});
 
   final Workspace workspace;
+  // The server's own page rather than the account's, which shows the same until signed in.
+  final bool ownPage;
   // Fires when something asks for the sign-in form while this device is already signed in, as
   // when the server stopped taking its sign-in.
   final Listenable? signIn;
-  // Called with the server's state each time it is read or changed here.
-  final ValueChanged<ServerState>? onState;
 
   @override
   State<ServerSettings> createState() => _ServerSettingsState();
@@ -112,7 +113,6 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
       _state = state;
       _address.text = state.url ?? _address.text;
     });
-    widget.onState?.call(state);
     _openSignIn();
   }
 
@@ -232,115 +232,120 @@ class _ServerSettingsState extends State<ServerSettings> with RunsBusy<ServerSet
       }
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    if (signedIn && !widget.ownPage) return _account(state);
+    return SettingsSection(
+      note:
+          'A CortexMD server keeps your pages on your other devices and lets you work on '
+          'pages with others. Pages under This device never leave it.',
       children: [
-        SettingsSection(
-          title: 'Server',
-          note:
-              'A CortexMD server keeps your pages on your other devices and lets you work on '
-              'pages with others. Pages under This device never leave it.',
-          children: [
-            if (state == null && failure == null)
-              Text(
-                'Reading…',
-                style: TextStyle(fontSize: Font.ui, color: palette.muted),
-              ),
-            if (state != null) ...[
-              if (signedIn) ...[
-                SettingsRow(
-                  label: 'Use a server',
-                  detail: state.enabled
-                      ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
-                      : 'Off',
-                  child: AppSwitch(value: state.enabled, onChanged: busy ? null : _turn),
-                ),
-                const SizedBox(height: Space.sm),
-              ],
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: SettingsField(
-                      controller: _address,
-                      label: 'Server address',
-                      hint: 'https://cortex.example.com',
-                      keyboardType: TextInputType.url,
-                      autofillHints: const [AutofillHints.url],
-                      onSubmitted: (_) => submitAddress(),
-                    ),
-                  ),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _address,
-                    builder: (context, value, _) {
-                      final button = _isLink(value.text)
-                          ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
-                          : !signedIn
-                          ? LabelButton(
-                              'Continue',
-                              tone: ButtonTone.primary,
-                              busy: busy,
-                              onPressed: _continue,
-                            )
-                          : state.enabled
-                          ? LabelButton('Save', busy: busy, onPressed: _saveAddress)
-                          : null;
-                      if (button == null) return const SizedBox.shrink();
-                      return Padding(
-                        padding: const EdgeInsets.only(left: Space.sm),
-                        child: button,
-                      );
-                    },
-                  ),
-                ],
-              ),
-              if (!signedIn) ...[
-                const SizedBox(height: Space.sm),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LabelButton('Sign in with a code…', onPressed: _signInWithCode),
-                ),
-              ],
-              // The second step fades in at full height; nothing animates height.
-              AnimatedSwitcher(
-                duration: Motion.switchFor(context),
-                switchInCurve: Motion.curve,
-                switchOutCurve: Motion.curve,
-                child: (signedIn && !_again) || target == null
-                    ? const SizedBox.shrink()
-                    : ServerSignIn(
-                        key: ValueKey((target, _needsAdmin)),
-                        workspace: _workspace,
-                        url: target,
-                        needsAdmin: _needsAdmin,
-                        // Signing in again is as the same account, so only its password is new.
-                        email: _again && (state.user?.contains('@') ?? false) ? state.user : null,
-                        focusNow: _again,
-                        onSignedIn: _signedIn,
-                      ),
-              ),
-              if (signedIn) ...[
-                const SizedBox(height: Space.md),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: LabelButton(
-                    'Sign out…',
-                    busy: busy,
-                    onPressed: state.deviceId == null ? null : () => _signOut(state),
-                  ),
-                ),
-              ],
-            ],
-            // Until the state is read, nothing else shows, so the failure offers to read again.
-            if (failure case final failure?)
-              state == null ? FailureRetry(failure, onRetry: _read) : FailureLine(failure),
+        if (state == null && failure == null)
+          Text(
+            'Reading…',
+            style: TextStyle(fontSize: Font.ui, color: palette.muted),
+          ),
+        if (state != null) ...[
+          if (signedIn) ...[
+            SettingsRow(
+              label: 'Use a server',
+              detail: state.enabled
+                  ? 'Connected as ${state.user ?? 'you'}${state.active ? '' : ', not syncing yet'}'
+                  : 'Off',
+              child: AppSwitch(value: state.enabled, onChanged: busy ? null : _turn),
+            ),
+            const SizedBox(height: Space.sm),
           ],
-        ),
-        if (signedIn && state.enabled) ...[
-          _AccountSection(backend: _backend),
-          _DevicesSection(workspace: _workspace, onSignedOut: _read),
-          PeopleSection(workspace: _workspace),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: SettingsField(
+                  controller: _address,
+                  label: 'Server address',
+                  hint: 'https://cortex.example.com',
+                  keyboardType: TextInputType.url,
+                  autofillHints: const [AutofillHints.url],
+                  onSubmitted: (_) => submitAddress(),
+                ),
+              ),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _address,
+                builder: (context, value, _) {
+                  final button = _isLink(value.text)
+                      ? LabelButton('Join…', tone: ButtonTone.primary, onPressed: _offerJoin)
+                      : !signedIn
+                      ? LabelButton(
+                          'Continue',
+                          tone: ButtonTone.primary,
+                          busy: busy,
+                          onPressed: _continue,
+                        )
+                      : state.enabled
+                      ? LabelButton('Save', busy: busy, onPressed: _saveAddress)
+                      : null;
+                  if (button == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(left: Space.sm),
+                    child: button,
+                  );
+                },
+              ),
+            ],
+          ),
+          if (!signedIn) ...[
+            const SizedBox(height: Space.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: LabelButton('Sign in with a code…', onPressed: _signInWithCode),
+            ),
+          ],
+          // The second step fades in at full height; nothing animates height.
+          AnimatedSwitcher(
+            duration: Motion.switchFor(context),
+            switchInCurve: Motion.curve,
+            switchOutCurve: Motion.curve,
+            child: (signedIn && !_again) || target == null
+                ? const SizedBox.shrink()
+                : ServerSignIn(
+                    key: ValueKey((target, _needsAdmin)),
+                    workspace: _workspace,
+                    url: target,
+                    needsAdmin: _needsAdmin,
+                    // Signing in again is as the same account, so only its password is new.
+                    email: _again && (state.user?.contains('@') ?? false) ? state.user : null,
+                    focusNow: _again,
+                    onSignedIn: _signedIn,
+                  ),
+          ),
         ],
+        // Until the state is read, nothing else shows, so the failure offers to read again.
+        if (failure case final failure?)
+          state == null ? FailureRetry(failure, onRetry: _read) : FailureLine(failure),
+      ],
+    );
+  }
+
+  Widget _account(ServerState state) {
+    final rows = [
+      SettingsLink(
+        label: 'Server',
+        detail: 'Keeps your pages on your other devices.',
+        value: state.enabled ? Uri.tryParse(state.url ?? '')?.host : 'Off',
+        onPressed: () => _workspace.settingsPage.value = SettingsPage.server,
+      ),
+      SettingsRow(
+        label: 'Sign out',
+        detail: 'Pages under This device stay here.',
+        child: LabelButton(
+          'Sign out…',
+          busy: busy,
+          onPressed: state.deviceId == null ? null : () => _signOut(state),
+        ),
+      ),
+    ];
+    return SettingsSection(
+      children: [
+        state.enabled ? _AccountRows(backend: _backend, after: rows) : SettingsRows(rows),
+        if (failure case final failure?) FailureLine(failure),
       ],
     );
   }

@@ -75,7 +75,6 @@ class _AgentTokensSectionState extends State<AgentTokensSection>
     final tokens = loaded;
     final made = _made;
     return SettingsSection(
-      title: 'Agent tokens',
       note:
           'Tokens let agents read and write your Synced pages through the server, even while '
           'CortexMD is closed.${onComputer(context) ? ' Connect Claude Code makes its own here.' : ''}',
@@ -88,18 +87,20 @@ class _AgentTokensSectionState extends State<AgentTokensSection>
             style: TextStyle(fontSize: Font.ui, color: palette.muted),
           ),
         if (tokens != null)
-          for (final token in tokens)
-            SettingsRow(
-              label: token.name,
-              detail:
-                  'Created ${dateOf(context, token.createdAt)}'
-                  '${token.lastUsedAt != null ? ', last used ${dateOf(context, token.lastUsedAt!)}' : ', never used'}',
-              child: LabelButton(
-                'Revoke…',
-                busy: _revoking == token.id,
-                onPressed: () => _revoke(token),
+          SettingsRows([
+            for (final token in tokens)
+              SettingsRow(
+                label: token.name,
+                detail:
+                    'Created ${dateOf(context, token.createdAt)}'
+                    '${token.lastUsedAt != null ? ', last used ${dateOf(context, token.lastUsedAt!)}' : ', never used'}',
+                child: LabelButton(
+                  'Revoke…',
+                  busy: _revoking == token.id,
+                  onPressed: () => _revoke(token),
+                ),
               ),
-            ),
+          ]),
         const SizedBox(height: Space.md),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -142,7 +143,6 @@ class _MadeToken extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.accent),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

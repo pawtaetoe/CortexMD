@@ -459,7 +459,7 @@ int taskLineAt(EditorDocument doc, String words) {
     final depth = line.itemDepth;
     if (!line.isText || depth < 0 || line.path[depth].type != 'taskItem') continue;
     if (!startsFrame(doc, at, depth)) continue;
-    final have = line.text.split(RegExp(r'\s+'));
+    final have = line.inline.runs.map((run) => run.words).join().split(RegExp(r'\s+'));
     var next = 0;
     for (final word in have) {
       if (next < wanted.length && word == wanted[next]) next++;

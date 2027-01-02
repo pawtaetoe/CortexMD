@@ -202,6 +202,43 @@ void main() {
     expect(taskLineAt(document, 'Feed the cat'), -1);
   });
 
+  test('taskLineAt finds a line with formatting and a page link by its words', () {
+    final document = EditorDocument.fromJson({
+      'type': 'doc',
+      'content': [
+        {
+          'type': 'taskList',
+          'content': [
+            {
+              'type': 'taskItem',
+              'attrs': {'checked': false},
+              'content': [
+                {
+                  'type': 'paragraph',
+                  'content': [
+                    {
+                      'type': 'text',
+                      'text': 'Licence plate',
+                      'marks': [
+                        {'type': 'bold'},
+                      ],
+                    },
+                    {'type': 'text', 'text': ' from '},
+                    {
+                      'type': 'wikilink',
+                      'attrs': {'target': 'Car', 'alias': 'the car'},
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(taskLineAt(document, 'Licence plate from the car'), 0);
+  });
+
   group('Tasks view', () {
     testWidgets('lists every open task in sections by when it is due', (tester) async {
       await _openTasks(tester);

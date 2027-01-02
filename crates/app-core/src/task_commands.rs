@@ -27,7 +27,8 @@ pub struct TaskFilter {
     pub tag: Option<String>,
 }
 
-// A task line: `title` and `icon` its page's, `rev` the page's hash to tick it with.
+// A task line: `title` and `icon` its page's, `rev` the page's hash to tick it with,
+// `text` without its Markdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskItem {
     pub path: String,
@@ -53,7 +54,7 @@ impl TaskItem {
             icon: listed.icon,
             rev: listed.rev_hash.as_str().to_owned(),
             line: task.line,
-            text: task.text,
+            text: md_codec::plain_words(&task.text),
             done: task.done,
             due: task.due,
             scheduled: task.scheduled,
@@ -239,6 +240,21 @@ mod tests {
         let ship = &all.tasks[0];
         assert_eq!(ship.tags, ["release"]);
         assert_eq!(ship.line, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_task_lists_as_its_words_without_their_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = "- [ ] Get the **licence plate** from [[Car|the car]] #trip\n";
+        let local = opened(&dir, "local", &[("trip.md", line)]);
+        let server = opened(&dir, "server", &[]);
+        let sides = Sides::new(local, server).unwrap();
+        let open = tasks_on(&sides, filter("open")).await.unwrap();
+        assert_eq!(
+            texts(&open),
+            [("trip.md", "Get the licence plate from the car #trip")]
+        );
+        assert_eq!(open.tasks[0].tags, ["trip"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -34,6 +34,13 @@ pub fn parse(markdown: &str) -> Document {
     parse::Parser::parse(markdown)
 }
 
+// A to-do line's Markdown as it reads on the page; as written when it is more than words.
+pub fn plain_words(markdown: &str) -> String {
+    parse(&format!("- [ ] {markdown}"))
+        .item_words()
+        .unwrap_or_else(|| markdown.to_owned())
+}
+
 // Where each block of a note body that is in no other starts, when all stand on their own.
 pub fn block_starts(markdown: &str) -> Option<Vec<usize>> {
     lexer::Lexer::block_starts(markdown)

@@ -509,7 +509,8 @@ pub struct EventEntry {
     calendar: Option<String>,
 }
 
-// A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based.
+// A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based,
+// `text` without its Markdown.
 #[derive(Debug, Serialize)]
 pub struct TaskEntry {
     path: String,
@@ -528,7 +529,7 @@ impl TaskEntry {
             title: task.title,
             rev: task.rev_hash.as_str().to_owned(),
             line: task.task.line,
-            text: task.task.text,
+            text: md_codec::plain_words(&task.task.text),
             date: task.task.date,
             done: task.task.done,
         }

@@ -198,6 +198,7 @@ dependencies = [
  "http-body-util",
  "keyring",
  "keyring-core",
+ "md-codec",
  "notify-debouncer-mini",
  "percent-encoding",
  "reqwest",

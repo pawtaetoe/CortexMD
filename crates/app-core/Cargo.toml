@@ -26,6 +26,8 @@ getrandom = "0.4.3"
 # The GitHub Work tier's mirror, outbox and HTTPS client (docs/04 §3).
 github-sync = { path = "../github-sync" }
 keyring-core = { version = "1.1.0", optional = true }
+# The words of a task line, without their Markdown.
+md-codec = { path = "../md-codec" }
 notify-debouncer-mini = { version = "0.8.0", optional = true }
 percent-encoding = "2"
 # Talks to the user's server over HTTPS; TLS is set up by cortex-sync-client's `client_builder`.

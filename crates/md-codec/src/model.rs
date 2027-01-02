@@ -167,6 +167,40 @@ impl Document {
         (out, marked)
     }
 
+    // The words of a document that is one to-do item of one paragraph, else None: a page link
+    // as its name, an equation as its source.
+    pub(crate) fn item_words(&self) -> Option<String> {
+        let mut nodes = &self.content[..];
+        while let [node] = nodes {
+            match &node.kind {
+                NodeKind::TaskList { content } | NodeKind::TaskItem { content, .. } => {
+                    nodes = content.as_deref()?;
+                }
+                NodeKind::Paragraph { content } => {
+                    return content
+                        .iter()
+                        .flatten()
+                        .map(|node| match &node.kind {
+                            NodeKind::Text { text, .. } => Some(text.as_str()),
+                            NodeKind::HardBreak { .. } => Some(" "),
+                            NodeKind::InlineMath { attrs, .. } => Some(attrs.latex.as_str()),
+                            NodeKind::Wikilink { attrs, .. } => Some(
+                                attrs
+                                    .alias
+                                    .as_deref()
+                                    .filter(|alias| !alias.is_empty())
+                                    .unwrap_or(&attrs.target),
+                            ),
+                            _ => None,
+                        })
+                        .collect();
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     // Calls `found` with the inside of each `[[link]]` in reading order and the text before it,
     // as far as an edit can join the two: `before` starts as what the blocks above end in.
     // Another link, code or the like ends it; a line or block break is a line break.

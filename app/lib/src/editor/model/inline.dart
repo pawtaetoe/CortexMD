@@ -98,6 +98,19 @@ class InlineRun {
     };
   }
 
+  // As it reads: a page link as its name, an equation as its source.
+  String get words {
+    final attrs = atom?['attrs'] as Map? ?? const {};
+    return switch (atom?['type']) {
+      'wikilink' => switch (attrs['alias']) {
+        final String alias when alias.isNotEmpty => alias,
+        _ => '${attrs['target']}',
+      },
+      'inlineMath' => '${attrs['latex']}',
+      _ => text,
+    };
+  }
+
   bool _joins(InlineRun next) => atom == null && next.atom == null && listEquals(marks, next.marks);
 
   @override

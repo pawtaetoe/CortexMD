@@ -5,10 +5,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'tokens.dart';
 import 'wheel_scroll.dart';
 
 class AppScrollBehavior extends MaterialScrollBehavior {
-  const AppScrollBehavior();
+  const AppScrollBehavior({this.gutter = 0});
+
+  // Room kept beside an upright list, where its scrollbar lies.
+  final double gutter;
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) =>
@@ -17,10 +21,38 @@ class AppScrollBehavior extends MaterialScrollBehavior {
   @override
   Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) =>
       switch (axisDirectionToAxis(details.direction)) {
-        Axis.vertical => AppScrollbar(controller: details.controller!, child: child),
+        Axis.vertical => AppScrollbar(
+          controller: details.controller!,
+          child: gutter == 0
+              ? child
+              : Padding(
+                  padding: EdgeInsets.only(right: gutter),
+                  child: child,
+                ),
+        ),
         // Most sideways lists (tabs, code lines) would only be covered by one.
         Axis.horizontal => child,
       };
+
+  @override
+  bool shouldNotify(AppScrollBehavior oldDelegate) => gutter != oldDelegate.gutter;
+}
+
+// Keeps the upright list inside clear of its own scrollbar, in place of padding at its right.
+// Never nest one list in another here: each would keep the room.
+class ScrollGutter extends StatelessWidget {
+  const ScrollGutter({super.key, required this.child});
+
+  final Widget child;
+
+  // A scrollbar and its margin.
+  static const width = Space.snug;
+
+  @override
+  Widget build(BuildContext context) => ScrollConfiguration(
+    behavior: const AppScrollBehavior(gutter: width),
+    child: child,
+  );
 }
 
 // The page's scrollbar for the list `controller` drives: on a computer only, as phones show

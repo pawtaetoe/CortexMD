@@ -15,6 +15,7 @@ import '../../state/tabs_state.dart';
 import '../../state/workspace.dart';
 import '../keys.dart';
 import '../kit/app_icons.dart';
+import '../kit/app_scroll.dart';
 import '../layout.dart';
 import '../kit/focus_area.dart';
 import '../kit/app_icon_button.dart';
@@ -56,20 +57,24 @@ class Sidebar extends StatelessWidget {
       child: ColoredBox(
         color: phone ? palette.page : palette.sidebar,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(Space.snug, Space.sm, Space.snug, phone ? 0 : Space.md),
+          // The lists keep the right's room themselves, for their scrollbars.
+          padding: EdgeInsets.fromLTRB(Space.snug, Space.sm, 0, phone ? 0 : Space.md),
           child: _KeepsRoom(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (phone)
-                  _PhoneHeader(workspace: workspace)
-                else ...[
-                  _Header(
-                    vault: workspace.vaultName,
-                    onVault: () => showVaultPanel(context, workspace),
-                    onNewPage: () => workspace.newPage(),
-                    templates: NewPageMenuButton(workspace: workspace),
-                  ),
+                Padding(
+                  padding: const EdgeInsets.only(right: ScrollGutter.width),
+                  child: phone
+                      ? _PhoneHeader(workspace: workspace)
+                      : _Header(
+                          vault: workspace.vaultName,
+                          onVault: () => showVaultPanel(context, workspace),
+                          onNewPage: () => workspace.newPage(),
+                          templates: NewPageMenuButton(workspace: workspace),
+                        ),
+                ),
+                if (!phone) ...[
                   const SizedBox(height: Space.xs),
                   _Views(
                     children: [
@@ -102,7 +107,9 @@ class Sidebar extends StatelessWidget {
                   const SizedBox(height: Space.md),
                 ],
                 Expanded(
-                  child: _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
+                  child: ScrollGutter(
+                    child: _Trees(workspace: workspace, onOpen: onOpen, touch: isTouch(context)),
+                  ),
                 ),
                 if (!phone) ...[
                   const SizedBox(height: Space.sm),
@@ -170,8 +177,10 @@ class _Views extends StatelessWidget {
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _viewsShare),
     child: FocusArea(
-      child: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      child: ScrollGutter(
+        child: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        ),
       ),
     ),
   );

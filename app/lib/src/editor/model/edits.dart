@@ -247,11 +247,15 @@ DocPosition? joinBackward(Edit edit, int index) {
     return DocPosition(previous.id, previous.length);
   }
   if (line.text.isNotEmpty) return null;
-  edit.splice(index, 1, const []);
   final before = doc.textLineFrom(index - 1, -1);
-  if (before >= 0) return DocPosition(doc[before].id, doc[before].length);
-  final after = doc.textLineFrom(index, 1);
-  return after >= 0 ? DocPosition(doc[after].id, 0) : null;
+  final after = before < 0 ? doc.textLineFrom(index + 1, 1) : -1;
+  // The page's only text line stays, as the caret has nowhere else to go.
+  if (before < 0 && after < 0) return null;
+  final caret = before >= 0
+      ? DocPosition(doc[before].id, doc[before].length)
+      : DocPosition(doc[after].id, 0);
+  edit.splice(index, 1, const []);
+  return caret;
 }
 
 // Delete at the end of text line `index`: the next text line joins it, unless its Markdown

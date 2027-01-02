@@ -33,6 +33,7 @@ import 'model/edits.dart';
 import 'model/history.dart';
 import 'model/inline.dart';
 import 'model/line.dart';
+import 'model/linked_pages.dart';
 import 'model/selection.dart';
 import 'spell/spell_lines.dart';
 import 'spell/speller.dart';
@@ -235,6 +236,22 @@ class EditorController {
   bool get canUndo => _history.canUndo;
 
   String toJsonString() => jsonEncode(_doc.toJson());
+
+  // The page before a click put its sub-pages in as links, and the version that made.
+  ({int version, String json})? _unplaced;
+
+  // The page as a save writes it: without links a click put in, until something else changes.
+  String get jsonToSave => switch (_unplaced) {
+    (:final version, :final json) when version == _version => json,
+    _ => toJsonString(),
+  };
+
+  // Links a click put in are saved from now on; false when there are none left out.
+  bool keepPlaced() {
+    final leftOut = _unplaced?.version == _version;
+    _unplaced = null;
+    return leftOut;
+  }
 
   int get lineCount => _doc.length;
 

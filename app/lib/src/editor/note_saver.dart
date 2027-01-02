@@ -225,7 +225,7 @@ class NoteSaver {
 
   // Saves what is left as the editor closes, and gives back what the user must hear of.
   Future<LeftBehind> leave() async {
-    if (hasUnsaved || _writing != null) _leftJson = editor.toJsonString();
+    if (hasUnsaved || _writing != null) _leftJson = editor.jsonToSave;
     // Its notice was in sight. A deleted page's may not have been, as the page goes with it.
     if (copy.value case KeptCopy(deleted: false)) copy.value = null;
     await flush();
@@ -268,6 +268,8 @@ class NoteSaver {
   // does.
   Future<void> exclusive(Future<PageDoc> Function(String rev) write) async {
     if (_writing != null) throw StateError(_writingNow);
+    // The page shown after `write` comes from disk, so links a click put in are saved first.
+    if (editor.keepPlaced()) _savedVersion = _neverSaved;
     await flushComposed();
     if (_closed) throw StateError(_closedFirst);
     // Another write waited for the same save, and began first.
@@ -355,7 +357,7 @@ class NoteSaver {
   Future<void> _run() async {
     final version = editor.version;
     final frontmatter = _frontmatter;
-    final json = _leftJson ?? editor.toJsonString();
+    final json = _leftJson ?? editor.jsonToSave;
     final body = await backend.pageMarkdown(json);
     if (_savedVersion != _neverSaved &&
         body == await _bodyShown() &&

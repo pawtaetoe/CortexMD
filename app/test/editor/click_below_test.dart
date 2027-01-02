@@ -1,13 +1,19 @@
 // A click anywhere below a page's blocks starts a new line there to type in, or goes to the
-// empty one already at the end.
+// empty one already at the end. Sub-pages listed after the text go into it as links first, saved
+// once something is typed.
+import 'dart:convert';
+
 import 'package:cortexmd/src/editor/editor_controller.dart';
 import 'package:cortexmd/src/editor/widgets/editor_view.dart';
 import 'package:cortexmd/src/editor/widgets/line_row.dart';
 import 'package:cortexmd/src/rust/api/page_links.dart';
+import 'package:cortexmd/src/ui/page/sub_pages_list.dart';
+import 'package:cortexmd/src/ui/kit/page_row.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/editor_harness.dart';
 import '../support/fake_backend.dart';
+import '../support/shell_harness.dart';
 import '../support/tiptap.dart';
 
 const _divider = {'type': 'horizontalRule'};
@@ -30,7 +36,149 @@ Future<void> _clickPageBottom(WidgetTester tester) async {
   return (editor.document.indexOf(at.line), at.offset);
 }
 
+FakeBackend _withSubPages(List<String> titles) {
+  final backend = FakeBackend();
+  for (final title in titles) {
+    backend.pages['local']!['Journal/$title.md'] = title;
+  }
+  return backend;
+}
+
+Map<String, Object?> _linkLine(String target) => node('paragraph', [
+  {
+    'type': 'wikilink',
+    'attrs': {'target': target, 'alias': null},
+  },
+]);
+
+Finder _rowsIn(Type place) =>
+    find.descendant(of: find.byType(place), matching: find.byType(PageRow));
+
+// Past the pause after which edits are saved.
+Future<void> _afterSaveDelay(WidgetTester tester) async {
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  group('with sub-pages after the text', () {
+    for (final (kind, body) in [('blank', p('')), ('written', p('first'))]) {
+      testWidgets('on a $kind page they go into it, where they stood, over the new line', (
+        tester,
+      ) async {
+        final backend = _withSubPages(['Day 10', 'Day 9']);
+        final (editor, _) = await openPage(tester, doc([body]), backend: backend);
+        final before = tester.getTopLeft(find.text('Day 9'));
+        await _clickPageBottom(tester);
+
+        expect(_rowsIn(SubPagesList), findsNothing);
+        expect(_rowsIn(LineRow), findsNWidgets(2));
+        expect((tester.getTopLeft(find.text('Day 9')) - before).distance, lessThan(4));
+        expect(_caret(editor), (3, 0));
+
+        await typeAsPlatform(tester, 'a');
+        final written = doc([
+          body,
+          _linkLine('Journal/Day 9'),
+          _linkLine('Journal/Day 10'),
+          p('a'),
+        ]);
+        expect(bodyOf(editor), written);
+        await _afterSaveDelay(tester);
+        expect(jsonDecode(backend.saved.single), written);
+      });
+    }
+
+    testWidgets('nothing is saved until something is typed, nor as the page closes', (
+      tester,
+    ) async {
+      final backend = _withSubPages(['Day 1']);
+      await openPage(tester, doc([p('first')]), backend: backend);
+      await _clickPageBottom(tester);
+      await _afterSaveDelay(tester);
+      expect(backend.saved, isEmpty);
+
+      await _clickPageBottom(tester);
+      await tester.tap(find.text('Projects').first);
+      await tester.pumpAndSettle();
+      await _afterSaveDelay(tester);
+      expect(backend.saved, isEmpty);
+    });
+
+    testWidgets('words typed just before the click are saved without them', (tester) async {
+      final backend = _withSubPages(['Day 1']);
+      final (editor, _) = await openPage(tester, doc([p('first')]), backend: backend);
+      await caret(tester, editor, 0, 5);
+      await typeAsPlatform(tester, '!');
+      await _clickPageBottom(tester);
+      await _afterSaveDelay(tester);
+      expect(jsonDecode(backend.saved.single), doc([p('first!')]));
+      expect(_rowsIn(LineRow), findsOneWidget);
+    });
+
+    testWidgets('one undo puts them back after the text', (tester) async {
+      final backend = _withSubPages(['Day 1', 'Day 2']);
+      final (editor, _) = await openPage(tester, doc([p('first')]), backend: backend);
+      await _clickPageBottom(tester);
+      editor.undo();
+      await tester.pumpAndSettle();
+      expect(bodyOf(editor), doc([p('first')]));
+      expect(_rowsIn(SubPagesList), findsNWidgets(2));
+      await _afterSaveDelay(tester);
+      expect(backend.saved, isEmpty);
+    });
+
+    testWidgets('clicking again adds none, and one already linked stays where it is', (
+      tester,
+    ) async {
+      final backend = _withSubPages(['Day 1', 'Day 2']);
+      final (editor, _) = await openPage(
+        tester,
+        doc([_linkLine('Journal/Day 2'), p('first')]),
+        backend: backend,
+      );
+      await _clickPageBottom(tester);
+      await _clickPageBottom(tester);
+      expect(
+        bodyOf(editor),
+        doc([_linkLine('Journal/Day 2'), p('first'), _linkLine('Journal/Day 1'), p('')]),
+      );
+    });
+
+    testWidgets('those behind Show more pages go in too', (tester) async {
+      final backend = _withSubPages([for (var day = 1; day <= 51; day++) 'Day $day']);
+      final (editor, _) = await openPage(tester, doc([p('first')]), backend: backend);
+      editor.typeBelow();
+      await tester.pumpAndSettle();
+      expect(editor.lineCount, 53);
+      expect(_rowsIn(SubPagesList), findsNothing);
+    });
+
+    testWidgets('another write of the page saves them first', (tester) async {
+      final backend = _withSubPages(['Day 1']);
+      await openPage(tester, doc([p('first')]), backend: backend);
+      await _clickPageBottom(tester);
+      await _afterSaveDelay(tester);
+      expect(backend.saved, isEmpty);
+
+      final saver = shellWorkspace(tester).pages.unsaved.saverOf(editorPage)!;
+      await saver.exclusive((_) => backend.readPage(editorPage));
+      await tester.pumpAndSettle();
+      expect(
+        jsonDecode(backend.saved.single),
+        doc([p('first'), _linkLine('Journal/Day 1'), p('')]),
+      );
+    });
+
+    testWidgets('on a page that can’t be edited they stay after the text', (tester) async {
+      final backend = _withSubPages(['Day 1'])..readOnly = true;
+      final (editor, _) = await openPage(tester, doc([p('first')]), backend: backend);
+      await _clickPageBottom(tester);
+      expect(bodyOf(editor), doc([p('first')]));
+      expect(_rowsIn(SubPagesList), findsOneWidget);
+    });
+  });
+
   for (final (place, click) in [
     ('right under the text', _clickUnderLast),
     ('at the foot of the window', _clickPageBottom),

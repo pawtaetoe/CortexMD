@@ -72,7 +72,8 @@ extension EditorBlocks on EditorController {
   }
 
   // A click below the page's blocks: typing goes on in its last line when that is an empty
-  // paragraph outside any list or quote, else in a new one after it.
+  // paragraph outside any list or quote, else in a new one after it. Sub-pages listed after
+  // the text go into it as links first, so the line is under them too.
   void typeBelow() {
     final last = _doc[_doc.length - 1];
     if (!editable) {
@@ -80,13 +81,22 @@ extension EditorBlocks on EditorController {
       if (text >= 0) moveCaret(DocPosition(_doc[text].id, _doc[text].length));
       return;
     }
-    if (last.kind == LineKind.paragraph && last.path.isEmpty && last.text.isEmpty) {
+    final listed = subPages?.view.value.besides(linkedPages(_doc)) ?? const [];
+    final empty = last.kind == LineKind.paragraph && last.path.isEmpty && last.text.isEmpty;
+    if (empty && listed.isEmpty) {
       moveCaret(DocPosition(last.id, 0));
       return;
     }
+    final json = listed.isEmpty ? null : jsonToSave;
     final added = _doc.newLine(LineKind.paragraph, const []);
-    final edit = Edit(_doc)..splice(_doc.length, 0, [added]);
+    final edit = Edit(_doc)
+      ..splice(_doc.length, 0, [
+        for (final page in listed)
+          _doc.newLine(LineKind.paragraph, const [], inline: _linkTo(page.path)),
+        added,
+      ]);
     _commit(edit, EditKind.other, _here, DocSelection.collapsed(DocPosition(added.id, 0)));
+    if (json != null) _unplaced = (version: _version, json: json);
     reveal(added.id);
   }
 

@@ -26,6 +26,12 @@ class SubPagesView {
 
   FolderRow? linkedBy(String target) => _byKey[linkKey(target)];
 
+  // Those not among `linked` (`linkedPages`), which show after the text.
+  List<FolderRow> besides(Set<String> linked) => [
+    for (final page in pages)
+      if (!linked.contains(linkKey(plainPath(page.path)))) page,
+  ];
+
   // Whether every sub-page is listed, so one not found is gone.
   bool get complete => !loading && !more && failure == null;
 }

@@ -1,5 +1,6 @@
 // The sub-pages a page's text doesn't link to, as rows right after it (docs/03 §4), so none is
-// hidden. One the text links to shows where that link stands instead.
+// hidden. One the text links to shows where that link stands instead, as all do once a click
+// below them starts a line there (`typeBelow`).
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +8,6 @@ import 'package:flutter/material.dart';
 
 import '../../editor/editor_controller.dart';
 import '../../editor/model/linked_pages.dart';
-import '../../state/page_paths.dart';
 import '../../state/sub_pages.dart';
 import '../kit/buttons.dart';
 import '../kit/page_row.dart';
@@ -69,10 +69,7 @@ class _SubPagesListState extends State<SubPagesList> {
           ),
         );
       }
-      final pages = [
-        for (final page in view.pages)
-          if (!_linked.value.contains(linkKey(plainPath(page.path)))) page,
-      ];
+      final pages = view.besides(_linked.value);
       final shown = math.min(pages.length, _limit.value);
       final onOpen = widget.onOpenPage;
       return Column(

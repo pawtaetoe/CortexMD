@@ -7,6 +7,7 @@ import 'package:cortexmd/src/rust/api/github.dart';
 import 'package:cortexmd/src/ui/kit/app_icons.dart';
 import 'package:cortexmd/src/ui/kit/buttons.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
+import 'package:cortexmd/src/ui/kit/chosen_row.dart';
 import 'package:cortexmd/src/ui/github/admin_details.dart';
 import 'package:cortexmd/src/ui/github/admin_view.dart';
 import 'package:cortexmd/src/ui/github/issue_parts.dart';
@@ -313,6 +314,21 @@ void main() {
       expect(label, startsWith('#11, Share dialog: copy link twice, open'));
       expect(RegExp('copy link twice').allMatches(label), hasLength(1));
       semantics.dispose();
+    });
+
+    testWidgets('the open Board card has a bar as well as its fill', (tester) async {
+      await _openIssues(tester);
+      await tester.tap(_inIssues('Board'));
+      await tester.pumpAndSettle();
+      final cards = find.byType(IssueCard);
+      Iterable<bool> barred() => tester
+          .widgetList<ChosenBar>(find.descendant(of: cards, matching: find.byType(ChosenBar)))
+          .map((each) => each.chosen);
+      expect(barred(), everyElement(isFalse));
+
+      await tester.tap(cards.first);
+      await tester.pumpAndSettle();
+      expect(barred().where((chosen) => chosen), hasLength(1));
     });
 
     testWidgets('a Board card is announced the same way', (tester) async {

@@ -209,9 +209,8 @@ class _Bar extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: palette.raised,
+          color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),

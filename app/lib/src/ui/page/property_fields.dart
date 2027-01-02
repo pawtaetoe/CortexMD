@@ -276,7 +276,7 @@ class TagChip extends StatelessWidget {
         bottom: 1,
       ),
       decoration: BoxDecoration(
-        border: Border.all(color: palette.outline),
+        color: palette.chip,
         borderRadius: BorderRadius.circular(Space.radiusMark),
       ),
       child: Row(
@@ -303,7 +303,7 @@ class TagChip extends StatelessWidget {
   }
 }
 
-// Choices as outlined chips, as tags show.
+// Choices as chips, as tags show.
 class ChoiceChips extends StatelessWidget {
   const ChoiceChips({super.key, required this.picked});
 

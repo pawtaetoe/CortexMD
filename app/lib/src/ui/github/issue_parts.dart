@@ -8,6 +8,8 @@ import '../../rust/api/github.dart';
 import '../../state/issues_state.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
+import '../kit/chosen_row.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
@@ -122,54 +124,53 @@ class IssueCard extends StatelessWidget {
       select: (selected) => selected == issue.issue,
       builder: (context, selected, _) => Padding(
         padding: const EdgeInsets.only(bottom: Space.sm),
-        child: Pressable(
-          label: _announced(issue),
-          selected: selected,
-          fill: palette.raised,
-          radius: Space.radius,
-          onPressed: () => issues.selected.value = selected ? null : issue.issue,
-          padding: EdgeInsets.zero,
-          child: Container(
-            padding: const EdgeInsets.all(Space.md),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(Space.radius),
-              border: Border.all(color: selected ? palette.accent : palette.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    ExcludeSemantics(child: IssueStateIcon(state: issue.state)),
-                    const SizedBox(width: Space.xs),
-                    ExcludeSemantics(
-                      child: Text(
-                        issueNumber(issue.issue),
-                        style: TextStyle(fontSize: Font.small, color: palette.muted),
+        child: DecoratedBox(
+          decoration: cardLook(palette, fill: palette.lifted),
+          // The bar tells the open card apart where its fill is the others' too, in dark.
+          child: ChosenBar(
+            chosen: selected,
+            child: Pressable(
+              label: _announced(issue),
+              selected: selected,
+              radius: Space.radiusCard,
+              onPressed: () => issues.selected.value = selected ? null : issue.issue,
+              padding: const EdgeInsets.all(Space.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      ExcludeSemantics(child: IssueStateIcon(state: issue.state)),
+                      const SizedBox(width: Space.xs),
+                      ExcludeSemantics(
+                        child: Text(
+                          issueNumber(issue.issue),
+                          style: TextStyle(fontSize: Font.small, color: palette.muted),
+                        ),
                       ),
+                      const Spacer(),
+                      if (issue.pending) const PendingMark(),
+                    ],
+                  ),
+                  const SizedBox(height: Space.xs),
+                  ExcludeSemantics(
+                    child: Text(
+                      issue.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.text),
                     ),
-                    const Spacer(),
-                    if (issue.pending) const PendingMark(),
+                  ),
+                  if (issue.labels.isNotEmpty) ...[
+                    const SizedBox(height: Space.sm),
+                    Wrap(
+                      spacing: Space.xs,
+                      runSpacing: Space.xs,
+                      children: [for (final label in issue.labels) LabelPill(label)],
+                    ),
                   ],
-                ),
-                const SizedBox(height: Space.xs),
-                ExcludeSemantics(
-                  child: Text(
-                    issue.title,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: Font.ui, height: 1.4, color: palette.text),
-                  ),
-                ),
-                if (issue.labels.isNotEmpty) ...[
-                  const SizedBox(height: Space.sm),
-                  Wrap(
-                    spacing: Space.xs,
-                    runSpacing: Space.xs,
-                    children: [for (final label in issue.labels) LabelPill(label)],
-                  ),
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -238,9 +239,8 @@ class LabelPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: Space.xxs),
         decoration: BoxDecoration(
-          color: palette.codeFill,
+          color: palette.chip,
           borderRadius: BorderRadius.circular(Space.radiusMark),
-          border: Border.all(color: palette.border),
         ),
         child: Text(
           label,

@@ -31,7 +31,6 @@ class _Unfolded extends StatelessWidget {
         decoration: BoxDecoration(
           color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),

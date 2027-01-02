@@ -12,6 +12,7 @@ import '../../rust/api/github_live.dart';
 import '../../state/run_detail_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../kit/card_look.dart';
 import '../confirm.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
@@ -386,11 +387,7 @@ class _JobPane extends StatelessWidget {
     final palette = Palette.of(context);
     final listenable = state.job(id);
     return Container(
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radiusLg),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: cardLook(palette, radius: Space.radiusLg),
       padding: const EdgeInsets.all(Space.md),
       child: ScrollAwayHeader(
         header: Padding(

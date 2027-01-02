@@ -188,7 +188,6 @@ class _FileHeader extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
         decoration: BoxDecoration(
           color: palette.codeFill,
-          border: Border.all(color: palette.border),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(Space.radius)),
         ),
         child: Wrap(
@@ -220,16 +219,6 @@ class _FileHeader extends StatelessWidget {
   }
 }
 
-// The box a file's diff sits in: its sides, joined to the header above.
-BoxDecoration _boxed(Palette palette, {Color? fill}) => BoxDecoration(
-  color: fill,
-  border: Border(
-    left: BorderSide(color: palette.border),
-    right: BorderSide(color: palette.border),
-    bottom: BorderSide(color: palette.border),
-  ),
-);
-
 class _Notice extends StatelessWidget {
   const _Notice({required this.words, required this.onOpen});
 
@@ -241,7 +230,6 @@ class _Notice extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       padding: const EdgeInsets.all(Space.md),
-      decoration: _boxed(palette),
       child: Wrap(
         spacing: Space.md,
         runSpacing: Space.sm,
@@ -269,7 +257,6 @@ class _Fold extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       padding: const EdgeInsets.all(Space.md),
-      decoration: _boxed(palette),
       child: Wrap(
         spacing: Space.md,
         runSpacing: Space.sm,
@@ -296,7 +283,7 @@ class _HunkHeader extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
-      decoration: _boxed(palette, fill: palette.codeFill),
+      color: palette.codeFill,
       child: Text(header, style: diffMono(palette, colour: palette.muted)),
     );
   }
@@ -330,7 +317,7 @@ class DiffLineRow extends StatelessWidget {
     };
     final number = line.new_ ?? line.old;
     final note = line.kind == 'note';
-    final row = Container(
+    return Container(
       constraints: BoxConstraints(minHeight: isTouch(context) ? 32 : 0),
       color: fill,
       child: Row(
@@ -362,7 +349,6 @@ class DiffLineRow extends StatelessWidget {
         ],
       ),
     );
-    return DecoratedBox(decoration: _boxed(palette), child: row);
   }
 }
 

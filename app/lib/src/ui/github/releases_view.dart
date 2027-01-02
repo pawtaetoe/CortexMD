@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../rust/api/github_code.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../layout.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -39,7 +40,8 @@ class ReleasesView extends StatelessWidget {
       );
       final none = TextStyle(fontSize: Font.ui, color: palette.muted);
       return ListView(
-        padding: const EdgeInsets.only(bottom: viewBottomRoom),
+        // Room at the sides for the cards' shadow.
+        padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, viewBottomRoom),
         children: [
           Semantics(header: true, child: Text('Releases', style: heading)),
           const SizedBox(height: Space.sm),
@@ -69,11 +71,7 @@ class _ReleaseCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: Space.md),
       padding: const EdgeInsets.all(Space.lg),
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: cardLook(palette),
       child: Semantics(
         container: true,
         label: 'Release ${release.name}',

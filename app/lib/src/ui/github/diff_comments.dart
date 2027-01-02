@@ -12,6 +12,7 @@ import '../../state/review_state.dart';
 import '../confirm.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/popup.dart';
@@ -31,12 +32,6 @@ double composerExtentOf(BuildContext context) => isPhone(context) ? 232 : 184;
 
 // Where a card begins across: under the code, past the line numbers.
 double _cardInset(BuildContext context) => isPhone(context) ? Space.sm : 96;
-
-BoxDecoration _cardLook(Palette palette) => BoxDecoration(
-  color: palette.raised,
-  borderRadius: BorderRadius.circular(Space.radius),
-  border: Border.all(color: palette.border),
-);
 
 // Opens a box on `span`, asking first when the open one has words.
 Future<void> beginComment(BuildContext context, ReviewState review, LineSpan span) async {
@@ -222,7 +217,7 @@ class _ComposerCardState extends State<ComposerCard> {
       constraints: BoxConstraints(minHeight: composerExtentOf(context)),
       margin: EdgeInsets.fromLTRB(_cardInset(context), composerGap / 2, Space.md, composerGap / 2),
       padding: const EdgeInsets.all(Space.md),
-      decoration: _cardLook(palette),
+      decoration: cardLook(palette),
       child: IntrinsicHeight(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -321,7 +316,7 @@ class PendingCard extends StatelessWidget {
     return Container(
       margin: EdgeInsets.fromLTRB(_cardInset(context), Space.xs, Space.md, Space.xs),
       padding: const EdgeInsets.all(Space.md),
-      decoration: _cardLook(palette),
+      decoration: cardLook(palette),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -383,7 +378,7 @@ class UnplacedCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.md, Space.xs),
       padding: const EdgeInsets.all(Space.md),
-      decoration: _cardLook(palette),
+      decoration: cardLook(palette),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -498,7 +493,7 @@ class _ThreadCardState extends State<ThreadCard> {
     return Container(
       margin: EdgeInsets.fromLTRB(_cardInset(context), Space.xs, Space.md, Space.xs),
       padding: const EdgeInsets.all(Space.md),
-      decoration: _cardLook(palette),
+      decoration: cardLook(palette),
       child: Semantics(
         container: true,
         label: 'Conversation on ${widget.thread.first.path}',

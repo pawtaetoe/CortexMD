@@ -91,7 +91,7 @@ class _NoticeState extends State<_Notice> {
         margin: const EdgeInsets.only(bottom: Space.sm),
         padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
         decoration: BoxDecoration(
-          border: Border.all(color: palette.border),
+          color: palette.codeFill,
           borderRadius: BorderRadius.circular(Space.radius),
         ),
         child: Row(

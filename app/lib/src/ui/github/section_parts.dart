@@ -10,6 +10,7 @@ import '../../state/section_scope.dart';
 import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../kit/buttons.dart';
 import '../layout.dart';
 import '../kit/motion.dart';
@@ -449,11 +450,7 @@ class DetailShell extends StatelessWidget {
     final palette = Palette.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: Space.lg),
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radiusLg),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: cardLook(palette, radius: Space.radiusLg),
       child: Semantics(container: true, label: label, child: child),
     );
   }

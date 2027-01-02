@@ -10,6 +10,7 @@ import '../../state/issues_state.dart';
 import '../../state/settings_part.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
 import '../kit/held_draggable.dart';
@@ -450,7 +451,7 @@ class _BoardColumn extends StatelessWidget {
         color: hovered
             ? Color.alphaBlend(palette.accent.withAlpha(28), palette.codeFill)
             : palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radius),
+        borderRadius: BorderRadius.circular(Space.radiusLg),
         border: Border.all(color: hovered ? palette.accent : Colors.transparent),
       ),
       child: content,
@@ -497,11 +498,7 @@ class _DraggableCard extends StatelessWidget {
                 type: MaterialType.transparency,
                 child: Container(
                   width: width,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(Space.radius),
-                    border: Border.all(color: palette.border),
-                    boxShadow: Elevation.raised(palette),
-                  ),
+                  decoration: cardLook(palette, fill: palette.lifted, held: true),
                   child: card,
                 ),
               ),

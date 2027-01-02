@@ -225,8 +225,8 @@ class _MergeBoxState extends State<MergeBox> {
     return Container(
       padding: const EdgeInsets.all(Space.md),
       decoration: BoxDecoration(
+        color: palette.codeFill,
         borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
       ),
       child: Semantics(
         container: true,

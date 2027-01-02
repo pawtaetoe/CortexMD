@@ -62,8 +62,9 @@ import 'vaults/vault_panel.dart';
 import 'views/bin_view.dart';
 import 'views/new_tab_view.dart';
 
-// Under this window width the sidebar narrows, never below what its content needs.
-const _wideWindow = 1280.0;
+// The sidebar's share of a large window, and the most it takes of a small one.
+const _sidebarShare = 0.15;
+const _sidebarMost = 0.27;
 // The ems of a section's name kept in sight beside its heading's buttons.
 const _headingNameEms = 8;
 // The most of the window larger text may take from the page.
@@ -74,8 +75,8 @@ double sidebarWidth(BuildContext context, double window) {
   // A heading's fold, collapse, + and ⋯ buttons, and its name.
   final heading = math.min(4 * minHit(context) + name, window * _mostOfWindow);
   final least = math.max(Space.sidebarMin, heading);
-  final wanted = window >= _wideWindow ? Space.sidebarMax : window * 0.27;
-  return wanted.clamp(least, math.max(least, Space.sidebarMax));
+  final usual = math.min(Space.sidebarUsual, window * _sidebarMost);
+  return math.max(least, math.max(usual, window * _sidebarShare));
 }
 
 // Ctrl (⌘) +1 to 8 show that tab, +9 the last.

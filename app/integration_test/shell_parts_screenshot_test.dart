@@ -161,7 +161,7 @@ void main() {
       await tester.pump(_settle);
       await _shootPart(
         boundary,
-        const Rect.fromLTWH(0, 0, Space.sidebarMax, 460),
+        const Rect.fromLTWH(0, 0, Space.sidebarUsual, 460),
         '$out/pinned-$name.png',
       );
 
@@ -172,7 +172,7 @@ void main() {
       await tester.pump(_settle);
 
       final heading = tester.getRect(find.byType(SyncMark)).inflate(4);
-      final strip = Rect.fromLTRB(0, heading.top, Space.sidebarMax, heading.bottom);
+      final strip = Rect.fromLTRB(0, heading.top, Space.sidebarUsual, heading.bottom);
       for (final (look, status) in [
         ('synced', backend.sync),
         ('syncing', const SyncStatus(reach: SyncReach.online, state: SyncState.syncing)),

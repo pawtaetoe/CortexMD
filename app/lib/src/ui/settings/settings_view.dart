@@ -28,9 +28,6 @@ import 'update_settings.dart';
 const _listEms = 18.0;
 const _besideEms = 46.0;
 
-// How wide a page's rows get, in ems of its text.
-const _pageEms = 43.0;
-
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key, required this.workspace});
 
@@ -216,15 +213,10 @@ class _Screen extends StatelessWidget {
     return FocusArea(
       child: LayoutBuilder(
         builder: (context, box) {
-          final side = isPhone(context) ? Space.lg : Space.xxl + Space.lg;
-          final spare = box.maxWidth - side - ems(context, _pageEms);
+          final least = isPhone(context) ? Space.lg : Space.xxl + Space.lg;
+          final side = fluidSide(box.maxWidth, least);
           return ListView(
-            padding: EdgeInsetsDirectional.fromSTEB(
-              side,
-              named ? Space.xxl : Space.sm,
-              spare > side ? spare : side,
-              viewBottomRoom,
-            ),
+            padding: EdgeInsets.fromLTRB(side, named ? Space.xxl : Space.sm, side, viewBottomRoom),
             children: [
               if (title case final title?) ...[
                 Row(

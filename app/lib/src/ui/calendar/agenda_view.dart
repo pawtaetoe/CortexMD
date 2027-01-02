@@ -75,13 +75,7 @@ class AgendaView extends StatelessWidget {
           for (final event in eventsOn(events, day))
             Padding(
               padding: const EdgeInsets.only(left: Space.lg, bottom: Space.xs),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
-                ),
-              ),
+              child: EventChip(event: event, calendar: calendar, onOpen: onOpen),
             ),
           for (final task in tasksOn(data.tasks, day))
             AgendaTaskRow(task: task, calendar: calendar, overdue: false),

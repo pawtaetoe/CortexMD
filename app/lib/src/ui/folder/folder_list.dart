@@ -174,54 +174,57 @@ class _Line extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: palette.border.withAlpha(140))),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Pressable(
-              onPressed: () => links.openRow(row),
-              label: 'Open $title',
-              child: Row(
-                children: [
-                  if (row.icon != null) ...[
-                    Text(row.icon!, style: const TextStyle(fontSize: Font.ui)),
-                    const SizedBox(width: 6),
-                  ] else ...[
-                    Icon(AppIcons.page, size: 15, color: palette.faint),
-                    const SizedBox(width: 6),
+      child: LayoutBuilder(
+        builder: (context, room) => Row(
+          children: [
+            Expanded(
+              child: Pressable(
+                onPressed: () => links.openRow(row),
+                label: 'Open $title',
+                child: Row(
+                  children: [
+                    if (row.icon != null) ...[
+                      Text(row.icon!, style: const TextStyle(fontSize: Font.ui)),
+                      const SizedBox(width: 6),
+                    ] else ...[
+                      Icon(AppIcons.page, size: 15, color: palette.faint),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: Font.ui,
+                          fontWeight: FontWeight.w500,
+                          color: palette.text,
+                        ),
+                      ),
+                    ),
                   ],
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: Font.ui,
-                        fontWeight: FontWeight.w500,
-                        color: palette.text,
+                ),
+              ),
+            ),
+            for (final key in shown)
+              if (cellText(row.properties[key]).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: Space.md),
+                  child: ConstrainedBox(
+                    // An even share each, and two for the title.
+                    constraints: BoxConstraints(maxWidth: room.maxWidth / (shown.length + 2)),
+                    child: ClipRect(
+                      child: PropertyValue(
+                        row: row,
+                        name: key,
+                        onOpen: links.openPage,
+                        defined: folder.schema.of(key),
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          for (final key in shown)
-            if (cellText(row.properties[key]).isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: Space.md),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 180),
-                  child: ClipRect(
-                    child: PropertyValue(
-                      row: row,
-                      name: key,
-                      onOpen: links.openPage,
-                      defined: folder.schema.of(key),
-                    ),
-                  ),
                 ),
-              ),
-        ],
+          ],
+        ),
       ),
     );
   }

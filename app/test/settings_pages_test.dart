@@ -4,6 +4,7 @@ import 'package:cortexmd/src/state/phone_nav.dart';
 import 'package:cortexmd/src/state/settings_part.dart';
 import 'package:cortexmd/src/ui/kit/choice_strip.dart';
 import 'package:cortexmd/src/ui/settings/settings_list.dart';
+import 'package:cortexmd/src/ui/settings/settings_parts.dart';
 import 'package:cortexmd/src/ui/settings/settings_view.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -141,6 +142,33 @@ void main() {
         expect(strip.size!.width, closeTo(_phone.width - 32, 3));
       }
     });
+  });
+
+  // The rows and the sidebar follow the window, with the same margin at both sides of the page.
+  _on(TargetPlatform.linux, 'a wider window gives the rows and the sidebar more room', (
+    tester,
+  ) async {
+    await pumpShell(tester, size: const Size(1280, 800));
+    await openSettingsPage(tester, 'Look');
+    var sidebar = 0.0;
+    var rows = 0.0;
+    for (final width in [1280.0, 1920.0, 2560.0, 3840.0]) {
+      tester.view.physicalSize = Size(width, 1000);
+      await tester.pumpAndSettle();
+      final list = tester.getRect(find.byType(SettingsListRow).first);
+      final view = tester.getRect(find.byType(SettingsView));
+      final row = tester.getRect(inSettings(find.byType(SettingsRows)).first);
+      final pane = tester.getRect(
+        find.ancestor(of: find.byType(SettingsRows).first, matching: find.byType(ListView)).first,
+      );
+      expect(pane.right - row.right, closeTo(row.left - pane.left, 0.1), reason: '$width');
+      expect(row.width, greaterThanOrEqualTo(pane.width * 0.85), reason: '$width');
+      expect(row.width, greaterThan(rows));
+      expect(list.left, greaterThan(view.left));
+      expect(view.left, greaterThan(sidebar));
+      rows = row.width;
+      sidebar = view.left;
+    }
   });
 
   // No page overflows, at the narrowest width and the largest text.

@@ -27,10 +27,7 @@ class ViewColumn extends StatelessWidget {
     final palette = Palette.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = ((constraints.maxWidth - Space.noteWidth) / 2).clamp(
-          viewSide(context),
-          double.infinity,
-        );
+        final side = fluidSide(constraints.maxWidth, viewSide(context));
         return ListView(
           scrollCacheExtent: cacheExtent,
           padding: EdgeInsets.fromLTRB(

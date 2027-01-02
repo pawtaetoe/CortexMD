@@ -267,8 +267,8 @@ abstract final class Space {
   static const radiusCard = 10.0;
   // The sheet, menus, dialogs and panels.
   static const radiusLg = 12.0;
-  // Sidebar width, narrower only in windows under 1280 px, never below 14.4 rem.
-  static const sidebarMax = 252.0;
+  // Sidebar width: a large window widens it, a small one narrows it to 14.4 rem at least.
+  static const sidebarUsual = 252.0;
   static const sidebarMin = 230.4;
   // Medium note width, the default (docs/03 §4, Note Width).
   static const noteWidth = 864.0;

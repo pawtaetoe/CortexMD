@@ -31,6 +31,10 @@ Tokens, light / dark, named in `app/lib/src/ui/kit/tokens.dart`:
 - Phone: bottom bar of Pages, Search, **New** (an Ink pill), Calendar, Tasks. New offers a page, a quick capture and the templates. The Bin and Settings are at the top of Pages. Nothing floats over the page. A long press opens a row's menu.
 - Settings: short pages in three groups, You, This app and Connections, with a fixed list of them beside the open one. Rows have a Rule between them, the name at the left and its control, or its value and an arrow, at the right. Rare settings are a page one click deeper. On a phone and in a narrow window the list comes first, then the page.
 
+## Widths
+- Views fill the window: Settings, the Bin, New tab, Changes, lists and the agenda run from margin to margin, and the margin is a share of the space. No view stops at a fixed width or leaves one side empty. Only a page's text has a width of its own, the one chosen in Settings, Look.
+- The sidebar takes a share of a large window, so long titles get more room.
+
 ## Icons
 - Tabler Icons, outline set (MIT), stroke 2, in the colour of their text; 18 on rows and bars, 16 in tabs. Every icon is named in `app/lib/src/ui/kit/app_icons.dart`, and no other file refers to an icon set.
 

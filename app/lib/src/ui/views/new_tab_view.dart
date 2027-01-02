@@ -171,48 +171,50 @@ class RecentRow extends StatelessWidget {
       onPressed: () => onOpen(page.path, shown, clickIntent()),
       onMiddleClick: () => onOpen(page.path, shown, clickIntent(middle: true)),
       padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          SizedBox(
-            width: 22,
-            child: icon != null
-                ? Text(icon!, style: const TextStyle(fontSize: 14))
-                : Icon(AppIcons.page, size: 15, color: palette.muted),
-          ),
-          const SizedBox(width: Space.xs),
-          Flexible(
-            child: MorphSource(
-              path: page.path,
-              fontSize: Font.ui,
-              child: Text(
-                shown,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: Font.ui,
-                  fontWeight: FontWeight.w500,
-                  color: palette.text,
+      child: LayoutBuilder(
+        builder: (context, room) => Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            SizedBox(
+              width: 22,
+              child: icon != null
+                  ? Text(icon!, style: const TextStyle(fontSize: 14))
+                  : Icon(AppIcons.page, size: 15, color: palette.muted),
+            ),
+            const SizedBox(width: Space.xs),
+            Flexible(
+              child: MorphSource(
+                path: page.path,
+                fontSize: Font.ui,
+                child: Text(
+                  shown,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: Font.ui,
+                    fontWeight: FontWeight.w500,
+                    color: palette.text,
+                  ),
                 ),
               ),
             ),
-          ),
-          if (place.isNotEmpty) ...[
-            const SizedBox(width: Space.sm),
-            // Capped, so a deep place never squeezes the title out.
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 280),
-              child: Text(
-                place,
-                semanticsLabel: ', in $place',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: Font.small, color: palette.muted),
+            if (place.isNotEmpty) ...[
+              const SizedBox(width: Space.sm),
+              // Half the row at most, so a deep place never squeezes the title out.
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: room.maxWidth / 2),
+                child: Text(
+                  place,
+                  semanticsLabel: ', in $place',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: Font.small, color: palette.muted),
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

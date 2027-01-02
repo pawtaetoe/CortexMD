@@ -1,6 +1,7 @@
 // Which layout the window takes (docs/03 §5, Phone Layout): a phone or tablet under 768 px
 // wide gets the bottom bar in place of the sidebar, so a narrow desktop window keeps it.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show kFloatingActionButtonMargin;
@@ -36,6 +37,10 @@ bool onComputer(BuildContext context) =>
 
 // A view's margin at its sides: a phone keeps its narrow width for the content.
 double viewSide(BuildContext context) => isPhone(context) ? Space.lg : Space.xxl;
+
+// A full view's side margin: a share of its `room`, so the content spans any window; never
+// under `least`.
+double fluidSide(double room, double least) => math.max(least, room * 0.04);
 
 // A least width or height worked out from the text: `count` ems of the interface's text at its
 // size now.

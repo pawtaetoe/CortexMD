@@ -96,30 +96,38 @@ class _CalendarViewState extends State<CalendarView> {
       container: true,
       explicitChildNodes: true,
       label: 'Calendar',
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(viewSide(context), Space.xl, viewSide(context), Space.lg),
-        child: LayoutBuilder(
-          builder: (context, room) {
-            // The list shows beside the days only while they can still be read next to it.
-            final left = room.maxWidth - CalendarListPanel.widthOf(context) - Space.xl;
-            final beside =
-                !alone && !isPhone(context) && left >= 7 * MonthGrid.readableDay(context);
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (beside) ...[
-                  CalendarListPanel(workspace: widget.workspace),
-                  const SizedBox(width: Space.xl),
-                ],
-                // Keyed, so the days keep their place as the list comes and goes.
-                Expanded(
-                  key: const ValueKey('days'),
+      child: LayoutBuilder(
+        builder: (context, room) {
+          final side = viewSide(context);
+          final margins = EdgeInsets.fromLTRB(side, Space.xl, side, Space.lg);
+          final list = CalendarListPanel.widthOf(context) + side + Space.md;
+          // The list shows beside the days only while they can still be read next to it.
+          final left = room.maxWidth - list - Space.xl - side;
+          final beside = !alone && !isPhone(context) && left >= 7 * MonthGrid.readableDay(context);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Its rule runs the whole height of the sheet.
+              if (beside)
+                Container(
+                  width: list,
+                  padding: margins.copyWith(right: Space.md),
+                  decoration: BoxDecoration(
+                    border: Border(right: BorderSide(color: Palette.of(context).border)),
+                  ),
+                  child: CalendarListPanel(workspace: widget.workspace),
+                ),
+              // Keyed, so the days keep their place as the list comes and goes.
+              Expanded(
+                key: const ValueKey('days'),
+                child: Padding(
+                  padding: beside ? margins.copyWith(left: Space.xl) : margins,
                   child: _days(context, listBehindButton: !alone && !beside),
                 ),
-              ],
-            );
-          },
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

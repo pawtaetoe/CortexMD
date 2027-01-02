@@ -8,6 +8,7 @@ import '../../state/workspace.dart';
 import '../kit/app_checkbox.dart';
 import '../keys.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 
@@ -150,11 +151,7 @@ class _TaskBody extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: Container(
         padding: const EdgeInsets.fromLTRB(Space.xxs, Space.xs, Space.xs, Space.xs),
-        decoration: BoxDecoration(
-          color: palette.lifted,
-          borderRadius: BorderRadius.circular(Space.radiusCard),
-          boxShadow: Elevation.lift(palette),
-        ),
+        decoration: cardLook(palette, fill: palette.lifted),
         child: row,
       ),
     );

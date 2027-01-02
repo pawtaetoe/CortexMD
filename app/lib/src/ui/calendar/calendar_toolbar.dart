@@ -5,6 +5,7 @@ import '../../state/calendar_state.dart';
 import '../kit/app_icons.dart';
 import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
+import '../kit/new_button.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
 import '../layout.dart';
@@ -101,9 +102,7 @@ class CalendarToolbar extends StatelessWidget {
             scrolls: stacked,
             fills: phone,
           );
-          final newEvent = onNew == null
-              ? null
-              : LabelButton(newLabel, tone: ButtonTone.primary, onPressed: onNew);
+          final newEvent = onNew == null ? null : NewButton(newLabel, onPressed: onNew);
           // A phone, or a window too narrow for one row or for the list of calendars, stacks the
           // title and the new button over the stepper and the views.
           if (stacked) {

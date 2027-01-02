@@ -11,6 +11,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../state/folder_state.dart';
 import '../kit/app_icons.dart';
+import '../kit/card_look.dart';
 import '../kit/app_scroll.dart';
 import '../kit/held_draggable.dart';
 import '../kit/list_motion.dart';
@@ -294,11 +295,7 @@ class _Card extends StatelessWidget {
       ),
     );
     Widget card(Widget child, {bool held = false}) => DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.lifted,
-        borderRadius: BorderRadius.circular(Space.radiusCard),
-        boxShadow: held ? Elevation.raised(palette) : Elevation.lift(palette),
-      ),
+      decoration: cardLook(palette, fill: palette.lifted, held: held),
       child: child,
     );
     return Padding(

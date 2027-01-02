@@ -13,6 +13,7 @@ class AppIconButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.size = 22,
+    this.color,
     this.focusNode,
   });
 
@@ -21,6 +22,8 @@ class AppIconButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final double size;
+  // The icon's colour; Muted by default.
+  final Color? color;
   final FocusNode? focusNode;
 
   @override
@@ -34,7 +37,11 @@ class AppIconButton extends StatelessWidget {
         label: label,
         focusNode: focusNode,
         padding: const EdgeInsets.all(Space.sm),
-        child: Icon(icon, size: size, color: onPressed == null ? palette.faint : palette.muted),
+        child: Icon(
+          icon,
+          size: size,
+          color: onPressed == null ? palette.faint : color ?? palette.muted,
+        ),
       ),
     );
   }

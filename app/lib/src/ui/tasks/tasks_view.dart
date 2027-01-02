@@ -7,12 +7,12 @@ import 'package:flutter/material.dart';
 import '../../state/tasks_state.dart';
 import '../../state/workspace.dart';
 import '../kit/app_icons.dart';
-import '../kit/buttons.dart';
 import '../kit/choice_strip.dart';
-import '../layout.dart';
+import '../kit/new_button.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
+import '../layout.dart';
 import 'new_task_dialog.dart';
 import 'tasks_listing.dart';
 
@@ -80,7 +80,7 @@ class _TasksViewState extends State<TasksView> {
             Row(
               children: [
                 title,
-                LabelButton('New task', tone: ButtonTone.primary, onPressed: _newTask),
+                NewButton('New task', onPressed: _newTask),
               ],
             ),
             const SizedBox(height: Space.md),
@@ -88,7 +88,7 @@ class _TasksViewState extends State<TasksView> {
             ValueListenableBuilder<String?>(
               valueListenable: _tasks.failure,
               builder: (context, failure, _) => failure == null
-                  ? const SizedBox(height: Space.md)
+                  ? SizedBox(height: isPhone(context) ? Space.md : Space.xl)
                   : Padding(
                       padding: const EdgeInsets.symmetric(vertical: Space.sm),
                       child: Semantics(
@@ -153,6 +153,7 @@ class _MenuButton extends StatelessWidget {
                 style: TextStyle(fontSize: Font.ui, color: palette.text),
               ),
             ),
+            const SizedBox(width: Space.xs),
             Icon(AppIcons.dropdown, size: 16, color: palette.muted),
           ],
         ),
@@ -254,12 +255,22 @@ class _Filters extends StatelessWidget {
             ),
         ];
         Widget wrapped(List<Widget> children) => Wrap(
-          spacing: Space.md,
+          // Closer on a phone, so the three menus keep to one line.
+          spacing: phone ? Space.xs : Space.md,
           runSpacing: Space.sm,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: children,
         );
-        if (!phone) return wrapped([...strips, ...menus]);
+        // The menus sit at the right edge, on a line of their own where both don't fit.
+        if (!phone) {
+          return Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: Space.md,
+            runSpacing: Space.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [wrapped(strips), wrapped(menus)],
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

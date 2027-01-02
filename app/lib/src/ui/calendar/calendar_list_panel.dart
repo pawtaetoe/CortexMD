@@ -21,6 +21,8 @@ import '../kit/tokens.dart';
 import 'calendar_activity.dart';
 import 'calendar_dialogs.dart';
 
+const _checkSize = 18.0;
+
 class CalendarListPanel extends StatelessWidget {
   const CalendarListPanel({super.key, required this.workspace});
 
@@ -38,12 +40,15 @@ class CalendarListPanel extends StatelessWidget {
         const _Heading(),
         const SizedBox(height: Space.sm),
         Expanded(
-          child: SingleChildScrollView(child: CalendarRows(workspace: workspace)),
-        ),
-        const SizedBox(height: Space.md),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: LabelButton('New calendar', onPressed: () => _newCalendar(context, workspace)),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                CalendarRows(workspace: workspace),
+                _NewCalendarRow(onPressed: () => _newCalendar(context, workspace)),
+              ],
+            ),
+          ),
         ),
       ],
     ),
@@ -97,18 +102,49 @@ Future<void> _newCalendar(BuildContext context, Workspace workspace) async {
   }
 }
 
+// The list's last row, its + in the checks' column.
+class _NewCalendarRow extends StatelessWidget {
+  const _NewCalendarRow({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    return Pressable(
+      onPressed: onPressed,
+      child: Row(
+        children: [
+          Icon(AppIcons.add, size: _checkSize, color: palette.muted),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Text(
+              'New calendar',
+              style: TextStyle(fontSize: Font.ui, color: palette.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Heading extends StatelessWidget {
   const _Heading();
 
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
-    child: Text(
-      'Calendars',
-      style: TextStyle(
-        fontSize: Font.ui,
-        fontWeight: FontWeight.w600,
-        color: Palette.of(context).text,
+    child: Padding(
+      // Over the rows' checks, which their own padding sets in.
+      padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+      child: Text(
+        'Calendars',
+        style: TextStyle(
+          fontSize: Font.heading,
+          fontWeight: FontWeight.w600,
+          color: Palette.of(context).text,
+        ),
       ),
     ),
   );
@@ -169,7 +205,7 @@ class CalendarRows extends StatelessWidget {
             ],
             if (list.calendars.value.isEmpty && list.failure.value == null)
               Padding(
-                padding: const EdgeInsets.only(top: Space.md, left: Space.sm, right: Space.sm),
+                padding: const EdgeInsets.fromLTRB(Space.sm, Space.md, Space.sm, Space.sm),
                 child: Text(
                   'Calendars you make, and ones shared with you, show here.',
                   style: TextStyle(fontSize: Font.small, height: 1.4, color: palette.muted),
@@ -309,8 +345,8 @@ class _Check extends StatelessWidget {
     return AnimatedContainer(
       duration: Motion.colourFor(context),
       curve: Motion.curve,
-      width: 18,
-      height: 18,
+      width: _checkSize,
+      height: _checkSize,
       decoration: BoxDecoration(
         color: shown ? tone.bar : tone.bar.withAlpha(0),
         borderRadius: BorderRadius.circular(Space.radiusMark),

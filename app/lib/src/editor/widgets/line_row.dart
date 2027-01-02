@@ -1,6 +1,8 @@
 // One row of the editor: a line's EditableText (or a read-only block) with its list
 // marker, nesting, and the quote and callout bars around it. It rebuilds only when its
 // shape changes; typing rebuilds just its EditableText.
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -29,6 +31,7 @@ import 'block_handle.dart';
 import 'inline_edges.dart';
 import 'line_hint.dart';
 import 'line_suggestions.dart';
+import 'table_block.dart';
 import 'thread_margin.dart';
 import 'web_pictures.dart';
 
@@ -114,7 +117,10 @@ class LineBody extends StatelessWidget {
     Widget body = Padding(
       padding: EdgeInsetsDirectional.only(
         // A list marker stands in its list's indent; a toggle's caret in front of it.
-        start: (shape.indent - (marked ? 1 : 0)) * listGutter,
+        start: math.max(
+          0,
+          (shape.indent - (marked ? 1 : 0)) * listGutter - (_tableLanes(context) ? tableLane : 0),
+        ),
         top: shape.joinedAbove ? gap : inset,
         bottom: shape.joinedBelow ? 0 : inset,
       ),
@@ -145,7 +151,7 @@ class LineBody extends StatelessWidget {
       body = _RailBox(rail: rail, palette: palette, child: body);
     }
     final top = shape.calloutTitle != null ? Space.sm : inset;
-    final row = _gutters(gap, top, body);
+    final row = _gutters(context, gap, top, body);
     // A row a toggle or fold just showed fades in, once, at its full height, as the rows
     // below slide down. `revealed` changes only while the row is hidden, so the wrapping
     // never comes or goes under a shown row.
@@ -167,7 +173,11 @@ class LineBody extends StatelessWidget {
     );
   }
 
-  Widget _gutters(double gap, double top, Widget body) {
+  // Whether this is a table with bars above and left of it, which take the room around it.
+  bool _tableLanes(BuildContext context) =>
+      shape.atom?['type'] == 'table' && hasTableLanes(context, editor);
+
+  Widget _gutters(BuildContext context, double gap, double top, Widget body) {
     final review = editor.review;
     final line = handle.controller;
     // An embedded page's lines take the embed's width, with no gutters of their own.
@@ -177,14 +187,18 @@ class LineBody extends StatelessWidget {
         child: body,
       );
     }
-    final fold = _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape);
+    final lane = _tableLanes(context) ? tableLane : 0.0;
+    // A table's row bars stand in the fold slot, so its edge lines up with the text.
+    final fold = lane > 0 && shape.indent == 0 && shape.rails.isEmpty
+        ? const SizedBox.shrink()
+        : _FoldSlot(editor: editor, lineId: handle.lineId, shape: shape);
     return Padding(
-      padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : gap),
+      padding: EdgeInsets.only(top: shape.joinedAbove ? 0 : math.max(0, gap - lane)),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: EdgeInsets.only(top: top),
+            padding: EdgeInsets.only(top: top + lane),
             // A page that can't be edited has no handles, only their gutter.
             child: editor.editable
                 ? BlockHandle(editor: editor, lineId: handle.lineId)

@@ -526,6 +526,7 @@ class KeyboardMenu extends StatefulWidget {
     required this.onClose,
     this.heading,
     this.width = 240,
+    this.maxHeight = 340,
   });
 
   final List<MenuEntry> entries;
@@ -533,6 +534,7 @@ class KeyboardMenu extends StatefulWidget {
   final String? heading;
   // At the normal text size; it grows with it.
   final double width;
+  final double maxHeight;
 
   @override
   State<KeyboardMenu> createState() => _KeyboardMenuState();
@@ -613,6 +615,7 @@ class _KeyboardMenuState extends State<KeyboardMenu> {
       onKeyEvent: _key,
       child: MenuCard(
         width: MediaQuery.textScalerOf(context).scale(widget.width),
+        maxHeight: widget.maxHeight,
         child: MenuList(
           entries: widget.entries,
           index: _index,

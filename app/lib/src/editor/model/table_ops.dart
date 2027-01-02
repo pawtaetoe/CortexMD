@@ -148,6 +148,33 @@ Node duplicateColumn(Node table, int at) => _table(table, [
     }(),
 ]);
 
+// Whether a menu or a drag is about a row or a column.
+enum TableSide { row, column }
+
+// Row `from` put at `to`, counted without it.
+Node moveRow(Node table, int from, int to) {
+  final rows = _rows(table);
+  final row = rows.removeAt(from);
+  return _table(table, rows..insert(to, row));
+}
+
+// Column `from` put at `to`, counted without it. Each cell keeps its width.
+Node moveColumn(Node table, int from, int to) {
+  final columns = columnCount(table);
+  return _table(table, [
+    for (final row in _rows(table))
+      () {
+        final cells = _cells(row);
+        final type = cells.firstOrNull?['type'] as String? ?? 'tableCell';
+        while (cells.length < columns) {
+          cells.add(_cell(type));
+        }
+        final cell = cells.removeAt(from);
+        return {...row, 'content': cells..insert(to, cell)};
+      }(),
+  ]);
+}
+
 // Row `at` with every cell emptied, the cells kept.
 Node clearRow(Node table, int at) {
   var cleared = table;
@@ -179,6 +206,11 @@ bool isColumnEmpty(Node table, int at) =>
 
 // Above the header row would make a second header, which Markdown can't hold.
 bool canInsertRowAbove(int at) => at > 0;
+
+// The header row stays first, as Markdown needs it.
+bool canMoveRow(Node table, int from, int to) => from > 0 && to > 0 && to < rowCount(table);
+
+bool canMoveColumn(Node table, int to) => to >= 0 && to < columnCount(table);
 
 // The header row stays, with one body row at least.
 bool canDeleteRow(Node table, int at) => at > 0 && rowCount(table) > 2;

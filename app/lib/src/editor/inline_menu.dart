@@ -7,6 +7,7 @@ import '../rust/api/app.dart';
 import '../ui/kit/app_icons.dart';
 import 'model/blocks.dart';
 import 'model/line.dart';
+import 'model/table_ops.dart' show TableSide;
 
 enum MenuKind { slash, link }
 
@@ -309,13 +310,15 @@ class MathPanel extends EditorPanel {
   final int offset;
 }
 
-// Rows and columns around cell (`row`, `column`) of table line `lineId`.
+// Rows and columns around cell (`row`, `column`) of table line `lineId`; only its row or its
+// column with a `side`.
 class TablePanel extends EditorPanel {
-  const TablePanel(super.anchor, this.lineId, this.row, this.column);
+  const TablePanel(super.anchor, this.lineId, this.row, this.column, {this.side});
 
   final int lineId;
   final int row;
   final int column;
+  final TableSide? side;
 }
 
 // The link URL for the selection.

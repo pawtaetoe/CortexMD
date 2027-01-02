@@ -174,11 +174,12 @@ class _PanelLayer extends StatelessWidget {
     ),
     LinkPanel() => LinkEditor(editor: editor),
     final SpellPanel spell => SpellMenu(editor: editor, panel: spell),
-    TablePanel(:final lineId, :final row, :final column) => _TableMenu(
+    TablePanel(:final lineId, :final row, :final column, :final side) => _TableMenu(
       editor: editor,
       lineId: lineId,
       row: row,
       column: column,
+      side: side,
     ),
   };
 }
@@ -189,25 +190,40 @@ class _TableMenu extends StatelessWidget {
     required this.lineId,
     required this.row,
     required this.column,
+    required this.side,
   });
 
   final EditorController editor;
   final int lineId;
   final int row;
   final int column;
+  final TableSide? side;
+
+  // Room for both groups at once, so neither needs a scroll.
+  static const _maxHeight = 600.0;
 
   @override
   Widget build(BuildContext context) {
-    final entries = tableLineEntries(editor, lineId, row, column);
+    final entries = tableLineEntries(editor, lineId, row, column, side: side);
     if (entries.isEmpty) return const SizedBox.shrink();
-    return KeyboardMenu(onClose: editor.closePanel, entries: entries);
+    return KeyboardMenu(
+      onClose: editor.closePanel,
+      entries: entries,
+      maxHeight: MediaQuery.textScalerOf(context).scale(_maxHeight),
+    );
   }
 }
 
 // The Row and Column groups for cell (`row`, `column`) of table line `lineId`, as the
 // cell's menu and the block menu list them (React's lineItems). What can't apply is greyed
-// out; none when the table is gone.
-List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, int column) {
+// out; none when the table is gone. With a `side`, only that group, without its name.
+List<MenuEntry> tableLineEntries(
+  EditorController editor,
+  int lineId,
+  int row,
+  int column, {
+  TableSide? side,
+}) {
   final node = editor.document.byId(lineId)?.node;
   if (node == null) return const [];
   void change(Map<String, Object?> Function(Map<String, Object?> table) change) {
@@ -216,8 +232,7 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
     if (now != null) editor.replaceAtom(lineId, change(now), typed: false);
   }
 
-  return [
-    const MenuEntry.heading('Row'),
+  final rowEntries = [
     MenuEntry(
       'Insert row above',
       icon: AppIcons.insertRowAbove,
@@ -228,6 +243,18 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
       'Insert row below',
       icon: AppIcons.insertRowBelow,
       onPick: () => change((table) => addRow(table, row + 1)),
+    ),
+    MenuEntry(
+      'Move row up',
+      icon: AppIcons.moveUp,
+      enabled: canMoveRow(node, row, row - 1),
+      onPick: () => change((table) => moveRow(table, row, row - 1)),
+    ),
+    MenuEntry(
+      'Move row down',
+      icon: AppIcons.moveDown,
+      enabled: canMoveRow(node, row, row + 1),
+      onPick: () => change((table) => moveRow(table, row, row + 1)),
     ),
     MenuEntry(
       'Duplicate row',
@@ -246,7 +273,8 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
       enabled: canDeleteRow(node, row),
       onPick: () => change((table) => removeRow(table, row)),
     ),
-    const MenuEntry.heading('Column'),
+  ];
+  final columnEntries = [
     MenuEntry(
       'Insert column left',
       icon: AppIcons.insertColumnLeft,
@@ -256,6 +284,18 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
       'Insert column right',
       icon: AppIcons.insertColumnRight,
       onPick: () => change((table) => addColumn(table, column + 1)),
+    ),
+    MenuEntry(
+      'Move column left',
+      icon: AppIcons.moveLeft,
+      enabled: canMoveColumn(node, column - 1),
+      onPick: () => change((table) => moveColumn(table, column, column - 1)),
+    ),
+    MenuEntry(
+      'Move column right',
+      icon: AppIcons.moveRight,
+      enabled: canMoveColumn(node, column + 1),
+      onPick: () => change((table) => moveColumn(table, column, column + 1)),
     ),
     MenuEntry(
       'Duplicate column',
@@ -275,6 +315,16 @@ List<MenuEntry> tableLineEntries(EditorController editor, int lineId, int row, i
       onPick: () => change((table) => removeColumn(table, column)),
     ),
   ];
+  return switch (side) {
+    TableSide.row => rowEntries,
+    TableSide.column => columnEntries,
+    null => [
+      const MenuEntry.heading('Row'),
+      ...rowEntries,
+      const MenuEntry.heading('Column'),
+      ...columnEntries,
+    ],
+  };
 }
 
 class _BlockMenu extends StatelessWidget {

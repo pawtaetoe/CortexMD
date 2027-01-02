@@ -241,6 +241,10 @@ abstract final class AppIcons {
   static const IconData move = IconData(0xf91b, fontFamily: family);
   // arrow-down
   static const IconData moveDown = IconData(0xea16, fontFamily: family);
+  // arrow-left
+  static const IconData moveLeft = IconData(0xea19, fontFamily: family);
+  // arrow-right
+  static const IconData moveRight = IconData(0xea1f, fontFamily: family);
   // arrow-up
   static const IconData moveUp = IconData(0xea25, fontFamily: family);
   // calendar-plus

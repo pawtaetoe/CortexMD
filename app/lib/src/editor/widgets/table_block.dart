@@ -1,14 +1,18 @@
 // An editable table: cells show their text with its marks and links; a click edits one
 // in place. Tab and Shift+Tab move between cells (Tab past the last adds a row), Enter
 // goes down a row, Esc selects the table, Ctrl+/ (⌘/) opens the block menu with the cell's Row
-// and Column. A cell's menu inserts, duplicates, clears and deletes rows and columns; the
-// bars along the bottom and right add one, or several when dragged. A column's right border drags to set
-// its width, kept as md-codec keeps widths. Each change is an undoable edit.
-// The + bars and a column's border grip are a part, in table_bars.dart.
+// and Column. With a mouse, a bar as wide as the column above it and one as tall as the row
+// beside it open that line's menu and drag to move it, and a right-click on a cell opens both
+// groups; on touch the cell being edited has a button for them. The bars along the bottom and
+// right add one, or several when dragged. A column's right border drags to set its width, kept
+// as md-codec keeps widths. Each change is an undoable edit.
+// The + bars and a column's border grip are in table_bars.dart, the rows' and columns' own
+// bars in table_line_bars.dart.
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderTable;
 import 'package:flutter/services.dart';
 
 import '../../ui/keys.dart';
@@ -16,16 +20,19 @@ import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
 import '../../ui/kit/motion.dart';
 import '../../ui/kit/pressable.dart';
+import '../../ui/kit/selector.dart';
 import '../../ui/kit/tokens.dart';
 import '../editor_controller.dart';
 import '../inline_menu.dart';
 import '../model/inline.dart';
 import '../model/table_ops.dart';
+import 'block_handle.dart';
 import 'inline_edges.dart';
 import 'line_hint.dart';
 import 'web_pictures.dart';
 
 part 'table_bars.dart';
+part 'table_line_bars.dart';
 
 // Markdown worth reading through md-codec: marks, links, math, escapes.
 final _markdown = RegExp(r'[*_`~\[\]$\\<]');
@@ -54,8 +61,11 @@ class _TableBlockState extends State<TableBlock> {
   // A column being made wider or narrower, and its width so far.
   (int, double)? _resizing;
   final _tableKey = GlobalKey();
-  // The last column's width as last laid out: a column bar's drag step.
-  var _lastColumn = 0.0;
+  // The columns' widths as last laid out.
+  var _laidWidths = const <double>[];
+  // The table as typing in a cell last made it.
+  Map<String, Object?>? _typedNode;
+  late final _lines = _TableLines(this);
 
   EditorController get _editor => widget.editor;
 
@@ -63,13 +73,49 @@ class _TableBlockState extends State<TableBlock> {
   void initState() {
     super.initState();
     _focus.addListener(() {
-      if (!_focus.hasFocus && _editing != null) setState(() => _editing = null);
+      if (_focus.hasFocus || _editing == null) return;
+      setState(() => _editing = null);
+      _lines.refresh();
     });
+    _editor.panel.addListener(_lines.refresh);
     if (_editor.takeEditOnMount(widget.lineId)) _edit(0, 0);
   }
 
   @override
+  void didUpdateWidget(TableBlock old) {
+    super.didUpdateWidget(old);
+    if (identical(widget.node, old.node)) return;
+    final typed = identical(widget.node, _typedNode);
+    // Once laid out, as the marks stand where the lines now are.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!typed) _reread();
+      _lines.refresh();
+    });
+  }
+
+  // A change from elsewhere (a menu, an undo) may have put another cell where one is being
+  // edited, so its text is read again, or typing would write the old text over it.
+  void _reread() {
+    final editing = _editing;
+    if (editing == null) return;
+    final (row, column) = editing;
+    if (row >= rowCount(widget.node) || column >= columnCount(widget.node)) {
+      _focus.unfocus();
+      return;
+    }
+    final text = _cellText(row, column);
+    if (text == _text.text) return;
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  @override
   void dispose() {
+    _editor.panel.removeListener(_lines.refresh);
+    _lines.dispose();
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -104,6 +150,7 @@ class _TableBlockState extends State<TableBlock> {
 
   void _edit(int row, int column) {
     setState(() => _editing = (row, column));
+    _lines.refresh();
     _text
       ..text = _cellText(row, column)
       ..selection = TextSelection.collapsed(offset: _text.text.length);
@@ -114,7 +161,9 @@ class _TableBlockState extends State<TableBlock> {
 
   void _typed(String text) {
     final (row, column) = _editing!;
-    _editor.replaceAtom(widget.lineId, setCell(widget.node, row, column, _contentOf(text)));
+    final typed = setCell(widget.node, row, column, _contentOf(text));
+    _typedNode = typed;
+    _editor.replaceAtom(widget.lineId, typed);
   }
 
   // Tab past the last cell adds a row.
@@ -174,11 +223,15 @@ class _TableBlockState extends State<TableBlock> {
     final columns = columnCount(widget.node);
     final style = TextStyle(fontSize: Font.ui, height: 1.5, color: palette.text);
     final editable = _editor.editable;
+    final lanes = hasTableLanes(context, _editor);
+    final inset = lanes ? tableLane : 0.0;
     final table = LayoutBuilder(
       builder: (context, constraints) {
-        final widths = _widths(constraints.maxWidth, columns);
-        _lastColumn = widths.isEmpty ? 0 : widths.last;
-        var edge = 0.0;
+        final room = constraints.maxWidth - inset;
+        final widths = _laidWidths = _widths(room, columns);
+        // The bars are cells before the first row and column, so each is laid out with its line.
+        final first = lanes ? 1 : 0;
+        var edge = inset;
         return Stack(
           children: [
             Semantics(
@@ -186,15 +239,29 @@ class _TableBlockState extends State<TableBlock> {
               container: true,
               child: Table(
                 key: _tableKey,
-                border: TableBorder.all(color: palette.border, width: 0.5),
+                border: _LanedBorder(BorderSide(color: palette.border, width: 0.5), inset),
                 columnWidths: {
+                  if (lanes) 0: const FixedColumnWidth(tableLane),
                   for (var column = 0; column < columns; column++)
-                    column: FixedColumnWidth(widths[column]),
+                    column + first: FixedColumnWidth(widths[column]),
                 },
                 children: [
+                  if (lanes)
+                    TableRow(
+                      children: [
+                        const SizedBox(height: tableLane),
+                        for (var column = 0; column < columns; column++)
+                          _LineBar(lines: _lines, side: TableSide.column, index: column),
+                      ],
+                    ),
                   for (var row = 0; row < rows; row++)
                     TableRow(
                       children: [
+                        if (lanes)
+                          TableCell(
+                            verticalAlignment: TableCellVerticalAlignment.fill,
+                            child: _LineBar(lines: _lines, side: TableSide.row, index: row),
+                          ),
                         for (var column = 0; column < columns; column++)
                           _cell(context, row, column, columns, style, palette),
                       ],
@@ -202,19 +269,27 @@ class _TableBlockState extends State<TableBlock> {
                 ],
               ),
             ),
+            if (lanes) ...[
+              _LineMark(
+                lines: _lines,
+                rect: (marks) => marks.tint,
+                color: palette.accent.withAlpha(0x14),
+              ),
+              _LineMark(lines: _lines, rect: (marks) => marks.drop, color: palette.accent),
+            ],
             // A border dragged sets the width of the column on its left.
             if (editable)
               for (var column = 0; column < columns; column++)
                 Positioned(
                   left: (edge += widths[column]) - _edgeGrip / 2,
-                  top: 0,
+                  top: inset,
                   bottom: 0,
                   width: _edgeGrip,
                   child: _ColumnEdge(
                     onStart: () => _resizing = (column, widths[column]),
                     onDrag: (delta) => setState(() {
                       final (at, width) = _resizing!;
-                      _resizing = (at, (width + delta).clamp(_minColumn, constraints.maxWidth));
+                      _resizing = (at, (width + delta).clamp(_minColumn, room));
                     }),
                     onEnd: _resized,
                   ),
@@ -226,7 +301,10 @@ class _TableBlockState extends State<TableBlock> {
     final lane = _barLane(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) {
+        setState(() => _hovered = false);
+        _lines.over(null);
+      },
       child: Focus(
         onKeyEvent: _key,
         skipTraversal: true,
@@ -241,7 +319,7 @@ class _TableBlockState extends State<TableBlock> {
                 ),
                 if (editable)
                   Positioned(
-                    top: 0,
+                    top: inset,
                     bottom: 0,
                     right: 0,
                     width: lane,
@@ -249,7 +327,7 @@ class _TableBlockState extends State<TableBlock> {
                       label: 'Add a column. Drag to add several.',
                       vertical: true,
                       shown: _hovered,
-                      step: () => _lastColumn,
+                      step: () => _laidWidths.lastOrNull ?? 0,
                       onAdd: (count) => _append(rows: false, count),
                       onTakeBack: (count) => _takeBack(rows: false, count),
                     ),
@@ -259,7 +337,7 @@ class _TableBlockState extends State<TableBlock> {
             if (editable) ...[
               const SizedBox(height: Space.xs),
               Padding(
-                padding: EdgeInsets.only(right: lane + Space.xs),
+                padding: EdgeInsets.only(left: inset, right: lane + Space.xs),
                 child: AddLinesBar(
                   label: 'Add a row. Drag to add several.',
                   vertical: false,
@@ -267,7 +345,7 @@ class _TableBlockState extends State<TableBlock> {
                   step: () {
                     final box = _tableKey.currentContext?.findRenderObject() as RenderBox?;
                     final count = rowCount(_current);
-                    return box == null || count == 0 ? 0 : box.size.height / count;
+                    return box == null || count == 0 ? 0 : (box.size.height - inset) / count;
                   },
                   onAdd: (count) => _append(rows: true, count),
                   onTakeBack: (count) => _takeBack(rows: true, count),
@@ -349,6 +427,7 @@ class _TableBlockState extends State<TableBlock> {
     final header = isHeader(widget.node, row, column);
     final shown = header ? style.copyWith(fontWeight: FontWeight.w600) : style;
     final editing = _editing == (row, column);
+    final lanes = hasTableLanes(context, _editor);
     final Widget content;
     if (editing) {
       content = LeaveTextHint(
@@ -361,6 +440,9 @@ class _TableBlockState extends State<TableBlock> {
           cursorColor: palette.text,
           decoration: const InputDecoration.collapsed(hintText: null),
           onChanged: _typed,
+          contextMenuBuilder: lanes
+              ? (context, field) => _textMenu(field, row, column)
+              : const TextField().contextMenuBuilder,
         ),
       );
     } else {
@@ -407,7 +489,7 @@ class _TableBlockState extends State<TableBlock> {
                     ],
                   ),
           ),
-          if (editing)
+          if (editing && !lanes)
             Builder(
               builder: (context) => Tooltip(
                 message: 'Rows and columns',
@@ -425,7 +507,7 @@ class _TableBlockState extends State<TableBlock> {
         ],
       ),
     );
-    return Semantics(
+    final cell = Semantics(
       label: header ? 'Header cell' : 'Cell',
       child: Container(
         color: editing ? palette.accent.withAlpha(0x14) : (header ? palette.sidebar : null),
@@ -442,6 +524,35 @@ class _TableBlockState extends State<TableBlock> {
                 child: body,
               ),
       ),
+    );
+    if (!lanes) return cell;
+    return MouseRegion(
+      onEnter: (_) => _lines.over((row, column)),
+      // While its text is edited, the text's own menu opens, with an entry for this one.
+      child: GestureDetector(
+        onSecondaryTapUp: editing
+            ? null
+            : (details) => _lines.openMenu(details.globalPosition & Size.zero, row, column),
+        child: cell,
+      ),
+    );
+  }
+
+  // The usual cut, copy and paste, then the cell's rows and columns.
+  Widget _textMenu(EditableTextState field, int row, int column) {
+    final anchors = field.contextMenuAnchors;
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: anchors,
+      buttonItems: [
+        ...field.contextMenuButtonItems,
+        ContextMenuButtonItem(
+          label: 'Rows and columns',
+          onPressed: () {
+            ContextMenuController.removeAny();
+            _lines.openMenu(anchors.primaryAnchor & Size.zero, row, column);
+          },
+        ),
+      ],
     );
   }
 }

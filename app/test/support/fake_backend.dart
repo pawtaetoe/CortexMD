@@ -1935,11 +1935,20 @@ class FakeBackend implements Backend {
     revealed.add(path);
   }
 
-  // GitHub pages opened in the browser; nothing opens on the desktop.
+  // Links opened in the browser; nothing opens on the desktop.
   final openedLinks = <String>[];
 
   @override
   Future<void> openGitHubLink(String url) async => openedLinks.add(url);
+
+  // Why a web link can't open, if it can't.
+  BridgeError? webLinkRefusal;
+
+  @override
+  Future<void> openWebLink(String url) async {
+    if (webLinkRefusal case final refusal?) throw refusal;
+    openedLinks.add(url);
+  }
 
   var agents = const AgentAccess(enabled: true, port: 7457, status: 'running', tokenSaved: true);
   var endpointTokens = 0;

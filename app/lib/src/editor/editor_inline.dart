@@ -62,8 +62,7 @@ extension EditorInline on EditorController {
     if (range == null || selection == null || _collapsed(range)) return false;
     final typed = href.trim();
     final url = _isBareAddress(typed) ? 'https://$typed' : typed;
-    final scheme = Uri.tryParse(url)?.scheme.toLowerCase();
-    if (url.isNotEmpty && !const {'http', 'https', 'mailto'}.contains(scheme)) return false;
+    if (url.isNotEmpty && !isWebLink(url)) return false;
     final edit = Edit(_doc);
     markRange(edit, range, Mark('link', {'href': url}), remove: url.isEmpty);
     _commit(edit, EditKind.other, selection, selection);

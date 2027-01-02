@@ -25,6 +25,9 @@ abstract interface class SessionBackend {
   // Opens a github.com page in the browser; a phone throws code UNSUPPORTED.
   Future<void> openGitHubLink(String url);
 
+  // Opens a web or mail link in the system's own app for it; a phone throws code UNSUPPORTED.
+  Future<void> openWebLink(String url);
+
   // app-core's events (`vault-changed`, `sync-status`, ...), listened to once.
   Stream<AppEvent> get events;
 
@@ -58,6 +61,9 @@ mixin _RustSession implements Backend {
 
   @override
   Future<void> openGitHubLink(String url) => _app.openGithubLink(url: url);
+
+  @override
+  Future<void> openWebLink(String url) => _app.openWebLink(url: url);
 
   @override
   Stream<AppEvent> get events => _app.events();

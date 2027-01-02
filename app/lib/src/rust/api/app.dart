@@ -558,6 +558,8 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<String> openToday();
 
+  Future<void> openWebLink({required String url});
+
   Future<PageAccess> pageAccess({required String path});
 
   Future<PageEmbed> pageEmbed({

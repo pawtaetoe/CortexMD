@@ -58,6 +58,7 @@ class NoteView extends StatelessWidget {
     required this.backend,
     this.spelling,
     this.onOpenPage,
+    this.onOpenWebLink,
     this.notices,
     this.vaultChanges,
     this.around,
@@ -75,6 +76,7 @@ class NoteView extends StatelessWidget {
   final SpellSource? spelling;
   // Opens a page a link in this one points to, here or in a new tab.
   final void Function(String path, String title, OpenIn where)? onOpenPage;
+  final void Function(String url)? onOpenWebLink;
   // Where Link it and Link all say what they did, with Undo.
   final Notices? notices;
   // Paths changed outside the app, which read the page's links again.
@@ -101,6 +103,7 @@ class NoteView extends StatelessWidget {
           pages: pages,
           spelling: spelling,
           onOpenPage: onOpenPage,
+          onOpenWebLink: onOpenWebLink,
           notices: notices,
           vaultChanges: vaultChanges,
           around: around,
@@ -131,6 +134,7 @@ class PageBody extends StatefulWidget {
     required this.pages,
     this.spelling,
     this.onOpenPage,
+    this.onOpenWebLink,
     this.notices,
     this.vaultChanges,
     this.around,
@@ -145,6 +149,7 @@ class PageBody extends StatefulWidget {
   final PageStore pages;
   final SpellSource? spelling;
   final void Function(String path, String title, OpenIn where)? onOpenPage;
+  final void Function(String url)? onOpenWebLink;
   final Notices? notices;
   final Stream<List<String>>? vaultChanges;
   final PagesAround? around;
@@ -185,6 +190,7 @@ class _PageBodyState extends State<PageBody> {
       look: const NoteInlineLook(),
       pagePath: doc.path,
       onOpenPage: widget.onOpenPage,
+      onOpenWebLink: widget.onOpenWebLink,
       access: widget.readOnly ? EditAccess.read : rights.access,
       spelling: widget.spelling,
       folded: around?.folds.of(doc.path).value ?? const [],

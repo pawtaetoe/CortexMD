@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 const atomChar = '￼';
 const _hardBreak = 'hardBreak';
 
+// Whether `url` is a web or mail address, the only links the app makes and opens.
+bool isWebLink(String url) =>
+    const {'http', 'https', 'mailto'}.contains(Uri.tryParse(url)?.scheme.toLowerCase());
+
 // A Tiptap mark: `bold`, `italic`, `strike`, `code`, `underline`, `link` (href, title),
 // `reviewHighlight` (commentId), `plainLink` (source of a link, image or definition), or another kind kept as read.
 @immutable
@@ -244,6 +248,31 @@ class Inline {
       for (final mark in run.marks)
         if (mark.inclusive) mark,
     ];
+  }
+
+  // The web or mail link on the character at `offset`, with the run it covers there.
+  ({String url, int start, int end})? webLinkAt(int offset) {
+    var at = 0;
+    for (final run in runs) {
+      final next = at + run.text.length;
+      if (offset >= at && offset < next) {
+        final url = _webLinkOf(run);
+        return url == null ? null : (url: url, start: at, end: next);
+      }
+      at = next;
+    }
+    return null;
+  }
+
+  bool get hasWebLink => runs.any((run) => _webLinkOf(run) != null);
+
+  static String? _webLinkOf(InlineRun run) {
+    for (final mark in run.marks) {
+      if (mark.type != 'link') continue;
+      final url = mark.attrs?['href'] as String? ?? '';
+      return isWebLink(url) ? url : null;
+    }
+    return null;
   }
 
   // Whether every character in [start, end) has a mark of `type`.

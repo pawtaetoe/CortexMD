@@ -515,6 +515,7 @@ class MainArea extends StatelessWidget {
                           spelling: workspace.spelling,
                           // A link held with Ctrl (⌘), or middle-clicked, opens in a new tab.
                           onOpenPage: workspace.openPageIn,
+                          onOpenWebLink: workspace.openWebLink,
                           notices: workspace.notices,
                           vaultChanges: workspace.vaultChanges,
                           around: PagesAround(

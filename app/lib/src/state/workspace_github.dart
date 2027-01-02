@@ -101,9 +101,14 @@ mixin _WorkspaceGitHub on _WorkspaceCore {
   }
 
   // Opens a github.com page in the browser; where that can't be, copies its link instead.
-  Future<void> openOnGitHub(String url) async {
+  Future<void> openOnGitHub(String url) => _openOrCopy(backend.openGitHubLink, url);
+
+  // The same for a web or mail link in a page's text.
+  Future<void> openWebLink(String url) => _openOrCopy(backend.openWebLink, url);
+
+  Future<void> _openOrCopy(Future<void> Function(String url) open, String url) async {
     try {
-      await backend.openGitHubLink(url);
+      await open(url);
     } on BridgeError catch (error) {
       if (error.code != 'UNSUPPORTED') {
         notices.error(error.message);

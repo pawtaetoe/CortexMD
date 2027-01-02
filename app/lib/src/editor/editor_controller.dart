@@ -63,6 +63,7 @@ class EditorController {
     required this.look,
     this.pagePath = '',
     this.onOpenPage,
+    this.onOpenWebLink,
     this.access = EditAccess.edit,
     this.above = const [],
     SpellSource? spelling,
@@ -84,6 +85,8 @@ class EditorController {
   final String pagePath;
   // Opens a linked page here or in a new tab, as the click asked.
   final void Function(String path, String title, OpenIn where)? onOpenPage;
+  // Opens a web or mail link outside the app.
+  final void Function(String url)? onOpenWebLink;
   // What the page's role or share level allows: under Edit the document can't change,
   // though it can still be selected and copied (docs/06, "Can comment").
   final EditAccess access;

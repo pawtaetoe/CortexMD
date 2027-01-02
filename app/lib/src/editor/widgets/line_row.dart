@@ -33,6 +33,7 @@ import 'line_hint.dart';
 import 'line_suggestions.dart';
 import 'table_block.dart';
 import 'thread_margin.dart';
+import 'web_links.dart';
 import 'web_pictures.dart';
 
 const _headingScale = {1: 1.75, 2: 1.375, 3: 1.125};
@@ -304,39 +305,45 @@ class LineBody extends StatelessWidget {
         cursor: SystemMouseCursors.text,
         onHover: editor.review == null ? null : (event) => editor.hoverAt(handle, event.position),
         onExit: editor.review == null ? null : (_) => editor.hoverAt(handle, null),
-        child: InlineEdges(
-          runs: () => handle.controller!.shown.runs,
-          review: editor.review,
-          line: () => handle.controller!.committed,
-          repaint: handle.controller,
-          // A line that is one chip (a sub-page's row) grows to it; text keeps even lines.
-          child: ValueSelector<TextEditingValue, bool>(
-            listenable: handle.controller!,
-            select: (value) => value.text == atomChar,
-            builder: (context, chip, _) => EditableText(
-              key: handle.editableKey,
-              controller: handle.controller!,
-              focusNode: handle.focusNode!,
-              readOnly: !editor.editable,
-              style: _style(context, palette),
-              strutStyle: chip ? StrutStyle.disabled : null,
-              cursorColor: palette.text,
-              backgroundCursorColor: palette.faint,
-              selectionColor: palette.selected,
-              maxLines: null,
-              keyboardType: TextInputType.multiline,
-              textInputAction: TextInputAction.newline,
-              rendererIgnoresPointer: true,
-              showSelectionHandles: false,
-              autocorrect: false,
-              enableSuggestions: false,
-              contentInsertionConfiguration: editor.insertContent == null
-                  ? null
-                  : ContentInsertionConfiguration(
-                      onContentInserted: editor.insertContent!,
-                      allowedMimeTypes: insertableImages,
-                    ),
-              onTapOutside: (_) {},
+        child: WebLinks(
+          linkAt: (global) => webLinkInLine(handle, global),
+          onOpen: editor.onOpenWebLink,
+          child: InlineEdges(
+            runs: () => handle.controller!.shown.runs,
+            review: editor.review,
+            line: () => handle.controller!.committed,
+            repaint: handle.controller,
+            // A line that is one chip (a sub-page's row) grows to it; text keeps even lines.
+            child: ValueSelector<TextEditingValue, bool>(
+              listenable: handle.controller!,
+              select: (value) => value.text == atomChar,
+              builder: (context, chip, _) => EditableText(
+                key: handle.editableKey,
+                controller: handle.controller!,
+                focusNode: handle.focusNode!,
+                readOnly: !editor.editable,
+                style: _style(context, palette),
+                strutStyle: chip ? StrutStyle.disabled : null,
+                cursorColor: palette.text,
+                backgroundCursorColor: palette.faint,
+                selectionColor: palette.selected,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                rendererIgnoresPointer: true,
+                showSelectionHandles: false,
+                autocorrect: false,
+                enableSuggestions: false,
+                contentInsertionConfiguration: editor.insertContent == null
+                    ? null
+                    : ContentInsertionConfiguration(
+                        onContentInserted: editor.insertContent!,
+                        allowedMimeTypes: insertableImages,
+                      ),
+                onTapOutside: (_) {},
+                // The regions around it choose between the text cursor and a link's hand.
+                mouseCursor: MouseCursor.defer,
+              ),
             ),
           ),
         ),
@@ -643,20 +650,24 @@ class _CalloutTitle extends StatelessWidget {
               child: InlineEdges(
                 runs: () => inline.runs,
                 review: editor.review,
-                child: Text.rich(
-                  TextSpan(
-                    style: style,
-                    children: [
-                      for (final run in inline.runs)
-                        run.atom != null && run.text == atomChar
-                            ? look.atom(context, run, style)
-                            : TextSpan(
-                                text: run.text,
-                                style: run.marks.isEmpty
-                                    ? null
-                                    : look.markStyle(context, run.marks),
-                              ),
-                    ],
+                child: WebLinkText(
+                  inline: inline,
+                  onOpen: editor.onOpenWebLink,
+                  child: Text.rich(
+                    TextSpan(
+                      style: style,
+                      children: [
+                        for (final run in inline.runs)
+                          run.atom != null && run.text == atomChar
+                              ? look.atom(context, run, style)
+                              : TextSpan(
+                                  text: run.text,
+                                  style: run.marks.isEmpty
+                                      ? null
+                                      : look.markStyle(context, run.marks),
+                                ),
+                      ],
+                    ),
                   ),
                 ),
               ),

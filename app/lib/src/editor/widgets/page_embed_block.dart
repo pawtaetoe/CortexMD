@@ -107,6 +107,7 @@ class _PageEmbedBlockState extends State<PageEmbedBlock> {
               look: editor.look,
               pagePath: embed.path,
               onOpenPage: editor.onOpenPage,
+              onOpenWebLink: editor.onOpenWebLink,
               access: EditAccess.read,
               above: editor.embedChain,
             );

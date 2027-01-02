@@ -29,6 +29,7 @@ import '../model/table_ops.dart';
 import 'block_handle.dart';
 import 'inline_edges.dart';
 import 'line_hint.dart';
+import 'web_links.dart';
 import 'web_pictures.dart';
 
 part 'table_bars.dart';
@@ -450,20 +451,24 @@ class _TableBlockState extends State<TableBlock> {
       content = InlineEdges(
         runs: () => inline.runs,
         review: _editor.review,
-        child: Text.rich(
-          TextSpan(
-            style: shown,
-            children: [
-              for (final run in inline.runs)
-                run.atom != null && run.text == atomChar
-                    ? _editor.look.atom(context, run, shown)
-                    : TextSpan(
-                        text: run.text,
-                        style: run.marks.isEmpty
-                            ? null
-                            : _editor.look.markStyle(context, run.marks),
-                      ),
-            ],
+        child: WebLinkText(
+          inline: inline,
+          onOpen: _editor.onOpenWebLink,
+          child: Text.rich(
+            TextSpan(
+              style: shown,
+              children: [
+                for (final run in inline.runs)
+                  run.atom != null && run.text == atomChar
+                      ? _editor.look.atom(context, run, shown)
+                      : TextSpan(
+                          text: run.text,
+                          style: run.marks.isEmpty
+                              ? null
+                              : _editor.look.markStyle(context, run.marks),
+                        ),
+              ],
+            ),
           ),
         ),
       );

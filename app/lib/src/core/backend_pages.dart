@@ -67,21 +67,6 @@ abstract interface class PagesBackend {
   // Pages linking to `path`, each with the line holding the link.
   Future<List<LinkingPage>> linkedFrom(String path);
 
-  // Pages naming `path`'s title without linking it, a list at a time from `from`.
-  Future<MentionList> mentions(String path, {int from = 0});
-
-  // How many pages Link all would change.
-  Future<int> mentioningPageCount(String path);
-
-  // Makes the mention at `start` in `page`, still at `rev`, a link to `target`.
-  Future<LinkedChange> linkMention(String page, String rev, int start, String target);
-
-  // Links every unlinked mention of `target` in one write; the pages changed.
-  Future<List<LinkedChange>> linkAllMentions(String target);
-
-  // Puts the pages a link changed back, unless they changed since.
-  Future<void> undoLinks(List<LinkedChange> pages);
-
   Future<List<PageVersion>> history(String path);
 
   // A past version against the page as saved now: `removed` lines are only on the page, `added`
@@ -221,23 +206,6 @@ mixin _RustPages implements Backend {
 
   @override
   Future<List<LinkingPage>> linkedFrom(String path) => _app.linkedFrom(path: path);
-
-  @override
-  Future<MentionList> mentions(String path, {int from = 0}) =>
-      _app.mentions(path: path, from: from);
-
-  @override
-  Future<int> mentioningPageCount(String path) => _app.mentioningPageCount(path: path);
-
-  @override
-  Future<LinkedChange> linkMention(String page, String rev, int start, String target) =>
-      _app.linkMention(page: page, rev: rev, start: start, target: target);
-
-  @override
-  Future<List<LinkedChange>> linkAllMentions(String target) => _app.linkAllMentions(target: target);
-
-  @override
-  Future<void> undoLinks(List<LinkedChange> pages) => _app.undoLinks(pages: pages);
 
   @override
   Future<List<PageVersion>> history(String path) => _app.history(path: path);

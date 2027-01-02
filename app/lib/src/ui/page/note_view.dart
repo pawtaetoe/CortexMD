@@ -244,13 +244,7 @@ class _PageBodyState extends State<PageBody> {
       _schemaChanges = widget.vaultChanges?.listen(schema.changed);
       widget.pages.showsSchema(doc.path, schema);
     }
-    _links = PageLinks(
-      backend: backend,
-      path: doc.path,
-      title: _title,
-      notices: widget.notices,
-      vaultChanges: widget.vaultChanges,
-    );
+    _links = PageLinks(backend: backend, path: doc.path, vaultChanges: widget.vaultChanges);
     _subPages = SubPages(backend: backend, path: doc.path, vaultChanges: widget.vaultChanges);
     unawaited(_subPages.load());
     _editor.subPages = _subPages;
@@ -261,7 +255,7 @@ class _PageBodyState extends State<PageBody> {
       editor: _editor,
       files: _files,
       underLines: SubPagesList(subPages: _subPages, editor: _editor, onOpenPage: openHere),
-      footer: PageLinksFooter(links: _links, editable: editable, onOpenPage: openHere),
+      footer: PageLinksFooter(links: _links, onOpenPage: openHere),
       header: _Header(
         path: doc.path,
         title: _title,

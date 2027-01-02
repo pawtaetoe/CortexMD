@@ -751,60 +751,11 @@ class FakeBackend implements Backend {
   Future<void> forgetBinned(String side, int id) async =>
       binned[side]?.removeWhere((each) => each.id == id);
 
-  // Pages linking to each page; pages naming each without a link, in the index's order.
+  // Pages linking to each page, in the index's order.
   final linking = <String, List<LinkingPage>>{};
-  final mentioning = <String, List<MentioningPage>>{};
-  // Pages whose mentions Link all leaves, as a link there would be text.
-  final unlinkable = <String>{};
-  // Link it and Link all, as (page, rev, start, target) and targets; pages undone.
-  final linkedMentions = <(String, String, int, String)>[];
-  final linkedAll = <String>[];
-  final undoneLinks = <LinkedChange>[];
-  // Reads of Linked from and of Mentioned in, by page.
-  final linkReads = <String>[];
-  // Mentioning pages one list holds.
-  var mentionPageSize = 20;
 
   @override
-  Future<List<LinkingPage>> linkedFrom(String path) async {
-    linkReads.add(path);
-    return [...?linking[path]];
-  }
-
-  @override
-  Future<MentionList> mentions(String path, {int from = 0}) async {
-    final all = mentioning[path] ?? const [];
-    final end = (from + mentionPageSize).clamp(0, all.length);
-    return MentionList(pages: all.sublist(from, end), next: end < all.length ? end : null);
-  }
-
-  @override
-  Future<int> mentioningPageCount(String path) async => mentioning[path]?.length ?? 0;
-
-  @override
-  Future<LinkedChange> linkMention(String page, String rev, int start, String target) async {
-    _maybeFail();
-    linkedMentions.add((page, rev, start, target));
-    // A page that links here is no longer listed as mentioning it.
-    mentioning[target]?.removeWhere((each) => each.path == page);
-    return LinkedChange(path: page, before: rev, after: '$rev+');
-  }
-
-  @override
-  Future<List<LinkedChange>> linkAllMentions(String target) async {
-    _maybeFail();
-    linkedAll.add(target);
-    final pages = mentioning.remove(target) ?? const [];
-    final left = pages.where((page) => unlinkable.contains(page.path)).toList();
-    if (left.isNotEmpty) mentioning[target] = left;
-    return [
-      for (final page in pages.where((page) => !left.contains(page)))
-        LinkedChange(path: page.path, before: page.rev, after: '${page.rev}+'),
-    ];
-  }
-
-  @override
-  Future<void> undoLinks(List<LinkedChange> pages) async => undoneLinks.addAll(pages);
+  Future<List<LinkingPage>> linkedFrom(String path) async => [...?linking[path]];
 
   // What each page embed shows, by `src`; a missing page otherwise. Reads, as (page, src).
   final embeds = <String, PageEmbed>{};

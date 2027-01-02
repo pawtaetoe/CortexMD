@@ -65,8 +65,8 @@ const _budgets = {
   'Folder open, gallery': 100.0,
   'Folder open, list': 100.0,
   'Share dialog open': 50.0,
-  // A page opened, then its foot's lists read from the index, as a page switch reads a page.
-  'Mentioned in read, every page naming it': 100.0,
+  // A page opened, then its foot's list read from the index, as a page switch reads a page.
+  'Linked from read': 100.0,
   'Page with 2 embeds open': 100.0,
   // Full text through app-core's index, results drawn; the typing pause left out.
   'Sidebar search, results shown': 50.0,
@@ -74,8 +74,7 @@ const _budgets = {
   'Template dialog open': 50.0,
 };
 
-// A page every generated page names ("some words to select"), Mentioned in's worst case,
-// and a page embedding two others whole, both in view.
+// A short page with its foot in view, and a page embedding two others whole, both in view.
 void _writeLinkPages(Directory vault) {
   File('${vault.path}/Words.md').writeAsStringSync('---\ntitle: Words\n---\n\nA short page.\n');
   File('${vault.path}/Embeds.md')
@@ -313,13 +312,13 @@ void main() {
       await rest();
     }
 
-    // Mentioned in and embeds: each page opened from another, until its foot is read (a name on
-    // every page gets no list) or its embeds show.
+    // Linked from and embeds: each page opened from another, until its foot is read or its
+    // embeds show.
     bool footRead(String path) => tester
         .widgetList<PageLinksFooter>(find.byType(PageLinksFooter))
         .any((foot) => foot.links.path == path && !foot.links.view.value.loading);
     for (final (label, path, shown) in [
-      ('Mentioned in read, every page naming it', 'Words.md', () => footRead('Words.md')),
+      ('Linked from read', 'Words.md', () => footRead('Words.md')),
       (
         'Page with 2 embeds open',
         'Embeds.md',

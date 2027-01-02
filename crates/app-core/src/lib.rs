@@ -26,6 +26,7 @@ mod claude_cli;
 pub mod claude_connect;
 pub mod commands;
 mod comment_queue;
+pub mod embed_commands;
 pub mod events;
 pub mod github;
 pub mod github_admin;
@@ -52,7 +53,6 @@ mod left_edits_e2e_tests;
 pub mod link_commands;
 #[cfg(test)]
 mod links_e2e_tests;
-pub mod mention_commands;
 pub mod notion_import;
 mod orphans;
 mod page_comments;

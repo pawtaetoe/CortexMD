@@ -7,7 +7,7 @@
 // - A keystroke with spell check on, and the check of the lines in view, on the same note.
 // - A page embed's update after its page's file changes (no budget yet).
 // - With SHOT_DIR set, editor-selection.png, editor-edited.png, and the slash menu,
-//   toolbar, rich blocks, spelling menu, a page embed and Mentioned in in light and dark
+//   toolbar, rich blocks, spelling menu, a page embed in light and dark
 //   are written there.
 // Run in profile mode (README).
 import 'dart:io';
@@ -83,11 +83,6 @@ Water every other evening.
 
 Gravel, not bark.
 ''';
-
-const _mentioning = {
-  'Sunday.md': '# Sunday\n\nWalked through the garden plan with Sam before lunch.\n',
-  'Seeds.md': '# Seeds\n\nOrder these before the Garden plan is final.\n\nSee also [[Beds]].\n',
-};
 
 // A keystroke with each check's result drawn before the next, under the keystroke budget;
 // the check itself (on a bridge worker) is reported only.
@@ -798,42 +793,18 @@ void main() {
     }
   }, skip: shots == null);
 
-  testWidgets('screenshots of a page embed and Mentioned in, light and dark', (tester) async {
+  testWidgets('screenshots of a page embed, light and dark', (tester) async {
     final home = throwawayHome();
     File('${home.path}/CortexMD/Garden plan.md').writeAsStringSync(_garden);
     File('${home.path}/CortexMD/Beds.md').writeAsStringSync(_beds);
-    for (final MapEntry(key: path, value: text) in _mentioning.entries) {
-      File('${home.path}/CortexMD/$path').writeAsStringSync(text);
-    }
     final boundary = GlobalKey();
     final workspace = await startRealApp(tester, home, boundary: boundary);
     await _open(tester, workspace, 'Garden plan.md');
-    final lines = find.descendant(of: find.byType(EditorView), matching: find.byType(Scrollable));
 
     for (final theme in [ThemeChoice.light, ThemeChoice.dark]) {
       workspace.appearance.setTheme(theme);
       await tester.pump(const Duration(seconds: 1));
-      final name = theme.name;
-      await _shoot(boundary, '$shots/editor-embed-$name.png');
-      await tester.scrollUntilVisible(
-        find.text('Pages that mention it'),
-        300,
-        scrollable: lines.first,
-      );
-      await tester.pump(_settle);
-      // It stays open for the second theme.
-      if (find.text('Link all').evaluate().isEmpty) {
-        await _shoot(boundary, '$shots/editor-mentioned-in-folded.png');
-        await tester.tap(find.text('Pages that mention it'));
-        await tester.pump(_settle);
-      }
-      await _shoot(boundary, '$shots/editor-mentioned-in-$name.png');
-      await tester.scrollUntilVisible(
-        find.text('What goes in this spring.'),
-        -300,
-        scrollable: lines.first,
-      );
-      await tester.pump(_settle);
+      await _shoot(boundary, '$shots/editor-embed-${theme.name}.png');
     }
   }, skip: shots == null);
 

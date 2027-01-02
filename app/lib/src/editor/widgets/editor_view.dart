@@ -55,7 +55,7 @@ class EditorView extends StatefulWidget {
   final Widget header;
   // Right under the last line (the sub-pages it doesn't link), over the space a click lands in.
   final Widget? underLines;
-  // Below the page's lines (Linked from, Mentioned in), built once it scrolls near.
+  // Below the page's lines (Linked from), built once it scrolls near.
   final Widget? footer;
   // Takes files dropped on the page; none where it can't be edited.
   final FileImport? files;

@@ -527,24 +527,11 @@ abstract class CortexApp implements RustOpaqueInterface {
 
   Future<ServerState> leaveEdits({required bool goOn});
 
-  Future<List<LinkedChange>> linkAllMentions({required String target});
-
-  Future<LinkedChange> linkMention({
-    required String page,
-    required String rev,
-    required int start,
-    required String target,
-  });
-
   Future<List<LinkingPage>> linkedFrom({required String path});
 
   Future<List<KnownVault>> listVaults();
 
   Future<SpaceInfo> makeSpace({required String path, required String name});
-
-  Future<int> mentioningPageCount({required String path});
-
-  Future<MentionList> mentions({required String path, required int from});
 
   Future<PageDoc> moveBlocks({
     required String path,
@@ -742,8 +729,6 @@ abstract class CortexApp implements RustOpaqueInterface {
   Future<TaskList> tasks({required TaskFilter filter});
 
   Future<void> transferSpace({required String slug, required String user});
-
-  Future<void> undoLinks({required List<LinkedChange> pages});
 
   Future<void> unsharePage({required String path, required String user});
 

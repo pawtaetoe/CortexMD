@@ -7,34 +7,14 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change`, `embed`, `list`, `mention`, `page`, `small`
+// These functions are ignored because they are not marked as `pub`: `embed`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Linking`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
 
 bool embedsPage({required String src}) =>
     RustLib.instance.api.crateApiPageLinksEmbedsPage(src: src);
 
 enum EmbedState { shown, noSection, missing, loop, tooDeep }
-
-class LinkedChange {
-  final String path;
-  final String before;
-  final String after;
-
-  const LinkedChange({required this.path, required this.before, required this.after});
-
-  @override
-  int get hashCode => path.hashCode ^ before.hashCode ^ after.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is LinkedChange &&
-          runtimeType == other.runtimeType &&
-          path == other.path &&
-          before == other.before &&
-          after == other.after;
-}
 
 class LinkingPage {
   final String path;
@@ -54,86 +34,6 @@ class LinkingPage {
           path == other.path &&
           title == other.title &&
           snippet == other.snippet;
-}
-
-class Mention {
-  final int line;
-  final int start;
-  final String before;
-  final String name;
-  final String after;
-
-  const Mention({
-    required this.line,
-    required this.start,
-    required this.before,
-    required this.name,
-    required this.after,
-  });
-
-  @override
-  int get hashCode =>
-      line.hashCode ^ start.hashCode ^ before.hashCode ^ name.hashCode ^ after.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is Mention &&
-          runtimeType == other.runtimeType &&
-          line == other.line &&
-          start == other.start &&
-          before == other.before &&
-          name == other.name &&
-          after == other.after;
-}
-
-class MentionList {
-  final List<MentioningPage> pages;
-  final int? next;
-
-  const MentionList({required this.pages, this.next});
-
-  @override
-  int get hashCode => pages.hashCode ^ next.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MentionList &&
-          runtimeType == other.runtimeType &&
-          pages == other.pages &&
-          next == other.next;
-}
-
-class MentioningPage {
-  final String path;
-  final String title;
-  final String rev;
-  final List<Mention> mentions;
-  final int more;
-
-  const MentioningPage({
-    required this.path,
-    required this.title,
-    required this.rev,
-    required this.mentions,
-    required this.more,
-  });
-
-  @override
-  int get hashCode =>
-      path.hashCode ^ title.hashCode ^ rev.hashCode ^ mentions.hashCode ^ more.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is MentioningPage &&
-          runtimeType == other.runtimeType &&
-          path == other.path &&
-          title == other.title &&
-          rev == other.rev &&
-          mentions == other.mentions &&
-          more == other.more;
 }
 
 class PageEmbed {

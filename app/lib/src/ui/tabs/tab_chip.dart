@@ -173,6 +173,51 @@ class _TabGhost extends StatelessWidget {
   );
 }
 
+// A tab's ×. Under the pointer it is inked on a deeper fill, apart from the tab's own hover.
+// Out of the Tab order: Delete on the tab, or the close key, closes it.
+class _CloseTab extends StatefulWidget {
+  const _CloseTab({required this.title, required this.shown, required this.onClose});
+
+  final String title;
+  final bool shown;
+  final VoidCallback onClose;
+
+  @override
+  State<_CloseTab> createState() => _CloseTabState();
+}
+
+class _CloseTabState extends State<_CloseTab> {
+  var _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = Palette.of(context);
+    final shown = widget.shown;
+    return Opacity(
+      opacity: shown ? 1 : 0,
+      child: ExcludeFocus(
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: Tooltip(
+            message: shown ? 'Close tab (${keyLabel('W')})' : '',
+            excludeFromSemantics: true,
+            child: Pressable(
+              onPressed: shown ? widget.onClose : null,
+              label: 'Close ${widget.title}',
+              fill: palette.selected.withAlpha(0),
+              hoverFill: palette.selected,
+              radius: Space.radiusMark,
+              padding: const EdgeInsets.all(Space.xs),
+              child: Icon(AppIcons.close, size: 13, color: _hovered ? palette.text : palette.muted),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // A tab's look; public so render-scope tests can count its rebuilds.
 class TabFace extends StatelessWidget {
   const TabFace({
@@ -217,7 +262,6 @@ class TabFace extends StatelessWidget {
                 onPressed: onSelect,
                 onMiddleClick: onClose,
                 focusNode: focusNode,
-                fill: Palette.clear,
                 selected: false,
                 padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
                 child: Row(
@@ -237,7 +281,8 @@ class TabFace extends StatelessWidget {
                             ),
                     ),
                     const SizedBox(width: 6),
-                    Flexible(
+                    // Takes the spare room, so the × stays at the tab's end.
+                    Expanded(
                       child: CutText(
                         title,
                         style: TextStyle(
@@ -248,22 +293,7 @@ class TabFace extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: Space.xxs),
-                    // Out of the Tab order: Delete on the tab, or the close key, closes it.
-                    Opacity(
-                      opacity: showClose ? 1 : 0,
-                      child: ExcludeFocus(
-                        child: Tooltip(
-                          message: showClose ? 'Close tab (${keyLabel('W')})' : '',
-                          excludeFromSemantics: true,
-                          child: Pressable(
-                            onPressed: showClose ? onClose : null,
-                            label: 'Close $title',
-                            padding: const EdgeInsets.all(Space.xxs),
-                            child: Icon(AppIcons.close, size: 13, color: palette.muted),
-                          ),
-                        ),
-                      ),
-                    ),
+                    _CloseTab(title: title, shown: showClose, onClose: onClose),
                   ],
                 ),
               ),

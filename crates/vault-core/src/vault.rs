@@ -457,7 +457,8 @@ impl Vault {
     }
 
     // Adds the open task `text`, due on `due` when given, at the end of `page`, or of today's
-    // inbox note (made as Today makes it) when None; the page and its new rev.
+    // inbox note (made as Today makes it) when None; the page and its new rev. Tagged `#task`
+    // when nothing in it marks it as a task.
     pub fn add_task(
         &mut self,
         page: Option<&VaultPath>,
@@ -5657,7 +5658,7 @@ mod tests {
             .add_task(None, "Call the\nbank", None, today, &human())
             .unwrap();
         assert_eq!(inbox.as_str(), "inbox/2026-12-09.md");
-        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("---\n- [ ] Call the bank\n"));
+        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("---\n- [ ] Call the bank #task\n"));
 
         put(&mut vault, "plan.md", "Ideas\n", "human_locked");
         let (page, rev) = vault
@@ -5675,6 +5676,7 @@ mod tests {
             due: crate::DueFilter::Any,
             page: Some(page.as_str()),
             tag: None,
+            marked_only: true,
             limit: 10,
         };
         let listed = vault.tasks(&query).unwrap();
@@ -5691,7 +5693,7 @@ mod tests {
         }
         let missing = vault.add_task(Some(&note("gone.md")), "Pay", None, today, &human());
         assert!(matches!(missing, Err(VaultError::NotFound(_))));
-        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("- [ ] Call the bank\n"));
+        assert!(text(&vault, "inbox/2026-12-09.md").ends_with("- [ ] Call the bank #task\n"));
     }
 
     #[test]

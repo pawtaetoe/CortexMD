@@ -1,5 +1,5 @@
-// The Tasks view (docs/03 §4, Tasks): every task line on every open side from vault-core's
-// index through app-core, and a new task added to today's note or a page. Ticking one is
+// The Tasks view (docs/03 §4, Tasks): every marked task line (one with a date, a priority or
+// a tag) on every open side from vault-core's index through app-core, and a new task added to today's note or a page. Ticking one is
 // `set_task_done` (views.rs).
 
 use std::sync::Arc;

@@ -715,6 +715,7 @@ mod tests {
             due: DueFilter::Any,
             page: None,
             tag: None,
+            marked_only: false,
             limit: 10,
         };
         let listed = vault.guest_tasks(&query, &view).unwrap();

@@ -7,6 +7,8 @@ use crate::notes::envelope::Envelope;
 const DUE_MARK: &str = "📅";
 const SCHEDULED_MARK: &str = "⏳";
 const START_MARK: &str = "🛫";
+// Marks a task with no date, priority or other tag, as Obsidian Tasks does.
+pub const TASK_TAG: &str = "task";
 const DATE_LEN: usize = "YYYY-MM-DD".len();
 const LIST_MARKERS: [&str; 3] = ["- ", "* ", "+ "];
 // Emoji presentation selector some keyboards add after a priority mark.
@@ -74,22 +76,15 @@ pub struct Task {
     pub tags: Vec<String>,
 }
 
-// Tasks in `lines`, those of `body` outside code; `first_line` is the body's first line in the
-// file.
-pub(crate) fn tasks(body: &str, lines: &[(usize, &str)], first_line: usize) -> Vec<Task> {
-    let mut found = Vec::new();
-    let (mut line, mut counted) = (first_line, 0);
-    for &(offset, text) in lines {
-        line += body[counted..offset].matches('\n').count();
-        counted = offset;
-        let Some((done, content)) = task_item(text) else {
-            continue;
-        };
+impl Task {
+    // A task on `line`, or None when `text` is no checkbox item.
+    fn read(text: &str, line: usize) -> Option<Self> {
+        let (done, content) = task_item(text)?;
         let (content, due) = take_date(content.to_owned(), DUE_MARK);
         let (content, scheduled) = take_date(content, SCHEDULED_MARK);
         let (content, start) = take_date(content, START_MARK);
         let (text, priority) = take_priority(content);
-        found.push(Task {
+        Some(Self {
             line,
             tags: tags(&text),
             text,
@@ -98,7 +93,29 @@ pub(crate) fn tasks(body: &str, lines: &[(usize, &str)], first_line: usize) -> V
             scheduled,
             start,
             priority,
-        });
+        })
+    }
+
+    // Has a date, a priority or a tag; a plain checkbox is a checklist's. `IndexDb::tasks`
+    // filters by the same rule.
+    fn is_marked(&self) -> bool {
+        self.due.is_some()
+            || self.scheduled.is_some()
+            || self.start.is_some()
+            || self.priority.is_some()
+            || !self.tags.is_empty()
+    }
+}
+
+// Tasks in `lines`, those of `body` outside code; `first_line` is the body's first line in the
+// file.
+pub(crate) fn tasks(body: &str, lines: &[(usize, &str)], first_line: usize) -> Vec<Task> {
+    let mut found = Vec::new();
+    let (mut line, mut counted) = (first_line, 0);
+    for &(offset, text) in lines {
+        line += body[counted..offset].matches('\n').count();
+        counted = offset;
+        found.extend(Task::read(text, line));
     }
     found
 }
@@ -124,13 +141,16 @@ pub fn set_task_done(text: &str, line: usize, done: bool) -> Option<String> {
     Some(ticked)
 }
 
-// A new open task line, `📅 due` after its text when given.
+// A new open task line, `📅 due` after its text when given; `#task` if nothing else marks it.
 pub(crate) fn task_line(text: &str, due: Option<&str>) -> String {
     let line = format!("{}[ ] {text}", LIST_MARKERS[0]);
-    match due {
-        Some(due) => format!("{line} {DUE_MARK} {due}"),
-        None => line,
+    if let Some(due) = due {
+        return format!("{line} {DUE_MARK} {due}");
     }
+    if Task::read(&line, 1).is_some_and(|task| task.is_marked()) {
+        return line;
+    }
+    format!("{line} #{TASK_TAG}")
 }
 
 // The note `text` with `line` at the end of its body, before any review block: right after
@@ -390,7 +410,24 @@ mod tests {
             (found.text.as_str(), found.due.as_deref()),
             ("Buy milk", Some("2026-12-10"))
         );
-        assert_eq!(task_line("Call", None), "- [ ] Call");
+    }
+
+    #[test]
+    fn a_new_task_line_gets_the_task_tag_only_when_nothing_else_marks_it() {
+        let cases = [
+            ("Call", "- [ ] Call #task"),
+            ("Call room #3", "- [ ] Call room #3 #task"),
+            ("Call 📅 soon", "- [ ] Call 📅 soon #task"),
+            ("Call #home", "- [ ] Call #home"),
+            ("Call #Task", "- [ ] Call #Task"),
+            ("Call ⏫", "- [ ] Call ⏫"),
+            ("Call 📅 2026-12-10", "- [ ] Call 📅 2026-12-10"),
+            ("Call ⏳ 2026-12-10", "- [ ] Call ⏳ 2026-12-10"),
+            ("Call 🛫 2026-12-10", "- [ ] Call 🛫 2026-12-10"),
+        ];
+        for (text, line) in cases {
+            assert_eq!(task_line(text, None), line);
+        }
     }
 
     #[test]

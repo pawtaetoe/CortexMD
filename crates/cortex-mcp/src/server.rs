@@ -629,6 +629,8 @@ impl CortexMcp {
                     },
                     page,
                     tag: params.tag.as_deref().map(|tag| tag.trim_start_matches('#')),
+                    // Agents see checklists too.
+                    marked_only: false,
                     limit,
                 };
                 let listed = match lens {

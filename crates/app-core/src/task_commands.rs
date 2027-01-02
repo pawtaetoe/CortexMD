@@ -1,9 +1,9 @@
-// The Tasks view's commands (docs/03 §4, Tasks): every task line on every open side from the
-// index, filtered as vault-core's `kb_tasks` filters them, and a new task added to today's
+// The Tasks view's commands (docs/03 §4, Tasks): every marked task line (one with a date, a
+// priority or a tag) on every open side from the index, and a new task added to today's
 // note or a chosen page. Ticking one is `set_task_done`, as in the Calendar.
 
 use cortex_mcp::{Clock, SystemClock};
-use vault_core::{DueFilter, ListedTask, TaskQuery, TaskStatus, Vault, is_date};
+use vault_core::{DueFilter, ListedTask, TASK_TAG, TaskQuery, TaskStatus, Vault, is_date};
 
 use crate::App;
 use crate::commands::{CommandResult, each_side, human, side_note, writing};
@@ -28,7 +28,7 @@ pub struct TaskFilter {
 }
 
 // A task line: `title` and `icon` its page's, `rev` the page's hash to tick it with,
-// `text` without its Markdown.
+// `text` as `task_words` gives it; `tags` without `#task`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskItem {
     pub path: String,
@@ -54,15 +54,40 @@ impl TaskItem {
             icon: listed.icon,
             rev: listed.rev_hash.as_str().to_owned(),
             line: task.line,
-            text: md_codec::plain_words(&task.text),
+            text: task_words(&task.text),
             done: task.done,
             due: task.due,
             scheduled: task.scheduled,
             start: task.start,
             priority: task.priority.map(|priority| priority.as_str().to_owned()),
-            tags: task.tags,
+            tags: task
+                .tags
+                .into_iter()
+                .filter(|tag| tag != TASK_TAG)
+                .collect(),
         }
     }
+}
+
+// A task's words as its page shows them, without the `#task` that only marks it.
+pub(crate) fn task_words(text: &str) -> String {
+    let words = md_codec::plain_words(text);
+    let is_mark = |word: &str| {
+        word.strip_prefix('#')
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(TASK_TAG))
+    };
+    if !words.split_whitespace().any(is_mark) {
+        return words;
+    }
+    let kept: Vec<_> = words
+        .split_whitespace()
+        .filter(|word| !is_mark(word))
+        .collect();
+    // A task that is only the tag keeps it, or its row would be blank.
+    if kept.is_empty() {
+        return words;
+    }
+    kept.join(" ")
 }
 
 // `more`: past `TASKS_LIMIT`, so the view says only the first show.
@@ -87,8 +112,8 @@ impl App {
     }
 }
 
-// Task lines matching `filter` on every open side (or the page's own), open first by due day,
-// undated last, then by page; no file is read.
+// Marked task lines matching `filter` on every open side (or the page's own), open first by
+// due day, undated last, then by page; no file is read.
 async fn tasks_on(sides: &Sides, filter: TaskFilter) -> CommandResult<TaskList> {
     let status = match filter.status.as_str() {
         "open" => TaskStatus::Open,
@@ -125,6 +150,7 @@ async fn tasks_on(sides: &Sides, filter: TaskFilter) -> CommandResult<TaskList> 
             due,
             page: page.as_ref().map(|(_, path)| path.as_str()),
             tag: filter.tag.as_deref(),
+            marked_only: true,
             limit: TASKS_LIMIT + 1,
         })
     };
@@ -199,11 +225,21 @@ mod tests {
     }
 
     fn both_sides(dir: &tempfile::TempDir) -> Sides {
-        let local = opened(dir, "local", &[("home.md", "- [ ] Paint\n- [x] Rent\n")]);
+        let local = opened(
+            dir,
+            "local",
+            &[(
+                "home.md",
+                "- [ ] Paint #task\n- [x] Rent #task\n- [ ] Eggs\n",
+            )],
+        );
         let server = opened(
             dir,
             "server",
-            &[("work.md", "- [ ] Ship 📅 2026-12-10 #release\n- [ ] Plan\n")],
+            &[(
+                "work.md",
+                "- [ ] Ship 📅 2026-12-10 #release\n- [ ] Plan ⏫\n- [ ] Milk\n",
+            )],
         );
         Sides::new(local, server).unwrap()
     }
@@ -223,7 +259,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn tasks_span_both_sides_in_one_order() {
+    async fn marked_tasks_span_both_sides_in_one_order() {
         let dir = tempfile::tempdir().unwrap();
         let sides = both_sides(&dir);
         let all = tasks_on(&sides, filter("all")).await.unwrap();
@@ -255,6 +291,20 @@ mod tests {
             [("trip.md", "Get the licence plate from the car #trip")]
         );
         assert_eq!(open.tasks[0].tags, ["trip"]);
+    }
+
+    #[test]
+    fn a_task_reads_without_the_tag_that_only_marks_it() {
+        let cases = [
+            ("Call #task", "Call"),
+            ("#Task Call **Mum** #home", "Call Mum #home"),
+            ("Call #tasks #task/work", "Call #tasks #task/work"),
+            ("#task", "#task"),
+            ("Call  twice", "Call  twice"),
+        ];
+        for (text, words) in cases {
+            assert_eq!(task_words(text), words, "{text}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -308,6 +358,7 @@ mod tests {
             .filter(|(_, text)| ["Call", "Fix gate"].contains(text))
             .collect();
         assert_eq!(added, [("home.md", "Fix gate"), (inbox.as_str(), "Call")]);
+        assert!(open.tasks.iter().all(|task| task.tags != [TASK_TAG]));
 
         let blank = add_task_on(&sides, "  ".to_owned(), None, None).await;
         assert_eq!(blank.unwrap_err().code(), ErrorCode::PathInvalid);

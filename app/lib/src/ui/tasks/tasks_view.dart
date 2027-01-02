@@ -1,5 +1,5 @@
-// The Tasks view (docs/03 §4, Tasks): every to-do line on every open side, from vault-core's
-// index, as a List in sections or a Board in columns by when each is due. A box ticks its line
+// The Tasks view (docs/03 §4, Tasks): every to-do line with a date, a priority or a tag on
+// every open side, from vault-core's index, as a List in sections or a Board in columns by when each is due. A box ticks its line
 // in the page; a row opens the page on that line. Each row listens to its own task, so a tick
 // redraws that row alone (docs/05 §6).
 import 'package:flutter/material.dart';

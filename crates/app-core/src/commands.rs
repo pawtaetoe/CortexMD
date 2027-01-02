@@ -18,6 +18,7 @@ use crate::server_commands::{after_move_across, server_answers};
 use crate::share_commands::end_page_shares;
 use crate::sides::{ReadOnlyRoot, Side, SideVault, Sides};
 use crate::space_links::{Relink, relink};
+use crate::task_commands::task_words;
 use crate::{ATTACHMENTS_FOLDER, App, LOCAL_USER, vault_place};
 
 // Every command names a page by its path, `server:`, `space:<slug>:` or `shared:<slug>:` in
@@ -510,7 +511,7 @@ pub struct EventEntry {
 }
 
 // A dated task: `title` is its page's, `rev` the page's hash to tick it with, `line` 1-based,
-// `text` without its Markdown.
+// `text` as `task_words` gives it.
 #[derive(Debug, Serialize)]
 pub struct TaskEntry {
     path: String,
@@ -529,7 +530,7 @@ impl TaskEntry {
             title: task.title,
             rev: task.rev_hash.as_str().to_owned(),
             line: task.task.line,
-            text: md_codec::plain_words(&task.task.text),
+            text: task_words(&task.task.text),
             date: task.task.date,
             done: task.task.done,
         }

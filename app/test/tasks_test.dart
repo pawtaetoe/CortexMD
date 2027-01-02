@@ -202,6 +202,17 @@ void main() {
     expect(taskLineAt(document, 'Feed the cat'), -1);
   });
 
+  test('taskLineAt finds a line whose #task the list hides', () {
+    final document = EditorDocument.fromJson(
+      doc([
+        node('taskList', [
+          node('taskItem', [p('#task Call Mum #task')], {'checked': false}),
+        ]),
+      ]),
+    );
+    expect(taskLineAt(document, 'Call Mum'), 0);
+  });
+
   test('taskLineAt finds a line with formatting and a page link by its words', () {
     final document = EditorDocument.fromJson({
       'type': 'doc',
@@ -442,8 +453,8 @@ void main() {
       await _openTasks(tester, backend: FakeBackend());
       expect(
         find.text(
-          'Tasks are to-do lines in your pages. Start a line with a checkbox, from the / menu or '
-          'by typing [ ] and a space, and it shows up here.',
+          'Nothing to do yet. Add a task here, or give a to-do line in a page a date, a '
+          'priority or a #tag. To-do lines without one stay on their page.',
         ),
         findsOneWidget,
       );

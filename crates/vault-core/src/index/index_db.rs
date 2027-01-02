@@ -206,13 +206,16 @@ pub enum DueFilter<'a> {
     },
 }
 
-// What a task list keeps: `page` a note path, `tag` without its `#`, any case.
+// What a task list keeps.
+// - `page`: a note path; `tag` without its `#`, any case.
+// - `marked_only`: leaves out checkboxes with no date, priority or tag.
 #[derive(Clone, Copy, Debug)]
 pub struct TaskQuery<'a> {
     pub status: TaskStatus,
     pub due: DueFilter<'a>,
     pub page: Option<&'a str>,
     pub tag: Option<&'a str>,
+    pub marked_only: bool,
     pub limit: usize,
 }
 
@@ -863,8 +866,10 @@ impl IndexDb {
                END
                AND (?5 IS NULL OR n.path = ?5)
                AND (?6 IS NULL OR instr(' ' || t.tags || ' ', ' ' || ?6 || ' ') > 0)
+               AND (NOT ?7 OR t.tags <> ''
+                    OR COALESCE(t.due, t.scheduled, t.start, t.priority) IS NOT NULL)
              ORDER BY t.done, t.due IS NULL, t.due, n.title COLLATE NOCASE, n.path, t.line
-             LIMIT ?7",
+             LIMIT ?8",
         )?;
         let tag = query.tag.map(str::to_lowercase);
         let rows = statement.query_map(
@@ -875,6 +880,7 @@ impl IndexDb {
                 to,
                 query.page,
                 tag,
+                query.marked_only,
                 query.limit as i64,
             ],
             |row| {
@@ -1768,6 +1774,7 @@ mod tests {
             due,
             page: None,
             tag: None,
+            marked_only: false,
             limit: 100,
         }
     }
@@ -1885,6 +1892,37 @@ mod tests {
         );
         // A whole tag only, never part of one.
         assert_eq!(listed(&db, &tagged("op")), vec![]);
+    }
+
+    #[test]
+    fn marked_only_leaves_out_checkboxes_with_no_date_priority_or_tag() {
+        let (_dir, mut db) = open();
+        index_note(
+            &mut db,
+            "list.md",
+            "- [ ] Plain\n- [x] Plain done\n- [ ] Number #3\n- [ ] Due 📅 2026-12-01\n\
+             - [ ] Scheduled ⏳ 2026-12-01\n- [ ] Start 🛫 2026-12-01\n- [ ] Priority 🔽\n\
+             - [ ] Tag #home\n- [x] Tag done #task\n",
+        );
+        let marked = TaskQuery {
+            marked_only: true,
+            ..task_query(TaskStatus::Any, DueFilter::Any)
+        };
+        let expected = [
+            "Due",
+            "Scheduled",
+            "Start",
+            "Priority",
+            "Tag #home",
+            "Tag done #task",
+        ]
+        .map(|text| ("list.md", text));
+        assert_eq!(listed(&db, &marked), pairs(&expected));
+        // Plain ones don't use up the limit.
+        let first = TaskQuery { limit: 6, ..marked };
+        assert_eq!(listed(&db, &first).len(), 6);
+        let every = task_query(TaskStatus::Any, DueFilter::Any);
+        assert_eq!(listed(&db, &every).len(), 9);
     }
 
     #[test]

@@ -593,7 +593,7 @@ impl CortexMcp {
     }
 
     #[tool(
-        description = "Task lines (`- [ ] text`, `- [x] done`) across the vault, open ones first by due day, undated last, filtered by status (open, done, all), due range or no_due, page and #tag. Each has path, title, rev_hash, line, text, done, and due, scheduled (⏳), start (🛫), priority and tags when it has them. Tick one with cal_set_task_done."
+        description = "Task lines (`- [ ] text`, `- [x] done`) across the vault, open ones first by due day, undated last, filtered by status (open, done, all), due range or no_due, page and #tag. Each has path, title, rev_hash, line, text, done, and due, scheduled (⏳), start (🛫), priority and tags when it has them. The app's Tasks view shows only lines with a date, priority or tag, so treat the rest as checklist items, not the user's tasks. Tick one with cal_set_task_done."
     )]
     async fn kb_tasks(&self, Parameters(params): Parameters<TasksParams>) -> CallToolResult {
         let dates = [&params.due_from, &params.due_to];

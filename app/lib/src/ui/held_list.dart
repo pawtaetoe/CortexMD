@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../state/held_removals.dart';
 import '../state/page_paths.dart';
 import '../state/workspace.dart';
+import 'kit/card_look.dart';
 import 'kit/motion.dart';
 import 'kit/tokens.dart';
 
@@ -71,10 +72,7 @@ class _HeldListState extends State<HeldList> {
         onShowFocusHighlight: (focused) => setState(() => _focused = focused),
         child: Container(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _share),
-          decoration: BoxDecoration(
-            border: Border.all(color: palette.border),
-            borderRadius: BorderRadius.circular(Space.radius),
-          ),
+          decoration: insetLook(palette),
           foregroundDecoration: _focused
               ? BoxDecoration(
                   border: Border.all(color: palette.focus, width: 2),

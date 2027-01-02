@@ -58,8 +58,14 @@ class LinkSection extends StatelessWidget {
                       notices: notices,
                     ),
             ),
-            for (final link in list.links)
-              _LinkRow(key: ValueKey(link.id), link: link, share: share, notices: notices),
+            for (final (at, link) in list.links.indexed)
+              _LinkRow(
+                key: ValueKey(link.id),
+                link: link,
+                first: at == 0,
+                share: share,
+                notices: notices,
+              ),
             const SizedBox(height: Space.sm),
             // Pages above this one share their links down, so only its own count here.
             if (!list.links.any((link) => link.viaTitle == null))
@@ -126,9 +132,17 @@ String _summary(BuildContext context, PublicLink link) {
 bool _canName(PublicLink link) => link.password || link.scope == 'invited';
 
 class _LinkRow extends StatefulWidget {
-  const _LinkRow({super.key, required this.link, required this.share, required this.notices});
+  const _LinkRow({
+    super.key,
+    required this.link,
+    required this.first,
+    required this.share,
+    required this.notices,
+  });
 
   final PublicLink link;
+  // The top one has no line over it.
+  final bool first;
   final ShareState share;
   final Notices notices;
 
@@ -230,12 +244,12 @@ class _LinkRowState extends State<_LinkRow> {
     final level = levelName(linkLevels, _link.level);
     final name = _link.name;
     return Container(
-      margin: const EdgeInsets.only(bottom: Space.sm),
-      padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      decoration: widget.first
+          ? null
+          : BoxDecoration(
+              border: Border(top: BorderSide(color: palette.border)),
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -489,7 +503,6 @@ class _NewLinkState extends State<_NewLink> {
       decoration: BoxDecoration(
         color: palette.sidebar,
         borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

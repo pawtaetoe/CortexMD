@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../rust/api/sharing.dart';
 import '../../state/share_state.dart';
 import '../kit/buttons.dart';
+import '../kit/card_look.dart';
 import '../kit/chosen_row.dart';
 import '../kit/pressable.dart';
 import '../kit/tokens.dart';
@@ -203,11 +204,7 @@ class _InviteFieldState extends State<InviteField> {
                 child: Container(
                   margin: const EdgeInsets.only(top: Space.xs),
                   padding: const EdgeInsets.all(Space.xs),
-                  decoration: BoxDecoration(
-                    color: palette.raised,
-                    borderRadius: BorderRadius.circular(Space.radius),
-                    border: Border.all(color: palette.border),
-                  ),
+                  decoration: cardLook(palette, fill: palette.lifted),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

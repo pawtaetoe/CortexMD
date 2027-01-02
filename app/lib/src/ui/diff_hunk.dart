@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../rust/api/spaces.dart';
 import 'kit/app_icons.dart';
+import 'kit/card_look.dart';
 import 'kit/tokens.dart';
 
 const _plainSpoken = {'removed': 'Removed:', 'added': 'Added:'};
@@ -23,10 +24,7 @@ class DiffHunk extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: Space.xs),
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: insetLook(palette),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

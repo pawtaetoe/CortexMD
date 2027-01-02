@@ -13,3 +13,7 @@ BoxDecoration cardLook(
   borderRadius: BorderRadius.circular(radius),
   boxShadow: held ? Elevation.raised(palette) : Elevation.lift(palette),
 );
+
+// A box set into a dialog or sheet. Not the code fill, which can't be seen there in dark.
+BoxDecoration insetLook(Palette palette) =>
+    BoxDecoration(color: palette.hover, borderRadius: BorderRadius.circular(Space.radius));

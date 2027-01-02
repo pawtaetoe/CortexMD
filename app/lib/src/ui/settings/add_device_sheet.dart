@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../core/backend.dart';
 import '../../rust/api/settings.dart';
 import '../kit/buttons.dart';
+import '../kit/card_look.dart';
 import '../kit/copy_button.dart';
 import '../kit/popup.dart';
 import '../kit/tokens.dart';
@@ -100,11 +101,7 @@ class _AddDeviceSheetState extends State<AddDeviceSheet> with Loads<AddDeviceShe
               const SizedBox(height: Space.sm),
               Container(
                 padding: const EdgeInsets.all(Space.md),
-                decoration: BoxDecoration(
-                  color: palette.codeFill,
-                  borderRadius: BorderRadius.circular(Space.radius),
-                  border: Border.all(color: palette.border),
-                ),
+                decoration: insetLook(palette),
                 child: SelectableText(
                   made.link,
                   style: TextStyle(fontSize: Font.small, height: 1.45, color: palette.text),

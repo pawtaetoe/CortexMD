@@ -695,9 +695,8 @@ class ValueChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
         decoration: BoxDecoration(
-          color: palette.codeFill,
+          color: palette.chip,
           borderRadius: BorderRadius.circular(Space.radius),
-          border: Border.all(color: palette.border),
         ),
         child: Text(
           label,

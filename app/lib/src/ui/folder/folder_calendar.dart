@@ -18,6 +18,7 @@ import '../calendar/calendar_body.dart';
 import '../calendar/calendar_titles.dart';
 import '../calendar/calendar_toolbar.dart';
 import '../calendar/month_grid.dart';
+import '../kit/card_look.dart';
 import '../kit/held_draggable.dart';
 import '../kit/popup.dart';
 import '../kit/pressable.dart';
@@ -194,11 +195,7 @@ class _TrayChip extends StatelessWidget {
     Widget chip({bool lifted = false}) => Container(
       constraints: const BoxConstraints(maxWidth: 220),
       padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: lifted ? palette.focus : palette.border),
-      ),
+      decoration: cardLook(palette, fill: palette.lifted, radius: Space.radius, held: lifted),
       child: Text(
         '${row.icon == null ? '' : '${row.icon} '}$title',
         maxLines: 1,

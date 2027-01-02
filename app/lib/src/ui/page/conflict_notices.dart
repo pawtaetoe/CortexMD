@@ -70,7 +70,7 @@ class CopyOfNotice extends StatelessWidget {
   }
 }
 
-// A plain outlined box with a warning mark, the words and their buttons; read out when it shows.
+// A plain tinted box with a warning mark, the words and their buttons; read out when it shows.
 // `quiet` gives it a muted info mark, for news that isn't a warning; `below` goes under
 // the words, as a list of pages; `label` names it for screen readers.
 class NoticeBox extends StatelessWidget {
@@ -108,8 +108,8 @@ class NoticeBox extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.all(Space.md),
           decoration: BoxDecoration(
+            color: palette.codeFill,
             borderRadius: BorderRadius.circular(Space.radius),
-            border: Border.all(color: palette.border),
           ),
           child: Wrap(
             spacing: Space.sm,

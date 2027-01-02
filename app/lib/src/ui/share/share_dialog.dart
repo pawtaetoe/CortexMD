@@ -13,6 +13,7 @@ import '../../state/notices.dart';
 import '../../state/share_state.dart';
 import '../../state/workspace.dart';
 import '../kit/buttons.dart';
+import '../kit/card_look.dart';
 import '../layout.dart';
 import '../kit/menu_button.dart';
 import '../kit/popup.dart';
@@ -205,11 +206,7 @@ class CopyBox extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: Space.sm),
       padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: palette.codeFill,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: insetLook(palette),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

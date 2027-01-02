@@ -11,6 +11,7 @@ import '../rust/api/app.dart';
 import '../state/workspace.dart';
 import 'kit/app_icons.dart';
 import 'kit/buttons.dart';
+import 'kit/card_look.dart';
 import 'layout.dart';
 import 'kit/popup.dart';
 import 'kit/pressable.dart';
@@ -252,11 +253,7 @@ class _Preview extends StatelessWidget {
     };
     return Container(
       padding: const EdgeInsets.all(Space.md),
-      decoration: BoxDecoration(
-        color: palette.page,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: insetLook(palette),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

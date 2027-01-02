@@ -11,6 +11,7 @@ import '../../folder/folder_rows.dart';
 import '../../folder/saved_views.dart';
 import '../../rust/api/app.dart';
 import '../../state/folder_state.dart';
+import '../kit/card_look.dart';
 import '../kit/cut_text.dart';
 import '../kit/list_motion.dart';
 import '../kit/pressable.dart';
@@ -125,11 +126,7 @@ class _Card extends StatelessWidget {
     final title = row.title.isEmpty ? 'Untitled' : row.title;
     return Container(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: palette.raised,
-        borderRadius: BorderRadius.circular(Space.radius),
-        border: Border.all(color: palette.border),
-      ),
+      decoration: cardLook(palette, fill: palette.lifted),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

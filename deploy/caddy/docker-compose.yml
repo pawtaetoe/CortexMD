@@ -29,7 +29,7 @@ services:
     networks: [internal]
 
   server:
-    image: ghcr.io/pawtaetoe/cortex-server:0.7.0
+    image: ghcr.io/pawtaetoe/cortex-server:0.8.2
     restart: unless-stopped
     init: true
     environment:

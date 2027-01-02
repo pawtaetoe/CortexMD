@@ -638,6 +638,7 @@ class _FolderCellState extends State<FolderCell> {
     };
     return Pressable(
       onPressed: kind == CellKind.list ? null : onPressed,
+      cursor: onPressed == _start ? SystemMouseCursors.text : SystemMouseCursors.click,
       label: '$label of ${widget.row.title}: ${shown.isEmpty ? 'empty' : shown}. Edit',
       radius: 0,
       child: ExcludeSemantics(

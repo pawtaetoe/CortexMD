@@ -238,14 +238,9 @@ class _Card extends StatelessWidget {
     const inset = Space.sm + Space.xxs;
     final line = MediaQuery.textScalerOf(context).scale(Font.ui) * _titleLine;
     final level = math.max(0.0, (minHit(context) - line) / 2);
-    Widget card({bool lifted = false}) => Container(
+    final body = Container(
       width: _columnWidth - 2 * Space.sm,
       padding: EdgeInsets.fromLTRB(inset, math.max(Space.xxs, inset - level), Space.xxs, inset),
-      decoration: BoxDecoration(
-        color: palette.lifted,
-        borderRadius: BorderRadius.circular(Space.radiusCard),
-        boxShadow: lifted ? Elevation.raised(palette) : Elevation.lift(palette),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -298,12 +293,20 @@ class _Card extends StatelessWidget {
         ],
       ),
     );
+    Widget card(Widget child, {bool held = false}) => DecoratedBox(
+      decoration: BoxDecoration(
+        color: palette.lifted,
+        borderRadius: BorderRadius.circular(Space.radiusCard),
+        boxShadow: held ? Elevation.raised(palette) : Elevation.lift(palette),
+      ),
+      child: child,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: HeldDraggable<FolderRow>(
         data: row,
-        feedback: Material(type: MaterialType.transparency, child: card(lifted: true)),
-        childWhenDragging: Opacity(opacity: 0.35, child: card()),
+        feedback: Material(type: MaterialType.transparency, child: card(body, held: true)),
+        childWhenDragging: Opacity(opacity: 0.35, child: card(body)),
         // The Menu key or Shift+F10 on the card or its ⋯ opens the same menu.
         child: Builder(
           builder: (cardContext) => CallbackShortcuts(
@@ -312,11 +315,14 @@ class _Card extends StatelessWidget {
               const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
                   moveMenu(cardContext),
             },
-            child: Pressable(
-              onPressed: () => links.openRow(row),
-              label: 'Open ${row.title}',
-              padding: EdgeInsets.zero,
-              child: card(),
+            child: card(
+              Pressable(
+                onPressed: () => links.openRow(row),
+                label: 'Open ${row.title}',
+                padding: EdgeInsets.zero,
+                radius: Space.radiusCard,
+                child: body,
+              ),
             ),
           ),
         ),

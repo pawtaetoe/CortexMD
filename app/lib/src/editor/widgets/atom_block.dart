@@ -125,20 +125,25 @@ class CodeBox extends StatelessWidget {
             if (onLabel != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: Space.xs),
-                child: Builder(
-                  builder: (context) => Pressable(
-                    label: 'Code language: ${label.isEmpty ? 'none' : label}',
-                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
-                    onPressed: () {
-                      final box = context.findRenderObject()! as RenderBox;
-                      onLabel(box.localToGlobal(Offset.zero) & box.size);
-                    },
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(label.isEmpty ? 'Plain text' : label, style: labelStyle),
-                        Icon(AppIcons.dropdown, size: 14, color: palette.muted),
-                      ],
+                child: TintedSurface(
+                  child: Builder(
+                    builder: (context) => Pressable(
+                      label: 'Code language: ${label.isEmpty ? 'none' : label}',
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: Space.xs,
+                        vertical: Space.xxs,
+                      ),
+                      onPressed: () {
+                        final box = context.findRenderObject()! as RenderBox;
+                        onLabel(box.localToGlobal(Offset.zero) & box.size);
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(label.isEmpty ? 'Plain text' : label, style: labelStyle),
+                          Icon(AppIcons.dropdown, size: 14, color: palette.muted),
+                        ],
+                      ),
                     ),
                   ),
                 ),

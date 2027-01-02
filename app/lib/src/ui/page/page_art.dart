@@ -434,7 +434,8 @@ class _IconPickerState extends State<IconPicker> {
                 const SizedBox(width: Space.sm),
                 Pressable(
                   onPressed: _use,
-                  fill: palette.hover,
+                  fill: palette.chip,
+                  hoverFill: palette.selected,
                   padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
                   child: Text(
                     'Use',

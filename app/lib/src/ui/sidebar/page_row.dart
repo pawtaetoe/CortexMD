@@ -161,7 +161,8 @@ class _RowFill extends StatelessWidget {
             borderRadius: BorderRadius.circular(Space.radius),
             boxShadow: open ? Elevation.lift(palette) : null,
           ),
-          child: child,
+          // The open row is paper, which the soft hover shows on.
+          child: TintedSurface(tinted: !open, child: child!),
         ),
       ),
     );

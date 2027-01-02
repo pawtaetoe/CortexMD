@@ -29,6 +29,7 @@ class Pressable extends StatefulWidget {
     this.onMiddleClick,
     this.growHit = true,
     this.ringOutside = false,
+    this.cursor = SystemMouseCursors.click,
   });
 
   final VoidCallback? onPressed;
@@ -50,9 +51,25 @@ class Pressable extends StatefulWidget {
   final bool growHit;
   // Rings around the child, for one too small to hold the ring.
   final bool ringOutside;
+  // The pointer over it; the text one where a press starts typing in place.
+  final MouseCursor cursor;
 
   @override
   State<Pressable> createState() => _PressableState();
+}
+
+// Marks what it holds as lying on a surface the soft hover fill can't be told from, such as a
+// row that is lit itself. Buttons in it take the deeper fill under the pointer.
+class TintedSurface extends InheritedWidget {
+  const TintedSurface({super.key, this.tinted = true, required super.child});
+
+  final bool tinted;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TintedSurface>()?.tinted ?? false;
+
+  @override
+  bool updateShouldNotify(TintedSurface old) => old.tinted != tinted;
 }
 
 class _PressableState extends State<Pressable> {
@@ -67,13 +84,17 @@ class _PressableState extends State<Pressable> {
   Widget build(BuildContext context) {
     final palette = Palette.of(context);
     final sheet = widget.selected && widget.lifted;
+    final tinted = TintedSurface.of(context);
+    final soft = tinted ? palette.selected : palette.hover;
+    final over = widget.hoverFill ?? soft;
     final fill = sheet
         ? palette.lifted
         : widget.selected
         ? palette.selected
         : _hovered && widget.onPressed != null
-        ? widget.hoverFill ?? palette.hover
-        : widget.fill ?? palette.hover.withAlpha(0);
+        ? over
+        // Clear in the hover's own hue, so a fade between them passes through no other.
+        : widget.fill ?? (over.a == 0 ? soft : over).withAlpha(0);
     return Semantics(
       button: true,
       enabled: widget.onPressed != null,
@@ -87,7 +108,7 @@ class _PressableState extends State<Pressable> {
           SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
           SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
         },
-        mouseCursor: widget.onPressed == null ? MouseCursor.defer : SystemMouseCursors.click,
+        mouseCursor: widget.onPressed == null ? MouseCursor.defer : widget.cursor,
         onShowHoverHighlight: (hovered) => setState(() => _hovered = hovered),
         onShowFocusHighlight: (focused) => setState(() => _focused = focused),
         child: Listener(
@@ -113,7 +134,11 @@ class _PressableState extends State<Pressable> {
                     borderRadius: BorderRadius.circular(widget.radius),
                     boxShadow: sheet ? Elevation.lift(palette) : null,
                   ),
-                  child: widget.child,
+                  // A button inside it is under the pointer only while this one is lit too.
+                  child: TintedSurface(
+                    tinted: !widget.selected && (over.a > 0 || tinted),
+                    child: widget.child,
+                  ),
                 ),
               ),
             ),

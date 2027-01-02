@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../ui/kit/app_icons.dart';
 import '../../ui/layout.dart';
@@ -233,10 +234,13 @@ class _EditorViewState extends State<EditorView> {
           onHeight: (height) => _heights.underLines = height,
           child: _Gutters(child: under),
         ),
-      GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _editor.typeBelow,
-        child: SizedBox(key: widget.footer == null ? _end : null, height: _belowLines),
+      MouseRegion(
+        cursor: _editor.editable ? SystemMouseCursors.text : MouseCursor.defer,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _editor.typeBelow,
+          child: SizedBox(key: widget.footer == null ? _end : null, height: _belowLines),
+        ),
       ),
     ],
   );
@@ -357,7 +361,7 @@ class _EditorViewState extends State<EditorView> {
             (tap) => tap.onTap = _editor.typeBelow,
           ),
         },
-        child: list,
+        child: _editor.editable ? _TextCursorWhere(allows: _underAll, child: list) : list,
       ),
     );
     // Blocks selected with Esc hold the focus here, around the rows, for their keys. Tab goes
@@ -409,6 +413,33 @@ class _TapWhere extends TapGestureRecognizer {
   @override
   bool isPointerAllowed(PointerDownEvent event) =>
       allows(event.position) && super.isPointerAllowed(event);
+}
+
+// The text cursor where `allows` says, as a click there types; elsewhere what it holds decides.
+class _TextCursorWhere extends SingleChildRenderObjectWidget {
+  const _TextCursorWhere({required this.allows, required super.child});
+
+  final bool Function(Offset position) allows;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderTextCursorWhere(allows);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderTextCursorWhere renderObject) =>
+      renderObject.allows = allows;
+}
+
+class _RenderTextCursorWhere extends RenderMouseRegion {
+  _RenderTextCursorWhere(this.allows)
+    : super(cursor: SystemMouseCursors.text, opaque: false, hitTestBehavior: .translucent);
+
+  bool Function(Offset position) allows;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      allows(localToGlobal(position))
+      ? super.hitTest(result, position: position)
+      : child?.hitTest(result, position: position) ?? false;
 }
 
 // The header or footer in line with the rows' text, past their gutters.

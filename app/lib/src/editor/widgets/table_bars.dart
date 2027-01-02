@@ -190,7 +190,7 @@ class _ColumnEdgeState extends State<_ColumnEdge> {
               child: AnimatedContainer(
                 duration: Motion.colourFor(context),
                 width: 2,
-                color: _lit || _focused || _dragging ? palette.accent : Palette.clear,
+                color: _lit || _focused || _dragging ? palette.accent : palette.accent.withAlpha(0),
               ),
             ),
           ),

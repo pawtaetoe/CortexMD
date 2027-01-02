@@ -161,6 +161,7 @@ class PageChip extends StatelessWidget {
       onPressed: () => onOpen(path, title),
       label: 'Open $title',
       fill: palette.chip,
+      hoverFill: palette.selected,
       padding: const EdgeInsets.symmetric(horizontal: Space.tight, vertical: 1),
       child: ExcludeSemantics(child: chip),
     );

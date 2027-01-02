@@ -205,8 +205,6 @@ class _CloseTabState extends State<_CloseTab> {
             child: Pressable(
               onPressed: shown ? widget.onClose : null,
               label: 'Close ${widget.title}',
-              fill: palette.selected.withAlpha(0),
-              hoverFill: palette.selected,
               radius: Space.radiusMark,
               padding: const EdgeInsets.all(Space.xs),
               child: Icon(AppIcons.close, size: 13, color: _hovered ? palette.text : palette.muted),

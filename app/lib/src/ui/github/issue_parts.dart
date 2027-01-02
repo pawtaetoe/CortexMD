@@ -126,7 +126,6 @@ class IssueCard extends StatelessWidget {
           label: _announced(issue),
           selected: selected,
           fill: palette.raised,
-          hoverFill: palette.raised,
           radius: Space.radius,
           onPressed: () => issues.selected.value = selected ? null : issue.issue,
           padding: EdgeInsets.zero,

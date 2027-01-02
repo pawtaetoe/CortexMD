@@ -438,6 +438,7 @@ class _TableBlockState extends State<TableBlock> {
                 radius: 0,
                 growHit: false,
                 hoverFill: Palette.clear,
+                cursor: SystemMouseCursors.text,
                 child: body,
               ),
       ),
